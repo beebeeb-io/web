@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { reachPasswordStep } from './helpers/signup'
+import { signupAndUnlock as sharedSignupAndUnlock } from './helpers/signup'
 
 /**
  * E2E for task 1407 — after in-app account deletion the success path must
@@ -40,30 +40,9 @@ const uniqueEmail = () =>
 const TEST_PASSWORD = 'DeleteAccountClears1234'
 
 /**
- * Full signup flow (email → recovery phrase → verify → password), landing on
- * `/` with the vault unlocked and the auto-created welcome file visible.
- * Duplicated locally rather than imported — matches the existing convention
- * in this e2e suite (auth.spec.ts, refresh-stability.spec.ts,
- * account-deleted.spec.ts each carry their own copy).
- */
+/** Full signup flow (email, master key, confirm, password) via the shared helper, landing on `/` with the vault unlocked. */
 async function signupAndUnlock(page: Page, email: string) {
-  await page.goto('/signup')
-  await expect(page).toHaveURL(/\/signup/)
-  await page.getByLabel(/email/i).fill(email)
-  // No pilot-access-key field on a fresh /signup visit (task 1520) — the
-  // server's gate is OFF at launch and the field only appears after a real
-  // 403 pilot_key_required bounce (src/lib/signup-pilot-gate.ts).
-  await page.getByRole('checkbox', { name: /Beebeeb cannot recover/i }).click()
-  await page.getByRole('button', { name: /^continue$/i }).click()
-
-  await reachPasswordStep(page)
-  const passwordField = page.getByPlaceholder('At least 12 characters')
-  await passwordField.fill(TEST_PASSWORD)
-  await page.getByPlaceholder('Type it again').fill(TEST_PASSWORD)
-  await page.getByRole('button', { name: /create account/i }).click()
-
-  await page.waitForURL(/\/(?:$|\?|#)/, { timeout: 30_000 })
-  await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 10_000 })
+  await sharedSignupAndUnlock(page, { email, password: TEST_PASSWORD })
   // The welcome file is what proves "no stale rows rendered" below actually
   // means something — confirm it exists before we delete the account.
   await expect(page.getByText('Welcome to Beebeeb.md')).toBeVisible({ timeout: 15_000 })

@@ -131,22 +131,21 @@ async function acceptTerms(page: Page) {
   await page.getByTestId('accept-terms-continue').click()
 }
 
-async function passwordAndPhrase(page: Page) {
+async function phraseAndPassword(page: Page) {
+  await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('checkbox').click()
+  await page.getByTestId('phrase-saved').click()
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
   await page.getByTestId('onboarding-password').fill(PASSWORD)
   await page.getByTestId('onboarding-password-confirm').fill(PASSWORD)
   await page.getByTestId('set-password-continue').click()
-  await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
-  await page.getByRole('checkbox').click()
-  await page.getByTestId('phrase-saved').click()
-  await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account', { timeout: 30_000 })
 }
 
 /** The whole document-driven signup, from the email step to account creation. */
 async function signUpThroughTheDocument(page: Page, email: string) {
   await enterEmailAndCode(page, email)
   await acceptTerms(page)
-  await passwordAndPhrase(page)
+  await phraseAndPassword(page)
 }
 
 async function subscription(page: Page) {
