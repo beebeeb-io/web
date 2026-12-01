@@ -106,6 +106,9 @@ async function deleteAccountViaUi(page: Page) {
     .getByRole('checkbox', { name: /files are encrypted and cannot be recovered/i })
     .click()
 
+  // The cookie notice overlays the bottom action row; dismiss it first.
+  const essentialOnly = page.getByRole('button', { name: /^essential only$/i })
+  if (await essentialOnly.isVisible()) await essentialOnly.click()
   await page.getByRole('button', { name: /^delete permanently$/i }).click()
 
   await expect(page.getByRole('dialog', { name: /confirm your identity/i })).toBeVisible({

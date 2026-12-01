@@ -73,7 +73,7 @@ export async function retrySignupWithPilotKey(page: Page, pilotKey: string): Pro
 /**
  * Drive the document-driven sign-up from the code step to the password step, in the order of the document:
  * email code (read back out of the mail sink, e2e/helpers/mail-sink.ts), terms, then the MASTER KEY first (the
- * 12 words, "I have saved my master key" box, confirm 3 words), and stop on the password step. Returns the 12
+ * 12 words, "I have saved my master key" box, no confirm step), and stop on the password step. Returns the 12
  * words in order, for callers that restore the vault on a second device later.
  *
  * Needs a mail sink: the API log (RUST_LOG=beebeeb_api::email=info, e2e/scripts/web-e2e.sh) or Mailpit
@@ -100,13 +100,6 @@ export async function reachPasswordStep(page: Page): Promise<string[]> {
   for (let i = 1; i <= 12; i++) words.push((await page.getByTestId(`phrase-word-${i}`).innerText()).trim())
   await page.getByRole('checkbox', { name: /I have saved my master key somewhere safe/i }).click()
   await page.getByTestId('phrase-saved').click()
-  const inputs = page.locator('[data-testid^="phrase-answer-"]')
-  await expect(inputs).toHaveCount(3)
-  for (let i = 0; i < 3; i++) {
-    const id = (await inputs.nth(i).getAttribute('data-testid'))!
-    await page.getByTestId(id).fill(words[Number(id.replace('phrase-answer-', '')) - 1])
-  }
-  await page.getByRole('button', { name: /^confirm$/i }).click()
 
   // Step 2: the password.
   await expect(screen).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })

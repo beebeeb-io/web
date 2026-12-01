@@ -5,7 +5,7 @@ import { createAccount, fillSignupForm, reachPasswordStep, uniqueEmail } from '.
 import { waitForSignupCode } from './helpers/mail-sink'
 
 /**
- * Master key naming, task 02: the live sign-up shows the master key FIRST (12 words, confirm 3),
+ * Master key naming, task 02: the live sign-up shows the master key FIRST (12 words, no confirm step),
  * then the password, and no step says "recovery phrase". A capture per step goes to
  * E2E_EVIDENCE_DIR (default board/evidence/master-key-naming/02) as shot-<step>.png; the word grid
  * is masked before every shot, so no real words are ever saved.
@@ -36,7 +36,7 @@ test.describe('Sign-up: master key first (live flow)', () => {
     })
   })
 
-  test('12 words, confirm 3, then the password; no "recovery phrase" on any step', async ({ page }) => {
+  test('12 words, then the password; no "recovery phrase" on any step', async ({ page }) => {
     const email = uniqueEmail('mk-signup')
     const screen = page.getByTestId('onboarding-screen')
     await fillSignupForm(page, { email })
@@ -56,24 +56,13 @@ test.describe('Sign-up: master key first (live flow)', () => {
     await expect(page.getByRole('heading', { name: /^your master key$/i })).toBeVisible()
     await expect(page.getByText(/Your password only unlocks it on this device\./).first()).toBeVisible()
     await expect(page.getByTestId('onboarding-password')).toHaveCount(0)
-    const words: string[] = []
-    for (let i = 1; i <= 12; i++) words.push((await page.getByTestId(`phrase-word-${i}`).innerText()).trim())
     await noOldName(page)
     await shot(page, 'words', [grid])
 
-    // 2. Confirm 3 of them.
+    // 2. No confirm step: the tick plus Continue goes straight on to the password.
     await page.getByRole('checkbox', { name: /I have saved my master key somewhere safe/i }).click()
     await page.getByTestId('phrase-saved').click()
-    await expect(page.getByRole('heading', { name: /^confirm your master key$/i })).toBeVisible()
-    const inputs = page.locator('[data-testid^="phrase-answer-"]')
-    await expect(inputs).toHaveCount(3)
-    await noOldName(page)
-    await shot(page, 'confirm')
-    for (let i = 0; i < 3; i++) {
-      const id = (await inputs.nth(i).getAttribute('data-testid'))!
-      await page.getByTestId(id).fill(words[Number(id.replace('phrase-answer-', '')) - 1])
-    }
-    await page.getByRole('button', { name: /^confirm$/i }).click()
+    await expect(page.locator('input[data-testid^="phrase-answer-"]')).toHaveCount(0)
 
     // 3. The password comes last.
     await expect(screen).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })

@@ -69,6 +69,23 @@ describe('paste spreads over the fields', () => {
   })
 })
 
+describe('the tick goes to core, with no typed confirmation', () => {
+  test('CeremonyProxy.acknowledgePhraseSaved sends the op with no args', async () => {
+    calls.length = 0
+    reply = { ok: true, value: null }
+    await new CeremonyProxy(3).acknowledgePhraseSaved()
+    expect(calls).toEqual([{ handle: 3, op: 'acknowledgePhraseSaved', args: [] }])
+  })
+  test('the worker op table has it, and the confirm ops are gone from the screen', () => {
+    const worker = readFileSync(new URL('../src/workers/crypto.worker.ts', import.meta.url), 'utf8')
+    expect(worker).toContain("case 'acknowledgePhraseSaved': c.acknowledgePhraseSaved(); return null")
+    const src = readFileSync(new URL('../src/components/onboarding/signup-flow.tsx', import.meta.url), 'utf8')
+    const step = src.slice(src.indexOf('function SaveRecoveryPhraseStep('))
+    expect(step).not.toContain('confirmPhrase')
+    expect(step).not.toContain('challengePositions')
+  })
+})
+
 describe('words are cleared when the step is left', () => {
   test('the unmount cleanup empties both the shown and the typed words', () => {
     const src = readFileSync(new URL('../src/components/onboarding/signup-flow.tsx', import.meta.url), 'utf8')

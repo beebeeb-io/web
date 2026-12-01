@@ -51,7 +51,6 @@ Modules 1–56, sorted by path.
 | `ios-app-banner.tsx` | IosAppBanner — sticky amber banner shown only on iPhone/iPad Safari. | — |
 | `live-note.tsx` | Task 2162 — a status note that announces. | — |
 | `login-provision-branch.tsx` | The login branch that provisions vault keys for an account without them. | — |
-| `mnemonic-verify.tsx` | The recovery-phrase verification step: ordered word selection. | — |
 | `move-modal.tsx` | The move dialog: pick a destination folder for the selected items. | — |
 | `new-document-dialog.tsx` | Name prompt for "+ New" → a document/text type (task 1582). | — |
 | `new-folder-dialog.tsx` | The new-folder dialog with name validation. | — |

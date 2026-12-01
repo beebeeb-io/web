@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 const EVIDENCE =
   process.env.E2E_EVIDENCE_DIR ??
-  '/Users/guuslangelaar/Development/Beebeeb/beebeeb.io/.claude/tasks/_qa-evidence/1745'
+  join(__dirname, '..', 'test-results', 'evidence-1745')
 
 const CONTRACT_FIXTURES = join(__dirname, '..', 'src', 'contracts', 'onboarding', 'fixtures')
 
@@ -108,7 +108,7 @@ test.describe('1745 onboarding renderer', () => {
     await expect(wait).toContainText('1:00')
   })
 
-  test('web new signup: email, code, terms, master key (core: words, confirm), password (core meter), create_account', async ({ page }) => {
+  test('web new signup: email, code, terms, master key (core: words), password (core meter), create_account', async ({ page }) => {
     await open(page, 'pre_account.web')
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:enter_email')
     await expect(page.getByTestId('region-line')).toContainText('Stored in the EU.')
@@ -154,25 +154,14 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '05-web-signup-phrase.png'))
     await expect(page.getByTestId('phrase-saved')).toBeDisabled()
     await page.getByRole('checkbox').click()
+    await expect(page.getByTestId('phrase-saved')).toBeEnabled()
     await page.getByTestId('phrase-saved').click()
 
-    // confirm_phrase: core picks the positions; a wrong word is refused by core
-    const inputs = page.locator('[data-testid^="phrase-answer-"]')
-    await expect(inputs).toHaveCount(3)
-    const positions: number[] = []
-    for (let i = 0; i < 3; i++) {
-      const id = await inputs.nth(i).getAttribute('data-testid')
-      positions.push(Number(id!.replace('phrase-answer-', '')))
-    }
-    for (const pos of positions) await page.getByTestId(`phrase-answer-${pos}`).fill('wrongword')
-    await page.getByRole('button', { name: /^confirm$/i }).click()
-    await expect(page.getByTestId('onboarding-error')).toContainText('match your master key')
-    await shot(page, join(EVIDENCE, '06-web-signup-phrase-wrong.png'))
-    for (const pos of positions) await page.getByTestId(`phrase-answer-${pos}`).fill(words[pos - 1])
-    await page.getByRole('button', { name: /^confirm$/i }).click()
+    // No confirm screen: the tick plus Continue goes straight on to the password, with no word inputs left.
+    await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
+    await expect(page.locator('input[data-testid^="phrase-answer-"]')).toHaveCount(0)
 
     // set_password: the meter and the hint come from core's evaluator
-    await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
     await page.getByTestId('onboarding-password').fill('abc12')
     await expect(page.getByTestId('password-strength-message')).toContainText('Needs at least 12 characters, 7 more.')
     await page.getByTestId('onboarding-password').fill('abcdefghijkl')
@@ -190,6 +179,7 @@ test.describe('1745 onboarding renderer', () => {
     // create_account: there is no server on the fixture page. The flow reaches the step,
     // runs core's startRegistration, and stops at the stubbed register-start.
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account')
+    await expect(page.locator('input[type="text"]')).toHaveCount(0)
     await expect(page.getByTestId('onboarding-error')).toContainText('We could not create your account', { timeout: 30_000 })
     await shot(page, join(EVIDENCE, '07-web-signup-create-account-stub.png'))
 
@@ -209,19 +199,10 @@ test.describe('1745 onboarding renderer', () => {
     await page.getByRole('checkbox').nth(0).click()
     await page.getByRole('checkbox').nth(1).click()
     await page.getByTestId('accept-terms-continue').click()
-    // The master key comes first (core's order): read the 12 words, tick the box, confirm 3.
+    // The master key comes first (core's order): read the 12 words, tick the box; no confirm step.
     await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
-    const words: string[] = []
-    for (let i = 1; i <= 12; i++) words.push((await page.getByTestId(`phrase-word-${i}`).innerText()).trim())
     await page.getByRole('checkbox').click()
     await page.getByTestId('phrase-saved').click()
-    const inputs = page.locator('[data-testid^="phrase-answer-"]')
-    await expect(inputs).toHaveCount(3)
-    for (let i = 0; i < 3; i++) {
-      const id = (await inputs.nth(i).getAttribute('data-testid'))!
-      await page.getByTestId(id).fill(words[Number(id.replace('phrase-answer-', '')) - 1])
-    }
-    await page.getByRole('button', { name: /^confirm$/i }).click()
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
   }
 
@@ -372,6 +353,9 @@ test.describe('1745 onboarding renderer', () => {
   test('every one of the 20 fixtures renders a screen in a real browser (no crash, no blank page)', async ({ page }) => {
     const files = readdirSync(CONTRACT_FIXTURES).filter((f) => f.endsWith('.json')).sort()
     expect(files.length).toBe(20)
+
+    // create_account: there is no server on the fixture page. The flow reaches the step,
+    // runs core's startRegistration, and stops at the stubbed register-start.
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     for (const f of files) {

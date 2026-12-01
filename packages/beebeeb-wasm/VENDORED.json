@@ -1,0 +1,13 @@
+{
+  "note": "Written by the re-vendor step. Source the vendored wasm was built from, and the hashes the web tests pin.",
+  "core_repo": "github.com/beebeeb-io/core",
+  "core_branch": "tag drop-confirm-3-web-wasm-mkn",
+  "core_sha": "7f67353",
+  "wasm_sha256": "2f7c72f76efdc2838e32eb52b4fe004fe4ded784f92caca36f3cf853e7c99c2c",
+  "core_vectors_json_sha256_at_core_sha": "8c5b7cf6a0b4b922550e0d4f8d8aa2f514502b7c431fa17b23f0f1ab3c36d5eb",
+  "core_vectors_version_at_core_sha": 16,
+  "web_vendored_vectors": "test/vectors/core-vectors.v13.json",
+  "web_vendored_vectors_sha256": "71fb633774fcb13d7cca0613603282ea47ab77e265abd09b3a2ec189689c1464",
+  "core_tag": "drop-confirm-3-web-wasm-mkn",
+  "built_at": "2026-12-01"
+}

@@ -65,18 +65,9 @@ test.describe('Signup email verification code (task 1525)', () => {
 
     // Code step cleared and terms accepted -> the master key now renders (12 words).
     await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
-    const phraseWords: string[] = []
-    for (let i = 1; i <= 12; i++) phraseWords.push((await page.getByTestId(`phrase-word-${i}`).innerText()).trim())
 
     await page.getByRole('checkbox', { name: /I have saved my master key somewhere safe/i }).click()
     await page.getByTestId('phrase-saved').click()
-    const inputs = page.locator('[data-testid^="phrase-answer-"]')
-    await expect(inputs).toHaveCount(3)
-    for (let i = 0; i < 3; i++) {
-      const id = (await inputs.nth(i).getAttribute('data-testid'))!
-      await page.getByTestId(id).fill(phraseWords[Number(id.replace('phrase-answer-', '')) - 1])
-    }
-    await page.getByRole('button', { name: /^confirm$/i }).click()
 
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
     await createAccount(page, PASSWORD)

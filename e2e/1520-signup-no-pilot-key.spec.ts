@@ -165,20 +165,7 @@ test.describe('1520 — /signup no longer hard-requires a pilot access key', () 
     const phraseWords = (await wordEls.allInnerTexts()).map((w) => w.trim())
 
     await page.getByRole('checkbox', { name: /I have saved my master key somewhere safe/i }).click()
-    await page.getByRole('button', { name: /I saved it/i }).click()
-
-    // Verify step — retype the requested words.
-    const verifyLabels = page.locator('label', { hasText: /^Word #\d+$/ })
-    const labelCount = await verifyLabels.count()
-    expect(labelCount).toBeGreaterThan(0)
-    for (let i = 0; i < labelCount; i++) {
-      const labelText = (await verifyLabels.nth(i).innerText()).trim()
-      const m = labelText.match(/Word #(\d+)/)
-      if (!m) throw new Error(`unexpected verify label: ${labelText}`)
-      const wordIdx = parseInt(m[1], 10) - 1
-      await page.getByLabel(labelText, { exact: true }).fill(phraseWords[wordIdx])
-    }
-    await page.getByRole('button', { name: /^verify$/i }).click()
+    await page.getByRole('button', { name: /^Continue$/ }).click()
 
     // Password step.
     const passwordField = page.getByPlaceholder('At least 12 characters')

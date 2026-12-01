@@ -639,6 +639,10 @@ export class WasmSignupCeremony {
      */
     acknowledgePhrase(): void;
     /**
+     * The "I saved it" tick, in place of typing words back. Refused until `phrase()` was read.
+     */
+    acknowledgePhraseSaved(): void;
+    /**
      * Take an existing master key instead of generating one; counts as confirmed.
      * Throws `crypto` for an invalid phrase, `invalid_state` once confirmed or registering.
      */
@@ -2057,6 +2061,7 @@ export interface InitOutput {
     readonly wasmsignupceremony_abandon: (a: number) => void;
     readonly wasmsignupceremony_accountCreated: (a: number, b: number) => void;
     readonly wasmsignupceremony_acknowledgePhrase: (a: number, b: number) => void;
+    readonly wasmsignupceremony_acknowledgePhraseSaved: (a: number, b: number) => void;
     readonly wasmsignupceremony_adoptPhrase: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsignupceremony_beginPhrase: (a: number, b: number) => void;
     readonly wasmsignupceremony_ceremonyStepOrder: (a: number) => void;

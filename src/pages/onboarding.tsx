@@ -6,7 +6,6 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
 import { BBLogo } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { MnemonicVerify } from '../components/mnemonic-verify'
 import { SignupEmailCodeStep } from '../components/signup-email-code-step'
 import {
   ApiError,
@@ -37,15 +36,14 @@ import { markWelcomeFilePending, uploadWelcomeFile } from '../lib/welcome-file-u
 import { welcomeFileAtSignup } from '../lib/welcome-file'
 import { accountStateFromError, resolveAccountState } from '../lib/account-state'
 
-type Step = 'code' | 'display' | 'verify' | 'password' | 'processing' | 'passkey'
+type Step = 'code' | 'display' | 'password' | 'processing' | 'passkey'
 
 // Master-key-naming 13: the step bar is "Step n of 4" in both server shapes: 1 Master key (the 12
-// words and their check), 2 Password, 3 Passkey, 4 First files (on the drive). The email code step
+// words), 2 Password, 3 Passkey, 4 First files (on the drive). The email code step
 // (task 1525, only when the server has it) comes before step 1 and carries no bar.
 const STEP_NUMBER: Record<Step, number> = {
   code: 0,
   display: 1,
-  verify: 1,
   password: 2,
   processing: 2,
   passkey: 3,
@@ -537,9 +535,9 @@ export function Onboarding() {
                           size="lg"
                           className="w-full"
                           disabled={!saved}
-                          onClick={() => setStep('verify')}
+                          onClick={() => setStep('password')}
                         >
-                          I saved it — verify
+                          Continue
                           <Icon name="chevron-right" size={16} className="ml-1.5" />
                         </BBButton>
                       </div>
@@ -553,13 +551,6 @@ export function Onboarding() {
                 </>
               )}
 
-              {step === 'verify' && (
-                <MnemonicVerify
-                  phrase={phrase}
-                  onVerified={() => setStep('password')}
-                  onBack={() => setStep('display')}
-                />
-              )}
 
               {step === 'password' && (
                 <>
@@ -671,7 +662,7 @@ export function Onboarding() {
                   )}
 
                   <div className="flex items-center gap-3">
-                    <BBButton variant="ghost" onClick={() => setStep('verify')}>
+                    <BBButton variant="ghost" onClick={() => setStep('display')}>
                       Back
                     </BBButton>
                     <BBButton
@@ -717,30 +708,26 @@ export function Onboarding() {
                 )}
                 {step === 'display' && (
                   <>
-                    <div className="mb-4">
-                      <BBCheckbox
-                        checked={saved}
-                        onChange={setSaved}
-                        label="I have saved my master key somewhere safe, outside Beebeeb."
-                      />
-                    </div>
+                    {words.length > 0 && (
+                      <div className="mb-4">
+                        <BBCheckbox
+                          checked={saved}
+                          onChange={setSaved}
+                          label="I have saved my master key somewhere safe, outside Beebeeb."
+                        />
+                      </div>
+                    )}
                     <BBButton
                       variant="amber"
                       size="lg"
                       className="w-full"
                       disabled={!saved || words.length === 0}
-                      onClick={() => setStep('verify')}
+                      onClick={() => setStep('password')}
                     >
-                      I saved it — verify
+                      Continue
                       <Icon name="chevron-right" size={16} className="ml-1.5" />
                     </BBButton>
                   </>
-                )}
-                {step === 'verify' && (
-                  <p className="text-sm text-ink-3 leading-relaxed">
-                    Type the requested words to confirm you have your master key.
-                    This is the only time we'll show it.
-                  </p>
                 )}
                 {step === 'password' && (
                   <p className="text-sm text-ink-3 leading-relaxed">

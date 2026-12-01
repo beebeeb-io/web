@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeAll } from 'bun:test'
-import { readFileSync, existsSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import {
@@ -96,9 +96,6 @@ import { decryptThumbnailBlob } from '../src/lib/thumbnail'
 // calls them.
 
 const VENDORED_PATH = fileURLToPath(new URL('./vectors/core-vectors.v13.json', import.meta.url))
-// Sibling core checkout (present on developer machines / worktrees that keep
-// `core` next to `web`; absent in a bare CI checkout of web alone).
-const CORE_SIBLING_PATH = fileURLToPath(new URL('../../core/test-vectors/vectors.json', import.meta.url))
 
 // Pin from: shasum -a 256 test/vectors/core-vectors.v13.json
 // v13 = core 064c622 (core#54, SF-0002): adds upper_repair_v1 and
@@ -157,15 +154,22 @@ describe('vendored vector checksum guard', () => {
     expect(sha256Hex(buf)).toBe(PINNED_SHA256)
   })
 
-  test('vendored copy matches ../core/test-vectors/vectors.json when the sibling repo is present (dev machines / worktrees)', () => {
-    if (!existsSync(CORE_SIBLING_PATH)) {
-      // Expected on a bare CI checkout of web alone — the pinned-hash test
-      // above is the real gate there.
-      return
-    }
-    const vendoredBuf = readFileSync(VENDORED_PATH)
-    const coreBuf = readFileSync(CORE_SIBLING_PATH)
-    expect(sha256Hex(vendoredBuf)).toBe(sha256Hex(coreBuf))
+  // The vendored wasm's source is recorded in packages/beebeeb-wasm/VENDORED.json
+  // (written by the re-vendor step), not read from a sibling core checkout that
+  // may sit on any branch. Any byte difference in the vectors or the wasm fails.
+  const STAMP = JSON.parse(
+    readFileSync(fileURLToPath(new URL('../packages/beebeeb-wasm/VENDORED.json', import.meta.url)), 'utf8'),
+  ) as { core_sha: string; wasm_sha256: string; web_vendored_vectors_sha256: string }
+
+  test('vendored vectors match the sha256 stamped in packages/beebeeb-wasm/VENDORED.json (core @ ' + STAMP.core_sha + ')', () => {
+    expect(sha256Hex(readFileSync(VENDORED_PATH))).toBe(STAMP.web_vendored_vectors_sha256)
+  })
+
+  test('vendored wasm matches the sha256 stamped in VENDORED.json', () => {
+    const wasm = readFileSync(
+      fileURLToPath(new URL('../packages/beebeeb-wasm/beebeeb_wasm_bg.wasm', import.meta.url)),
+    )
+    expect(sha256Hex(wasm)).toBe(STAMP.wasm_sha256)
   })
 
   test('vendored file version matches EXPECTED_VERSION', () => {

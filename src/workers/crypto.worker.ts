@@ -101,9 +101,7 @@ export type CeremonyOps = {
   beginPhrase: { args: []; result: null }
   adoptPhrase: { args: [phrase: string]; result: null }
   phrase: { args: []; result: string }
-  acknowledgePhrase: { args: []; result: null }
-  challengePositions: { args: []; result: number[] }
-  confirmPhrase: { args: [answers: string[]]; result: null }
+  acknowledgePhraseSaved: { args: []; result: null }
   startRegistration: { args: []; result: Uint8Array }
   finishRegistration: {
     args: [serverMessage: Uint8Array]
@@ -973,9 +971,7 @@ const cryptoWorker = {
         case 'beginPhrase': c.beginPhrase(); return null
         case 'adoptPhrase': c.adoptPhrase(a[0] as string); return null
         case 'phrase': return c.phrase()
-        case 'acknowledgePhrase': c.acknowledgePhrase(); return null
-        case 'challengePositions': return Array.from(c.challengePositions())
-        case 'confirmPhrase': c.confirmPhrase(a[0] as string[]); return null
+        case 'acknowledgePhraseSaved': c.acknowledgePhraseSaved(); return null
         case 'startRegistration': return c.startRegistration()
         case 'finishRegistration': return c.finishRegistration(a[0] as Uint8Array)
         case 'registrationFailed': c.registrationFailed(); return null
