@@ -350,6 +350,10 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '14-allowance-web.png'), true)
   })
 
+  test('every one of the 20 fixtures renders a screen in a real browser (no crash, no blank page)', async ({ page }) => {
+    const files = readdirSync(CONTRACT_FIXTURES).filter((f) => f.endsWith('.json')).sort()
+    expect(files.length).toBe(20)
+
     // create_account: there is no server on the fixture page. The flow reaches the step,
     // runs core's startRegistration, and stops at the stubbed register-start.
     const errors: string[] = []
