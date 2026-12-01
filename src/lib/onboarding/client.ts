@@ -43,3 +43,27 @@ export function outcomeFromRaw(raw: unknown): FetchOutcome {
   if (parsed.reason === 'unsupported_schema') return { kind: 'unsupported_schema' }
   return { kind: 'legacy', reason: 'malformed' }
 }
+
+/**
+ * The Terms version in force, from the same document the document flow sends
+ * (`policy.terms.version`). The one source for every web path that creates an
+ * account: the server answers 400 `terms_version_required` without it while the
+ * signup-ticket flow is on. Null when the document is unavailable (404, network,
+ * malformed): the caller then sends no version, as an old server expects.
+ */
+export async function fetchTermsVersion(): Promise<string | null> {
+  const out = await fetchOnboardingDocument()
+  return out.kind === 'document' ? (out.doc.policy?.terms.version ?? null) : null
+}
+
+/**
+ * The version to send at register-finish: exactly the one the page showed, so a
+ * person is never registered under a version they were not shown. Fetches (once)
+ * only when the page never had one.
+ */
+export async function termsVersionToSend(
+  shown: string | null | undefined,
+  fetchOnce: () => Promise<string | null> = fetchTermsVersion,
+): Promise<string | null> {
+  return shown ? shown : fetchOnce()
+}
