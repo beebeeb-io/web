@@ -127,17 +127,9 @@ export async function signUpAllowanceAccount(page: Page, email: string): Promise
   await page.getByTestId('onboarding-password-confirm').fill(PASSWORD)
   await page.getByTestId('set-password-continue').click()
   await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
-  const words: string[] = []
-  for (let i = 1; i <= 12; i++) words.push((await page.getByTestId(`phrase-word-${i}`).innerText()).trim())
   await page.getByRole('checkbox').click()
   await page.getByTestId('phrase-saved').click()
-  const inputs = page.locator('[data-testid^="phrase-answer-"]')
-  await expect(inputs).toHaveCount(3)
-  for (let i = 0; i < 3; i++) {
-    const id = (await inputs.nth(i).getAttribute('data-testid'))!
-    await page.getByTestId(id).fill(words[Number(id.replace('phrase-answer-', '')) - 1])
-  }
-  await page.getByRole('button', { name: /^confirm$/i }).click()
+  await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account', { timeout: 30_000 })
   await page.waitForURL((u) => u.pathname === '/' || u.pathname === '/choose-plan', { timeout: 90_000 })
   await skipTours(page)
 }

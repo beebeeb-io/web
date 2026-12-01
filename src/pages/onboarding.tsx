@@ -689,13 +689,15 @@ export function Onboarding() {
                 )}
                 {step === 'display' && (
                   <>
-                    <div className="mb-4">
-                      <BBCheckbox
-                        checked={saved}
-                        onChange={setSaved}
-                        label="I've saved my recovery phrase offline."
-                      />
-                    </div>
+                    {words.length > 0 && (
+                      <div className="mb-4">
+                        <BBCheckbox
+                          checked={saved}
+                          onChange={setSaved}
+                          label="I've saved my recovery phrase offline."
+                        />
+                      </div>
+                    )}
                     <BBButton
                       variant="amber"
                       size="lg"
