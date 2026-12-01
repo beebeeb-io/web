@@ -16,17 +16,20 @@ import {
   UpdateRequired,
 } from './blocking-screens'
 import { RecoveryPhraseExport } from '../recovery-phrase-export'
+import { PasskeyOffer, SIGNUP_STEP_LABELS, passkeyOfferSupported } from './passkey-offer'
+import { markFirstFilesPending } from './first-files'
 import { ErrorLine, OnboardingFrame, RegionFooter, Spinner } from './frame'
 
 /**
  * The pre-account flow (stage `pre_account`): enter_email, verify_email_code,
- * accept_terms, set_password, save_recovery_phrase, create_account, in the
- * order and with the numbers the document declares.
+ * accept_terms, save_recovery_phrase (the master key: words, then confirm), set_password,
+ * create_account, in core's order (`ceremonyStepOrder`: master key first, then the password)
+ * with the numbers the document declares.
  *
  * What lives where (spec 5.5, 5.12):
  *   - The planner (`planScreen`) picks the screen. This file never decides
  *     order, never skips a step on its own, never invents policy.
- *   - Password policy, the breach gate, the recovery phrase and OPAQUE all run
+ *   - Password policy, the breach gate, the master key and OPAQUE all run
  *     in the core WASM ceremony. The fields below are inputs and buttons.
  *   - The ceremony is wiped (`dispose` = `abandon` + free) when the flow is
  *     left, restarted, or fails for a reason the person cannot retry.
@@ -62,7 +65,7 @@ interface Ctx {
   startOver: () => void
 }
 
-/** A context in which the ceremony exists (the steps that touch the password or phrase). */
+/** A context in which the ceremony exists (the steps that touch the password or master key). */
 type CeremonyCtx = Ctx & { ceremony: CeremonyProxy }
 
 function ceremonyMessage(code: string): string {
@@ -72,7 +75,7 @@ function ceremonyMessage(code: string): string {
     case 'password_too_short':
       return 'That password is too short.'
     case 'phrase_word_mismatch':
-      return 'Those words do not match your recovery phrase. Check them against what you wrote down.'
+      return "These words don't match your master key. Check them against what you saved."
     case 'breach_prefix_mismatch':
       return 'We could not check this password against known breaches. Try again.'
     case 'phrase_answer_count':
@@ -377,7 +380,7 @@ function AcceptTermsStep({ ctx }: { ctx: Ctx }) {
         <BBCheckbox
           checked={understood}
           onChange={setUnderstood}
-          label="I understand that Beebeeb cannot recover my account if I lose both my password and my recovery phrase. We can't recover this."
+          label="I understand that Beebeeb can't recover my account if I forget my password and lose my master key."
         />
       </div>
       <BBButton
@@ -416,7 +419,7 @@ function hintText(e: PasswordEvaluation): { text: string; tone: string } {
 }
 
 function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
-  const { policy, ports, ceremony, session, screen } = ctx
+  const { policy, ports, ceremony, session } = ctx
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [show, setShow] = useState(false)
@@ -484,10 +487,11 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
   return (
     <OnboardingFrame
       screen="step:set_password"
-      title="Set a password"
-      subtitle="It unlocks your vault on this device. Your recovery phrase stays the ultimate backup."
-      position={screen.position}
-      total={screen.total}
+      title="Choose a password for this device"
+      subtitle="Your password only unlocks your master key on this device."
+      position={2}
+      total={4}
+      stepLabels={SIGNUP_STEP_LABELS}
     >
       <form onSubmit={submit}>
         <BBInput
@@ -575,7 +579,7 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
 /** Message for a failed `adoptPhrase`: core's `crypto` code means the 12 words are not a valid phrase. */
 export function adoptPhraseMessage(code: string | undefined): string {
   return code === 'crypto' || code === 'phrase_invalid'
-    ? 'Those 12 words are not a valid recovery phrase.'
+    ? 'That is not a valid master key. Check the 12 words and their order.'
     : 'Something went wrong on this device. Try again.'
 }
 
@@ -599,8 +603,14 @@ export async function adoptTypedPhrase(
   }
 }
 
+/** "3, 7 and 10" for the confirm sub-title. */
+function listPositions(positions: readonly number[]): string {
+  if (positions.length < 2) return positions.join('')
+  return `${positions.slice(0, -1).join(', ')} and ${positions[positions.length - 1]}`
+}
+
 function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
-  const { ceremony, screen, policy, session } = ctx
+  const { ceremony, policy, session } = ctx
   const [phase, setPhase] = useState<'loading' | 'show' | 'confirm'>('loading')
   const [words, setWords] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
@@ -622,7 +632,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
         setWords((await ceremony.phrase()).split(' '))
         setPhase('show')
       } catch (err) {
-        setError(err instanceof CeremonyError ? ceremonyMessage(err.code) : 'Could not create your recovery phrase.')
+        setError(err instanceof CeremonyError ? ceremonyMessage(err.code) : 'Could not create your master key.')
         setPhase('show')
       }
     })()
@@ -705,14 +715,14 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
       setPhase('show')
       setSaved(false)
     } catch {
-      setError('The words are no longer available. Start over to get a new phrase.')
+      setError('The words are no longer available. Start over to get a new master key.')
     }
   }
 
   if (phase === 'loading') {
     return (
-      <OnboardingFrame screen="step:save_recovery_phrase" title="Your recovery phrase" position={screen.position} total={screen.total}>
-        <Spinner label="Generating your recovery phrase" />
+      <OnboardingFrame screen="step:save_recovery_phrase" title="Your master key" position={1} total={4} stepLabels={SIGNUP_STEP_LABELS}>
+        <Spinner label="Generating your master key" />
       </OnboardingFrame>
     )
   }
@@ -721,10 +731,11 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     return (
       <OnboardingFrame
         screen="step:save_recovery_phrase"
-        title="Use your existing recovery phrase"
+        title="Use your existing master key"
         subtitle="Your offline Pass vault will open with this account."
-        position={screen.position}
-        total={screen.total}
+        position={1}
+        total={4}
+        stepLabels={SIGNUP_STEP_LABELS}
         wide
       >
         <form onSubmit={adopt} data-phase="adopt">
@@ -747,7 +758,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
           {error && <ErrorLine>{error}</ErrorLine>}
           <div className="flex items-center gap-3">
             <BBButton type="button" variant="ghost" onClick={backToNewPhrase} data-testid="adopt-back">
-              Back to a new phrase
+              Back to a new master key
             </BBButton>
             <BBButton
               type="submit"
@@ -769,10 +780,11 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     return (
       <OnboardingFrame
         screen="step:save_recovery_phrase"
-        title="Confirm your phrase"
-        subtitle="Type the words you wrote down. This is how we know you can recover your account."
-        position={screen.position}
-        total={screen.total}
+        title="Confirm your master key"
+        subtitle={`Type words ${listPositions(positions)} of your master key.`}
+        position={1}
+        total={4}
+        stepLabels={SIGNUP_STEP_LABELS}
       >
         <form onSubmit={confirm} data-phase="confirm">
           <div className="flex flex-col gap-3 mb-3.5">
@@ -813,10 +825,11 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
   return (
     <OnboardingFrame
       screen="step:save_recovery_phrase"
-      title="Your recovery phrase"
-      subtitle={`These ${policy.recoveryPhrase.wordCount} words are the only way to recover your account. Write them down or save them in a password manager. We can't recover this for you.`}
-      position={screen.position}
-      total={screen.total}
+      title="Your master key"
+      subtitle={`Your master key: ${policy.recoveryPhrase.wordCount} words. Your password only unlocks it on this device. Anyone with these words can open your vault; without them, a forgotten password means the data is gone. Beebeeb can't recover it.`}
+      position={1}
+      total={4}
+      stepLabels={SIGNUP_STEP_LABELS}
       wide
     >
       <div data-phase="show">
@@ -839,7 +852,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
         )}
         {error && <ErrorLine>{error}</ErrorLine>}
         <div className="mb-3">
-          <BBCheckbox checked={saved} onChange={setSaved} label="I have saved my recovery phrase offline." />
+          <BBCheckbox checked={saved} onChange={setSaved} label="I have saved my master key somewhere safe, outside Beebeeb." />
         </div>
         <BBButton
           variant="amber"
@@ -858,7 +871,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
           className="mt-4 block text-xs text-ink-3 underline underline-offset-2 hover:text-ink-2"
           data-testid="adopt-link"
         >
-          I already have a recovery phrase (from Beebeeb Pass offline)
+          I already have a master key
         </button>
       </div>
     </OnboardingFrame>
@@ -878,7 +891,7 @@ export function AccountCreatedSetupFailed({ position, total }: { position?: numb
     <OnboardingFrame
       screen="account_created_setup_failed"
       title="Your account was created"
-      subtitle="We could not finish setting it up on this device. Nothing is lost: your account, password and recovery phrase are all valid."
+      subtitle="We could not finish setting it up on this device. Nothing is lost: your account, password and master key are all valid."
       position={position}
       total={total}
     >
@@ -922,7 +935,7 @@ function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
           ctx.done('create_account')
           return
         case 'ticket_invalid':
-          ctx.setNotice('Your email code expired before the account was created. Request a new one. Your password and recovery phrase are kept.')
+          ctx.setNotice('Your email code expired before the account was created. Request a new one. Your password and master key are kept.')
           ctx.undo('verify_email_code')
           return
         case 'account_exists_setup_failed':
@@ -963,10 +976,10 @@ function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
 
 // ── the flow ─────────────────────────────────────────────────────────────────
 
-function renderStep(ctx: Ctx): ReactNode {
+function renderStep(ctx: Ctx, stepOrderReady: boolean): ReactNode {
   const { ceremony } = ctx
   const withCeremony = (render: (c: CeremonyCtx) => ReactNode): ReactNode =>
-    ceremony ? (
+    ceremony && stepOrderReady ? (
       render({ ...ctx, ceremony })
     ) : (
       <OnboardingFrame
@@ -1033,8 +1046,27 @@ export function PreAccountFlow({
   const [ceremonyFailed, setCeremonyFailed] = useState(false)
   const [generation, setGeneration] = useState(0)
   const session = useRef<Session>(freshSession())
+  // Step 3: the passkey offer, shown between "the account exists" and the port that moves on.
+  const [offer, setOffer] = useState<{ masterKey: Uint8Array; password: string; resolve: () => void } | null>(null)
+  const flowPorts = useMemo<OnboardingPorts>(
+    () => ({
+      ...ports,
+      async onAccountCreated(info) {
+        markFirstFilesPending(info.userId)
+        if (await passkeyOfferSupported()) {
+          await new Promise<void>((resolve) => setOffer({ masterKey: info.masterKey, password: info.password, resolve }))
+          setOffer(null)
+        }
+        await ports.onAccountCreated(info)
+      },
+    }),
+    [ports],
+  )
 
-  const screen = useMemo(() => planScreen(doc, completed), [doc, completed])
+  // Core's step order, loaded with the ceremony; until then the document's own order (the first
+  // screens, enter_email and the email code, come first in both).
+  const [stepOrder, setStepOrder] = useState<string[] | null>(null)
+  const screen = useMemo(() => planScreen(doc, completed, stepOrder), [doc, completed, stepOrder])
 
   const needsEmailVerification = doc.steps.some((s) => s.id === 'verify_email_code' && s.required)
   const minLength = policy?.password.minLength ?? 12
@@ -1050,6 +1082,14 @@ export function PreAccountFlow({
     let cancelled = false
     let made: CeremonyProxy | null = null
     setCeremonyFailed(false)
+    ports.ceremony
+      .stepOrder()
+      .then((order) => {
+        if (!cancelled) setStepOrder(order)
+      })
+      .catch(() => {
+        if (!cancelled) setCeremonyFailed(true)
+      })
     ports.ceremony
       .create({
         minLength,
@@ -1122,6 +1162,13 @@ export function PreAccountFlow({
     )
   }
 
-  const ctx: Ctx = { doc, policy, ports, ceremony, session, screen, done, undo, notice, setNotice, startOver }
-  return <>{renderStep(ctx)}</>
+  const ctx: Ctx = { doc, policy, ports: flowPorts, ceremony, session, screen, done, undo, notice, setNotice, startOver }
+  // The offer card shows over the create_account step, which stays mounted (hidden): unmounting it
+  // would lose its run-once guard and run account creation a second time on "Not now".
+  return (
+    <>
+      {offer && <PasskeyOffer masterKey={offer.masterKey} password={offer.password} onDone={offer.resolve} />}
+      <div hidden={!!offer}>{renderStep(ctx, stepOrder !== null)}</div>
+    </>
+  )
 }
