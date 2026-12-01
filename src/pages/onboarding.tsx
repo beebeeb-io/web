@@ -6,7 +6,6 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
 import { BBLogo } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { MnemonicVerify } from '../components/mnemonic-verify'
 import { SignupEmailCodeStep } from '../components/signup-email-code-step'
 import {
   ApiError,
@@ -34,7 +33,7 @@ import { markWelcomeFilePending, uploadWelcomeFile } from '../lib/welcome-file-u
 import { welcomeFileAtSignup } from '../lib/welcome-file'
 import { accountStateFromError, resolveAccountState } from '../lib/account-state'
 
-type Step = 'code' | 'display' | 'verify' | 'password' | 'processing'
+type Step = 'code' | 'display' | 'password' | 'processing'
 
 // Task 1525: a code step now precedes the recovery-phrase display WHEN the
 // server has the capability (`navState.emailCodeSupported`, decided by
@@ -44,19 +43,17 @@ type Step = 'code' | 'display' | 'verify' | 'password' | 'processing'
 const STEP_NUMBER_WITH_CODE: Record<Step, number> = {
   code: 2,
   display: 3,
-  verify: 4,
-  password: 5,
-  processing: 5,
+  password: 4,
+  processing: 4,
 }
 const STEP_NUMBER_LEGACY: Record<Step, number> = {
   code: 2, // unreachable when emailCodeSupported is false
   display: 2,
-  verify: 3,
-  password: 4,
-  processing: 4,
+  password: 3,
+  processing: 3,
 }
-const TOTAL_STEPS_WITH_CODE = 5
-const TOTAL_STEPS_LEGACY = 4
+const TOTAL_STEPS_WITH_CODE = 4
+const TOTAL_STEPS_LEGACY = 3
 
 const BULLET_POINTS = [
   { icon: 'eye' as const, title: "We can't see it", desc: 'Encrypted on your device before upload.' },
@@ -518,9 +515,9 @@ export function Onboarding() {
                           size="lg"
                           className="w-full"
                           disabled={!saved}
-                          onClick={() => setStep('verify')}
+                          onClick={() => setStep('password')}
                         >
-                          I saved it — verify
+                          Continue
                           <Icon name="chevron-right" size={16} className="ml-1.5" />
                         </BBButton>
                       </div>
@@ -534,13 +531,6 @@ export function Onboarding() {
                 </>
               )}
 
-              {step === 'verify' && (
-                <MnemonicVerify
-                  phrase={phrase}
-                  onVerified={() => setStep('password')}
-                  onBack={() => setStep('display')}
-                />
-              )}
 
               {step === 'password' && (
                 <>
@@ -653,7 +643,7 @@ export function Onboarding() {
                   )}
 
                   <div className="flex items-center gap-3">
-                    <BBButton variant="ghost" onClick={() => setStep('verify')}>
+                    <BBButton variant="ghost" onClick={() => setStep('display')}>
                       Back
                     </BBButton>
                     <BBButton
@@ -711,18 +701,12 @@ export function Onboarding() {
                       size="lg"
                       className="w-full"
                       disabled={!saved || words.length === 0}
-                      onClick={() => setStep('verify')}
+                      onClick={() => setStep('password')}
                     >
-                      I saved it — verify
+                      Continue
                       <Icon name="chevron-right" size={16} className="ml-1.5" />
                     </BBButton>
                   </>
-                )}
-                {step === 'verify' && (
-                  <p className="text-sm text-ink-3 leading-relaxed">
-                    Type the requested words to confirm you have your recovery phrase.
-                    This is the only time we'll show it.
-                  </p>
                 )}
                 {step === 'password' && (
                   <p className="text-sm text-ink-3 leading-relaxed">

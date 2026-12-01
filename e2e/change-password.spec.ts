@@ -52,19 +52,7 @@ async function signupAndUnlock(page: Page): Promise<void> {
   await page
     .getByRole('checkbox', { name: /I've saved my recovery phrase offline/i })
     .click()
-  await page.getByRole('button', { name: /I saved it/i }).click()
-
-  const verifyLabels = page.locator('label', { hasText: /^Word #\d+$/ })
-  const labelCount = await verifyLabels.count()
-  expect(labelCount).toBeGreaterThan(0)
-  for (let i = 0; i < labelCount; i++) {
-    const labelText = (await verifyLabels.nth(i).innerText()).trim()
-    const m = labelText.match(/Word #(\d+)/)
-    if (!m) throw new Error(`unexpected verify label: ${labelText}`)
-    const wordIdx = parseInt(m[1], 10) - 1
-    await page.getByLabel(labelText, { exact: true }).fill(phraseWords[wordIdx])
-  }
-  await page.getByRole('button', { name: /^verify$/i }).click()
+  await page.getByRole('button', { name: /^Continue$/ }).click()
 
   const passwordField = page.getByPlaceholder('At least 12 characters')
   await expect(passwordField).toBeVisible({ timeout: 5_000 })

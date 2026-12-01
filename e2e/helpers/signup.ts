@@ -68,13 +68,12 @@ export async function retrySignupWithPilotKey(page: Page, pilotKey: string): Pro
 }
 
 /**
- * Drive the /onboarding code → display → verify steps: when the server has
+ * Drive the /onboarding code → display steps: when the server has
  * the email-code capability (task 1525 — the common case against a current
  * server), first clears the "check your inbox" code step by reading the
  * code back out of the mail sink (e2e/helpers/mail-sink.ts) and submitting
  * it. Then waits for the generated 12-word recovery phrase to render,
- * captures it, acknowledges it, and re-types the words the verify step
- * asks for. Leaves the page on the password step (its "At least 12
+ * captures it, and ticks the saved box. Leaves the page on the password step (its "At least 12
  * characters" field visible). Returns the captured recovery phrase words in
  * order, for callers that need to restore a vault on a second device later
  * (e.g. cli-auth-redirect.spec.ts).
@@ -121,19 +120,7 @@ export async function reachPasswordStep(page: Page): Promise<string[]> {
   await page
     .getByRole('checkbox', { name: /I've saved my recovery phrase offline/i })
     .click()
-  await page.getByRole('button', { name: /I saved it/i }).click()
-
-  const verifyLabels = page.locator('label', { hasText: /^Word #\d+$/ })
-  const labelCount = await verifyLabels.count()
-  expect(labelCount).toBeGreaterThan(0)
-  for (let i = 0; i < labelCount; i++) {
-    const labelText = (await verifyLabels.nth(i).innerText()).trim()
-    const m = labelText.match(/Word #(\d+)/)
-    if (!m) throw new Error(`unexpected verify label: ${labelText}`)
-    const wordIdx = parseInt(m[1], 10) - 1
-    await page.getByLabel(labelText, { exact: true }).fill(phraseWords[wordIdx])
-  }
-  await page.getByRole('button', { name: /^verify$/i }).click()
+  await page.getByRole('button', { name: /^Continue$/ }).click()
 
   await expect(page.getByPlaceholder('At least 12 characters')).toBeVisible({
     timeout: 5_000,
