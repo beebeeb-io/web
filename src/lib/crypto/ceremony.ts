@@ -155,9 +155,8 @@ export class CeremonyProxy {
   async adoptPhrase(phrase: string): Promise<void> { await this.#call('adoptPhrase', phrase) }
   /** Call only while rendering the phrase; drop the reference afterwards (core cannot wipe a JS copy). */
   async phrase(): Promise<string> { return this.#call('phrase') }
-  async acknowledgePhrase(): Promise<void> { await this.#call('acknowledgePhrase') }
-  async challengePositions(): Promise<number[]> { return this.#call('challengePositions') }
-  async confirmPhrase(answers: string[]): Promise<void> { await this.#call('confirmPhrase', answers) }
+  /** The "I saved it" tick. Core refuses it until `phrase()` was read; there is no typed confirmation. */
+  async acknowledgePhraseSaved(): Promise<void> { await this.#call('acknowledgePhraseSaved') }
 
   async startRegistration(): Promise<Uint8Array> { return this.#call('startRegistration') }
   async finishRegistration(serverMessage: Uint8Array) { return this.#call('finishRegistration', serverMessage) }

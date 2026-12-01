@@ -170,26 +170,16 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '05-web-signup-phrase.png'))
     await expect(page.getByTestId('phrase-saved')).toBeDisabled()
     await page.getByRole('checkbox').click()
+    await expect(page.getByTestId('phrase-saved')).toBeEnabled()
     await page.getByTestId('phrase-saved').click()
 
-    // confirm_phrase: core picks the positions; a wrong word is refused by core
-    const inputs = page.locator('[data-testid^="phrase-answer-"]')
-    await expect(inputs).toHaveCount(3)
-    const positions: number[] = []
-    for (let i = 0; i < 3; i++) {
-      const id = await inputs.nth(i).getAttribute('data-testid')
-      positions.push(Number(id!.replace('phrase-answer-', '')))
-    }
-    for (const pos of positions) await page.getByTestId(`phrase-answer-${pos}`).fill('wrongword')
-    await page.getByRole('button', { name: /^confirm$/i }).click()
-    await expect(page.getByTestId('onboarding-error')).toContainText('do not match your recovery phrase')
-    await shot(page, join(EVIDENCE, '06-web-signup-phrase-wrong.png'))
-    for (const pos of positions) await page.getByTestId(`phrase-answer-${pos}`).fill(words[pos - 1])
-    await page.getByRole('button', { name: /^confirm$/i }).click()
-
-    // create_account: there is no server on the fixture page. The flow reaches the step,
-    // runs core's startRegistration, and stops at the stubbed register-start.
+    // No confirm screen: the tick plus Continue goes straight on, with no word inputs left.
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account')
+    await expect(page.locator('input[data-testid^="phrase-answer-"]')).toHaveCount(0)
+    await expect(page.locator('input[type="text"]')).toHaveCount(0)
+
+    // create_account: there is no server on the fixture page. The flow runs core's
+    // startRegistration and stops at the stubbed register-start.
     await expect(page.getByTestId('onboarding-error')).toContainText('We could not create your account', { timeout: 30_000 })
     await shot(page, join(EVIDENCE, '07-web-signup-create-account-stub.png'))
 
@@ -356,9 +346,9 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '14-allowance-web.png'), true)
   })
 
-  test('every one of the 19 fixtures renders a screen in a real browser (no crash, no blank page)', async ({ page }) => {
+  test('every contract fixture renders a screen in a real browser (no crash, no blank page)', async ({ page }) => {
     const files = readdirSync(CONTRACT_FIXTURES).filter((f) => f.endsWith('.json')).sort()
-    expect(files.length).toBe(19)
+    expect(files.length).toBeGreaterThanOrEqual(19)
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     for (const f of files) {

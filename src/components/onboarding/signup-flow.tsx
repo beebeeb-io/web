@@ -570,7 +570,7 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
   )
 }
 
-// ── save_recovery_phrase (ceremony: save_phrase, then confirm_phrase) ────────
+// ── save_recovery_phrase (ceremony: save_phrase; the tick is the confirmation) ────────
 
 /** Message for a failed `adoptPhrase`: core's `crypto` code means the 12 words are not a valid phrase. */
 export function adoptPhraseMessage(code: string | undefined): string {
@@ -601,11 +601,9 @@ export async function adoptTypedPhrase(
 
 function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
   const { ceremony, screen, policy, session } = ctx
-  const [phase, setPhase] = useState<'loading' | 'show' | 'confirm'>('loading')
+  const [phase, setPhase] = useState<'loading' | 'show'>('loading')
   const [words, setWords] = useState<string[]>([])
   const [saved, setSaved] = useState(false)
-  const [positions, setPositions] = useState<number[]>([])
-  const [answers, setAnswers] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [adopting, setAdopting] = useState(false)
@@ -672,29 +670,11 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     setBusy(true)
     setError('')
     try {
-      await ceremony.acknowledgePhrase()
-      const pos = await ceremony.challengePositions()
-      setPositions(pos)
-      setAnswers(pos.map(() => ''))
-      setWords([]) // the confirm step needs no copy of the words; core compares
-      setPhase('confirm')
-    } catch (err) {
-      setError(err instanceof CeremonyError ? ceremonyMessage(err.code) : 'Something went wrong. Try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function confirm(e: FormEvent) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      await ceremony.confirmPhrase(answers.map((a) => a.trim().toLowerCase()))
+      await ceremony.acknowledgePhraseSaved()
+      setWords([])
       ctx.done('save_recovery_phrase')
     } catch (err) {
       setError(err instanceof CeremonyError ? ceremonyMessage(err.code) : 'Something went wrong. Try again.')
-    } finally {
       setBusy(false)
     }
   }
@@ -717,7 +697,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     )
   }
 
-  if (adopting && phase !== 'confirm') {
+  if (adopting) {
     return (
       <OnboardingFrame
         screen="step:save_recovery_phrase"
@@ -758,51 +738,6 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
               data-testid="adopt-continue"
             >
               Continue
-            </BBButton>
-          </div>
-        </form>
-      </OnboardingFrame>
-    )
-  }
-
-  if (phase === 'confirm') {
-    return (
-      <OnboardingFrame
-        screen="step:save_recovery_phrase"
-        title="Confirm your phrase"
-        subtitle="Type the words you wrote down. This is how we know you can recover your account."
-        position={screen.position}
-        total={screen.total}
-      >
-        <form onSubmit={confirm} data-phase="confirm">
-          <div className="flex flex-col gap-3 mb-3.5">
-            {positions.map((pos, i) => (
-              <BBInput
-                key={pos}
-                label={`Word ${pos}`}
-                value={answers[i] ?? ''}
-                onChange={(e) => {
-                  const next = answers.slice()
-                  next[i] = e.currentTarget.value
-                  setAnswers(next)
-                  setError('')
-                }}
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                className="font-mono"
-                data-testid={`phrase-answer-${pos}`}
-                required
-              />
-            ))}
-          </div>
-          {error && <ErrorLine>{error}</ErrorLine>}
-          <div className="flex items-center gap-3">
-            <BBButton type="button" variant="ghost" onClick={showAgain}>
-              Show the words again
-            </BBButton>
-            <BBButton type="submit" variant="amber" size="lg" className="flex-1" disabled={busy || answers.some((a) => !a.trim())}>
-              Confirm
             </BBButton>
           </div>
         </form>
