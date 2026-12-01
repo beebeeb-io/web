@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { reachPasswordStep } from './helpers/signup'
 
 /**
  * E2E for task 1407 — after in-app account deletion the success path must
@@ -55,19 +56,8 @@ async function signupAndUnlock(page: Page, email: string) {
   await page.getByRole('checkbox', { name: /Beebeeb cannot recover/i }).click()
   await page.getByRole('button', { name: /^continue$/i }).click()
 
-  await expect(page).toHaveURL(/\/onboarding/, { timeout: 10_000 })
-  const wordEls = page.locator('span.font-mono.text-sm.font-medium')
-  await expect(wordEls).toHaveCount(12, { timeout: 15_000 })
-  const phraseWords = (await wordEls.allInnerTexts()).map((w) => w.trim())
-  expect(phraseWords.length).toBe(12)
-
-  await page
-    .getByRole('checkbox', { name: /I've saved my recovery phrase offline/i })
-    .click()
-  await page.getByRole('button', { name: /^Continue$/ }).click()
-
+  await reachPasswordStep(page)
   const passwordField = page.getByPlaceholder('At least 12 characters')
-  await expect(passwordField).toBeVisible({ timeout: 5_000 })
   await passwordField.fill(TEST_PASSWORD)
   await page.getByPlaceholder('Type it again').fill(TEST_PASSWORD)
   await page.getByRole('button', { name: /create account/i }).click()
@@ -137,6 +127,9 @@ async function deleteAccountViaUi(page: Page) {
     .getByRole('checkbox', { name: /files are encrypted and cannot be recovered/i })
     .click()
 
+  // The cookie notice overlays the bottom action row; dismiss it first.
+  const essentialOnly = page.getByRole('button', { name: /^essential only$/i })
+  if (await essentialOnly.isVisible()) await essentialOnly.click()
   await page.getByRole('button', { name: /^delete permanently$/i }).click()
 
   await expect(page.getByRole('dialog', { name: /confirm your identity/i })).toBeVisible({
