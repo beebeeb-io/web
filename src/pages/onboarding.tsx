@@ -16,6 +16,7 @@ import {
   getSubscription,
 } from '../lib/api'
 import { initialOnboardingStep, signupTicketInvalidCopy } from '../lib/signup-email-code'
+import { fetchTermsVersion } from '../lib/onboarding/client'
 import { REFERRAL_SOURCE_KEY, REFERRAL_SHARER_KEY, REFERRAL_CODE_KEY } from './signup'
 import { readPlanIntent, postSignupDestination } from '../lib/plan-intent'
 import { RecoveryPhraseExport } from '../components/recovery-phrase-export'
@@ -301,6 +302,8 @@ export function Onboarding() {
       const referralSource = localStorage.getItem(REFERRAL_SOURCE_KEY) ?? undefined
       const referralSharerId = localStorage.getItem(REFERRAL_SHARER_KEY) ?? undefined
       const referralCode = localStorage.getItem(REFERRAL_CODE_KEY) ?? undefined
+      // Same version the document flow sends; the server requires it with the ticket flow on.
+      const termsVersion = await fetchTermsVersion()
       ticketInvalidCouldMeanFinishSucceeded = true
       const registerResult = await opaqueRegisterFinish(
         email,
@@ -312,6 +315,7 @@ export function Onboarding() {
         referralCode,
         pilotKey,
         ticket ?? undefined,
+        termsVersion,
       )
       // Clear referral attribution after it has been sent
       localStorage.removeItem(REFERRAL_SOURCE_KEY)

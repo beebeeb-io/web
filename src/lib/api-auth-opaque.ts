@@ -104,6 +104,9 @@ export async function opaqueRegisterStart(
  * WHERE consumed_at IS NULL RETURNING`, before the `INSERT INTO users`) when
  * `BB_SIGNUP_EMAIL_CODE=1` — a missing/wrong-email/expired/consumed ticket
  * renders as `403 {"error": "signup_ticket_invalid"}`.
+ *
+ * `termsVersion`: the Terms version the person was shown (`fetchTermsVersion`).
+ * REQUIRED by the server with the ticket flow on (400 `terms_version_required`).
  */
 export async function opaqueRegisterFinish(
   email: string,
@@ -115,6 +118,7 @@ export async function opaqueRegisterFinish(
   referralCode?: string,
   pilotKey?: string,
   signupTicket?: string,
+  termsVersion?: string | null,
 ): Promise<{ user_id: string; session_token: string }> {
   const headers: Record<string, string> = {}
   if (pilotKey) headers['X-Beebeeb-Pilot-Key'] = pilotKey
@@ -129,6 +133,7 @@ export async function opaqueRegisterFinish(
       ...(referralSharerId && { referral_sharer_id: referralSharerId }),
       ...(referralCode && { referral_code: referralCode }),
       ...(signupTicket && { signup_ticket: signupTicket }),
+      ...(termsVersion && { terms_version: termsVersion }),
     }),
     headers,
   })
