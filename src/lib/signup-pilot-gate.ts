@@ -42,6 +42,8 @@ export function shouldShowPilotKeyField(navState: SignupNavState | null | undefi
 export interface SignupOnboardingState {
   email: string
   pilotKey?: string
+  /** The Terms version /signup displayed; /onboarding sends exactly this one. */
+  termsVersion?: string
 }
 
 /**
@@ -51,9 +53,17 @@ export interface SignupOnboardingState {
  * X-Beebeeb-Pilot-Key header when a key is present, so the vast majority of
  * signups (gate off) carry no key at all, not even an empty string.
  */
-export function buildOnboardingState(email: string, pilotKey: string): SignupOnboardingState {
+export function buildOnboardingState(
+  email: string,
+  pilotKey: string,
+  termsVersion?: string | null,
+): SignupOnboardingState {
   const trimmedKey = pilotKey.trim()
-  return trimmedKey ? { email, pilotKey: trimmedKey } : { email }
+  return {
+    email,
+    ...(trimmedKey && { pilotKey: trimmedKey }),
+    ...(termsVersion && { termsVersion }),
+  }
 }
 
 export interface PilotKeySubmitCheck {

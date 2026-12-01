@@ -154,7 +154,7 @@ export function Signup() {
     try {
       await signupEmailStart(trimmedEmail)
       navigate('/onboarding', {
-        state: { ...buildOnboardingState(trimmedEmail, pilotKey), emailCodeSupported: true },
+        state: { ...buildOnboardingState(trimmedEmail, pilotKey, termsVersion), emailCodeSupported: true },
       })
     } catch (err) {
       if (isLegacyFallbackError(err)) {
@@ -163,7 +163,7 @@ export function Signup() {
         // the pre-1525 flow exactly as it worked before: no code screen, go
         // straight to the recovery phrase.
         navigate('/onboarding', {
-          state: { ...buildOnboardingState(trimmedEmail, pilotKey), emailCodeSupported: false },
+          state: { ...buildOnboardingState(trimmedEmail, pilotKey, termsVersion), emailCodeSupported: false },
         })
         return
       }

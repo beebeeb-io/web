@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { opaqueRegisterFinish } from '../src/lib/api'
-import { fetchTermsVersion } from '../src/lib/onboarding/client'
+import { fetchTermsVersion, termsVersionToSend } from '../src/lib/onboarding/client'
+import { buildOnboardingState } from '../src/lib/signup-pilot-gate'
 import { fixtureJson } from './helpers/onboarding-fixtures'
 
 /**
@@ -56,5 +57,32 @@ describe('fetchTermsVersion() reads the document flow source', () => {
       throw new Error('offline')
     }) as unknown as typeof fetch
     expect(await fetchTermsVersion()).toBeNull()
+  })
+})
+
+describe('the version /signup showed is the one sent', () => {
+  test('buildOnboardingState carries the shown version, and omits it when none', () => {
+    expect(buildOnboardingState('a@b.io', '', '2026-01-01')).toEqual({ email: 'a@b.io', termsVersion: '2026-01-01' })
+    expect(buildOnboardingState('a@b.io', '', null)).toEqual({ email: 'a@b.io' })
+  })
+
+  test('a shown version is sent as-is and no second fetch happens', async () => {
+    let fetches = 0
+    const v = await termsVersionToSend('2026-01-01', async () => {
+      fetches++
+      return '2026-02-02'
+    })
+    expect(v).toBe('2026-01-01')
+    expect(fetches).toBe(0)
+  })
+
+  test('with no shown version it fetches exactly once', async () => {
+    let fetches = 0
+    const v = await termsVersionToSend(undefined, async () => {
+      fetches++
+      return '2026-02-02'
+    })
+    expect(v).toBe('2026-02-02')
+    expect(fetches).toBe(1)
   })
 })

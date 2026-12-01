@@ -16,7 +16,7 @@ import {
   getSubscription,
 } from '../lib/api'
 import { initialOnboardingStep, signupTicketInvalidCopy } from '../lib/signup-email-code'
-import { fetchTermsVersion } from '../lib/onboarding/client'
+import { termsVersionToSend } from '../lib/onboarding/client'
 import { REFERRAL_SOURCE_KEY, REFERRAL_SHARER_KEY, REFERRAL_CODE_KEY } from './signup'
 import { readPlanIntent, postSignupDestination } from '../lib/plan-intent'
 import { RecoveryPhraseExport } from '../components/recovery-phrase-export'
@@ -147,12 +147,14 @@ export function Onboarding() {
   const { setMasterKey, cryptoReady, cryptoError } = useKeys()
 
   const navState = location.state as
-    | { email?: string; pilotKey?: string; emailCodeSupported?: boolean }
+    | { email?: string; pilotKey?: string; emailCodeSupported?: boolean; termsVersion?: string }
     | null
   const email = navState?.email ?? ''
   // Pilot access key, collected on the signup page while Beebeeb is in private
   // development. Threaded onto the gated OPAQUE register-start request below.
   const pilotKey = navState?.pilotKey ?? ''
+  // The Terms version /signup displayed; sent as-is at register-finish.
+  const shownTermsVersion = navState?.termsVersion
   // Task 1525: whether signup.tsx's email-start call succeeded (true) or
   // 404'd against a pre-1525 server (false, legacy fallback). Fixed for the
   // lifetime of this mount — signup.tsx decides it once, before navigating
@@ -303,7 +305,7 @@ export function Onboarding() {
       const referralSharerId = localStorage.getItem(REFERRAL_SHARER_KEY) ?? undefined
       const referralCode = localStorage.getItem(REFERRAL_CODE_KEY) ?? undefined
       // Same version the document flow sends; the server requires it with the ticket flow on.
-      const termsVersion = await fetchTermsVersion()
+      const termsVersion = await termsVersionToSend(shownTermsVersion)
       ticketInvalidCouldMeanFinishSucceeded = true
       const registerResult = await opaqueRegisterFinish(
         email,
@@ -423,7 +425,7 @@ export function Onboarding() {
       setError(userFriendlyError(err))
       setStep('password')
     }
-  }, [masterKeyBytes, email, pilotKey, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
+  }, [masterKeyBytes, email, pilotKey, shownTermsVersion, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
 
   if (!email) return null
 

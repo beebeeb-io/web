@@ -55,3 +55,15 @@ export async function fetchTermsVersion(): Promise<string | null> {
   const out = await fetchOnboardingDocument()
   return out.kind === 'document' ? (out.doc.policy?.terms.version ?? null) : null
 }
+
+/**
+ * The version to send at register-finish: exactly the one the page showed, so a
+ * person is never registered under a version they were not shown. Fetches (once)
+ * only when the page never had one.
+ */
+export async function termsVersionToSend(
+  shown: string | null | undefined,
+  fetchOnce: () => Promise<string | null> = fetchTermsVersion,
+): Promise<string | null> {
+  return shown ? shown : fetchOnce()
+}
