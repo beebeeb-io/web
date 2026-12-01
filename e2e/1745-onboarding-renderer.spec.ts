@@ -17,7 +17,7 @@ import { join } from 'node:path'
 
 const EVIDENCE =
   process.env.E2E_EVIDENCE_DIR ??
-  '/Users/guuslangelaar/Development/Beebeeb/beebeeb.io/.claude/tasks/_qa-evidence/1745'
+  join(__dirname, '..', 'test-results', 'evidence-1745')
 
 const CONTRACT_FIXTURES = join(__dirname, '..', 'src', 'contracts', 'onboarding', 'fixtures')
 

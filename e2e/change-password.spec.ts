@@ -21,6 +21,7 @@
  * this spec doesn't opt into the gate-ON path.)
  */
 import { test, expect, type Page } from '@playwright/test'
+import { reachPasswordStep } from './helpers/signup'
 
 const uniqueEmail = () =>
   `e2e-changepw-${Date.now()}-${Math.random().toString(36).slice(2)}@beebeeb.io`
@@ -43,19 +44,8 @@ async function signupAndUnlock(page: Page): Promise<void> {
   await page.getByRole('checkbox', { name: /Beebeeb cannot recover/i }).click()
   await page.getByRole('button', { name: /^continue$/i }).click()
 
-  await expect(page).toHaveURL(/\/onboarding/, { timeout: 10_000 })
-  const wordEls = page.locator('span.font-mono.text-sm.font-medium')
-  await expect(wordEls).toHaveCount(12, { timeout: 15_000 })
-  const phraseWords = (await wordEls.allInnerTexts()).map((w) => w.trim())
-  expect(phraseWords.length).toBe(12)
-
-  await page
-    .getByRole('checkbox', { name: /I've saved my recovery phrase offline/i })
-    .click()
-  await page.getByRole('button', { name: /^Continue$/ }).click()
-
+  await reachPasswordStep(page)
   const passwordField = page.getByPlaceholder('At least 12 characters')
-  await expect(passwordField).toBeVisible({ timeout: 5_000 })
   await passwordField.fill(CURRENT_PASSWORD)
   await page.getByPlaceholder('Type it again').fill(CURRENT_PASSWORD)
   await page.getByRole('button', { name: /create account/i }).click()
