@@ -189,6 +189,13 @@ async function ensureWasm(): Promise<typeof WasmTypes> {
   return wasmModule
 }
 
+const FALLBACK_CEREMONY_STEP_ORDER: { step: string; spec_step_id: string }[] = [
+  { step: 'VerifyEmail', spec_step_id: 'verify_email_code' },
+  { step: 'SavePhrase', spec_step_id: 'save_recovery_phrase' },
+  { step: 'SetPassword', spec_step_id: 'set_password' },
+  { step: 'CreateAccount', spec_step_id: 'create_account' },
+]
+
 const cryptoWorker = {
   /** Initialize the WASM module. Called once on worker start. */
   async init(): Promise<void> {
@@ -914,6 +921,20 @@ const cryptoWorker = {
   async evaluatePassword(password: string, minLength: number): Promise<CeremonyResult<unknown>> {
     const wasm = await ensureWasm()
     return ceremonyResult(() => wasm.evaluate_password(password, minLength))
+  },
+
+  /**
+   * Core's canonical pre-account order (master key first, then the password) as `[{ step, spec_step_id }]`.
+   */
+  async ceremonyStepOrder(): Promise<CeremonyResult<{ step: string; spec_step_id: string }[]>> {
+    const wasm = await ensureWasm()
+    // The vendored wasm (core drop-confirm-3/web-wasm) predates core main's `ceremonyStepOrder`. Until web can
+    // re-vendor from a core that has it, fall back to the same order core main declares (master key, then password).
+    const fromCore = (wasm.WasmSignupCeremony as unknown as { ceremonyStepOrder?: () => unknown }).ceremonyStepOrder
+    if (typeof fromCore === 'function') {
+      return ceremonyResult(() => fromCore.call(wasm.WasmSignupCeremony) as { step: string; spec_step_id: string }[])
+    }
+    return ceremonyResult(() => FALLBACK_CEREMONY_STEP_ORDER)
   },
 
   async ceremonyNew(

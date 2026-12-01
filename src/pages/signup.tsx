@@ -19,6 +19,8 @@ import {
   trialTermsLine,
   type TrialPlanSlug,
 } from '../lib/trial-checkout'
+import { fetchTermsVersion } from '../lib/onboarding/client'
+import { TERMS_URL, PRIVACY_URL } from '../lib/onboarding/terms-copy'
 import { TrialPlanPicker } from '../components/trial-plan-picker'
 
 // Referral keys — read here, forwarded to onboarding, cleared after signup
@@ -67,6 +69,10 @@ export function Signup() {
   )
   const [plan, setPlan] = useState<TrialPlanSlug>(trialPlanFor(initialIntent) ?? DEFAULT_TRIAL_PLAN)
   const [cycle, setCycle] = useState<BillingCycle>(initialIntent?.cycle ?? 'monthly')
+  const [termsVersion, setTermsVersion] = useState<string | null>(null)
+  useEffect(() => {
+    fetchTermsVersion().then(setTermsVersion).catch(() => { /* no version shown */ })
+  }, [])
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   useEffect(() => {
     getPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
@@ -148,16 +154,16 @@ export function Signup() {
     try {
       await signupEmailStart(trimmedEmail)
       navigate('/onboarding', {
-        state: { ...buildOnboardingState(trimmedEmail, pilotKey), emailCodeSupported: true },
+        state: { ...buildOnboardingState(trimmedEmail, pilotKey, termsVersion), emailCodeSupported: true },
       })
     } catch (err) {
       if (isLegacyFallbackError(err)) {
         // Server predates task 1525 (no /signup/email-start route at all —
         // a rolling deploy still mid-rollout, or a rollback). Fall back to
         // the pre-1525 flow exactly as it worked before: no code screen, go
-        // straight to the recovery phrase.
+        // straight to the master key.
         navigate('/onboarding', {
-          state: { ...buildOnboardingState(trimmedEmail, pilotKey), emailCodeSupported: false },
+          state: { ...buildOnboardingState(trimmedEmail, pilotKey, termsVersion), emailCodeSupported: false },
         })
         return
       }
@@ -240,15 +246,16 @@ export function Signup() {
           <BBCheckbox
             checked={accepted}
             onChange={setAccepted}
-            label="I understand that Beebeeb cannot recover my account if I lose both my password and recovery phrase. We can't recover this."
+            label="I understand that Beebeeb can't recover my account if I forget my password and lose my master key."
           />
         </div>
 
         <p className="text-[11px] text-ink-3 mt-2 mb-3.5">
           By creating an account, you agree to our{' '}
-          <a href="https://beebeeb.io/terms" target="_blank" rel="noopener noreferrer" className="text-amber-deep hover:underline">Terms of Service</a>
+          <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className="text-amber-deep hover:underline">Terms of Service</a>
           {' '}and{' '}
-          <a href="https://beebeeb.io/privacy" target="_blank" rel="noopener noreferrer" className="text-amber-deep hover:underline">Privacy Policy</a>.
+          <a href={PRIVACY_URL} target="_blank" rel="noopener noreferrer" className="text-amber-deep hover:underline">Privacy Policy</a>
+          {termsVersion && <> (Terms version <span className="font-mono" data-testid="terms-version">{termsVersion}</span>)</>}.
           Your data is processed by Initlabs B.V. under GDPR.
         </p>
 

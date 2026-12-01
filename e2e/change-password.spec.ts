@@ -21,7 +21,7 @@
  * this spec doesn't opt into the gate-ON path.)
  */
 import { test, expect, type Page } from '@playwright/test'
-import { reachPasswordStep } from './helpers/signup'
+import { signupAndUnlock as sharedSignupAndUnlock } from './helpers/signup'
 
 const uniqueEmail = () =>
   `e2e-changepw-${Date.now()}-${Math.random().toString(36).slice(2)}@beebeeb.io`
@@ -29,29 +29,9 @@ const uniqueEmail = () =>
 const CURRENT_PASSWORD = 'ChangePwCurrent1234'
 const BREACHED_NEW_PASSWORD = 'password123456' // seeded into the fixture corpus
 
-/**
- * Drive the full signup flow (email → recovery phrase → verify → password)
- * and land on `/` with the vault unlocked. Mirrors
- * refresh-stability.spec.ts's signupAndUnlock — duplicated here (not shared)
- * to keep this spec self-contained per this suite's existing convention.
- */
-async function signupAndUnlock(page: Page): Promise<void> {
-  await page.goto('/signup')
-  await expect(page).toHaveURL(/\/signup/)
-  await page.getByLabel(/email/i).fill(uniqueEmail())
-  // No pilot-access-key field on a fresh /signup visit (task 1520) — the
-  // harness's gate now defaults OFF, matching prod (src/lib/signup-pilot-gate.ts).
-  await page.getByRole('checkbox', { name: /Beebeeb cannot recover/i }).click()
-  await page.getByRole('button', { name: /^continue$/i }).click()
-
-  await reachPasswordStep(page)
-  const passwordField = page.getByPlaceholder('At least 12 characters')
-  await passwordField.fill(CURRENT_PASSWORD)
-  await page.getByPlaceholder('Type it again').fill(CURRENT_PASSWORD)
-  await page.getByRole('button', { name: /create account/i }).click()
-
-  await page.waitForURL(/\/(?:$|\?|#)/, { timeout: 30_000 })
-  await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 10_000 })
+/** Full signup flow (email, master key, confirm, password) via the shared helper, landing on `/` with the vault unlocked. */
+async function signupAndUnlock(page: Page) {
+  await sharedSignupAndUnlock(page, { password: CURRENT_PASSWORD })
 }
 
 test.describe('Change password — breach check via our own API (1367)', () => {

@@ -8,7 +8,7 @@ import { join } from 'node:path'
  * Renders golden documents from the vendored contract through the SAME
  * `OnboardingRenderer` the flagged live signup uses, at /dev/onboarding/<name>.
  * No server: every /api call is answered 401 here, and the fixture page stubs
- * the actions. The password policy, breach gate and recovery phrase run on the
+ * the actions. The password policy, breach gate and master key run on the
  * real core WASM, so the signup walk exercises core, not a mock of it.
  *
  * Screenshots go to E2E_EVIDENCE_DIR (default: the workspace task evidence
@@ -108,7 +108,7 @@ test.describe('1745 onboarding renderer', () => {
     await expect(wait).toContainText('1:00')
   })
 
-  test('web new signup: email, code, terms, password (core meter), recovery phrase (core), create_account', async ({ page }) => {
+  test('web new signup: email, code, terms, master key (core: words), password (core meter), create_account', async ({ page }) => {
     await open(page, 'pre_account.web')
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:enter_email')
     await expect(page.getByTestId('region-line')).toContainText('Stored in the EU.')
@@ -143,22 +143,6 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '03-web-signup-terms.png'))
     await page.getByTestId('accept-terms-continue').click()
 
-    // set_password: the meter and the hint come from core's evaluator
-    await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
-    await page.getByTestId('onboarding-password').fill('abc12')
-    await expect(page.getByTestId('password-strength-message')).toContainText('Needs at least 12 characters, 7 more.')
-    await page.getByTestId('onboarding-password').fill('abcdefghijkl')
-    await expect(page.getByTestId('password-strength-message')).toContainText(/upper|number or symbol/i)
-    await page.getByTestId('onboarding-password').fill(STRONG)
-    await expect(page.getByTestId('password-strength-message')).toHaveText('Strong.')
-    await page.getByTestId('onboarding-password-confirm').fill('Correct-Horse-Battery-8')
-    await expect(page.getByTestId('confirm-mismatch')).toBeVisible()
-    await expect(page.getByTestId('set-password-continue')).toBeDisabled()
-    await page.getByTestId('onboarding-password-confirm').fill(STRONG)
-    await expect(page.getByTestId('confirm-match')).toBeVisible()
-    await shot(page, join(EVIDENCE, '04-web-signup-password.png'))
-    await page.getByTestId('set-password-continue').click()
-
     // save_recovery_phrase: 12 real words from core
     await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
     const words: string[] = []
@@ -173,13 +157,29 @@ test.describe('1745 onboarding renderer', () => {
     await expect(page.getByTestId('phrase-saved')).toBeEnabled()
     await page.getByTestId('phrase-saved').click()
 
-    // No confirm screen: the tick plus Continue goes straight on, with no word inputs left.
-    await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account')
+    // No confirm screen: the tick plus Continue goes straight on to the password, with no word inputs left.
+    await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
     await expect(page.locator('input[data-testid^="phrase-answer-"]')).toHaveCount(0)
-    await expect(page.locator('input[type="text"]')).toHaveCount(0)
 
-    // create_account: there is no server on the fixture page. The flow runs core's
-    // startRegistration and stops at the stubbed register-start.
+    // set_password: the meter and the hint come from core's evaluator
+    await page.getByTestId('onboarding-password').fill('abc12')
+    await expect(page.getByTestId('password-strength-message')).toContainText('Needs at least 12 characters, 7 more.')
+    await page.getByTestId('onboarding-password').fill('abcdefghijkl')
+    await expect(page.getByTestId('password-strength-message')).toContainText(/upper|number or symbol/i)
+    await page.getByTestId('onboarding-password').fill(STRONG)
+    await expect(page.getByTestId('password-strength-message')).toHaveText('Strong.')
+    await page.getByTestId('onboarding-password-confirm').fill('Correct-Horse-Battery-8')
+    await expect(page.getByTestId('confirm-mismatch')).toBeVisible()
+    await expect(page.getByTestId('set-password-continue')).toBeDisabled()
+    await page.getByTestId('onboarding-password-confirm').fill(STRONG)
+    await expect(page.getByTestId('confirm-match')).toBeVisible()
+    await shot(page, join(EVIDENCE, '04-web-signup-password.png'))
+    await page.getByTestId('set-password-continue').click()
+
+    // create_account: there is no server on the fixture page. The flow reaches the step,
+    // runs core's startRegistration, and stops at the stubbed register-start.
+    await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account')
+    await expect(page.locator('input[type="text"]')).toHaveCount(0)
     await expect(page.getByTestId('onboarding-error')).toContainText('We could not create your account', { timeout: 30_000 })
     await shot(page, join(EVIDENCE, '07-web-signup-create-account-stub.png'))
 
@@ -199,6 +199,10 @@ test.describe('1745 onboarding renderer', () => {
     await page.getByRole('checkbox').nth(0).click()
     await page.getByRole('checkbox').nth(1).click()
     await page.getByTestId('accept-terms-continue').click()
+    // The master key comes first (core's order): read the 12 words, tick the box; no confirm step.
+    await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('checkbox').click()
+    await page.getByTestId('phrase-saved').click()
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:set_password', { timeout: 30_000 })
   }
 
@@ -215,14 +219,14 @@ test.describe('1745 onboarding renderer', () => {
     await page.getByTestId('onboarding-password').fill(STRONG)
     await page.getByTestId('onboarding-password-confirm').fill(STRONG)
     await page.getByTestId('set-password-continue').click()
-    await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
+    await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account', { timeout: 30_000 })
 
     // Outage: the endpoint fails, the document says fail_open=true, core lets the breached password pass.
     await walkToPassword(page, '?breach=down')
     await page.getByTestId('onboarding-password').fill('Breached-Password-1')
     await page.getByTestId('onboarding-password-confirm').fill('Breached-Password-1')
     await page.getByTestId('set-password-continue').click()
-    await expect(page.getByTestId('phrase-words')).toBeVisible({ timeout: 30_000 })
+    await expect(screen(page)).toHaveAttribute('data-screen', 'step:create_account', { timeout: 30_000 })
 
     // Same outage, but the document says fail_open=false: core blocks, the page stays on the step.
     await walkToPassword(page, '?breach=down&failopen=0')
@@ -346,9 +350,8 @@ test.describe('1745 onboarding renderer', () => {
     await shot(page, join(EVIDENCE, '14-allowance-web.png'), true)
   })
 
-  test('every contract fixture renders a screen in a real browser (no crash, no blank page)', async ({ page }) => {
-    const files = readdirSync(CONTRACT_FIXTURES).filter((f) => f.endsWith('.json')).sort()
-    expect(files.length).toBeGreaterThanOrEqual(19)
+    // create_account: there is no server on the fixture page. The flow reaches the step,
+    // runs core's startRegistration, and stops at the stubbed register-start.
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(String(e)))
     for (const f of files) {

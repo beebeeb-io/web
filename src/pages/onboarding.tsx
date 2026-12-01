@@ -15,8 +15,11 @@ import {
   getSubscription,
 } from '../lib/api'
 import { initialOnboardingStep, signupTicketInvalidCopy } from '../lib/signup-email-code'
+import { termsVersionToSend } from '../lib/onboarding/client'
 import { REFERRAL_SOURCE_KEY, REFERRAL_SHARER_KEY, REFERRAL_CODE_KEY } from './signup'
 import { readPlanIntent, postSignupDestination } from '../lib/plan-intent'
+import { PasskeyOffer, passkeyOfferSupported } from '../components/onboarding/passkey-offer'
+import { markFirstFilesPending } from '../components/onboarding/first-files'
 import { RecoveryPhraseExport } from '../components/recovery-phrase-export'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
@@ -33,32 +36,24 @@ import { markWelcomeFilePending, uploadWelcomeFile } from '../lib/welcome-file-u
 import { welcomeFileAtSignup } from '../lib/welcome-file'
 import { accountStateFromError, resolveAccountState } from '../lib/account-state'
 
-type Step = 'code' | 'display' | 'password' | 'processing'
+type Step = 'code' | 'display' | 'password' | 'processing' | 'passkey'
 
-// Task 1525: a code step now precedes the recovery-phrase display WHEN the
-// server has the capability (`navState.emailCodeSupported`, decided by
-// signup.tsx's email-start call). A legacy/stale server (404 on
-// /signup/email-start) skips it entirely — step numbers below fall back to
-// the exact pre-1525 4-step count so that path looks unchanged.
-const STEP_NUMBER_WITH_CODE: Record<Step, number> = {
-  code: 2,
-  display: 3,
-  password: 4,
-  processing: 4,
+// Master-key-naming 13: the step bar is "Step n of 4" in both server shapes: 1 Master key (the 12
+// words), 2 Password, 3 Passkey, 4 First files (on the drive). The email code step
+// (task 1525, only when the server has it) comes before step 1 and carries no bar.
+const STEP_NUMBER: Record<Step, number> = {
+  code: 0,
+  display: 1,
+  password: 2,
+  processing: 2,
+  passkey: 3,
 }
-const STEP_NUMBER_LEGACY: Record<Step, number> = {
-  code: 2, // unreachable when emailCodeSupported is false
-  display: 2,
-  password: 3,
-  processing: 3,
-}
-const TOTAL_STEPS_WITH_CODE = 4
-const TOTAL_STEPS_LEGACY = 3
+const TOTAL_STEPS = 4
 
 const BULLET_POINTS = [
   { icon: 'eye' as const, title: "We can't see it", desc: 'Encrypted on your device before upload.' },
-  { icon: 'key' as const, title: "We can't reset it", desc: "Lost phrase = lost access. That's the deal." },
-  { icon: 'shield' as const, title: "You're the only custodian", desc: 'No backdoors, no master keys, no exceptions.' },
+  { icon: 'key' as const, title: "We can't reset it", desc: "Lost master key = lost access. That's the deal." },
+  { icon: 'shield' as const, title: "You're the only custodian", desc: 'No backdoors, no spare keys, no exceptions.' },
 ]
 
 type PasswordFeedback = {
@@ -143,12 +138,14 @@ export function Onboarding() {
   const { setMasterKey, cryptoReady, cryptoError } = useKeys()
 
   const navState = location.state as
-    | { email?: string; pilotKey?: string; emailCodeSupported?: boolean }
+    | { email?: string; pilotKey?: string; emailCodeSupported?: boolean; termsVersion?: string }
     | null
   const email = navState?.email ?? ''
   // Pilot access key, collected on the signup page while Beebeeb is in private
   // development. Threaded onto the gated OPAQUE register-start request below.
   const pilotKey = navState?.pilotKey ?? ''
+  // The Terms version /signup displayed; sent as-is at register-finish.
+  const shownTermsVersion = navState?.termsVersion
   // Task 1525: whether signup.tsx's email-start call succeeded (true) or
   // 404'd against a pre-1525 server (false, legacy fallback). Fixed for the
   // lifetime of this mount — signup.tsx decides it once, before navigating
@@ -191,6 +188,8 @@ export function Onboarding() {
   // Processing step
   const [error, setError] = useState('')
   const [processingStatus, setProcessingStatus] = useState('')
+  // Step 3 hands control back here: resolved by the passkey card's "Not now" or after the passkey is added.
+  const offerDone = useRef<(() => void) | null>(null)
 
   const strength = evaluatePassword(password)
   const passwordsMatch =
@@ -205,7 +204,7 @@ export function Onboarding() {
   // Generate mnemonic on mount — but only once the email is actually
   // VERIFIED. Task 1525: before this, the phrase was generated the instant
   // /onboarding mounted, so a phantom signup (an existing user who "signed
-  // up" again) was shown a recovery phrase that never got stored anywhere —
+  // up" again) was shown a master key that never got stored anywhere —
   // locked out, no explanation. When the server has the code capability,
   // wait for a valid `ticket` (proof the email-verify succeeded) before
   // generating anything. The legacy fallback (emailCodeSupported === false)
@@ -298,6 +297,8 @@ export function Onboarding() {
       const referralSource = localStorage.getItem(REFERRAL_SOURCE_KEY) ?? undefined
       const referralSharerId = localStorage.getItem(REFERRAL_SHARER_KEY) ?? undefined
       const referralCode = localStorage.getItem(REFERRAL_CODE_KEY) ?? undefined
+      // Same version the document flow sends; the server requires it with the ticket flow on.
+      const termsVersion = await termsVersionToSend(shownTermsVersion)
       ticketInvalidCouldMeanFinishSucceeded = true
       const registerResult = await opaqueRegisterFinish(
         email,
@@ -309,6 +310,7 @@ export function Onboarding() {
         referralCode,
         pilotKey,
         ticket ?? undefined,
+        termsVersion,
       )
       // Clear referral attribution after it has been sent
       localStorage.removeItem(REFERRAL_SOURCE_KEY)
@@ -364,6 +366,17 @@ export function Onboarding() {
         // Welcome file is a nice-to-have — never block account creation on failure
       }
 
+      // 5b. Step 3: offer a passkey (the account and the unlocked vault exist; "Not now" goes on).
+      markFirstFilesPending(registerResult.user_id)
+      if (await passkeyOfferSupported()) {
+        await new Promise<void>((resolve) => {
+          offerDone.current = resolve
+          setStep('passkey')
+        })
+        offerDone.current = null
+        setStep('processing')
+      }
+
       // 6. Refresh user state and navigate to drive
       setProcessingStatus('Almost there...')
       await refreshUser()
@@ -416,12 +429,16 @@ export function Onboarding() {
       setError(userFriendlyError(err))
       setStep('password')
     }
-  }, [masterKeyBytes, email, pilotKey, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
+  }, [masterKeyBytes, email, pilotKey, shownTermsVersion, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
 
   if (!email) return null
 
-  const stepNumber = emailCodeSupported ? STEP_NUMBER_WITH_CODE[step] : STEP_NUMBER_LEGACY[step]
-  const totalSteps = emailCodeSupported ? TOTAL_STEPS_WITH_CODE : TOTAL_STEPS_LEGACY
+  const stepNumber = STEP_NUMBER[step]
+  const totalSteps = TOTAL_STEPS
+
+  if (step === 'passkey' && masterKeyBytes) {
+    return <PasskeyOffer masterKey={masterKeyBytes} password={password} onDone={() => offerDone.current?.()} />
+  }
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-paper px-4 py-6 sm:p-xl">
@@ -429,6 +446,7 @@ export function Onboarding() {
         {/* Header */}
         <div className="flex items-center gap-4 px-5 py-4 sm:px-xl sm:py-lg border-b border-line">
           <BBLogo size={15} />
+          {stepNumber > 0 && (
           <div className="ml-auto flex items-center gap-1.5">
             {Array.from({ length: totalSteps }).map((_, i) => (
               <div
@@ -439,9 +457,10 @@ export function Onboarding() {
               />
             ))}
             <span className="ml-2 text-xs font-medium text-ink-2">
-              {stepNumber} / {totalSteps}
+              Step {stepNumber} of {totalSteps}
             </span>
           </div>
+          )}
         </div>
 
         {/* Processing step — full width */}
@@ -472,14 +491,15 @@ export function Onboarding() {
               {step === 'display' && (
                 <>
                   <p className="text-xs font-medium text-ink-2 mb-2.5">
-                    Recovery phrase &middot; {words.length} words
+                    Master key &middot; {words.length} words
                   </p>
                   <h1 className="text-xl font-semibold text-ink mb-1.5">
-                    Your master key, in words.
+                    Your master key
                   </h1>
                   <p className="text-sm text-ink-3 leading-relaxed mb-5">
-                    These {words.length} words are the only way to recover your account.
-                    Write them down or save to a password manager.
+                    Your master key: {words.length} words. Your password only unlocks it on this device.
+                    Anyone with these words can open your vault; without them, a forgotten password
+                    means the data is gone. Beebeeb can't recover it.
                   </p>
 
                   {words.length > 0 ? (
@@ -507,7 +527,7 @@ export function Onboarding() {
                           <BBCheckbox
                             checked={saved}
                             onChange={setSaved}
-                            label="I've saved my recovery phrase offline."
+                            label="I have saved my master key somewhere safe, outside Beebeeb."
                           />
                         </div>
                         <BBButton
@@ -525,7 +545,7 @@ export function Onboarding() {
                   ) : (
                     <div className="flex items-center gap-2 text-sm text-ink-3">
                       <div className="w-4 h-4 border-2 border-ink-3 border-t-transparent rounded-full animate-spin" />
-                      Generating recovery phrase...
+                      Generating your master key...
                     </div>
                   )}
                 </>
@@ -536,11 +556,10 @@ export function Onboarding() {
                 <>
                   <p className="text-xs font-medium text-ink-2 mb-2.5">Device password</p>
                   <h1 className="text-xl font-semibold text-ink mb-1.5">
-                    Set a password for quick access
+                    Choose a password for this device
                   </h1>
                   <p className="text-sm text-ink-3 leading-relaxed mb-5">
-                    This password unlocks your vault on this device.
-                    Your recovery phrase remains the ultimate backup.
+                    Your password only unlocks your master key on this device.
                   </p>
 
                   <div className="mb-1.5">
@@ -683,8 +702,8 @@ export function Onboarding() {
                 {step === 'code' && (
                   <p className="text-sm text-ink-3 leading-relaxed">
                     We check your email before anything is created — so a
-                    mistyped address never leaves you holding a recovery
-                    phrase and password for an account that doesn't exist.
+                    mistyped address never leaves you holding a master
+                    key and password for an account that doesn't exist.
                   </p>
                 )}
                 {step === 'display' && (
@@ -694,7 +713,7 @@ export function Onboarding() {
                         <BBCheckbox
                           checked={saved}
                           onChange={setSaved}
-                          label="I've saved my recovery phrase offline."
+                          label="I have saved my master key somewhere safe, outside Beebeeb."
                         />
                       </div>
                     )}
@@ -712,8 +731,8 @@ export function Onboarding() {
                 )}
                 {step === 'password' && (
                   <p className="text-sm text-ink-3 leading-relaxed">
-                    Your password wraps the master key on this device.
-                    On a new device, you'll use either your password or recovery phrase to unlock.
+                    Your password unlocks your master key on this device.
+                    On a new device, you'll use either your password or your master key to unlock.
                   </p>
                 )}
                 <p className="text-center mt-2.5 text-[11px] text-ink-4">

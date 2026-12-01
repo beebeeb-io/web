@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
-import { reachPasswordStep } from './helpers/signup'
+import { signupAndUnlock as sharedSignupAndUnlock } from './helpers/signup'
 
 /**
  * E2E for task 1404 — the login form must show the exact honest copy for a
@@ -23,30 +23,9 @@ const uniqueEmail = () =>
 const TEST_PASSWORD = 'AccountDeleted1234'
 
 /**
- * Full signup flow (email → recovery phrase → verify → password), landing on
- * `/` with the vault unlocked. Mirrors refresh-stability.spec.ts's
- * signupAndUnlock — duplicated locally (not imported) to keep this spec
- * self-contained per the existing convention in this e2e suite (auth.spec.ts
- * and refresh-stability.spec.ts each carry their own copy).
- */
+/** Full signup flow (email, master key, confirm, password) via the shared helper, landing on `/` with the vault unlocked. */
 async function signupAndUnlock(page: Page, email: string) {
-  await page.goto('/signup')
-  await expect(page).toHaveURL(/\/signup/)
-  await page.getByLabel(/email/i).fill(email)
-  // No pilot-access-key field on a fresh /signup visit (task 1520) — the
-  // server's gate is OFF at launch and the field only appears after a real
-  // 403 pilot_key_required bounce (src/lib/signup-pilot-gate.ts).
-  await page.getByRole('checkbox', { name: /Beebeeb cannot recover/i }).click()
-  await page.getByRole('button', { name: /^continue$/i }).click()
-
-  await reachPasswordStep(page)
-  const passwordField = page.getByPlaceholder('At least 12 characters')
-  await passwordField.fill(TEST_PASSWORD)
-  await page.getByPlaceholder('Type it again').fill(TEST_PASSWORD)
-  await page.getByRole('button', { name: /create account/i }).click()
-
-  await page.waitForURL(/\/(?:$|\?|#)/, { timeout: 30_000 })
-  await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 10_000 })
+  await sharedSignupAndUnlock(page, { email, password: TEST_PASSWORD })
 }
 
 /**
