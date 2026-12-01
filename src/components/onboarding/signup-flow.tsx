@@ -784,7 +784,7 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
           onClick={acknowledge}
           data-testid="phrase-saved"
         >
-          I saved it, verify
+          Continue
           <Icon name="chevron-right" size={16} className="ml-1.5" />
         </BBButton>
         <button
