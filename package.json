@@ -25,6 +25,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && node gen-wasm-sri.mjs && bun scripts/check-storage-csp.ts --check",
+    "build:account": "vite build -c vite.account.config.ts && node gen-wasm-sri.mjs dist-account",
+    "dev:account": "vite -c vite.account.config.ts",
     "preview": "vite preview",
     "test": "bun test",
     "test:order": "bash scripts/test-order-guard.sh",

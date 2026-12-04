@@ -14,7 +14,7 @@ import pkg from './package.json' with { type: 'json' }
  * already in the HTTP cache. Integrity verification still runs at runtime —
  * preload only warms the cache, it does not bypass SRI.
  */
-function preloadWasmPlugin(): Plugin {
+export function preloadWasmPlugin(): Plugin {
   return {
     name: 'beebeeb-preload-wasm',
     apply: 'build',
@@ -39,7 +39,7 @@ function preloadWasmPlugin(): Plugin {
  * blocks. This plugin rewrites the meta tag in dev so fetch/WebSocket calls
  * to localhost work. Prod builds are unchanged.
  */
-function devCspPlugin(apiUrl: string): Plugin {
+export function devCspPlugin(apiUrl: string): Plugin {
   // Allow the configured dev/e2e API origin (default :3001, but :3003 etc. for
   // an isolated e2e backend) plus its websocket scheme and the Vite HMR socket.
   const wsApi = apiUrl.replace(/^http/, 'ws')
@@ -118,7 +118,7 @@ function devCspPlugin(apiUrl: string): Plugin {
 // failures this CSP caused before each exception was added, not inspection).
 const OFFICE_HOST_HTML_RE = /^\/office\/[^/]+\/.+\.html$/
 
-function officeIsolationHeadersPlugin(): Plugin {
+export function officeIsolationHeadersPlugin(): Plugin {
   return {
     name: 'beebeeb-office-isolation-headers',
     apply: 'serve',

@@ -1,0 +1,430 @@
+// /security: two-step sign-in on and off, passkeys (list and remove), recent sign-ins.
+// The two-step flow follows Drive's settings (pages/settings/security.tsx TotpSection): setup ->
+// enable with a code; off with a code; "set up again" with a code or a password step-up.
+import { useCallback, useEffect, useState } from 'react'
+import QRCode from 'qrcode'
+import { ApiError, BBButton, BBChip, BBInput, Icon, type MySignIn, type PasskeyInfo } from '@beebeeb/shared'
+import { StepUpAuth } from '../../components/step-up-auth'
+import { useToast } from '../../components/toast'
+import { deletePasskey, disableTwoStep, enableTwoStep, getMySignIns, listPasskeys, setupTwoStep } from '../api'
+import { useSession } from '../session'
+import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner } from '../shell'
+
+/* ── Two-step sign-in ─────────────────────────────────────────────── */
+
+type Step = 'idle' | 'setup' | 'backup'
+
+function TwoStepRow() {
+  const { showToast } = useToast()
+  const { user, refresh } = useSession()
+  const enabled = !!user?.totp_enabled
+  const [step, setStep] = useState<Step>('idle')
+  const [qr, setQr] = useState('')
+  const [secret, setSecret] = useState('')
+  const [backupCodes, setBackupCodes] = useState<string[]>([])
+  const [code, setCode] = useState('')
+  const [panel, setPanel] = useState<'none' | 'off' | 'again'>('none')
+  const [stepUpOpen, setStepUpOpen] = useState(false)
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const reset = () => {
+    setPanel('none')
+    setCode('')
+    setError('')
+  }
+
+  const runSetup = useCallback(async (opts?: { code?: string; confirmToken?: string }) => {
+    const data = await setupTwoStep(opts)
+    setSecret(data.secret)
+    setBackupCodes(data.backup_codes)
+    setQr(await QRCode.toDataURL(data.qr_uri, { width: 180, margin: 1 }))
+    setCode('')
+    setStep('setup')
+  }, [])
+
+  const handleStart = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      await runSetup()
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'confirmation_required') {
+        // Turned on somewhere else a moment ago: ask for a code first.
+        void refresh().catch(() => {})
+        setPanel('again')
+      } else {
+        showToast({ icon: 'x', title: 'Could not start two-step setup. Try again.', danger: true })
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleAgainWithCode = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      await runSetup({ code })
+      setPanel('none')
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'invalid_totp_code'
+        ? 'That code did not work. Try the newest code in your app.'
+        : 'Could not check that code. Try again, or use your password instead.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleStepUp = async (confirmToken: string) => {
+    setStepUpOpen(false)
+    setError('')
+    try {
+      await runSetup({ confirmToken })
+      setPanel('none')
+    } catch {
+      showToast({ icon: 'x', title: 'Could not start two-step setup. Try again.', danger: true })
+    }
+  }
+
+  const handleEnable = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      await enableTwoStep(code)
+      setStep('backup')
+      void refresh().catch(() => {})
+    } catch {
+      setError('That code did not work. Try the newest code in your app.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const handleDisable = async () => {
+    setError('')
+    setBusy(true)
+    try {
+      await disableTwoStep(code)
+      reset()
+      showToast({ icon: 'check', title: 'Two-step sign-in turned off' })
+      void refresh().catch(() => {})
+    } catch {
+      setError('That code did not work. Try the newest code in your app.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const copyBackupCodes = async () => {
+    const text = backupCodes.map((c, i) => `${String(i + 1).padStart(2, '0')}. ${c}`).join('\n')
+    await navigator.clipboard.writeText(`Beebeeb backup codes\n\n${text}\n\nEach code works once.`)
+    setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60000)
+    showToast({ icon: 'check', title: 'Backup codes copied' })
+  }
+
+  const stepUp = (
+    <StepUpAuth
+      open={stepUpOpen}
+      onConfirmed={(t) => void handleStepUp(t)}
+      onClose={() => setStepUpOpen(false)}
+      description="Enter your password to set up two-step sign-in again."
+      submitLabel="Continue"
+    />
+  )
+
+  const codeInput = (
+    <BBInput
+      value={code}
+      onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+      placeholder="6-digit code"
+      inputMode="numeric"
+      autoComplete="one-time-code"
+      aria-label="6-digit code"
+      className="max-w-[200px] font-mono"
+      maxLength={6}
+    />
+  )
+
+  if (step === 'setup') {
+    return (
+      <Row label="Two-step sign-in" hint="Scan the code with your authenticator app, then type the 6 digits it shows.">
+        <div className="flex flex-col gap-4 max-w-[420px]">
+          {qr && (
+            <div className="flex gap-4 items-start">
+              <div className="rounded-md border border-line p-1.5 bg-white shrink-0">
+                <img src={qr} alt="QR code for your authenticator app" width={120} height={120} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[11px] text-ink-3 mb-1">Can't scan? Type this key into the app:</div>
+                <code className="text-[12px] font-mono text-ink-2 break-all">{secret}</code>
+              </div>
+            </div>
+          )}
+          <div className="flex flex-col gap-2">
+            {codeInput}
+            {error && <div className="text-xs text-red">{error}</div>}
+          </div>
+          <div className="flex gap-2">
+            <BBButton size="sm" variant="amber" onClick={handleEnable} disabled={code.length < 6 || busy}>
+              Turn on two-step
+            </BBButton>
+            <BBButton size="sm" variant="ghost" onClick={() => { setStep('idle'); reset() }}>
+              Cancel
+            </BBButton>
+          </div>
+        </div>
+        {stepUp}
+      </Row>
+    )
+  }
+
+  if (step === 'backup') {
+    return (
+      <Row label="Two-step sign-in" hint="Save these backup codes now. They are shown only once.">
+        <div className="flex flex-col gap-3 max-w-[420px]">
+          <div className="p-4 bg-paper-2 border border-line rounded-lg">
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+              {backupCodes.map((c, i) => (
+                <div key={c} className="flex items-baseline gap-2">
+                  <span className="font-mono text-[10px] text-ink-4 w-4 text-right select-none">{i + 1}.</span>
+                  <span className="font-mono text-[14px] font-medium text-ink tracking-wide">{c}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-3 pt-3 border-t border-line">
+              <BBButton size="sm" variant="ghost" onClick={() => void copyBackupCodes()} className="gap-1.5">
+                <Icon name="copy" size={11} />
+                Copy all codes
+              </BBButton>
+            </div>
+          </div>
+          <p className="text-[11px] text-ink-3 leading-relaxed">
+            Keep them in a password manager or on paper. If you lose your phone, each code signs you in once.
+          </p>
+          <BBButton
+            size="sm"
+            variant="amber"
+            onClick={() => {
+              setStep('idle')
+              reset()
+              setQr('')
+              setBackupCodes([])
+              showToast({ icon: 'check', title: 'Two-step sign-in turned on' })
+            }}
+          >
+            I've saved these codes
+          </BBButton>
+        </div>
+        {stepUp}
+      </Row>
+    )
+  }
+
+  return (
+    <Row
+      label="Two-step sign-in"
+      hint="After your password, also ask for a code from an authenticator app. Works for Drive, Pass and Stations."
+    >
+      {enabled ? (
+        <div className="flex flex-col gap-2 max-w-[420px]">
+          <div className="flex flex-wrap items-center gap-2">
+            <BBChip variant="green">On</BBChip>
+            <BBButton size="sm" variant="ghost" onClick={() => { const next = panel === 'off' ? 'none' : 'off'; reset(); setPanel(next) }}>
+              Turn off
+            </BBButton>
+            <BBButton size="sm" variant="ghost" onClick={() => { const next = panel === 'again' ? 'none' : 'again'; reset(); setPanel(next) }}>
+              Set up again
+            </BBButton>
+          </div>
+          {panel === 'off' && (
+            <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
+              <p className="text-[12.5px] text-ink-2">Type the current code from your authenticator app to turn two-step sign-in off.</p>
+              {codeInput}
+              {error && <div className="text-xs text-red">{error}</div>}
+              <div className="flex gap-2">
+                <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={code.length < 6 || busy}>
+                  Turn off two-step
+                </BBButton>
+                <BBButton size="sm" variant="ghost" onClick={reset}>Cancel</BBButton>
+              </div>
+            </div>
+          )}
+          {panel === 'again' && (
+            <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
+              <p className="text-[12.5px] text-ink-2">
+                Type the current code from your app to set it up again. This replaces your key and backup codes.
+              </p>
+              {codeInput}
+              {error && <div className="text-xs text-red">{error}</div>}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  onClick={() => { setError(''); setStepUpOpen(true) }}
+                  className="text-[12px] text-ink-3 hover:text-ink transition-colors cursor-pointer"
+                >
+                  Use your password instead
+                </button>
+                <div className="flex gap-2">
+                  <BBButton size="sm" variant="ghost" onClick={reset}>Cancel</BBButton>
+                  <BBButton size="sm" variant="amber" onClick={handleAgainWithCode} disabled={code.length < 6 || busy}>
+                    Continue
+                  </BBButton>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col items-start gap-2">
+          <div className="flex items-center gap-2">
+            <BBChip>Off</BBChip>
+            <BBButton size="sm" onClick={handleStart} disabled={busy}>Turn on</BBButton>
+          </div>
+        </div>
+      )}
+      {stepUp}
+    </Row>
+  )
+}
+
+/* ── Passkeys ─────────────────────────────────────────────────────── */
+
+function PasskeysRow() {
+  const { showToast } = useToast()
+  const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+
+  useEffect(() => {
+    listPasskeys().then(setPasskeys).catch(() => setPasskeys([]))
+  }, [])
+
+  const handleRemove = async (id: string) => {
+    try {
+      await deletePasskey(id)
+      setPasskeys((prev) => (prev ?? []).filter((p) => p.id !== id))
+      setRemoving(null)
+      showToast({ icon: 'check', title: 'Passkey removed' })
+    } catch {
+      showToast({ icon: 'x', title: 'Could not remove the passkey. Try again.', danger: true })
+    }
+  }
+
+  return (
+    <Row
+      label="Passkeys"
+      hint={<>Sign in to Drive with your device's fingerprint or face instead of a password. Add new ones <a href={`${DRIVE_URL}/settings/security`} className="text-amber-deep hover:underline">in Drive</a>.</>}
+    >
+      {passkeys === null ? (
+        <Spinner />
+      ) : passkeys.length === 0 ? (
+        <p className="text-[12.5px] text-ink-3 py-1.5">No passkeys yet.</p>
+      ) : (
+        <ul className="flex flex-col gap-2 max-w-[480px]">
+          {passkeys.map((pk) => (
+            <li key={pk.id} className="flex flex-col gap-1">
+              <div className="flex items-center gap-2 px-3 py-2 bg-paper-2 border border-line rounded-md">
+                <Icon name="key" size={13} className="text-amber-deep shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] font-medium text-ink truncate">{pk.name || 'Passkey'}</div>
+                  <div className="text-[11px] font-mono text-ink-3">
+                    Added {pk.created_at ? new Date(pk.created_at).toLocaleDateString() : '—'}
+                  </div>
+                </div>
+                <BBButton size="sm" variant="ghost" onClick={() => setRemoving(pk.id)}>Remove</BBButton>
+              </div>
+              {removing === pk.id && (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
+                  <span className="text-xs text-ink-2 flex-1">This passkey will no longer sign you in.</span>
+                  <BBButton size="sm" variant="danger" onClick={() => void handleRemove(pk.id)}>Remove passkey</BBButton>
+                  <BBButton size="sm" variant="ghost" onClick={() => setRemoving(null)}>Cancel</BBButton>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Row>
+  )
+}
+
+/* ── Recent sign-ins ──────────────────────────────────────────────── */
+
+function deviceLabel(ua: string | null): string {
+  if (!ua) return 'Unknown device'
+  const m = ua.match(/(Edg|Chrome|Firefox|Safari|Opera)\/[\d.]+/i)
+  const browser = m ? (m[1] === 'Edg' ? 'Edge' : m[1]) : 'Browser'
+  if (/iphone|ipad|ios/i.test(ua)) return `${browser} on iOS`
+  if (/android/i.test(ua)) return `${browser} on Android`
+  if (/mac os|macintosh/i.test(ua)) return `${browser} on macOS`
+  if (/windows/i.test(ua)) return `${browser} on Windows`
+  if (/linux/i.test(ua)) return `${browser} on Linux`
+  return browser
+}
+
+function SignInsRow() {
+  const [state, setState] = useState<{ optedIn: boolean; list: MySignIn[] } | 'loading' | 'error'>('loading')
+
+  useEffect(() => {
+    getMySignIns()
+      .then((r) => setState({ optedIn: r.opted_in, list: r.sign_ins }))
+      .catch(() => setState('error'))
+  }, [])
+
+  return (
+    <Row label="Recent sign-ins" hint="Your last 10 sign-ins, kept only when activity tracking is on.">
+      <div className="max-w-[640px] w-full">
+        {state === 'loading' ? (
+          <Spinner />
+        ) : state === 'error' ? (
+          <p className="text-[12.5px] text-ink-3">Could not load your sign-ins. Reload the page to try again.</p>
+        ) : !state.optedIn ? (
+          <div className="flex items-start gap-2.5 p-3 rounded-md bg-paper-2 border border-line">
+            <Icon name="eye-off" size={13} className="text-ink-3 shrink-0 mt-0.5" />
+            <p className="text-[12.5px] text-ink-2 leading-relaxed">
+              Activity tracking is off, so we keep no sign-in history. You can turn it on in{' '}
+              <a href={`${DRIVE_URL}/settings/privacy`} className="text-amber-deep hover:underline">Drive's privacy settings</a>.
+            </p>
+          </div>
+        ) : state.list.length === 0 ? (
+          <p className="text-[12.5px] text-ink-3">No sign-ins recorded yet.</p>
+        ) : (
+          <ul className="border border-line rounded-md overflow-hidden">
+            {state.list.map((s, i) => (
+              <li key={i} className="flex items-center gap-3 px-3 py-2 border-b border-line last:border-b-0 text-[12.5px]">
+                <span className="flex-1 min-w-0">
+                  <span className="block text-ink-2 truncate">{deviceLabel(s.user_agent)}</span>
+                  <span className="block font-mono text-[11px] text-ink-3">
+                    {new Date(s.at).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    {s.country_code && <> · {s.country_code}</>}
+                  </span>
+                </span>
+                {s.success ? (
+                  <BBChip variant="green">Signed in</BBChip>
+                ) : (
+                  <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red">Failed</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Row>
+  )
+}
+
+export function Security() {
+  return (
+    <AccountShell>
+      <PageHeader title="Security" subtitle="How you sign in to Beebeeb, and the sign-ins we have seen." />
+      <TwoStepRow />
+      <PasskeysRow />
+      <SignInsRow />
+      <Row label="Password" hint="Your password also unlocks your encryption keys, so you change it in Drive.">
+        <a href={`${DRIVE_URL}/settings/security`} className="inline-flex">
+          <BBButton size="sm" type="button">Change password in Drive</BBButton>
+        </a>
+      </Row>
+    </AccountShell>
+  )
+}

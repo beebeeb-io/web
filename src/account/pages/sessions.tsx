@@ -1,0 +1,132 @@
+// /sessions: every device and browser signed in to the account; end one, or all others.
+import { useCallback, useEffect, useState } from 'react'
+import { BBButton, BBChip, Icon, type AccountSession, type IconName } from '@beebeeb/shared'
+import { useToast } from '../../components/toast'
+import { endOtherSessions, endSession, getSessions } from '../api'
+import { AccountShell, PageHeader, Row, Spinner } from '../shell'
+
+function kindIcon(kind: string): IconName {
+  switch (kind) {
+    case 'cli': return 'file-code'
+    case 'desktop': return 'settings'
+    case 'api': return 'link'
+    case 'ios':
+    case 'android': return 'shield'
+    default: return 'cloud'
+  }
+}
+
+function lastActive(iso: string): string {
+  const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000)
+  if (mins < 1) return 'Active just now'
+  if (mins < 60) return `Active ${mins} min ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `Active ${hours} h ago`
+  const days = Math.floor(hours / 24)
+  if (days < 30) return `Active ${days} ${days === 1 ? 'day' : 'days'} ago`
+  return `Active ${new Date(iso).toLocaleDateString()}`
+}
+
+export function Sessions() {
+  const { showToast } = useToast()
+  const [sessions, setSessions] = useState<AccountSession[] | null>(null)
+  const [ending, setEnding] = useState<string | null>(null)
+  const [endingAll, setEndingAll] = useState(false)
+
+  useEffect(() => {
+    getSessions().then(setSessions).catch(() => setSessions([]))
+  }, [])
+
+  const confirmEnd = useCallback(async (id: string) => {
+    try {
+      await endSession(id)
+      setSessions((prev) => (prev ?? []).filter((s) => s.id !== id))
+      setEnding(null)
+      showToast({ icon: 'check', title: 'Session ended' })
+    } catch {
+      showToast({ icon: 'x', title: 'Could not end that session. Try again.', danger: true })
+    }
+  }, [showToast])
+
+  const endAll = useCallback(async () => {
+    setEndingAll(true)
+    try {
+      const n = await endOtherSessions()
+      setSessions((prev) => (prev ?? []).filter((s) => s.is_current))
+      showToast({ icon: 'check', title: `Ended ${n} other ${n === 1 ? 'session' : 'sessions'}` })
+    } catch {
+      showToast({ icon: 'x', title: 'Could not end the other sessions. Try again.', danger: true })
+    } finally {
+      setEndingAll(false)
+    }
+  }, [showToast])
+
+  const others = (sessions ?? []).filter((s) => !s.is_current).length
+
+  return (
+    <AccountShell>
+      <PageHeader
+        title="Sessions"
+        subtitle="Every device and browser signed in to your account. End any you don't recognise, then change your password in Drive."
+      />
+      <Row
+        label="Signed in now"
+        hint="Ending a session signs that device out at once. Its files stay safe; it just has to sign in again."
+      >
+        <div className="flex flex-col gap-2 max-w-[520px]">
+          {sessions === null ? (
+            <Spinner />
+          ) : sessions.length === 0 ? (
+            <p className="text-[12.5px] text-ink-3 py-2">No sessions to show.</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {sessions.map((s) => (
+                <li key={s.id} className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2.5 px-3 py-2 bg-paper-2 border border-line rounded-md">
+                    <div
+                      className="w-6 h-6 rounded-md flex items-center justify-center border shrink-0"
+                      style={{
+                        background: s.is_current ? 'var(--color-ink)' : 'var(--color-paper-3)',
+                        borderColor: s.is_current ? 'var(--color-ink)' : 'var(--color-line)',
+                        color: s.is_current ? 'var(--color-amber)' : 'var(--color-ink-3)',
+                      }}
+                    >
+                      <Icon name={kindIcon(s.device_kind)} size={11} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-[13px] font-medium text-ink flex items-center gap-1.5 min-w-0">
+                        <span className="truncate">{s.device_name}</span>
+                        {s.is_current && <BBChip variant="amber">This browser</BBChip>}
+                      </div>
+                      <div className="text-[11px] font-mono text-ink-3">
+                        {lastActive(s.last_active_at ?? s.created_at)}
+                        {s.country_code && <> · {s.country_code}</>}
+                      </div>
+                    </div>
+                    {!s.is_current && (
+                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(s.id)}>End</BBButton>
+                    )}
+                  </div>
+                  {ending === s.id && (
+                    <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
+                      <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">{s.device_name} will be signed out.</span>
+                      <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>End session</BBButton>
+                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(null)}>Cancel</BBButton>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {sessions !== null && others > 0 && (
+            <div className="pt-1">
+              <BBButton size="sm" variant="ghost" onClick={() => void endAll()} disabled={endingAll} className="text-ink-3 hover:text-red">
+                {endingAll ? 'Ending sessions...' : 'End all other sessions'}
+              </BBButton>
+            </div>
+          )}
+        </div>
+      </Row>
+    </AccountShell>
+  )
+}
