@@ -20,9 +20,14 @@ const APPS: App[] = [
 
 function AppMark({ mark }: { mark: App['mark'] }) {
   if (mark === 'station') {
-    // No product mark for Stations yet: a tile in the same size and radius as the others.
+    // No product mark for Stations yet: a tile in the same size, radius and fixed brand colours
+    // as the product marks (they do not switch with the theme either).
     return (
-      <span className="w-8 h-8 rounded-md bg-ink text-amber flex items-center justify-center shrink-0" aria-hidden>
+      <span
+        className="w-8 h-8 flex items-center justify-center shrink-0"
+        style={{ borderRadius: '20%', background: '#F5B800', color: '#1A1714' }}
+        aria-hidden
+      >
         <Icon name="cloud" size={15} />
       </span>
     )
