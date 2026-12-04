@@ -5,7 +5,7 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, BBButton, BBInput, Icon } from '@beebeeb/shared'
-import { AuthShell } from '../../components/auth-shell'
+import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { TwoFactorPrompt } from '../../components/two-factor-prompt'
 import { opaqueLoginStart as wasmLoginStart, opaqueLoginFinish as wasmLoginFinish, toBase64, zeroize } from '../../lib/crypto'
 import { opaqueLoginFinish, opaqueLoginStart, verifyTwoStep } from '../api'
@@ -150,7 +150,7 @@ export function SignIn() {
       subtitle={
         target
           ? `Sign in to your Beebeeb account to continue to ${target.label}.`
-          : 'One account for Drive, Pass and Stations. Manage your sign-in and sessions here.'
+          : 'The sign-in Drive and Stations share. Manage your two-step and sessions here.'
       }
     >
       <form onSubmit={handleSubmit}>

@@ -29,18 +29,19 @@ function lastActive(iso: string): string {
 
 export function Sessions() {
   const { showToast } = useToast()
-  const [sessions, setSessions] = useState<AccountSession[] | null>(null)
+  const [sessions, setSessions] = useState<AccountSession[] | null | 'error'>(null)
   const [ending, setEnding] = useState<string | null>(null)
   const [endingAll, setEndingAll] = useState(false)
+  const [confirmAll, setConfirmAll] = useState(false)
 
   useEffect(() => {
-    getSessions().then(setSessions).catch(() => setSessions([]))
+    getSessions().then(setSessions).catch(() => setSessions('error'))
   }, [])
 
   const confirmEnd = useCallback(async (id: string) => {
     try {
       await endSession(id)
-      setSessions((prev) => (prev ?? []).filter((s) => s.id !== id))
+      setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.id !== id) : prev))
       setEnding(null)
       showToast({ icon: 'check', title: 'Session ended' })
     } catch {
@@ -52,7 +53,8 @@ export function Sessions() {
     setEndingAll(true)
     try {
       const n = await endOtherSessions()
-      setSessions((prev) => (prev ?? []).filter((s) => s.is_current))
+      setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current) : prev))
+      setConfirmAll(false)
       showToast({ icon: 'check', title: `Ended ${n} other ${n === 1 ? 'session' : 'sessions'}` })
     } catch {
       showToast({ icon: 'x', title: 'Could not end the other sessions. Try again.', danger: true })
@@ -61,7 +63,7 @@ export function Sessions() {
     }
   }, [showToast])
 
-  const others = (sessions ?? []).filter((s) => !s.is_current).length
+  const others = (Array.isArray(sessions) ? sessions : []).filter((s) => !s.is_current).length
 
   return (
     <AccountShell>
@@ -76,6 +78,8 @@ export function Sessions() {
         <div className="flex flex-col gap-2 max-w-[520px]">
           {sessions === null ? (
             <Spinner />
+          ) : sessions === 'error' ? (
+            <p className="text-[12.5px] text-ink-3 py-2">Could not load your sessions. Reload to try again.</p>
           ) : sessions.length === 0 ? (
             <p className="text-[12.5px] text-ink-3 py-2">No sessions to show.</p>
           ) : (
@@ -118,12 +122,24 @@ export function Sessions() {
               ))}
             </ul>
           )}
-          {sessions !== null && others > 0 && (
-            <div className="pt-1">
-              <BBButton size="sm" variant="ghost" onClick={() => void endAll()} disabled={endingAll} className="text-ink-3 hover:text-red">
-                {endingAll ? 'Ending sessions...' : 'End all other sessions'}
-              </BBButton>
-            </div>
+          {Array.isArray(sessions) && others > 0 && (
+            confirmAll ? (
+              <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
+                <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">
+                  {others === 1 ? 'The other session' : `All ${others} other sessions`} will be signed out. This browser stays signed in.
+                </span>
+                <BBButton size="sm" variant="danger" onClick={() => void endAll()} disabled={endingAll}>
+                  {endingAll ? 'Ending...' : 'End all others'}
+                </BBButton>
+                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(false)} disabled={endingAll}>Cancel</BBButton>
+              </div>
+            ) : (
+              <div className="pt-1">
+                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red">
+                  End all other sessions
+                </BBButton>
+              </div>
+            )
           )}
         </div>
       </Row>

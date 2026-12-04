@@ -224,7 +224,7 @@ function TwoStepRow() {
   return (
     <Row
       label="Two-step sign-in"
-      hint="After your password, also ask for a code from an authenticator app. Works for Drive, Pass and Stations."
+      hint="After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive or Stations with your password."
     >
       {enabled ? (
         <div className="flex flex-col gap-2 max-w-[420px]">
@@ -292,17 +292,17 @@ function TwoStepRow() {
 
 function PasskeysRow() {
   const { showToast } = useToast()
-  const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null>(null)
+  const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null | 'error'>(null)
   const [removing, setRemoving] = useState<string | null>(null)
 
   useEffect(() => {
-    listPasskeys().then(setPasskeys).catch(() => setPasskeys([]))
+    listPasskeys().then(setPasskeys).catch(() => setPasskeys('error'))
   }, [])
 
   const handleRemove = async (id: string) => {
     try {
       await deletePasskey(id)
-      setPasskeys((prev) => (prev ?? []).filter((p) => p.id !== id))
+      setPasskeys((prev) => (Array.isArray(prev) ? prev.filter((p) => p.id !== id) : prev))
       setRemoving(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
     } catch {
@@ -317,6 +317,8 @@ function PasskeysRow() {
     >
       {passkeys === null ? (
         <Spinner />
+      ) : passkeys === 'error' ? (
+        <p className="text-[12.5px] text-ink-3 py-1.5">Could not load your passkeys. Reload to try again.</p>
       ) : passkeys.length === 0 ? (
         <p className="text-[12.5px] text-ink-3 py-1.5">No passkeys yet.</p>
       ) : (

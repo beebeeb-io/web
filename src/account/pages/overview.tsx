@@ -52,13 +52,13 @@ export function Overview() {
         title="Your account"
         subtitle={
           <>
-            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>. One account
-            signs you in to every Beebeeb app.
+            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>. Drive and Stations
+            share this sign-in; Pass signs in and out on its own.
           </>
         }
       />
 
-      <Row label="Your apps" hint="Open an app. Drive and Pass ask for your password once more on a new device, to unlock your keys.">
+      <Row label="Your apps" hint="Open an app. Drive asks for your password once more on a new device, to unlock your keys; Pass has its own sign-in.">
         <ul className="flex flex-col gap-2 max-w-[560px]">
           {APPS.map((app) => (
             <li key={app.name}>

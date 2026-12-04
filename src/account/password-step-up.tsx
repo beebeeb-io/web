@@ -1,9 +1,9 @@
 // Password-only step-up for account.beebeeb.io. Drive's StepUpAuth also offers a passkey, but
 // passkeys are bound to Drive's origin, so that path cannot work here.
 import { useEffect, useState } from 'react'
-import { BBButton, BBInput, Icon } from '@beebeeb/shared'
+import { BBButton, BBInput, Icon, IncorrectPasswordError, SessionTooOldForConfirmationError } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
-import { confirmAction, IncorrectPasswordError, SessionTooOldForConfirmationError } from '../lib/api'
+import { confirmPassword } from './confirm'
 
 interface Props {
   open: boolean
@@ -33,7 +33,7 @@ export function PasswordStepUp({ open, onConfirmed, onClose, description, submit
     setLoading(true)
     setError(null)
     try {
-      const { confirmation_token } = await confirmAction(password)
+      const { confirmation_token } = await confirmPassword(password)
       setPassword('')
       onConfirmed(confirmation_token)
     } catch (err) {
