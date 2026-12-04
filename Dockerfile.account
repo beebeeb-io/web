@@ -1,0 +1,38 @@
+# account.beebeeb.io (the account page) - static image built from the second Vite entry (bun run build:account).
+# Same shape as Dockerfile (Drive): build context is the workspace root (parent of repos/), so it can reach
+# repos/web/ and packages/shared/. No office bundle, no service worker. Built by scripts/prod-build-account-web.sh.
+
+FROM oven/bun:1 AS builder
+WORKDIR /app
+
+# Shared workspace package: outside the workspace root bun cannot resolve `@beebeeb/shared: workspace:*`,
+# so copy it to a known path and rewrite the dep before installing (same as Dockerfile).
+COPY packages/shared /shared
+COPY repos/web/ ./
+
+# dist and dist-account must not travel in from the context (a stale wasm would break the SRI hash).
+# e2e/ goes too: Tailwind scans the whole tree (no .git) and e2e/fixtures/preview-matrix/code/sample.rb is not
+# valid UTF-8, which panics Tailwind's Ruby pre-processor and takes Bun down with it.
+RUN rm -rf .git node_modules dist dist-account e2e
+
+RUN sed -i 's|"@beebeeb/shared": "workspace:\*"|"@beebeeb/shared": "/shared"|' package.json && \
+    bun install
+
+# Baked into the bundle at build time.
+ARG VITE_API_URL=https://api.beebeeb.io
+ENV VITE_API_URL=$VITE_API_URL
+ARG VITE_ERROR_REPORTING_DSN=
+ENV VITE_ERROR_REPORTING_DSN=$VITE_ERROR_REPORTING_DSN
+ARG GIT_SHA=unknown
+ENV GIT_SHA=$GIT_SHA
+
+# Same two steps as `bun run build:account`, run the way Dockerfile runs Drive's (bunx): `bun run` crashed Bun 1.4.5 in this image.
+RUN bunx vite build -c vite.account.config.ts && node gen-wasm-sri.mjs dist-account && \
+    printf '{"sha":"%s","built_at":"%s"}\n' "$GIT_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist-account/version.json
+
+FROM nginx:1.27-alpine AS runner
+COPY repos/web/nginx.account.conf /etc/nginx/conf.d/default.conf
+COPY --from=builder /app/dist-account /usr/share/nginx/html
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:80/ >/dev/null || exit 1

@@ -14,11 +14,13 @@
 
 import { readdir, readFile, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { join, dirname } from 'node:path'
+import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
-const assetsDir = join(__dirname, 'dist', 'assets')
+// Optional first argument: the build directory (default dist; the account build passes dist-account).
+const outDir = process.argv[2] ? resolve(__dirname, process.argv[2]) : join(__dirname, 'dist')
+const assetsDir = join(outDir, 'assets')
 
 let files
 try {
@@ -45,9 +47,9 @@ const manifest = {
   generated: new Date().toISOString(),
 }
 
-const outPath = join(__dirname, 'dist', 'wasm-sri.json')
+const outPath = join(outDir, 'wasm-sri.json')
 await writeFile(outPath, JSON.stringify(manifest, null, 2) + '\n')
 
 console.log(`[gen-wasm-sri] ${wasmFile}`)
 console.log(`[gen-wasm-sri] integrity: ${integrity}`)
-console.log(`[gen-wasm-sri] → dist/wasm-sri.json`)
+console.log(`[gen-wasm-sri] → ${outPath}`)
