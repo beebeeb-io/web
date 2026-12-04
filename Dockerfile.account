@@ -11,7 +11,9 @@ COPY packages/shared /shared
 COPY repos/web/ ./
 
 # dist and dist-account must not travel in from the context (a stale wasm would break the SRI hash).
-RUN rm -rf .git node_modules dist dist-account
+# e2e/ goes too: Tailwind scans the whole tree (no .git) and e2e/fixtures/preview-matrix/code/sample.rb is not
+# valid UTF-8, which panics Tailwind's Ruby pre-processor and takes Bun down with it.
+RUN rm -rf .git node_modules dist dist-account e2e
 
 RUN sed -i 's|"@beebeeb/shared": "workspace:\*"|"@beebeeb/shared": "/shared"|' package.json && \
     bun install
