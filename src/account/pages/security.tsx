@@ -4,9 +4,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { ApiError, BBButton, BBChip, BBInput, Icon, type MySignIn, type PasskeyInfo } from '@beebeeb/shared'
-import { StepUpAuth } from '../../components/step-up-auth'
 import { useToast } from '../../components/toast'
 import { deletePasskey, disableTwoStep, enableTwoStep, getMySignIns, listPasskeys, setupTwoStep } from '../api'
+import { PasswordStepUp } from '../password-step-up'
 import { useSession } from '../session'
 import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner } from '../shell'
 
@@ -124,7 +124,7 @@ function TwoStepRow() {
   }
 
   const stepUp = (
-    <StepUpAuth
+    <PasswordStepUp
       open={stepUpOpen}
       onConfirmed={(t) => void handleStepUp(t)}
       onClose={() => setStepUpOpen(false)}
