@@ -26,11 +26,8 @@ export async function getMe(): Promise<AuthUser> {
 
 /** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too. */
 export async function signOut(): Promise<void> {
-  try {
-    await request<void>('/api/v1/auth/logout', { method: 'POST' })
-  } finally {
-    clearSessionConfirmed()
-  }
+  await request<void>('/api/v1/auth/logout', { method: 'POST' })
+  clearSessionConfirmed()
 }
 
 // ── Password sign-in (OPAQUE), the server half ─────────────────────────

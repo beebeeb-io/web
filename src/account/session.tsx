@@ -60,9 +60,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(async () => {
     try {
       await apiSignOut()
-    } finally {
-      setUser(null)
+    } catch (err) {
+      // A 401 means the session had already ended. Anything else: still signed in.
+      if (!(err instanceof ApiError && err.status === 401)) throw err
     }
+    setUser(null)
   }, [])
 
   const value = useMemo(() => ({ user, loading, refresh, signOut }), [user, loading, refresh, signOut])

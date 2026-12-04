@@ -10,6 +10,7 @@ export function SignOut() {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
+  const [error, setError] = useState('')
 
   if (loading) return null
 
@@ -25,11 +26,14 @@ export function SignOut() {
 
   const handleSignOut = async () => {
     setBusy(true)
+    setError('')
     try {
       await signOut()
+      setDone(true)
+    } catch {
+      setError('Could not sign out. Try again.')
     } finally {
       setBusy(false)
-      setDone(true)
     }
   }
 
@@ -42,6 +46,7 @@ export function SignOut() {
           end them on the <Link to="/sessions" className="text-amber-deep hover:underline">Sessions</Link> page.
         </p>
       </div>
+      {error && <p role="alert" className="text-xs text-red mb-3">{error}</p>}
       <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void handleSignOut()} disabled={busy}>
         {busy ? 'Signing out...' : 'Sign out here and in Drive'}
       </BBButton>
