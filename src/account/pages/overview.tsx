@@ -2,6 +2,7 @@
 import { Link } from 'react-router-dom'
 import { BBChip, BBProductIcon, Icon, type IconName } from '@beebeeb/shared'
 import { useSession } from '../session'
+import { StationMark } from '../station-mark'
 import { AccountShell, DRIVE_URL, PageHeader, Row } from '../shell'
 
 interface App {
@@ -15,23 +16,11 @@ interface App {
 const APPS: App[] = [
   { name: 'Drive', what: 'Your encrypted files and photos', host: 'app.beebeeb.io', url: 'https://app.beebeeb.io/', mark: 'drive' },
   { name: 'Pass', what: 'Your encrypted passwords', host: 'pass.beebeeb.io', url: 'https://pass.beebeeb.io/', mark: 'pass' },
-  { name: 'Stations', what: 'The Beebeeb Stations you run at home or at work', host: 'station.beebeeb.io', url: 'https://station.beebeeb.io/', mark: 'station' },
+  { name: 'Station', what: 'The Beebeeb Stations you run at home or at work', host: 'station.beebeeb.io', url: 'https://station.beebeeb.io/', mark: 'station' },
 ]
 
 function AppMark({ mark }: { mark: App['mark'] }) {
-  if (mark === 'station') {
-    // No product mark for Stations yet: a tile in the same size, radius and fixed brand colours
-    // as the product marks (they do not switch with the theme either).
-    return (
-      <span
-        className="w-8 h-8 flex items-center justify-center shrink-0"
-        style={{ borderRadius: '20%', background: '#F5B800', color: '#1A1714' }}
-        aria-hidden
-      >
-        <Icon name="cloud" size={15} />
-      </span>
-    )
-  }
+  if (mark === 'station') return <StationMark size={32} />
   return <BBProductIcon product={mark} size={32} />
 }
 
@@ -52,7 +41,7 @@ export function Overview() {
         title="Your account"
         subtitle={
           <>
-            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>. Drive and Stations
+            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>. Drive and Station
             share this sign-in; Pass signs in and out on its own.
           </>
         }
