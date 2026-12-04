@@ -65,9 +65,29 @@ function accountDevSocketPlugin(): Plugin {
   }
 }
 
+const PROD_API = 'https://api.beebeeb.io'
+
+/**
+ * Build only: the meta CSP's connect-src names the API the bundle talks to. account.html says
+ * https://api.beebeeb.io; a build with another VITE_API_URL (a local preview against a dev API)
+ * gets that origin instead, so production still comes out as 'self' https://api.beebeeb.io.
+ */
+function accountBuildCspPlugin(apiUrl: string): Plugin {
+  return {
+    name: 'beebeeb-account-build-csp',
+    apply: 'build',
+    transformIndexHtml(html) {
+      if (apiUrl === PROD_API) return html
+      return html.replace(/(connect-src [^;]*?)https:\/\/api\.beebeeb\.io/, `$1${new URL(apiUrl).origin}`)
+    },
+  }
+}
+
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   const apiUrl = env.VITE_API_URL || 'http://localhost:3001'
+  // The bundle falls back to the production API when VITE_API_URL is unset (src/account/api.ts).
+  const buildApiUrl = env.VITE_API_URL || PROD_API
   return {
     plugins: [
       react(),
@@ -75,6 +95,7 @@ export default defineConfig(({ mode, command }) => {
       wasm(),
       preloadWasmPlugin(),
       devCspPlugin(apiUrl),
+      accountBuildCspPlugin(buildApiUrl),
       accountDevSocketPlugin(),
       accountHtmlPlugin(),
       accountOutputPlugin(),
