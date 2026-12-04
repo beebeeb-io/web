@@ -25,8 +25,9 @@ function signInError(err: unknown): string {
     }
     if (err.status === 429) return 'Too many attempts. Wait a minute and try again.'
     if (err.status === 0) return err.message
+    if (err.status === 401) return 'That e-mail and password do not match. Check them and try again.'
   }
-  return 'That e-mail and password do not match. Check them and try again.'
+  return 'Could not sign in right now. Try again in a moment.'
 }
 
 export function SignIn() {
@@ -53,7 +54,14 @@ export function SignIn() {
   async function finishSignIn() {
     setPassword('')
     setPartialToken(null)
-    const u = await refresh()
+    let u
+    try {
+      u = await refresh()
+    } catch {
+      // The password (and code) were right and the API set the cookie; only GET /auth/me failed.
+      setError('You are signed in, but we could not load your account. Reload the page.')
+      return
+    }
     if (!u) {
       setError('You were signed in, but the session did not stick. Allow cookies for api.beebeeb.io and try again.')
       return
