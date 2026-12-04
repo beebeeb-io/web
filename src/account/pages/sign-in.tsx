@@ -130,7 +130,7 @@ export function SignIn() {
     return (
       <AuthShell
         title="Two-step sign-in"
-        subtitle="Enter the 6-digit code from your authenticator app to finish signing in."
+        subtitle="Your account has two-step sign-in turned on."
       >
         <TwoFactorPrompt
           onVerify={handleTwoStep}

@@ -48,7 +48,7 @@ export function SignOut() {
       </div>
       {error && <p role="alert" className="text-xs text-red mb-3">{error}</p>}
       <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void handleSignOut()} disabled={busy}>
-        {busy ? 'Signing out...' : 'Sign out here and in Drive'}
+        {busy ? 'Signing out...' : 'Sign out here'}
       </BBButton>
       <Link to="/" className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
         Stay signed in
