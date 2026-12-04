@@ -10,7 +10,7 @@ export interface ReturnTarget {
 }
 
 const TARGETS: Record<ReturnName, ReturnTarget> = {
-  station: { name: 'station', label: 'Stations', url: 'https://station.beebeeb.io/' },
+  station: { name: 'station', label: 'Station', url: 'https://station.beebeeb.io/' },
   drive: { name: 'drive', label: 'Drive', url: 'https://app.beebeeb.io/' },
   pass: { name: 'pass', label: 'Pass', url: 'https://pass.beebeeb.io/' },
 }

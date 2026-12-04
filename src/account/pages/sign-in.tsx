@@ -150,7 +150,7 @@ export function SignIn() {
       subtitle={
         target
           ? `Sign in to your Beebeeb account to continue to ${target.label}.`
-          : 'The sign-in Drive and Stations share. Manage your two-step and sessions here.'
+          : 'The sign-in Drive and Station share. Manage your two-step and sessions here.'
       }
     >
       <form onSubmit={handleSubmit}>
@@ -237,7 +237,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
 
   useEffect(() => {
     if (isStation) {
-      // The Stations page opened this tab and refreshes when it gets focus again. A browser
+      // The Station page opened this tab and refreshes when it gets focus again. A browser
       // only lets a script close a tab a script opened; otherwise the screen below stays.
       const t = window.setTimeout(() => window.close(), 1200)
       return () => window.clearTimeout(t)
@@ -250,7 +250,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
       title="You're signed in"
       subtitle={
         isStation
-          ? 'Go back to your Stations tab. It picks up the sign-in on its own.'
+          ? 'Go back to your Station tab. It picks up the sign-in on its own.'
           : `Taking you to ${target.label}...`
       }
     >
@@ -258,7 +258,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
         <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
         <p className="text-xs text-ink-2 leading-relaxed">
           {isStation
-            ? 'If this tab stays open, you can close it, or open Stations here.'
+            ? 'If this tab stays open, you can close it, or open Station here.'
             : `If nothing happens, open ${target.label} with the button below.`}
         </p>
       </div>

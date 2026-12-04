@@ -224,7 +224,7 @@ function TwoStepRow() {
   return (
     <Row
       label="Two-step sign-in"
-      hint="After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive or Stations with your password."
+      hint="After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive or Station with your password."
     >
       {enabled ? (
         <div className="flex flex-col gap-2 max-w-[420px]">
