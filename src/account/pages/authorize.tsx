@@ -12,6 +12,7 @@ import { useApprover } from './approver'
 import { Notice } from './card'
 import { SignInGate } from './gate'
 import { SignInFlow } from './sign-in'
+import { accountName, clientLabel, clientName, firstName } from './flow'
 
 export function Authorize() {
   const [params] = useSearchParams()
@@ -57,35 +58,37 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
   }
   if (s.kind === 'review') {
     const f = s.facts
-    const app = f.client_label.split(' ')[0] ?? f.client_label
+    const app = clientName(f.client_label)
+    const full = accountName(user)
+    const who = full ?? user.email
     return (
       <AuthShell title={`Continue to ${app}?`} subtitle={`${clientPhrase(f.client_id) ?? app} wants to sign in with your account.`}>
         <div className="border border-line rounded-md divide-y divide-line mb-5">
           <div className="flex items-center justify-between gap-3 px-3.5 py-3">
             <div className="min-w-0">
-              <div className="text-[14px] font-medium text-ink">{f.client_label}</div>
-              <div className="text-[13px] text-ink-3 truncate">{f.device_name}</div>
+              <div className="text-[13px] font-medium text-ink">{clientLabel(f.client_label)}</div>
+              <div className="text-xs text-ink-3 truncate">{f.device_name}</div>
             </div>
             <BBChip>This device</BBChip>
           </div>
           <div className="px-3.5 py-3">
-            <div className="text-[14px] font-medium text-ink break-all">{user.email}</div>
-            <div className="text-[13px] text-ink-3">Signed in to your account</div>
+            <div className="text-[13px] font-medium text-ink break-all">{who}</div>
+            {full && <div className="text-xs text-ink-3 break-all">{user.email}</div>}
           </div>
         </div>
         {s.error && <Notice tone="red" icon="shield" className="mb-3">{s.error}</Notice>}
         <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void ap.approve(user.user_id)}>
-          Continue
+          {full ? `Continue as ${firstName(full)}` : `Continue as ${user.email}`}
         </BBButton>
         <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => void signOut()}>
           Not me
         </BBButton>
-        {visit.ios && <p className="text-[13px] text-ink-3 text-center mt-4">Only continue if you just opened {app} yourself.</p>}
+        {visit.ios && <p className="text-[11px] text-ink-3 text-center mt-4 leading-relaxed">Only continue if you just opened {app} yourself.</p>}
       </AuthShell>
     )
   }
   if (s.kind === 'approved') {
-    const label = s.facts?.client_label.split(' ')[0] ?? 'the app'
+    const label = s.facts ? clientName(s.facts.client_label) : 'the app'
     return (
       <AuthShell title="You're signed in" subtitle={`Taking you to ${label}...`}>
         <div data-testid="signin-done" className="mb-5">
@@ -98,7 +101,7 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
         ) : (
           <a href="/sessions" className="block"><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
         )}
-        <a href="/" className="block w-full mt-4 text-center text-[13px] text-ink-3 hover:text-ink-2 transition-colors">Go to your account instead</a>
+        <a href="/" className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">Go to your account instead</a>
       </AuthShell>
     )
   }

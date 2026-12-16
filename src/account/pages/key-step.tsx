@@ -104,18 +104,18 @@ export function KeyStep({
             </label>
           ))}
         </div>
-        <p className="text-[13px] text-ink-3 mt-2.5 leading-relaxed">Paste all 12 words into any box. Next time your password is enough.</p>
+        <p className="text-xs text-ink-3 mt-2.5 leading-relaxed">Paste all 12 words into any box. Next time your password is enough.</p>
 
         {error && <Notice tone="red" icon="shield" className="mt-3">{error}</Notice>}
 
-        <BBButton type="submit" variant="amber" size="lg" className="w-full mt-4" disabled={!complete || busy}>
+        <BBButton type="submit" variant="amber" size="lg" className="w-full mt-4 disabled:opacity-45 disabled:cursor-not-allowed" disabled={!complete || busy}>
           {busy ? 'Opening...' : 'Open my key'}
         </BBButton>
         <BBButton type="button" size="lg" className="w-full mt-3" onClick={onAnotherDevice}>
           <Icon name="scan" size={16} className="mr-2" />
           Use another device
         </BBButton>
-        <p className="text-[13px] text-ink-3 mt-4 leading-relaxed">This page keeps your key open for 10 minutes at most.</p>
+        <p className="text-[11px] text-ink-3 mt-4 leading-relaxed">This page keeps your key open for 10 minutes at most.</p>
         <TextAction onClick={onLost}>I've lost my master key</TextAction>
       </form>
     </AuthShell>

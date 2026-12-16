@@ -382,7 +382,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
           Open {target.label}
         </BBButton>
       </a>
-      <a href="/" className="block w-full mt-4 text-center text-[13px] text-ink-3 hover:text-ink-2 transition-colors">
+      <a href="/" className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
         Go to your account instead
       </a>
     </AuthShell>

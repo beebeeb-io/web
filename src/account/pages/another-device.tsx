@@ -9,7 +9,7 @@ import { WasmSignIn } from 'beebeeb-wasm-account'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { ensureKeyWasm, openAccountKey } from '../key'
 import { Notice } from './card'
-import { describeBrowser, groupCode, sendWire, type EndCode, type WireRequest } from './flow'
+import { WEB_DEVICE_KIND, describeBrowser, groupCode, sendWire, type EndCode, type WireRequest } from './flow'
 
 type Phase =
   | { kind: 'starting' }
@@ -70,7 +70,7 @@ export function AnotherDevice({
     let code: string | null = null
     try {
       await ensureKeyWasm()
-      const si = new WasmSignIn('account-web', describeBrowser(), 'browser', typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0', null)
+      const si = new WasmSignIn('account-web', describeBrowser(), WEB_DEVICE_KIND, typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0', null)
       try {
         const started = await sendWire(si.start() as WireRequest, ctl.signal)
         const shown = si.onStarted(started.status, started.text, started.retryAfter) as Shown

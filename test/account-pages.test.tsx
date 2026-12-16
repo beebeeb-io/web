@@ -16,7 +16,7 @@ import {
   safeRedirect,
   visitFragment,
 } from '../src/account/return'
-import { describeBrowser, groupCode, lookupFailure, sendWire } from '../src/account/pages/flow'
+import { SERVER_DEVICE_KINDS, WEB_DEVICE_KIND, accountName, browserSystem, clientLabel, clientName, describeBrowser, firstName, groupCode, lookupFailure, sendWire } from '../src/account/pages/flow'
 import { measuredRows } from '../src/account/pages/review'
 import { SignInFlow } from '../src/account/pages/sign-in'
 
@@ -193,9 +193,29 @@ describe('/device lookup failures (account-signin fix E)', () => {
   })
   test('429 blocks entry with the minutes left; other errors stay generic', () => {
     expect(lookupFailure('rate_limited', 480)).toEqual({ kind: 'blocked', minutes: 8 })
-    expect(lookupFailure('rate_limited')).toEqual({ kind: 'blocked', minutes: 1 })
+    expect(lookupFailure('rate_limited')).toEqual({ kind: 'blocked', minutes: 10 })
     expect(lookupFailure('invalid_input')).toEqual({ kind: 'problem', problem: 'shape' })
     expect(lookupFailure('network')).toEqual({ kind: 'problem', problem: 'network' })
     expect(lookupFailure('boom')).toEqual({ kind: 'problem', problem: 'failed' })
+  })
+})
+
+describe('account-signin fix G', () => {
+  test("the browser's device kind is one the server takes", () => {
+    expect([...SERVER_DEVICE_KINDS]).toEqual(['web', 'extension', 'desktop', 'ios', 'android', 'cli', 'app'])
+    expect(SERVER_DEVICE_KINDS).toContain(WEB_DEVICE_KIND)
+  })
+  test('the client is named as the frames name it', () => {
+    expect(clientName('Beebeeb Pass extension')).toBe('Pass')
+    expect(clientLabel('Beebeeb Pass extension')).toBe('Pass extension')
+    expect(clientName('Pass for iPhone')).toBe('Pass')
+  })
+  test('first name, else nothing', () => {
+    expect(firstName(accountName({ display_name: 'Anna Visser' }) ?? '')).toBe('Anna')
+    expect(accountName({ name: '  ' })).toBeNull()
+  })
+  test('Browser and System come from a browser-like device name only', () => {
+    expect(browserSystem('Firefox on macOS')).toEqual({ browser: 'Firefox', system: 'macOS' })
+    expect(browserSystem("Anna's MacBook Pro")).toBeNull()
   })
 })

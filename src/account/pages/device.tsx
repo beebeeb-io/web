@@ -124,12 +124,12 @@ function DeviceFlow({ user }: { user: AuthUser }) {
                     : undefined
           }
           hint="An app or a browser shows 12 characters. A Station shows 8."
-          className="[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em]"
+          className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? 'opacity-45' : ''}`}
         />
         <Notice tone="amber" icon="info" className="mt-4">
           Only type a code from your own device. Did someone send you a code? Don't type it.
         </Notice>
-        <BBButton type="submit" data-testid="approve-continue" variant="amber" size="lg" className="w-full mt-4" disabled={!valid || lookup || blockedMinutes !== null}>
+        <BBButton type="submit" data-testid="approve-continue" variant="amber" size="lg" className="w-full mt-4 disabled:opacity-45 disabled:cursor-not-allowed" disabled={!valid || lookup || blockedMinutes !== null}>
           {lookup ? 'Looking...' : 'Continue'}
         </BBButton>
         <TextAction href="/sessions">Back to Devices</TextAction>

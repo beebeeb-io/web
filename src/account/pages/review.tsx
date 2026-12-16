@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { FactTable, Notice, TextAction } from './card'
-import type { EndCode, RequestFacts } from './flow'
+import { browserSystem, clientLabel, clientName, type EndCode, type RequestFacts } from './flow'
 
 function place(country?: string | null): string {
   if (!country) return 'Unknown'
@@ -22,6 +22,7 @@ function clock(iso?: string | null): string {
 }
 
 const KIND: Record<string, string> = {
+  web: 'Browser',
   browser: 'Browser',
   extension: 'Browser extension',
   desktop: 'Computer',
@@ -29,6 +30,18 @@ const KIND: Record<string, string> = {
   android: 'Phone',
   cli: 'Command line',
   station: 'Station',
+}
+
+/** Browser and System when the device's name carries them (the lookup has no field of its own); else Kind. */
+export function saidRows(f: RequestFacts) {
+  const bs = browserSystem(f.device_name)
+  if (bs && ['web', 'browser', 'extension'].includes(f.device_kind)) {
+    return [
+      { label: 'Browser', value: bs.browser },
+      { label: 'System', value: bs.system },
+    ]
+  }
+  return [{ label: 'Kind', value: KIND[f.device_kind] ?? f.device_kind }]
 }
 
 export function measuredRows(f: RequestFacts) {
@@ -75,12 +88,12 @@ export function ReviewCard({
           title="Said by the device, can be wrong"
           rows={[
             { label: 'Name', value: facts.device_name },
-            { label: 'App', value: `${facts.client_label}${facts.version ? ' ' + facts.version : ''}` },
-            { label: 'Kind', value: KIND[facts.device_kind] ?? facts.device_kind },
+            { label: 'App', value: `${clientLabel(facts.client_label)}${facts.version ? ' ' + facts.version : ''}` },
+            ...saidRows(facts),
           ]}
         />
       </div>
-      <p className="text-[13px] text-ink-2 mt-4 leading-relaxed">It gets your keys, encrypted for that device, and can open all your data.</p>
+      <p className="text-xs text-ink-2 mt-4 leading-relaxed">It gets your keys, encrypted for that device, and can open all your data.</p>
       {error && <Notice tone="red" icon="shield" className="mt-3">{error}</Notice>}
       <div className="grid grid-cols-2 gap-3 mt-4">
         <BBButton type="button" size="lg" onClick={onDeny} disabled={busy}>Deny</BBButton>
@@ -163,7 +176,7 @@ export function ResultCard({
 }) {
   if (kind === 'approved') {
     return (
-      <AuthShell title="Approved" subtitle={facts ? `${facts.client_label} is signed in on ${facts.device_name}.` : 'The device is signed in.'}>
+      <AuthShell title="Approved" subtitle={facts ? `${clientName(facts.client_label)} is signed in on ${facts.device_name}.` : 'The device is signed in.'}>
         <div data-testid="signin-done" className="mb-5"><Notice tone="green" icon="check">You can remove that device any time in Devices.</Notice></div>
         <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
       </AuthShell>

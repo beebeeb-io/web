@@ -129,7 +129,8 @@ export type LookupFailure =
 export function lookupFailure(code: string, retryAfter?: number): LookupFailure {
   // An unknown or used code reaches core as the server's 404, which core reports as request_not_found.
   if (code === 'request_not_found') return { kind: 'wrong' }
-  if (code === 'rate_limited') return { kind: 'blocked', minutes: Math.max(1, Math.ceil((retryAfter ?? 60) / 60)) }
+  // The limit is 5 wrong codes per 10 minutes and the server sends no Retry-After today: say 10 minutes.
+  if (code === 'rate_limited') return { kind: 'blocked', minutes: Math.max(1, Math.ceil((retryAfter ?? 600) / 60)) }
   if (code === 'invalid_input') return { kind: 'problem', problem: 'shape' }
   return { kind: 'problem', problem: code === 'network' ? 'network' : 'failed' }
 }
@@ -139,6 +140,38 @@ export function describeBrowser(ua: string = typeof navigator === 'undefined' ? 
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
   const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
   return os ? `${browser} on ${os}` : browser
+}
+
+/** The device kinds the server takes (routes/signin/device.rs). A browser sends 'web'. */
+export const SERVER_DEVICE_KINDS = ['web', 'extension', 'desktop', 'ios', 'android', 'cli', 'app'] as const
+export const WEB_DEVICE_KIND = 'web'
+
+/** The account's name as /auth/me gives it, when it has one. */
+export function accountName(user: object): string | null {
+  const u = user as { name?: unknown; display_name?: unknown }
+  for (const v of [u.display_name, u.name]) if (typeof v === 'string' && v.trim()) return v.trim()
+  return null
+}
+
+/** "Anna Visser" to "Anna". */
+export function firstName(full: string): string {
+  return full.trim().split(/\s+/)[0] ?? full
+}
+
+/** "Beebeeb Pass extension" to "Pass extension": the client as the frames name it. */
+export function clientLabel(label: string): string {
+  return label.replace(/^Beebeeb\s+/i, '').trim() || label
+}
+
+/** "Beebeeb Pass extension" to "Pass": the app's own name, for titles and sentences. */
+export function clientName(label: string): string {
+  return clientLabel(label).split(/\s+/)[0] ?? label
+}
+
+/** "Firefox on macOS" to Browser and System; null when the name is not of that shape. */
+export function browserSystem(deviceName: string): { browser: string; system: string } | null {
+  const m = /^(Edge|Firefox|Chrome|Safari)(?: [\d.]+)? on (Windows|Android|iOS|macOS|Linux)(?: [\d.]+)?$/.exec(deviceName.trim())
+  return m ? { browser: m[1], system: m[2] } : null
 }
 
 /** "K7QM4WTD9HXP" to "K7QM-4WTD-9HXP". */

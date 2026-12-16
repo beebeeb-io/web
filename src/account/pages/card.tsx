@@ -18,7 +18,7 @@ export function Notice({ tone, icon, children, className = '' }: { tone: Tone; i
   return (
     <div role={tone === 'red' ? 'alert' : 'status'} className={`flex items-start gap-2.5 px-3.5 py-3 rounded-md border ${t.box} ${className}`}>
       <Icon name={icon} size={14} className={`shrink-0 mt-[3px] ${t.icon}`} />
-      <p className="text-[13px] leading-relaxed">{children}</p>
+      <p className="text-xs leading-relaxed">{children}</p>
     </div>
   )
 }
@@ -26,7 +26,7 @@ export function Notice({ tone, icon, children, className = '' }: { tone: Tone; i
 /** The quiet text action under a card's buttons ("Back to Devices", "Type another code"). */
 export function TextAction({ children, onClick, href }: { children: ReactNode; onClick?: () => void; href?: string }) {
   const cls =
-    'block w-full mt-4 text-center text-[13px] text-ink-3 hover:text-ink-2 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep'
+    'block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep'
   if (href) return <a href={href} className={cls}>{children}</a>
   return <button type="button" onClick={onClick} className={cls}>{children}</button>
 }
@@ -35,7 +35,7 @@ export function TextAction({ children, onClick, href }: { children: ReactNode; o
 export function FactTable({ title, rows }: { title: string; rows: { label: string; value: ReactNode; tone?: 'red'; mono?: boolean }[] }) {
   return (
     <div className="min-w-0">
-      <h3 className="text-[13px] font-medium text-ink-2 mb-2">{title}</h3>
+      <h3 className="text-xs font-medium text-ink-2 mb-1.5">{title}</h3>
       <dl className="border border-line rounded-md divide-y divide-line bg-paper">
         {rows.map((r) => (
           <div key={r.label} className="flex items-baseline justify-between gap-3 px-3 py-2.5 text-[13px]">
