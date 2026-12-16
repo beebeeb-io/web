@@ -4,7 +4,7 @@
 // gives no key (the page then offers the password copy, another device or the 12 words).
 // The rule this serves (epic I8): "The key lives in page memory from sign-in to approval, at most
 // 10 minutes, and is freed on approve, leave, sign-out and hide. Nothing is written to storage."
-import { passkeyPrfEvalInput, type WasmAccountKey } from 'beebeeb-wasm'
+import { passkeyPrfEvalInput, type WasmAccountKey } from 'beebeeb-wasm-account'
 import { credentialToAuthenticationJSON, serverOptsToGetOptions } from '../lib/api-passkeys'
 import { passkeyLoginFinish, passkeyLoginStart } from './api'
 import { AccountKeyError, ensureKeyWasm, fetchPasskeyCopy, openAccountKey } from './key'

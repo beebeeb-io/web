@@ -2,9 +2,11 @@
 // hide, after ten minutes and on any error while opening, and nothing goes to storage. The rule:
 // "The key lives in page memory from sign-in to approval, at most 10 minutes, and is freed on
 // approve, leave, sign-out and hide. Nothing is written to storage."
-// Runs over the committed WASM (the preload made the instance), with fetch stubbed: no network.
+// Runs over the committed account WASM (initSync below), with fetch stubbed: no network.
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from 'bun:test'
-import { WasmAccountKey } from 'beebeeb-wasm'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { WasmAccountKey, initSync } from 'beebeeb-wasm-account'
 import { setApiUrl } from '@beebeeb/shared'
 import {
   ACCOUNT_KEY_MAX_MS,
@@ -18,6 +20,11 @@ import {
   openAccountKey,
 } from '../src/account/key'
 import { signOut } from '../src/account/api'
+
+// The account page's own WASM package (Drive's preload inits only beebeeb-wasm).
+initSync({
+  module: readFileSync(fileURLToPath(new URL('../packages/beebeeb-wasm-account/beebeeb_account_wasm_bg.wasm', import.meta.url))),
+})
 
 // core-vectors recovery_phrase_roundtrip: a valid 12-word phrase.
 const PHRASE = 'hockey shallow swim case minimum artist refuse beauty party twelve swap small'

@@ -73,6 +73,7 @@
     "@shikijs/types": "^4.0.2",
     "@tanstack/react-virtual": "^3.13.25",
     "beebeeb-wasm": "workspace:*",
+    "beebeeb-wasm-account": "workspace:*",
     "codemirror": "^6.0.2",
     "comlink": "^4.4.2",
     "dompurify": "^3.4.5",

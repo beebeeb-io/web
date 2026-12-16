@@ -14,6 +14,8 @@ build/
 *.wasm
 # But do track the vendored beebeeb-wasm package (workspace dep for CI standalone clones)
 !packages/beebeeb-wasm/*.wasm
+# and the account page's own core build (account-signin 08)
+!packages/beebeeb-wasm-account/*.wasm
 
 # Environment & secrets
 .env

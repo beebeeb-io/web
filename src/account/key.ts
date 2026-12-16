@@ -16,7 +16,7 @@
 //   opening it.
 // - The password is dropped as soon as the copy is opened: the source object's password is
 //   blanked and no reference is kept. A passkey without PRF signs in but gives no key.
-import init, { WasmAccountKey } from 'beebeeb-wasm'
+import init, { WasmAccountKey } from 'beebeeb-wasm-account'
 import { ApiError } from '@beebeeb/shared'
 import { fromBase64, toBase64, zeroize } from '../lib/crypto/helpers'
 import { getPasskeyCopy, getPasswordCopy, putPasswordCopy } from './api'
