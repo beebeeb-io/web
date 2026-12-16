@@ -40,6 +40,7 @@
         "@shikijs/types": "^4.0.2",
         "@tanstack/react-virtual": "^3.13.25",
         "beebeeb-wasm": "workspace:*",
+        "beebeeb-wasm-account": "workspace:*",
         "codemirror": "^6.0.2",
         "comlink": "^4.4.2",
         "dompurify": "^3.4.5",
@@ -77,6 +78,10 @@
     },
     "packages/beebeeb-wasm": {
       "name": "beebeeb-wasm",
+      "version": "0.1.0",
+    },
+    "packages/beebeeb-wasm-account": {
+      "name": "beebeeb-wasm-account",
       "version": "0.1.0",
     },
     "packages/shared": {
@@ -544,6 +549,8 @@
     "baseline-browser-mapping": ["baseline-browser-mapping@2.10.29", "", { "bin": { "baseline-browser-mapping": "dist/cli.cjs" } }, "sha512-Asa2krT+XTPZINCS+2QcyS8WTkObE77RwkydwF7h6DmnKqbvlalz93m/dnphUyCa6SWSP51VgtEUf2FN+gelFQ=="],
 
     "beebeeb-wasm": ["beebeeb-wasm@workspace:packages/beebeeb-wasm"],
+
+    "beebeeb-wasm-account": ["beebeeb-wasm-account@workspace:packages/beebeeb-wasm-account"],
 
     "bluebird": ["bluebird@3.4.7", "", {}, "sha512-iD3898SR7sWVRHbiQv+sHUtHnMvC1o3nW5rAcqnq3uOn07DSAppZYUkIGslDz6gXC7HfunPe7YVBgoEJASPcHA=="],
 
