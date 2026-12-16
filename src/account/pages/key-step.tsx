@@ -93,6 +93,7 @@ export function KeyStep({
                 onChange={(e) => setAt(i, e.currentTarget.value)}
                 onPaste={(e) => onPaste(i, e)}
                 aria-label={`Word ${i + 1}`}
+                data-testid={i === 0 ? 'phrase-input' : undefined}
                 autoComplete="off"
                 autoCapitalize="none"
                 autoCorrect="off"

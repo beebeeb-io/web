@@ -95,6 +95,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       <form onSubmit={(e) => void submit(e)}>
         <BBInput
           id="device-code"
+          data-testid="approve-code-input"
           label="Code on the new device"
           value={groupCode(code)}
           onChange={(e) => {
@@ -125,7 +126,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
         <Notice tone="amber" icon="info" className="mt-4">
           Only type a code from your own device. Did someone send you a code? Don't type it.
         </Notice>
-        <BBButton type="submit" variant="amber" size="lg" className="w-full mt-4" disabled={!valid || lookup || blockedMinutes !== null}>
+        <BBButton type="submit" data-testid="approve-continue" variant="amber" size="lg" className="w-full mt-4" disabled={!valid || lookup || blockedMinutes !== null}>
           {lookup ? 'Looking...' : 'Continue'}
         </BBButton>
         <TextAction href="/sessions">Back to Devices</TextAction>

@@ -65,7 +65,7 @@ export function ReviewCard({
   return (
     <AuthShell wide title={`Sign in ${facts.device_name}?`} subtitle="Someone asked to sign in. Approve only if that was you, just now.">
       {notOnNetwork && (
-        <Notice tone="red" icon="shield" className="mb-5">
+        <Notice tone="red" icon="shield">
           That device is not on your network. If someone sent you its code, or asked you to approve it, choose Deny.
         </Notice>
       )}
@@ -164,7 +164,7 @@ export function ResultCard({
   if (kind === 'approved') {
     return (
       <AuthShell title="Approved" subtitle={facts ? `${facts.client_label} is signed in on ${facts.device_name}.` : 'The device is signed in.'}>
-        <Notice tone="green" icon="check" className="mb-5">You can remove that device any time in Devices.</Notice>
+        <div data-testid="signin-done" className="mb-5"><Notice tone="green" icon="check">You can remove that device any time in Devices.</Notice></div>
         <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
       </AuthShell>
     )
@@ -172,7 +172,7 @@ export function ResultCard({
   if (kind === 'denied') {
     return (
       <AuthShell title="Denied" subtitle="Nothing was signed in.">
-        <Notice tone="neutral" icon="x" className="mb-5">If someone sent you that code, don't use their next one.</Notice>
+        <div data-testid="signin-refused" className="mb-5"><Notice tone="neutral" icon="x">If someone sent you that code, don't use their next one.</Notice></div>
         <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
       </AuthShell>
     )
@@ -180,7 +180,7 @@ export function ResultCard({
   if (kind === 'expired') {
     return (
       <AuthShell title="This request expired" subtitle="A request lasts 10 minutes. Nothing was approved.">
-        <Notice tone="neutral" icon="clock" className="mb-5">If it was you, ask for a new code on the other device.</Notice>
+        <div data-testid="signin-refused" className="mb-5"><Notice tone="neutral" icon="clock">If it was you, ask for a new code on the other device.</Notice></div>
         <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
         <TextAction href={devicesHref}>Back to Devices</TextAction>
       </AuthShell>
@@ -189,7 +189,7 @@ export function ResultCard({
   if (kind === 'wrong_code') {
     return (
       <AuthShell title="The code did not match" subtitle="No keys were shared.">
-        <Notice tone="red" icon="shield" className="mb-5">The new device now shows a fresh code. Type that one, all 12 characters.</Notice>
+        <div data-testid="signin-refused" className="mb-5"><Notice tone="red" icon="shield">The new device now shows a fresh code. Type that one, all 12 characters.</Notice></div>
         <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type the new code</BBButton>
         <TextAction href={devicesHref}>Back to Devices</TextAction>
       </AuthShell>
@@ -197,7 +197,7 @@ export function ResultCard({
   }
   return (
     <AuthShell title="That did not work" subtitle="Nothing was signed in.">
-      <Notice tone="red" icon="shield" className="mb-5">The request could not be finished. Ask for a new code on the other device.</Notice>
+      <div data-testid="signin-refused" className="mb-5"><Notice tone="red" icon="shield">The request could not be finished. Ask for a new code on the other device.</Notice></div>
       <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
       <TextAction href={devicesHref}>Back to Devices</TextAction>
     </AuthShell>

@@ -16,8 +16,9 @@ import { SignInFlow } from './sign-in'
 export function Authorize() {
   const [params] = useSearchParams()
   const visit = useVisit()
-  // A reload loses the part after # on purpose (it is memory only): the app has to start again.
-  if (!params.get('request') || visit.fragment === null) {
+  // The part after # is kept in memory through sign-in, the key step and approve, and forgotten when the
+  // request ends. Only a visit that never had it is incomplete (a reload loses it on purpose).
+  if (!params.get('request') || !visit.requestSeen) {
     return (
       <AuthShell title="This link is not complete" subtitle="Go back to the app and choose Sign in again.">
         <Notice tone="neutral" icon="info" className="mb-5">The sign-in request lives only on the page the app opened.</Notice>
@@ -87,9 +88,11 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
     const label = s.facts?.client_label.split(' ')[0] ?? 'the app'
     return (
       <AuthShell title="You're signed in" subtitle={`Taking you to ${label}...`}>
-        <Notice tone="green" icon="check" className="mb-5">
-          Signed in as {user.email}. If nothing happens, open {label} with the button below.
-        </Notice>
+        <div data-testid="signin-done" className="mb-5">
+          <Notice tone="green" icon="check">
+            Signed in as {user.email}. If nothing happens, open {label} with the button below.
+          </Notice>
+        </div>
         {done ? (
           <a href={done} className="block"><BBButton type="button" variant="amber" size="lg" className="w-full">Open {label}</BBButton></a>
         ) : (
@@ -103,9 +106,11 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
     const expired = s.kind === 'ended' && s.reason === 'expired'
     return (
       <AuthShell title={expired ? 'This request expired' : 'That did not work'} subtitle="Nothing was signed in.">
-        <Notice tone={expired ? 'neutral' : 'red'} icon={expired ? 'clock' : 'shield'} className="mb-5">
-          Go back to the app and choose Sign in again.
-        </Notice>
+        <div data-testid="signin-refused" className="mb-5">
+          <Notice tone={expired ? 'neutral' : 'red'} icon={expired ? 'clock' : 'shield'}>
+            Go back to the app and choose Sign in again.
+          </Notice>
+        </div>
         <a href="/"><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
       </AuthShell>
     )

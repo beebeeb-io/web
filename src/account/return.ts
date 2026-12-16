@@ -30,13 +30,15 @@ export function readReturn(value: string | null): ReturnTarget | null {
 interface Visit {
   /** The text after #, without the #. */
   fragment: string | null
+  /** A fragment was captured in this visit and stays true after it is forgotten: the request is not "incomplete" once it is done. */
+  requestSeen: boolean
   /** The client that sent the visit (a ?client_id= or the request's own), e.g. "pass-ios". */
   clientId: string | null
   /** A link carried a code. It is ignored; the page says so. */
   ignoredCode: boolean
 }
 
-let visit: Visit = { fragment: null, clientId: null, ignoredCode: false }
+let visit: Visit = { fragment: null, requestSeen: false, clientId: null, ignoredCode: false }
 const listeners = new Set<() => void>()
 
 function emit(): void {
@@ -52,6 +54,7 @@ export function captureVisit(win: Pick<Window, 'location' | 'history'> | undefin
   let search = location.search
   if (location.hash.length > 1) {
     visit.fragment = location.hash.slice(1)
+    visit.requestSeen = true
     changed = true
   }
   const params = new URLSearchParams(search)
@@ -76,6 +79,11 @@ export function captureVisit(win: Pick<Window, 'location' | 'history'> | undefin
   if (changed) emit()
 }
 
+/** The visit as it is now (for the page and its tests). */
+export function getVisit(): Readonly<Visit> {
+  return visit
+}
+
 export function visitFragment(): string | null {
   return visit.fragment
 }
@@ -95,7 +103,7 @@ export function forgetFragment(): void {
 }
 
 export function resetVisit(): void {
-  visit = { fragment: null, clientId: null, ignoredCode: false }
+  visit = { fragment: null, requestSeen: false, clientId: null, ignoredCode: false }
   emit()
 }
 

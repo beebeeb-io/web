@@ -132,9 +132,11 @@ export function AnotherDevice({
   return (
     <AuthShell title="Sign in with another device" subtitle={subtitle}>
       {ended && (
-        <Notice tone="red" icon="clock" className="mb-4">
-          {WHY[phase.why]}
-        </Notice>
+        <div data-testid="signin-refused" className="mb-4">
+          <Notice tone="red" icon="clock">
+            {WHY[phase.why]}
+          </Notice>
+        </div>
       )}
       {!ended && notice && (
         <Notice tone="amber" icon="info" className="mb-4">

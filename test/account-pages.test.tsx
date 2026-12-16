@@ -9,6 +9,7 @@ import {
   IGNORED_CODE_NOTICE,
   captureVisit,
   forgetFragment,
+  getVisit,
   isIosClient,
   noteClient,
   resetVisit,
@@ -53,6 +54,17 @@ describe('the part after # (AS-04)', () => {
     captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=abc#x').win)
     forgetFragment()
     expect(visitFragment()).toBeNull()
+  })
+
+  test('a finished request is not "incomplete": approve forgets the text, the page still goes on to the server address', () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=abc#beebeeb-link:v3:SECRET').win)
+    expect(getVisit().requestSeen).toBe(true)
+    forgetFragment() // what approver.tsx does when the request is over
+    expect(visitFragment()).toBeNull()
+    expect(getVisit().requestSeen).toBe(true)
+    // A visit that never had the text (reload) is the incomplete one.
+    resetVisit()
+    expect(getVisit().requestSeen).toBe(false)
   })
 
   test('is never written to storage', () => {

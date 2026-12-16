@@ -157,6 +157,7 @@ export function TwoFactorPrompt({
           autoComplete="one-time-code"
           name="totp-code"
           id="totp-code"
+          data-testid="totp-input"
           value={code}
           onChange={handleChange}
           onKeyDown={(e) => { if (e.key === 'Enter' && code.length === 6) void doSubmit(code) }}

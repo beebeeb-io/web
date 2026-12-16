@@ -370,11 +370,13 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
       title="You're signed in"
       subtitle={isStation ? 'Go back to your Station tab. It picks up the sign-in on its own.' : `Taking you to ${target.label}...`}
     >
-      <Notice tone="green" icon="check" className="mb-5">
+      <div data-testid="signin-done" className="mb-5">
+      <Notice tone="green" icon="check">
         {isStation
           ? 'If this tab stays open, you can close it, or open Station here.'
           : `If nothing happens, open ${target.label} with the button below.`}
       </Notice>
+      </div>
       <a href={target.url} className="block">
         <BBButton type="button" variant="amber" size="lg" className="w-full">
           Open {target.label}
