@@ -82,7 +82,7 @@ export function Sessions() {
       <Row label="New device" hint="Sign in an app, a browser or a Station that shows you a code.">
         <Link
           to="/device"
-          className="flex items-center gap-3 max-w-[560px] px-3.5 py-3 bg-paper border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
+          className="flex items-center gap-3 max-w-[520px] px-3.5 py-3 bg-paper border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
         >
           <Icon name="plus" size={14} className="text-ink-2 shrink-0" />
           <span className="flex-1 min-w-0">
