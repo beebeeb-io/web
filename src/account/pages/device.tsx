@@ -9,7 +9,7 @@ import { IGNORED_CODE_NOTICE, useVisit } from '../return'
 import { useApprover, type Approver } from './approver'
 import { Notice, TextAction } from './card'
 import { SignInGate } from './gate'
-import { groupCode } from './flow'
+import { groupCode, lookupFailure } from './flow'
 import { ResultCard, ReviewCard, StationCard } from './review'
 import { SignInFlow } from './sign-in'
 import type { AuthUser } from '@beebeeb/shared'
@@ -37,9 +37,12 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       setProblem('wrong')
       ap.reset()
     } else if (s.kind === 'failed' && s.atLookup) {
-      if (s.code === 'rate_limited') setBlockedMinutes(Math.max(1, Math.ceil((s.retryAfter ?? 60) / 60)))
-      else if (s.code === 'invalid_input') setProblem('shape')
-      else setProblem(s.code === 'network' ? 'network' : 'failed')
+      const f = lookupFailure(s.code, s.retryAfter)
+      if (f.kind === 'wrong') {
+        setWrong((n) => n + 1)
+        setProblem('wrong')
+      } else if (f.kind === 'blocked') setBlockedMinutes(f.minutes)
+      else setProblem(f.problem)
       ap.reset()
     }
   }, [s, ap])

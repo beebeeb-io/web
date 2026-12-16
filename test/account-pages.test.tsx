@@ -16,7 +16,7 @@ import {
   safeRedirect,
   visitFragment,
 } from '../src/account/return'
-import { describeBrowser, groupCode, sendWire } from '../src/account/pages/flow'
+import { describeBrowser, groupCode, lookupFailure, sendWire } from '../src/account/pages/flow'
 import { measuredRows } from '../src/account/pages/review'
 import { SignInFlow } from '../src/account/pages/sign-in'
 
@@ -184,5 +184,18 @@ describe('small helpers', () => {
     const rows = measuredRows({ measured: { country: 'DE', same_network: false, address: '203.0.113.x', at: null } } as never)
     expect(rows.find((r) => r.label === 'Network')?.tone).toBe('red')
     expect(rows.find((r) => r.label === 'Network address')?.value).toBe('203.0.113.x')
+  })
+})
+
+describe('/device lookup failures (account-signin fix E)', () => {
+  test('an unknown or used code (request_not_found) is a wrong code, not "could not look up"', () => {
+    expect(lookupFailure('request_not_found')).toEqual({ kind: 'wrong' })
+  })
+  test('429 blocks entry with the minutes left; other errors stay generic', () => {
+    expect(lookupFailure('rate_limited', 480)).toEqual({ kind: 'blocked', minutes: 8 })
+    expect(lookupFailure('rate_limited')).toEqual({ kind: 'blocked', minutes: 1 })
+    expect(lookupFailure('invalid_input')).toEqual({ kind: 'problem', problem: 'shape' })
+    expect(lookupFailure('network')).toEqual({ kind: 'problem', problem: 'network' })
+    expect(lookupFailure('boom')).toEqual({ kind: 'problem', problem: 'failed' })
   })
 })

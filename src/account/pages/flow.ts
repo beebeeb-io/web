@@ -120,6 +120,20 @@ export function errorCode(err: unknown): { code: string; retryAfter?: number } {
   return { code: msg.split(/[ (:]/)[0] || 'failed' }
 }
 
+/** What the code entry shows for a lookup that failed with core's error `code` (AS-06b and its siblings). */
+export type LookupFailure =
+  | { kind: 'wrong' }
+  | { kind: 'blocked'; minutes: number }
+  | { kind: 'problem'; problem: 'shape' | 'network' | 'failed' }
+
+export function lookupFailure(code: string, retryAfter?: number): LookupFailure {
+  // An unknown or used code reaches core as the server's 404, which core reports as request_not_found.
+  if (code === 'request_not_found') return { kind: 'wrong' }
+  if (code === 'rate_limited') return { kind: 'blocked', minutes: Math.max(1, Math.ceil((retryAfter ?? 60) / 60)) }
+  if (code === 'invalid_input') return { kind: 'problem', problem: 'shape' }
+  return { kind: 'problem', problem: code === 'network' ? 'network' : 'failed' }
+}
+
 /** "Firefox on macOS", from the browser's own words. A name for the device list, nothing more. */
 export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
