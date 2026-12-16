@@ -1,0 +1,205 @@
+// The review of a request (AS-07, AS-07b, AS-08) and its results (AS-09 to AS-09d). What Beebeeb
+// measured is kept apart from what the device says about itself, which can be wrong (I6.4).
+import { useState } from 'react'
+import { BBButton, BBInput, Icon } from '@beebeeb/shared'
+import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
+import { FactTable, Notice, TextAction } from './card'
+import type { EndCode, RequestFacts } from './flow'
+
+function place(country?: string | null): string {
+  if (!country) return 'Unknown'
+  try {
+    return new Intl.DisplayNames(['en'], { type: 'region' }).of(country.toUpperCase()) ?? country
+  } catch {
+    return country
+  }
+}
+
+function clock(iso?: string | null): string {
+  if (!iso) return 'Just now'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? 'Just now' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+}
+
+const KIND: Record<string, string> = {
+  browser: 'Browser',
+  extension: 'Browser extension',
+  desktop: 'Computer',
+  ios: 'iPhone or iPad',
+  android: 'Phone',
+  cli: 'Command line',
+  station: 'Station',
+}
+
+export function measuredRows(f: RequestFacts) {
+  const same = f.measured.same_network
+  return [
+    { label: 'Approximate place', value: place(f.measured.country), tone: same === false ? ('red' as const) : undefined },
+    {
+      label: 'Network',
+      value: same === true ? 'Same as yours' : same === false ? 'Not the one you use now' : 'Unknown',
+      tone: same === false ? ('red' as const) : undefined,
+    },
+    ...(f.measured.address ? [{ label: 'Network address', value: f.measured.address, mono: true }] : []),
+    { label: 'Asked at', value: clock(f.measured.at) },
+  ]
+}
+
+export function ReviewCard({
+  facts,
+  error,
+  onApprove,
+  onDeny,
+  onOther,
+  busy,
+}: {
+  facts: RequestFacts
+  error?: string
+  onApprove: () => void
+  onDeny: () => void
+  /** "Type another code" (the /device page). */
+  onOther?: () => void
+  busy?: boolean
+}) {
+  const notOnNetwork = facts.measured.same_network === false
+  return (
+    <AuthShell wide title={`Sign in ${facts.device_name}?`} subtitle="Someone asked to sign in. Approve only if that was you, just now.">
+      {notOnNetwork && (
+        <Notice tone="red" icon="shield" className="mb-5">
+          That device is not on your network. If someone sent you its code, or asked you to approve it, choose Deny.
+        </Notice>
+      )}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <FactTable title="Measured by Beebeeb" rows={measuredRows(facts)} />
+        <FactTable
+          title="Said by the device, can be wrong"
+          rows={[
+            { label: 'Name', value: facts.device_name },
+            { label: 'App', value: `${facts.client_label}${facts.version ? ' ' + facts.version : ''}` },
+            { label: 'Kind', value: KIND[facts.device_kind] ?? facts.device_kind },
+          ]}
+        />
+      </div>
+      <p className="text-[13px] text-ink-2 mt-4 leading-relaxed">It gets your keys, encrypted for that device, and can open all your data.</p>
+      {error && <Notice tone="red" icon="shield" className="mt-3">{error}</Notice>}
+      <div className="grid grid-cols-2 gap-3 mt-4">
+        <BBButton type="button" size="lg" onClick={onDeny} disabled={busy}>Deny</BBButton>
+        <BBButton type="button" variant="amber" size="lg" onClick={onApprove} disabled={busy}>Approve</BBButton>
+      </div>
+      {onOther && <TextAction onClick={onOther}>Type another code</TextAction>}
+    </AuthShell>
+  )
+}
+
+/** A Station asks for no keys (AS-08): compare the check words, name it, connect. */
+export function StationCard({
+  facts,
+  onConnect,
+  onDiffer,
+  onOther,
+}: {
+  facts: RequestFacts
+  onConnect: (name: string) => void
+  onDiffer: () => void
+  onOther?: () => void
+}) {
+  const [name, setName] = useState(facts.device_name)
+  const words = facts.check_words ?? []
+  return (
+    <AuthShell wide title="Connect this Station to your account?" subtitle="It gets no keys. It cannot open your files, your passwords or your notes.">
+      <div className="rounded-md border border-line bg-paper-2 px-3.5 py-3 mb-5">
+        <h3 className="text-[14px] font-medium text-ink">Compare the check words</h3>
+        <p className="text-[13px] text-ink-3 mt-0.5">The Station shows the same four. If they differ, stop.</p>
+        <div className="flex flex-wrap gap-x-8 gap-y-1 mt-3 font-mono text-[20px] text-ink" aria-label="Check words">
+          {words.map((w, i) => (
+            <span key={i}>{w}</span>
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="flex flex-col gap-4 min-w-0">
+          <FactTable title="Measured by Beebeeb" rows={measuredRows(facts).filter((r) => r.label !== 'Network address')} />
+          <div>
+            <BBInput
+              label="Name, said by the Station"
+              value={name}
+              onChange={(e) => setName(e.currentTarget.value)}
+              maxLength={60}
+              trailing={<Icon name="edit" size={14} className="text-ink-3" />}
+            />
+          </div>
+        </div>
+        {facts.scopes && facts.scopes.length > 0 && (
+          <div className="min-w-0">
+            <h3 className="text-[13px] font-medium text-ink-2 mb-2">What it may do</h3>
+            <ul className="border border-line rounded-md divide-y divide-line bg-paper">
+              {facts.scopes.map((s) => (
+                <li key={s} className="px-3 py-2.5 text-[13px] text-ink">{s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+      <div className="grid grid-cols-2 gap-3 mt-5">
+        <BBButton type="button" size="lg" onClick={onDiffer}>They differ</BBButton>
+        <BBButton type="button" variant="amber" size="lg" onClick={() => onConnect(name)}>The words match, connect</BBButton>
+      </div>
+      {onOther && <TextAction onClick={onOther}>Type another code</TextAction>}
+    </AuthShell>
+  )
+}
+
+/** The result screens. */
+export function ResultCard({
+  kind,
+  facts,
+  onAgain,
+  devicesHref = '/sessions',
+}: {
+  kind: 'approved' | EndCode
+  facts: RequestFacts | null
+  onAgain: () => void
+  devicesHref?: string
+}) {
+  if (kind === 'approved') {
+    return (
+      <AuthShell title="Approved" subtitle={facts ? `${facts.client_label} is signed in on ${facts.device_name}.` : 'The device is signed in.'}>
+        <Notice tone="green" icon="check" className="mb-5">You can remove that device any time in Devices.</Notice>
+        <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
+      </AuthShell>
+    )
+  }
+  if (kind === 'denied') {
+    return (
+      <AuthShell title="Denied" subtitle="Nothing was signed in.">
+        <Notice tone="neutral" icon="x" className="mb-5">If someone sent you that code, don't use their next one.</Notice>
+        <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
+      </AuthShell>
+    )
+  }
+  if (kind === 'expired') {
+    return (
+      <AuthShell title="This request expired" subtitle="A request lasts 10 minutes. Nothing was approved.">
+        <Notice tone="neutral" icon="clock" className="mb-5">If it was you, ask for a new code on the other device.</Notice>
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
+        <TextAction href={devicesHref}>Back to Devices</TextAction>
+      </AuthShell>
+    )
+  }
+  if (kind === 'wrong_code') {
+    return (
+      <AuthShell title="The code did not match" subtitle="No keys were shared.">
+        <Notice tone="red" icon="shield" className="mb-5">The new device now shows a fresh code. Type that one, all 12 characters.</Notice>
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type the new code</BBButton>
+        <TextAction href={devicesHref}>Back to Devices</TextAction>
+      </AuthShell>
+    )
+  }
+  return (
+    <AuthShell title="That did not work" subtitle="Nothing was signed in.">
+      <Notice tone="red" icon="shield" className="mb-5">The request could not be finished. Ask for a new code on the other device.</Notice>
+      <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
+      <TextAction href={devicesHref}>Back to Devices</TextAction>
+    </AuthShell>
+  )
+}

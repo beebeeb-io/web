@@ -1,4 +1,6 @@
-// The fixed ?return= map for /sign-in. A name, never a URL: anything not listed is ignored.
+// What one visit to account.beebeeb.io remembers, in memory only, and the fixed ?return= map for /sign-in.
+// A name, never a URL: anything not listed is ignored.
+import { useSyncExternalStore } from 'react'
 
 export type ReturnName = 'station' | 'drive' | 'pass'
 
@@ -18,4 +20,137 @@ const TARGETS: Record<ReturnName, ReturnTarget> = {
 export function readReturn(value: string | null): ReturnTarget | null {
   if (value === null) return null
   return Object.prototype.hasOwnProperty.call(TARGETS, value) ? TARGETS[value as ReturnName] : null
+}
+
+// ── The visit ──────────────────────────────────────────────────────────
+// The part after # of /authorize is the QR text of the app that sent you: it proves the request
+// is real. It is taken out of the address bar at once and kept here, never in storage, until the
+// request is done or the page is left. Never log it.
+
+interface Visit {
+  /** The text after #, without the #. */
+  fragment: string | null
+  /** The client that sent the visit (a ?client_id= or the request's own), e.g. "pass-ios". */
+  clientId: string | null
+  /** A link carried a code. It is ignored; the page says so. */
+  ignoredCode: boolean
+}
+
+let visit: Visit = { fragment: null, clientId: null, ignoredCode: false }
+const listeners = new Set<() => void>()
+
+function emit(): void {
+  visit = { ...visit }
+  for (const l of listeners) l()
+}
+
+/** Read the address once: take the fragment out of the bar, note the client, drop any ?code=. */
+export function captureVisit(win: Pick<Window, 'location' | 'history'> | undefined = typeof window === 'undefined' ? undefined : window): void {
+  if (!win) return
+  const { location, history } = win
+  let changed = false
+  let search = location.search
+  if (location.hash.length > 1) {
+    visit.fragment = location.hash.slice(1)
+    changed = true
+  }
+  const params = new URLSearchParams(search)
+  const client = params.get('client_id')
+  if (client && /^[a-z0-9-]{1,40}$/.test(client) && client !== visit.clientId) {
+    visit.clientId = client
+    changed = true
+  }
+  if (params.has('code')) {
+    params.delete('code')
+    search = params.toString() ? '?' + params.toString() : ''
+    visit.ignoredCode = true
+    changed = true
+  }
+  if (location.hash || search !== location.search) {
+    try {
+      history.replaceState(history.state, '', location.pathname + search)
+    } catch {
+      // A sandboxed frame: the fragment stays in the bar, but is also kept here.
+    }
+  }
+  if (changed) emit()
+}
+
+export function visitFragment(): string | null {
+  return visit.fragment
+}
+
+/** The client of this request is now known (from the lookup). */
+export function noteClient(clientId: string): void {
+  if (visit.clientId === clientId) return
+  visit.clientId = clientId
+  emit()
+}
+
+/** The request is over (approved, denied, left): forget the fragment. */
+export function forgetFragment(): void {
+  if (visit.fragment === null) return
+  visit.fragment = null
+  emit()
+}
+
+export function resetVisit(): void {
+  visit = { fragment: null, clientId: null, ignoredCode: false }
+  emit()
+}
+
+/** Visits from an -ios client show no sign-up, plan or price link on any page (I8, App Review 3.1.1). */
+export function isIosClient(clientId: string | null): boolean {
+  return clientId !== null && clientId.endsWith('-ios')
+}
+
+export function useVisit(): Visit & { ios: boolean } {
+  const v = useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb)
+      return () => listeners.delete(cb)
+    },
+    () => visit,
+    () => visit,
+  )
+  return { ...v, ios: isIosClient(v.clientId) }
+}
+
+/** What the page tells a person whose link carried a code. */
+export const IGNORED_CODE_NOTICE = 'This link contained a code. We ignored it.'
+
+/**
+ * Where "Continue" may send the browser: only the address the server returned, and never a
+ * script, data or file address. A custom app scheme (beebeeb-pass://signin) is fine.
+ */
+export function safeRedirect(url: string): string | null {
+  try {
+    const u = new URL(url)
+    const scheme = u.protocol.toLowerCase()
+    if (['javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:'].includes(scheme)) return null
+    return u.href
+  } catch {
+    return null
+  }
+}
+
+/** The short name of a client for a sentence: "Pass on this iPhone". */
+export function clientPhrase(clientId: string | null): string | null {
+  switch (clientId) {
+    case 'pass-ios':
+      return 'Pass on this iPhone'
+    case 'drive-ios':
+      return 'Drive on this iPhone'
+    case 'pass-extension':
+    case 'pass-web':
+      return 'Pass in this browser'
+    case 'drive-web':
+      return 'Drive in this browser'
+    case 'pass-desktop':
+      return 'Pass on this computer'
+    case 'drive-desktop':
+      return 'Drive on this computer'
+    default:
+      return null
+  }
 }

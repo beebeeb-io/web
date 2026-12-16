@@ -1,5 +1,7 @@
-// /sessions: every device and browser signed in to the account; end one, or all others.
+// /sessions (Devices, AS-10): "Sign in a new device" on top, then every device and browser signed in
+// to the account; remove one, or sign out everywhere else.
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { BBButton, BBChip, Icon, type AccountSession, type IconName } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { endOtherSessions, endSession, getSessions } from '../api'
@@ -9,11 +11,17 @@ function kindIcon(kind: string): IconName {
   switch (kind) {
     case 'cli': return 'file-code'
     case 'desktop': return 'settings'
+    case 'station': return 'cloud'
     case 'api': return 'link'
     case 'ios':
     case 'android': return 'shield'
     default: return 'cloud'
   }
+}
+
+const KIND_LABEL: Record<string, string> = { cli: 'Command line', desktop: 'Desktop app', api: 'Access token', ios: 'iPhone app', android: 'Android app', station: 'Station', web: 'Browser', browser: 'Browser' }
+function kindLabel(kind: string): string {
+  return KIND_LABEL[kind] ?? 'Browser'
 }
 
 function lastActive(iso: string): string {
@@ -43,9 +51,9 @@ export function Sessions() {
       await endSession(id)
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.id !== id) : prev))
       setEnding(null)
-      showToast({ icon: 'check', title: 'Session ended' })
+      showToast({ icon: 'check', title: 'Device removed' })
     } catch {
-      showToast({ icon: 'x', title: 'Could not end that session. Try again.', danger: true })
+      showToast({ icon: 'x', title: 'Could not remove that device. Try again.', danger: true })
     }
   }, [showToast])
 
@@ -55,9 +63,9 @@ export function Sessions() {
       const n = await endOtherSessions()
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current) : prev))
       setConfirmAll(false)
-      showToast({ icon: 'check', title: `Ended ${n} other ${n === 1 ? 'session' : 'sessions'}` })
+      showToast({ icon: 'check', title: `Signed out ${n} other ${n === 1 ? 'device' : 'devices'}` })
     } catch {
-      showToast({ icon: 'x', title: 'Could not end the other sessions. Try again.', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other devices. Try again.', danger: true })
     } finally {
       setEndingAll(false)
     }
@@ -68,20 +76,33 @@ export function Sessions() {
   return (
     <AccountShell>
       <PageHeader
-        title="Sessions"
-        subtitle="Every device and browser signed in to your account. End any you don't recognise, then change your password in Drive."
+        title="Devices"
+        subtitle="Every device and browser signed in to your account. Remove any you don't recognise, then change your password in Drive."
       />
+      <Row label="New device" hint="Sign in an app, a browser or a Station that shows you a code.">
+        <Link
+          to="/device"
+          className="flex items-center gap-3 max-w-[560px] px-3.5 py-3 bg-paper border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
+        >
+          <Icon name="plus" size={14} className="text-ink-2 shrink-0" />
+          <span className="flex-1 min-w-0">
+            <span className="block text-[14px] text-ink">Sign in a new device</span>
+            <span className="block text-[13px] text-ink-3">Type the code it shows</span>
+          </span>
+          <Icon name="chevron-right" size={14} className="text-ink-3 shrink-0" />
+        </Link>
+      </Row>
       <Row
         label="Signed in now"
-        hint="Ending a session signs that device out at once. Its files stay safe; it just has to sign in again."
+        hint="Removing a device signs it out at once. It has to sign in again to come back."
       >
         <div className="flex flex-col gap-2 max-w-[520px]">
           {sessions === null ? (
             <Spinner />
           ) : sessions === 'error' ? (
-            <p className="text-[12.5px] text-ink-3 py-2">Could not load your sessions. Reload to try again.</p>
+            <p className="text-[12.5px] text-ink-3 py-2">Could not load your devices. Reload to try again.</p>
           ) : sessions.length === 0 ? (
-            <p className="text-[12.5px] text-ink-3 py-2">No sessions to show.</p>
+            <p className="text-[12.5px] text-ink-3 py-2">No devices to show.</p>
           ) : (
             <ul className="flex flex-col gap-2">
               {sessions.map((s) => (
@@ -103,18 +124,19 @@ export function Sessions() {
                         {s.is_current && <BBChip variant="amber">This browser</BBChip>}
                       </div>
                       <div className="text-[11px] font-mono text-ink-3">
-                        {lastActive(s.last_active_at ?? s.created_at)}
+                        {kindLabel(s.device_kind)}{' · '}{lastActive(s.last_active_at ?? s.created_at)}
                         {s.country_code && <> · {s.country_code}</>}
+                        {s.device_kind === 'station' && <> · Has no keys</>}
                       </div>
                     </div>
                     {!s.is_current && (
-                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(s.id)}>End</BBButton>
+                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(s.id)}>Remove</BBButton>
                     )}
                   </div>
                   {ending === s.id && (
                     <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                       <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">{s.device_name} will be signed out.</span>
-                      <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>End session</BBButton>
+                      <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>Remove device</BBButton>
                       <BBButton size="sm" variant="ghost" onClick={() => setEnding(null)}>Cancel</BBButton>
                     </div>
                   )}
@@ -126,17 +148,17 @@ export function Sessions() {
             confirmAll ? (
               <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                 <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">
-                  {others === 1 ? 'The other session' : `All ${others} other sessions`} will be signed out. This browser stays signed in.
+                  {others === 1 ? 'The other device' : `All ${others} other devices`} will be signed out. This browser stays signed in.
                 </span>
                 <BBButton size="sm" variant="danger" onClick={() => void endAll()} disabled={endingAll}>
-                  {endingAll ? 'Ending...' : 'End all others'}
+                  {endingAll ? 'Signing out...' : 'Sign out everywhere else'}
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(false)} disabled={endingAll}>Cancel</BBButton>
               </div>
             ) : (
               <div className="pt-1">
                 <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red">
-                  End all other sessions
+                  Sign out everywhere else
                 </BBButton>
               </div>
             )

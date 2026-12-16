@@ -1,16 +1,33 @@
 // The account app: theme, router, session, toasts and the routes of account.beebeeb.io.
 // No Drive provider is mounted here (no keys, vault, sync or drive data).
-import { Component, type ReactNode } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { Component, useEffect, type ReactNode } from 'react'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ThemeProvider } from '../lib/theme-context'
 import { reportError } from '@beebeeb/shared'
 import { ToastProvider } from '../components/toast'
 import { SessionProvider, useSession } from './session'
+import { onRouteChange } from './key'
+import { captureVisit } from './return'
 import { SignIn } from './pages/sign-in'
+import { Authorize } from './pages/authorize'
+import { Device } from './pages/device'
 import { Overview } from './pages/overview'
 import { Security } from './pages/security'
 import { Sessions } from './pages/sessions'
 import { SignOut } from './pages/sign-out'
+
+// The part after # of /authorize is taken out of the address bar before anything renders.
+captureVisit()
+
+/** The key is freed when the route leaves the sign-in flow; a new # or ?code= is taken out of the bar. */
+function RouteWatcher() {
+  const location = useLocation()
+  useEffect(() => {
+    captureVisit()
+    onRouteChange(location.pathname)
+  }, [location])
+  return null
+}
 
 /** A crash shows a plain message instead of a blank page. (Drive's boundary renders a Drive page.) */
 class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -53,10 +70,13 @@ export function AccountApp() {
     <ErrorBoundary>
       <ThemeProvider>
         <BrowserRouter>
+          <RouteWatcher />
           <SessionProvider>
             <ToastProvider>
               <Routes>
                 <Route path="/sign-in" element={<SignIn />} />
+                <Route path="/authorize" element={<Authorize />} />
+                <Route path="/device" element={<Device />} />
                 <Route path="/sign-out" element={<SignOut />} />
                 <Route path="/" element={<Guard><Overview /></Guard>} />
                 <Route path="/security" element={<Guard><Security /></Guard>} />

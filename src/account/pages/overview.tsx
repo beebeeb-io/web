@@ -1,6 +1,7 @@
 // / : who is signed in, the apps this account opens, and where the rest of the settings live.
 import { Link } from 'react-router-dom'
 import { BBChip, BBProductIcon, Icon, type IconName } from '@beebeeb/shared'
+import { useVisit } from '../return'
 import { useSession } from '../session'
 import { StationMark } from '../station-mark'
 import { AccountShell, DRIVE_URL, PageHeader, Row } from '../shell'
@@ -34,6 +35,8 @@ const IN_DRIVE: { label: string; what: string; path: string; icon: IconName }[] 
 export function Overview() {
   const { user } = useSession()
   const twoStep = !!user?.totp_enabled
+  // A visit from an -ios app shows no plan or price link (App Review 3.1.1).
+  const { ios } = useVisit()
 
   return (
     <AccountShell>
@@ -97,7 +100,7 @@ export function Overview() {
 
       <Row label="In Drive settings" hint="These use your encryption keys, so for now you change them in Drive.">
         <ul className="flex flex-col max-w-[560px] border border-line rounded-md overflow-hidden">
-          {IN_DRIVE.map((item) => (
+          {IN_DRIVE.filter((item) => !(ios && item.path === '/settings/billing')).map((item) => (
             <li key={item.path} className="border-b border-line last:border-b-0">
               <a
                 href={`${DRIVE_URL}${item.path}`}

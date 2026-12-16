@@ -43,7 +43,7 @@ export function SignOut() {
         <Icon name="info" size={14} className="text-amber-deep shrink-0 mt-px" />
         <p className="text-xs text-ink-2 leading-relaxed">
           Drive and Station share this sign-in, so this signs this browser out of both. Pass signs in and out on its own. Other devices stay signed in;
-          end them on the <Link to="/sessions" className="text-amber-deep hover:underline">Sessions</Link> page.
+          end them on the <Link to="/sessions" className="text-amber-deep hover:underline">Devices</Link> page.
         </p>
       </div>
       {error && <p role="alert" className="text-xs text-red mb-3">{error}</p>}
