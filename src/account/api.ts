@@ -2,6 +2,7 @@
 // helpers store the session token and e-mail in localStorage after a sign-in. This origin keeps
 // nothing: the session is the httpOnly cookie on the API, and every call carries it.
 import {
+  ApiError,
   markSessionConfirmed,
   clearSessionConfirmed,
   request,
@@ -10,8 +11,10 @@ import {
   type AuthUser,
   type MySignInsResponse,
   type PasskeyInfo,
+  type PasskeyLoginStartResponse,
   type TotpSetupResponse,
 } from '@beebeeb/shared'
+import { dropAccountKey } from './key'
 
 export const API_URL: string = import.meta.env.VITE_API_URL || 'https://api.beebeeb.io'
 setApiUrl(API_URL)
@@ -24,8 +27,10 @@ export async function getMe(): Promise<AuthUser> {
   return user
 }
 
-/** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too. */
+/** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too.
+ *  The account key goes first, whatever the API answers (I8: freed on sign-out). */
 export async function signOut(): Promise<void> {
+  dropAccountKey()
   await request<void>('/api/v1/auth/logout', { method: 'POST' })
   clearSessionConfirmed()
 }
@@ -112,4 +117,63 @@ export async function endOtherSessions(): Promise<number> {
     method: 'POST',
   })
   return data.revoked
+}
+
+// ── The account key's copies (I8, task 08) ─────────────────────────────
+// Each answer is an opaque blob only core can open. Never log one.
+
+export interface PasswordCopyState {
+  /** A copy exists for the account's current password. */
+  stored: boolean
+  /** The account's password_counter: send it back with a PUT. */
+  passwordCounter: number
+  /** Base64, 93 bytes. Only for a session from a password sign-in in the last 10 minutes. */
+  passwordWrap: string | null
+}
+
+export async function getPasswordCopy(): Promise<PasswordCopyState> {
+  const data = await request<{ stored: boolean; password_counter: number; password_wrap?: string }>(
+    '/api/v1/auth/password-wrap',
+  )
+  return { stored: data.stored, passwordCounter: data.password_counter, passwordWrap: data.password_wrap ?? null }
+}
+
+/** Store a fresh password copy. Same step-up as change-password: a token from confirmPassword(). */
+export async function putPasswordCopy(passwordWrap: string, passwordCounter: number, confirmToken: string): Promise<void> {
+  await request<void>('/api/v1/auth/password-wrap', {
+    method: 'PUT',
+    headers: { 'X-Confirm-Token': confirmToken },
+    body: JSON.stringify({ password_wrap: passwordWrap, password_counter: passwordCounter }),
+  })
+}
+
+/** The passkey copy (escrow) of the master key for one credential, base64; null when there is none. */
+export async function getPasskeyCopy(credentialId: string): Promise<string | null> {
+  try {
+    const data = await request<{ encrypted_vault_key: string }>(
+      `/api/v1/auth/vault-key-escrow/${encodeURIComponent(credentialId)}`,
+    )
+    return data.encrypted_vault_key
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
+  }
+}
+
+// ── Passkey sign-in, the server half ───────────────────────────────────
+// The finish answer may carry a session_token: it is never read or kept here (the cookie is the session).
+
+export async function passkeyLoginStart(email: string): Promise<PasskeyLoginStartResponse> {
+  return request<PasskeyLoginStartResponse>('/api/v1/auth/passkey/login-start', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })
+}
+
+export async function passkeyLoginFinish(credential: unknown, authState: string, userId: string): Promise<{ userId: string | null }> {
+  const data = await request<{ user_id?: string }>('/api/v1/auth/passkey/login-finish', {
+    method: 'POST',
+    body: JSON.stringify({ credential, auth_state: authState, user_id: userId }),
+  })
+  return { userId: data.user_id ?? null }
 }
