@@ -107,6 +107,16 @@ export function resetVisit(): void {
   emit()
 }
 
+/**
+ * A page address inside the account site that keeps this visit's client (not a secret) in ?client_id=,
+ * so a full page load (a link, a reload) still knows an -ios visit. Never carries the fragment or a code.
+ */
+export function withClient(path: string): string {
+  const id = visit.clientId
+  if (!id || !/^[a-z0-9-]{1,40}$/.test(id)) return path
+  return path + (path.includes('?') ? '&' : '?') + 'client_id=' + encodeURIComponent(id)
+}
+
 /** Visits from an -ios client show no sign-up, plan or price link on any page (I8, App Review 3.1.1). */
 export function isIosClient(clientId: string | null): boolean {
   return clientId !== null && clientId.endsWith('-ios')

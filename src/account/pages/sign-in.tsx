@@ -11,7 +11,7 @@ import { opaqueLoginStart as wasmLoginStart, opaqueLoginFinish as wasmLoginFinis
 import { getMe, opaqueLoginFinish, opaqueLoginStart, verifyTwoStep } from '../api'
 import { AccountKeyError, dropAccountKey, openAccountKey } from '../key'
 import { PasskeyCancelledError, signInWithPasskey } from '../passkey'
-import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit, type ReturnTarget } from '../return'
+import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit, withClient, type ReturnTarget } from '../return'
 import { useSession } from '../session'
 import { DRIVE_URL } from '../shell'
 import { AnotherDevice } from './another-device'
@@ -382,7 +382,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
           Open {target.label}
         </BBButton>
       </a>
-      <a href="/" className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
+      <a href={withClient('/')} className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
         Go to your account instead
       </a>
     </AuthShell>

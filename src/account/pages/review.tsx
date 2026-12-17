@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
+import { withClient } from '../return'
 import { FactTable, Notice, TextAction } from './card'
 import { browserSystem, clientLabel, clientName, type EndCode, type RequestFacts } from './flow'
 
@@ -167,7 +168,7 @@ export function ResultCard({
   kind,
   facts,
   onAgain,
-  devicesHref = '/sessions',
+  devicesHref = withClient('/sessions'),
 }: {
   kind: 'approved' | EndCode
   facts: RequestFacts | null

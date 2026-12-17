@@ -5,7 +5,7 @@ import { type FormEvent, useEffect, useState } from 'react'
 import { WasmApproval } from 'beebeeb-wasm-account'
 import { BBButton, BBInput } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
-import { IGNORED_CODE_NOTICE, useVisit } from '../return'
+import { IGNORED_CODE_NOTICE, useVisit, withClient } from '../return'
 import { useApprover, type Approver } from './approver'
 import { Notice, TextAction } from './card'
 import { SignInGate } from './gate'
@@ -132,7 +132,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
         <BBButton type="submit" data-testid="approve-continue" variant="amber" size="lg" className="w-full mt-4 disabled:opacity-45 disabled:cursor-not-allowed" disabled={!valid || lookup || blockedMinutes !== null}>
           {lookup ? 'Looking...' : 'Continue'}
         </BBButton>
-        <TextAction href="/sessions">Back to Devices</TextAction>
+        <TextAction href={withClient('/sessions')}>Back to Devices</TextAction>
       </form>
     </AuthShell>
   )

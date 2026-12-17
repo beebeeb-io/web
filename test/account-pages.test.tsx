@@ -15,6 +15,7 @@ import {
   resetVisit,
   safeRedirect,
   visitFragment,
+  withClient,
 } from '../src/account/return'
 import { SERVER_DEVICE_KINDS, WEB_DEVICE_KIND, accountName, browserSystem, clientLabel, clientName, describeBrowser, firstName, groupCode, lookupFailure, sendWire } from '../src/account/pages/flow'
 import { measuredRows } from '../src/account/pages/review'
@@ -97,6 +98,21 @@ describe('a code in a link', () => {
     )
     expect(html).toContain(IGNORED_CODE_NOTICE.replace("'", '&#x27;'))
     expect(html).not.toContain('K7QM4WTD9HXP')
+  })
+})
+
+describe('an -ios visit survives a full page load', () => {
+  test('the link out keeps the client id, never the fragment, and a reload reads it again', () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=a&client_id=pass-ios#SECRETFRAG').win)
+    const href = withClient('/')
+    expect(href).toBe('/?client_id=pass-ios')
+    expect(href).not.toContain('SECRETFRAG')
+    resetVisit() // the next page load starts with empty memory
+    captureVisit(fakeWindow('https://account.beebeeb.io' + href).win)
+    expect(isIosClient(getVisit().clientId)).toBe(true)
+  })
+  test('a visit with no client adds nothing', () => {
+    expect(withClient('/sessions')).toBe('/sessions')
   })
 })
 

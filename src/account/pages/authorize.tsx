@@ -6,7 +6,7 @@ import { useSearchParams } from 'react-router-dom'
 import { WasmApproval } from 'beebeeb-wasm-account'
 import { BBButton, BBChip, type AuthUser } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
-import { clientPhrase, safeRedirect, useVisit, visitFragment } from '../return'
+import { clientPhrase, safeRedirect, useVisit, visitFragment, withClient } from '../return'
 import { useSession } from '../session'
 import { useApprover } from './approver'
 import { Notice } from './card'
@@ -23,7 +23,7 @@ export function Authorize() {
     return (
       <AuthShell title="This link is not complete" subtitle="Go back to the app and choose Sign in again.">
         <Notice tone="neutral" icon="info" className="mb-5">The sign-in request lives only on the page the app opened.</Notice>
-        <a href="/"><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
+        <a href={withClient('/')}><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
       </AuthShell>
     )
   }
@@ -99,9 +99,9 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
         {done ? (
           <a href={done} className="block"><BBButton type="button" variant="amber" size="lg" className="w-full">Open {label}</BBButton></a>
         ) : (
-          <a href="/sessions" className="block"><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
+          <a href={withClient('/sessions')} className="block"><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
         )}
-        <a href="/" className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">Go to your account instead</a>
+        <a href={withClient('/')} className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">Go to your account instead</a>
       </AuthShell>
     )
   }
@@ -114,7 +114,7 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
             Go back to the app and choose Sign in again.
           </Notice>
         </div>
-        <a href="/"><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
+        <a href={withClient('/')}><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
       </AuthShell>
     )
   }
