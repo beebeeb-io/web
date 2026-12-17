@@ -74,7 +74,7 @@ export function AnotherDevice({
       try {
         const started = await sendWire(si.start() as WireRequest, ctl.signal)
         const shown = si.onStarted(started.status, started.text, started.retryAfter) as Shown
-        qr = await QRCode.toDataURL(shown.qrText, { margin: 1, width: 328, errorCorrectionLevel: 'M' })
+        qr = await QRCode.toDataURL(shown.qrText, { margin: 1, width: 312, errorCorrectionLevel: 'M' })
         code = groupCode(shown.typedCode)
         if (!live()) return
         const endsAt = Date.now() + shown.expiresIn * 1000
@@ -143,12 +143,12 @@ export function AnotherDevice({
           {notice}
         </Notice>
       )}
-      <div className="flex flex-col sm:flex-row gap-4 sm:gap-5 items-start">
-        <div className={`shrink-0 rounded-md border border-line bg-white p-2 ${ended ? 'opacity-40' : ''}`}>
+      <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
+        <div className="shrink-0 rounded-md border border-line bg-white p-2">
           {shown?.qr ? (
-            <img src={shown.qr} alt="QR code to scan on a device that is signed in" width={164} height={164} className="block w-[164px] h-[164px]" />
+            <img src={shown.qr} alt="QR code to scan on a device that is signed in" width={156} height={156} className={`block w-[156px] h-[156px] ${ended ? 'opacity-40' : ''}`} />
           ) : (
-            <div className="w-[164px] h-[164px] flex items-center justify-center">
+            <div className="w-[156px] h-[156px] flex items-center justify-center">
               <span className="w-5 h-5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
             </div>
           )}
@@ -163,7 +163,7 @@ export function AnotherDevice({
         </ol>
       </div>
 
-      <div className="flex items-center justify-between gap-3 mt-5 px-3.5 py-3 rounded-md border border-line bg-paper-2">
+      <div className="flex items-center justify-between gap-3 mt-4 px-3.5 py-2 rounded-md border border-line bg-paper-2">
         <div className="min-w-0">
           <div className={`font-mono text-[17px] tracking-wide ${ended ? 'text-ink-4' : 'text-ink'}`} aria-label="Code to type on the device that is signed in">
             {shown?.code ?? '····-····-····'}
@@ -178,7 +178,7 @@ export function AnotherDevice({
           Get a new code
         </BBButton>
       )}
-      <BBButton type="button" size="lg" className="w-full mt-4" onClick={onBack}>
+      <BBButton type="button" size="lg" className="w-full mt-5" onClick={onBack}>
         {backLabel}
       </BBButton>
     </AuthShell>

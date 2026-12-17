@@ -24,6 +24,12 @@ function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? 'Browser'
 }
 
+/** "Web (Chrome on Linux)" is how the browser names itself to the server; people read "Chrome on Linux". */
+function deviceName(name: string): string {
+  const m = /^Web \((.+)\)$/.exec(name.trim())
+  return m ? m[1] : name
+}
+
 function lastActive(iso: string): string {
   const mins = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000)
   if (mins < 1) return 'Active just now'
@@ -82,12 +88,12 @@ export function Sessions() {
       <Row label="New device" hint="Sign in an app, a browser or a Station that shows you a code.">
         <Link
           to="/device"
-          className="flex items-center gap-3 max-w-[520px] px-3.5 py-3 bg-paper border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
+          className="flex items-center gap-3 max-w-[520px] px-3.5 py-2.5 bg-paper border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
         >
           <Icon name="plus" size={14} className="text-ink-2 shrink-0" />
           <span className="flex-1 min-w-0">
-            <span className="block text-[14px] text-ink">Sign in a new device</span>
-            <span className="block text-[13px] text-ink-3">Type the code it shows</span>
+            <span className="block text-[13px] leading-5 text-ink">Sign in a new device</span>
+            <span className="block text-[12px] leading-4 text-ink-3">Type the code it shows</span>
           </span>
           <Icon name="chevron-right" size={14} className="text-ink-3 shrink-0" />
         </Link>
@@ -105,7 +111,7 @@ export function Sessions() {
             <p className="text-[12.5px] text-ink-3 py-2">No devices to show.</p>
           ) : (
             <ul className="flex flex-col gap-2">
-              {sessions.map((s) => (
+              {[...sessions].sort((a, b) => Number(b.is_current) - Number(a.is_current)).map((s) => (
                 <li key={s.id} className="flex flex-col gap-1">
                   <div className="flex items-center gap-2.5 px-3 py-2 bg-paper-2 border border-line rounded-md">
                     <div
@@ -120,11 +126,11 @@ export function Sessions() {
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[13px] font-medium text-ink flex items-center gap-1.5 min-w-0">
-                        <span className="truncate">{s.device_name}</span>
+                        <span className="truncate">{deviceName(s.device_name)}</span>
                         {s.is_current && <BBChip variant="amber">This browser</BBChip>}
                       </div>
                       <div className="text-[11px] font-mono text-ink-3">
-                        {kindLabel(s.device_kind)}{' · '}{lastActive(s.last_active_at ?? s.created_at)}
+                        {['web', 'browser'].includes(s.device_kind) ? null : <>{kindLabel(s.device_kind)}{' · '}</>}{lastActive(s.last_active_at ?? s.created_at)}
                         {s.country_code && <> · {s.country_code}</>}
                         {s.device_kind === 'station' && <> · Has no keys</>}
                       </div>
@@ -135,7 +141,7 @@ export function Sessions() {
                   </div>
                   {ending === s.id && (
                     <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
-                      <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">{s.device_name} will be signed out.</span>
+                      <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">{deviceName(s.device_name)} will be signed out.</span>
                       <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>Remove device</BBButton>
                       <BBButton size="sm" variant="ghost" onClick={() => setEnding(null)}>Cancel</BBButton>
                     </div>

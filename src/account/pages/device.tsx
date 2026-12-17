@@ -41,7 +41,10 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       if (f.kind === 'wrong') {
         setWrong((n) => n + 1)
         setProblem('wrong')
-      } else if (f.kind === 'blocked') setBlockedMinutes(f.minutes)
+      } else if (f.kind === 'blocked') {
+        setBlockedMinutes(f.minutes)
+        setCode('')
+      }
       else setProblem(f.problem)
       ap.reset()
     }
@@ -124,7 +127,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
                     : undefined
           }
           hint="An app or a browser shows 12 characters. A Station shows 8."
-          className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? 'opacity-45' : ''}`}
+          className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? '[&_input]:bg-paper-2 [&_input]:opacity-100 [&_input]:cursor-not-allowed' : ''}`}
         />
         <Notice tone="amber" icon="info" className="mt-4">
           Only type a code from your own device. Did someone send you a code? Don't type it.

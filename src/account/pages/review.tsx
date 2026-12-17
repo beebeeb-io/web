@@ -52,6 +52,7 @@ export function measuredRows(f: RequestFacts) {
     {
       label: 'Network',
       value: same === true ? 'Same as yours' : same === false ? 'Not the one you use now' : 'Unknown',
+      nowrap: true,
       tone: same === false ? ('red' as const) : undefined,
     },
     ...(f.measured.address ? [{ label: 'Network address', value: f.measured.address, mono: true }] : []),
@@ -79,7 +80,7 @@ export function ReviewCard({
   return (
     <AuthShell wide title={`Sign in ${facts.device_name}?`} subtitle="Someone asked to sign in. Approve only if that was you, just now.">
       {notOnNetwork && (
-        <Notice tone="red" icon="shield">
+        <Notice tone="red" icon="shield" className="mb-6">
           That device is not on your network. If someone sent you its code, or asked you to approve it, choose Deny.
         </Notice>
       )}

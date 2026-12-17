@@ -32,7 +32,7 @@ export function TextAction({ children, onClick, href }: { children: ReactNode; o
 }
 
 /** A labelled box of rows: "Measured by Beebeeb" and the like. */
-export function FactTable({ title, rows }: { title: string; rows: { label: string; value: ReactNode; tone?: 'red'; mono?: boolean }[] }) {
+export function FactTable({ title, rows }: { title: string; rows: { label: string; value: ReactNode; tone?: 'red'; mono?: boolean; nowrap?: boolean }[] }) {
   return (
     <div className="min-w-0">
       <h3 className="text-xs font-medium text-ink-2 mb-1.5">{title}</h3>
@@ -40,7 +40,7 @@ export function FactTable({ title, rows }: { title: string; rows: { label: strin
         {rows.map((r) => (
           <div key={r.label} className="flex items-baseline justify-between gap-3 px-3 py-2.5 text-[13px]">
             <dt className="text-ink-3 shrink-0">{r.label}</dt>
-            <dd className={`text-right min-w-0 break-words ${r.tone === 'red' ? 'text-red' : 'text-ink'} ${r.mono ? 'font-mono text-[12px]' : ''}`}>{r.value}</dd>
+            <dd className={`text-right min-w-0 break-words ${r.tone === 'red' ? 'text-red' : 'text-ink'} ${r.mono ? 'font-mono text-[12px]' : ''} ${r.nowrap ? 'whitespace-nowrap' : ''}`}>{r.value}</dd>
           </div>
         ))}
       </dl>

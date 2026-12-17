@@ -289,11 +289,11 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
             'Sign in'
           )}
         </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => void handlePasskey()} disabled={busy}>
+        <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => void handlePasskey()} disabled={busy}>
           <Icon name="key" size={16} className="mr-2" />
           Use a passkey
         </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => setStage({ kind: 'device', back: stage })} disabled={busy}>
+        <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => setStage({ kind: 'device', back: stage })} disabled={busy}>
           <Icon name="scan" size={16} className="mr-2" />
           Sign in with another device
         </BBButton>
