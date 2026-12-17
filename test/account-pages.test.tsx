@@ -40,7 +40,16 @@ function fakeWindow(url: string) {
   return { win: win as unknown as Pick<Window, 'location' | 'history'>, replaced, loc: win.location }
 }
 
-beforeEach(() => resetVisit())
+const kv = new Map<string, string>()
+;(globalThis as Record<string, unknown>).sessionStorage = {
+  getItem: (k: string) => kv.get(k) ?? null,
+  setItem: (k: string, v: string) => void kv.set(k, v),
+  removeItem: (k: string) => void kv.delete(k),
+}
+beforeEach(() => {
+  kv.clear()
+  resetVisit()
+})
 
 describe('the part after # (AS-04)', () => {
   test('is taken out of the address bar at once and kept in memory', () => {
@@ -107,12 +116,68 @@ describe('an -ios visit survives a full page load', () => {
     const href = withClient('/')
     expect(href).toBe('/?client_id=pass-ios')
     expect(href).not.toContain('SECRETFRAG')
-    resetVisit() // the next page load starts with empty memory
+    resetVisit(true) // the next page load starts with empty memory
     captureVisit(fakeWindow('https://account.beebeeb.io' + href).win)
     expect(isIosClient(getVisit().clientId)).toBe(true)
   })
   test('a visit with no client adds nothing', () => {
     expect(withClient('/sessions')).toBe('/sessions')
+  })
+})
+
+describe('an -ios visit sells nothing on any page, after navigation and reload (fix-K)', () => {
+  const pages = async () => {
+    const { Overview } = await import('../src/account/pages/overview')
+    const { SignOut } = await import('../src/account/pages/sign-out')
+    const { Sessions } = await import('../src/account/pages/sessions')
+    const { Device } = await import('../src/account/pages/device')
+    const { Authorize } = await import('../src/account/pages/authorize')
+    const { SessionProvider } = await import('../src/account/session')
+    const { ToastProvider } = await import('../src/components/toast')
+    const at = (el: JSX.Element, path: string) =>
+      renderToString(
+        <MemoryRouter initialEntries={[path]}>
+          <ToastProvider>
+            <SessionProvider>{el}</SessionProvider>
+          </ToastProvider>
+        </MemoryRouter>,
+      )
+    return [
+      at(<Overview />, '/'),
+      at(<Sessions />, '/sessions'),
+      at(<SignOut />, '/sign-out'),
+      at(<Device />, '/sessions/x'),
+      at(<Authorize />, '/authorize'),
+      renderToString(<MemoryRouter><SignInFlow needKey={false} onDone={() => {}} /></MemoryRouter>),
+    ]
+  }
+  const sells = /Plan and billing|Create an account|Sign up|\/settings\/billing|per month|€/
+  test('a request client never replaces the visit client', () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=a&client_id=pass-ios#x').win)
+    noteClient('pass-desktop')
+    expect(getVisit().clientId).toBe('pass-ios')
+  })
+  test('a reload with no client_id in the address still knows it', async () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=a&client_id=pass-ios#x').win)
+    for (const path of ['/', '/sessions', '/sign-out', '/sign-in', '/sessions/x', '/authorize']) {
+      resetVisit(true)
+      captureVisit(fakeWindow('https://account.beebeeb.io' + path).win)
+      expect(isIosClient(getVisit().clientId)).toBe(true)
+      for (const html of await pages()) expect(html).not.toMatch(sells)
+    }
+  })
+  test('stored value is the client id only', () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/authorize?request=a&client_id=pass-ios#SECRETFRAG').win)
+    expect([...kv.values()]).toEqual(['pass-ios'])
+  })
+  test('a visit with a non-ios client clears it', () => {
+    captureVisit(fakeWindow('https://account.beebeeb.io/?client_id=pass-ios').win)
+    resetVisit(true)
+    captureVisit(fakeWindow('https://account.beebeeb.io/?client_id=pass-web').win)
+    expect(kv.size).toBe(0)
+    resetVisit(true)
+    captureVisit(fakeWindow('https://account.beebeeb.io/').win)
+    expect(isIosClient(getVisit().clientId)).toBe(false)
   })
 })
 

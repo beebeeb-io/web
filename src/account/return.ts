@@ -38,6 +38,38 @@ interface Visit {
   ignoredCode: boolean
 }
 
+// The visit's client id is public (no key, code or fragment). An -ios one is kept in sessionStorage so a
+// reload or a link without ?client_id= still knows it; it goes when a visit arrives with a non-ios
+// client_id, or when the tab closes.
+const CLIENT_KEY = 'bb-account-visit-client'
+const CLIENT_RE = /^[a-z0-9-]{1,40}$/
+
+function store(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage
+  } catch {
+    return null
+  }
+}
+
+function readStoredClient(): string | null {
+  try {
+    const v = store()?.getItem(CLIENT_KEY) ?? null
+    return v && CLIENT_RE.test(v) && v.endsWith('-ios') ? v : null
+  } catch {
+    return null
+  }
+}
+
+function writeStoredClient(id: string | null): void {
+  try {
+    if (id && id.endsWith('-ios')) store()?.setItem(CLIENT_KEY, id)
+    else store()?.removeItem(CLIENT_KEY)
+  } catch {
+    // Storage blocked: the memory copy and ?client_id= still carry it.
+  }
+}
+
 let visit: Visit = { fragment: null, requestSeen: false, clientId: null, ignoredCode: false }
 const listeners = new Set<() => void>()
 
@@ -59,9 +91,18 @@ export function captureVisit(win: Pick<Window, 'location' | 'history'> | undefin
   }
   const params = new URLSearchParams(search)
   const client = params.get('client_id')
-  if (client && /^[a-z0-9-]{1,40}$/.test(client) && client !== visit.clientId) {
-    visit.clientId = client
-    changed = true
+  if (client && CLIENT_RE.test(client)) {
+    writeStoredClient(client)
+    if (client !== visit.clientId) {
+      visit.clientId = client
+      changed = true
+    }
+  } else if (visit.clientId === null) {
+    const kept = readStoredClient()
+    if (kept) {
+      visit.clientId = kept
+      changed = true
+    }
   }
   if (params.has('code')) {
     params.delete('code')
@@ -90,8 +131,10 @@ export function visitFragment(): string | null {
 
 /** The client of this request is now known (from the lookup). */
 export function noteClient(clientId: string): void {
-  if (visit.clientId === clientId) return
+  // The visit's client is set once; a request's client never replaces it (an iPhone visit stays one).
+  if (visit.clientId !== null) return
   visit.clientId = clientId
+  writeStoredClient(clientId)
   emit()
 }
 
@@ -102,7 +145,9 @@ export function forgetFragment(): void {
   emit()
 }
 
-export function resetVisit(): void {
+/** For tests: forget the memory (a new page load); the tab's storage stays unless `keepStored` is false. */
+export function resetVisit(keepStored = false): void {
+  if (!keepStored) writeStoredClient(null)
   visit = { fragment: null, requestSeen: false, clientId: null, ignoredCode: false }
   emit()
 }
