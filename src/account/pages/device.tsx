@@ -127,7 +127,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
                     : undefined
           }
           hint="An app or a browser shows 12 characters. A Station shows 8."
-          className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? '[&_input]:bg-paper-2 [&_input]:opacity-100 [&_input]:cursor-not-allowed' : ''}`}
+          className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? '[&>div]:bg-paper-2 [&_input]:opacity-100 [&_input]:cursor-not-allowed' : ''}`}
         />
         <Notice tone="amber" icon="info" className="mt-4">
           Only type a code from your own device. Did someone send you a code? Don't type it.
