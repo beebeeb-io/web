@@ -1,0 +1,54 @@
+/**
+ * Single-file share link: the content reference the share page decrypts with.
+ * v2 frames bind the file id, so the share response's `file_id` must reach the
+ * decryptor; without it a v2 file is refused (older server), v1 still opens.
+ */
+import { describe, expect, test } from 'bun:test'
+import { inProcessPort, loadWasm } from './helpers/wasm-crypto-mirror'
+import { applyRecordedPinInRegistry, createContentOps } from '../src/lib/content-crypto'
+import { shareContentRef } from '../src/pages/share-view/share-content-ref'
+
+const wasm = loadWasm()
+const ops = createContentOps(wasm)
+const mk = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff)
+const fileId = 'a1b2c3d4-0000-4000-8000-000000000042'
+
+describe('shareContentRef', () => {
+  test('file_id present: used for both pins', () => {
+    expect(shareContentRef(fileId, 2)).toEqual({ fileId, pin: 2 })
+    expect(shareContentRef(fileId, 0)).toEqual({ fileId, pin: 0 })
+  })
+  test('file_id absent: v2 refused, v1 still opens', () => {
+    expect(shareContentRef(undefined, 2)).toBeNull()
+    expect(shareContentRef(undefined, 0)).toEqual({ fileId: '', pin: 0 })
+  })
+})
+
+describe('a v2 file opened through the share path', () => {
+  const plain = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9])
+  function frames() {
+    const reg = new Map<number, InstanceType<typeof wasm.WasmChunkEncryptor>>()
+    reg.set(1, wasm.WasmChunkEncryptor.withChunkSize(mk, fileId, BigInt(plain.length), 4n))
+    applyRecordedPinInRegistry(reg, 1, 2)
+    const enc = reg.get(1)!
+    const out = [enc.pushChunk(plain.slice(0, 4)), enc.pushChunk(plain.slice(4, 8)), enc.pushChunk(plain.slice(8))] as Uint8Array[]
+    enc.finish()
+    return out
+  }
+  const fileKey = wasm.derive_file_key(mk, new TextEncoder().encode(fileId)) as Uint8Array
+
+  test('decrypts with the share response file_id', async () => {
+    const ref = shareContentRef(fileId, 2)!
+    const { StreamingDecryptor } = await import('../src/lib/crypto')
+    const dec = new StreamingDecryptor(ops.createDecryptor(fileKey, ref.fileId, ref.pin), inProcessPort(ops))
+    const out: number[] = []
+    for (const f of frames()) out.push(...(await dec.pushFrame(f)))
+    expect(out).toEqual([...plain])
+  })
+
+  test('fails with the old empty file id', async () => {
+    const { StreamingDecryptor } = await import('../src/lib/crypto')
+    const dec = new StreamingDecryptor(ops.createDecryptor(fileKey, '', 2), inProcessPort(ops))
+    await expect(dec.pushFrame(frames()[0])).rejects.toBeDefined()
+  })
+})
