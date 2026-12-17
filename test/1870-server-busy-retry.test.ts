@@ -17,7 +17,7 @@ import {
   withServerBusyRetry,
 } from '../src/lib/server-busy-retry'
 import { ApiError, uploadToFileRequest } from '../src/lib/api'
-import { saveIndex, createEmptyIndex } from '../src/lib/search-index'
+import { saveIndex, fetchIndex, createEmptyIndex } from '../src/lib/search-index'
 
 function busy(retryAfter: number | null, bodyRetryAfter: number | null = retryAfter): Response {
   const headers: Record<string, string> = { 'content-type': 'application/json' }
@@ -262,5 +262,41 @@ describe('wired call sites', () => {
     await settle(p.catch(() => {}))
     await expect(p).rejects.toMatchObject({ status: 429, message: 'Too many uploads' })
     expect(seen.length).toBe(1)
+  })
+
+  test('fetchIndex: server_busy then 200 gives the index (real 1 s wait)', async () => {
+    jest.useRealTimers()
+    const key = new Uint8Array(32).fill(1)
+    // Capture a real encrypted blob through saveIndex's PUT.
+    let blob: ArrayBuffer | undefined
+    globalThis.fetch = (async (_u: string, init?: RequestInit) => {
+      blob = init?.body as ArrayBuffer
+      return new Response(null, { status: 200, headers: { ETag: '"v1"' } })
+    }) as unknown as typeof fetch
+    await saveIndex(createEmptyIndex(), key)
+    const seen = installFetch([() => busy(1), () => new Response(blob, { status: 200 })])
+    const idx = await fetchIndex(key)
+    expect(idx?.version).toBe(1)
+    expect(seen.length).toBe(2)
+    expect(seen.every((c) => c.url.endsWith('/api/v1/index'))).toBe(true)
+  })
+
+  test('fetchIndex: 404 gives null', async () => {
+    const seen = installFetch([() => new Response(null, { status: 404 })])
+    expect(await fetchIndex(new Uint8Array(32).fill(1))).toBeNull()
+    expect(seen.length).toBe(1)
+  })
+
+  test('fetchIndex: server_busy on every try throws, never null', async () => {
+    const seen = installFetch([() => busy(1), () => busy(1), () => busy(1), () => busy(1)])
+    const p = fetchIndex(new Uint8Array(32).fill(1))
+    p.catch(() => {})
+    for (let i = 0; i < 3; i++) {
+      await flush()
+      jest.advanceTimersByTime(1000)
+    }
+    await flush()
+    await expect(p).rejects.toThrow()
+    expect(seen.length).toBe(4)
   })
 })
