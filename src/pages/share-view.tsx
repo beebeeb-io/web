@@ -21,7 +21,8 @@ import {
   type ShareView as ShareViewData,
 } from '../lib/api'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
-import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto, readFileMetadata, readNameMetadata, PIN_V2, type ContentPin } from '../lib/crypto'
+import { shareContentRef, V2_NEEDS_FILE_ID_COPY } from './share-view/share-content-ref'
+import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto, readFileMetadata, readNameMetadata, type ContentPin } from '../lib/crypto'
 import { decryptEncryptedBytes, inferChunkCountFromEncryptedSize, UNVERIFIED_FILE_COPY } from '../lib/encrypted-download'
 import { withNetworkRetry } from '../lib/net-retry'
 import { formatBytes } from '../lib/format'
@@ -364,13 +365,11 @@ export function ShareViewPage() {
         setDownloadError(UNVERIFIED_FILE_COPY)
         return
       }
-      // The single-file share view does not carry the file id, which every v2
-      // frame binds. Every file that exists today is v1 (pin 0), whose frames
-      // do not use it; a v2-pinned file cannot be opened from this link until
-      // the server sends `file_id` (task 1943 follow-up). Say so honestly
-      // instead of failing on a tag mismatch.
-      if (pin === PIN_V2) {
-        setDownloadError('This file uses a newer encryption format that this link cannot open yet.')
+      // Every v2 frame binds the file id. A server that predates `file_id` on
+      // the single-file share response cannot open a v2-pinned file here.
+      const contentRef = shareContentRef(shareData.file_id, pin)
+      if (!contentRef) {
+        setDownloadError(V2_NEEDS_FILE_ID_COPY)
         return
       }
 
@@ -400,7 +399,7 @@ export function ShareViewPage() {
         ?? inferChunkCountFromEncryptedSize(encrypted.length, originalSize)
       const plaintext = await decryptEncryptedBytes(
         fileKey,
-        { fileId: '', pin },
+        contentRef,
         encrypted,
         chunkCount,
         originalSize,
@@ -502,7 +501,7 @@ export function ShareViewPage() {
                 </p>
                 <a
                   href="https://app.beebeeb.io/signup"
-                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-ink text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
+                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-[oklch(0.22_0.01_70)] text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
                 >
                   Try Beebeeb free for 14 days
                 </a>

@@ -63,6 +63,8 @@ export interface ShareItem {
 
 export interface ShareView {
   id: string
+  /** Single-file shares: the shared file's id. Every v2 content frame binds it. Absent from older servers. */
+  file_id?: string
   name_encrypted?: string
   size_bytes?: number
   chunk_count?: number
