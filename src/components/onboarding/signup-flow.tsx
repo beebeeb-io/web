@@ -19,6 +19,7 @@ import { RecoveryPhraseExport } from '../recovery-phrase-export'
 import { PasskeyOffer, SIGNUP_STEP_LABELS, passkeyOfferSupported } from './passkey-offer'
 import { markFirstFilesPending } from './first-files'
 import { ErrorLine, OnboardingFrame, RegionFooter, Spinner } from './frame'
+import { UsernameField } from '../username-field'
 
 /**
  * The pre-account flow (stage `pre_account`): enter_email, verify_email_code,
@@ -494,6 +495,7 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
       stepLabels={SIGNUP_STEP_LABELS}
     >
       <form onSubmit={submit}>
+        <UsernameField email={session.current.email} />
         <BBInput
           label="Password"
           type={show ? 'text' : 'password'}

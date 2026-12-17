@@ -11,6 +11,8 @@ import {
   IncorrectPasswordError,
 } from '../lib/api'
 import { useKeys } from '../lib/key-context'
+import { useAuth } from '../lib/auth-context'
+import { UsernameField } from './username-field'
 import {
   opaqueRegistrationStart,
   opaqueRegistrationFinish,
@@ -50,6 +52,7 @@ function evaluateStrength(pw: string): PasswordStrength {
 
 export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswordDialogProps) {
   const { getMasterKey, setMasterKey, getResidentUserId } = useKeys()
+  const { user } = useAuth()
   const [currentPw, setCurrentPw] = useState('')
   const [newPw, setNewPw] = useState('')
   const [confirmPw, setConfirmPw] = useState('')
@@ -232,10 +235,13 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
             </p>
           </div>
 
+          {user?.email && <UsernameField email={user.email} />}
+
           {/* Current password */}
           <BBInput
             label="Current password"
             type="password"
+            autoComplete="current-password"
             value={currentPw}
             onChange={(e) => setCurrentPw(e.target.value)}
             placeholder="Enter current password"
@@ -246,6 +252,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
           <BBInput
             label="New password"
             type="password"
+            autoComplete="new-password"
             value={newPw}
             onChange={(e) => setNewPw(e.target.value)}
             placeholder="At least 12 characters"
@@ -278,6 +285,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
           <BBInput
             label="Confirm new password"
             type="password"
+            autoComplete="new-password"
             value={confirmPw}
             onChange={(e) => setConfirmPw(e.target.value)}
             placeholder="Re-enter new password"
