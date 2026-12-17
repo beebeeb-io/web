@@ -146,7 +146,7 @@ export function AnotherDevice({
       <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center">
         <div className="shrink-0 rounded-md border border-line bg-white p-2">
           {shown?.qr ? (
-            <img src={shown.qr} alt="QR code to scan on a device that is signed in" width={156} height={156} className={`block w-[156px] h-[156px] ${ended ? 'opacity-40' : ''}`} />
+            <img src={shown.qr} alt="QR code to scan on a device that is signed in" width={156} height={156} className={`block w-[156px] h-[156px] ${ended ? 'opacity-20' : ''}`} />
           ) : (
             <div className="w-[156px] h-[156px] flex items-center justify-center">
               <span className="w-5 h-5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
@@ -163,7 +163,7 @@ export function AnotherDevice({
         </ol>
       </div>
 
-      <div className="flex items-center justify-between gap-3 mt-4 px-3.5 py-2 rounded-md border border-line bg-paper-2">
+      <div className="flex items-center justify-between gap-3 mt-4 px-3.5 min-h-[48px] py-2 rounded-md border border-line bg-paper-2">
         <div className="min-w-0">
           <div className={`font-mono text-[17px] tracking-wide ${ended ? 'text-ink-4' : 'text-ink'}`} aria-label="Code to type on the device that is signed in">
             {shown?.code ?? '····-····-····'}
@@ -178,7 +178,7 @@ export function AnotherDevice({
           Get a new code
         </BBButton>
       )}
-      <BBButton type="button" size="lg" className="w-full mt-5" onClick={onBack}>
+      <BBButton type="button" size="lg" className={`w-full ${ended ? 'mt-2' : 'mt-5'}`} onClick={onBack}>
         {backLabel}
       </BBButton>
     </AuthShell>
