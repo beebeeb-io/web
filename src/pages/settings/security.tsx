@@ -23,6 +23,7 @@ import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist
 import { removeVaultWrapKey } from '../../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import QRCode from 'qrcode'
+import { accountPageUrl, legacyLoginEnabled } from '../../lib/account-signin'
 
 /* ── Master key ────────────────────────────── */
 
@@ -735,6 +736,22 @@ function DevicesSessionsSection() {
       hint="Every device holding an active session."
     >
       <div className="flex flex-col gap-2 max-w-[480px]">
+        {!legacyLoginEnabled() && (
+      <a
+        href={accountPageUrl('/device')}
+        data-testid="new-device-entry-devices"
+        className="flex items-center gap-3.5 rounded-xl border border-line bg-paper shadow-1 px-4 py-3.5 max-w-[480px] hover:bg-paper-2 transition-colors"
+      >
+        <span className="w-10 h-10 rounded-lg bg-paper-2 flex items-center justify-center text-ink-2 shrink-0">
+          <Icon name="plus" size={18} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[15px] font-semibold text-ink">Sign in a new device</span>
+          <span className="block text-[13px] text-ink-3">Scan its QR code, or type the code it shows</span>
+        </span>
+        <Icon name="chevron-right" size={16} className="text-ink-3" />
+      </a>
+        )}
         {!sessionsLoading && otherSessionsCount > 0 && (
           <div className="flex justify-end mb-0.5">
             <BBButton

@@ -1164,9 +1164,20 @@ export class WasmSignIn {
      */
     poll(): any;
     /**
+     * Open a blob from `suspend`: the flow as it was, ready for `finishRedirect`. Throws `invalid_input` for a
+     * wrong key or a changed blob.
+     */
+    static resume(blob: string, seal_key: Uint8Array): WasmSignIn;
+    /**
      * The `POST /oauth/device_authorization` request (once).
      */
     start(): any;
+    /**
+     * Seal this redirect sign-in for the trip to the account page (it started with a redirect address and
+     * `onStarted` ran): one opaque string, opened only with the same 32-byte `sealKey` the host keeps
+     * apart from it. Never the password or the account key.
+     */
+    suspend(seal_key: Uint8Array): string;
     /**
      * The account key the sign-in brought, once, as an opaque handle (ten minutes, I8): seal it
      * for this device straight away.
@@ -3237,7 +3248,9 @@ export interface InitOutput {
     readonly wasmsignin_onStarted: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsignin_onToken: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsignin_poll: (a: number, b: number) => void;
+    readonly wasmsignin_resume: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmsignin_start: (a: number, b: number) => void;
+    readonly wasmsignin_suspend: (a: number, b: number, c: number, d: number) => void;
     readonly wasmsignin_takeAccountKey: (a: number, b: number) => void;
     readonly wasmsignupceremony_abandon: (a: number) => void;
     readonly wasmsignupceremony_accountCreated: (a: number, b: number) => void;

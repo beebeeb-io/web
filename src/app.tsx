@@ -41,6 +41,7 @@ import { SessionTimeoutWarning } from './components/session-timeout-warning'
 // ── Eager: needed on every first load ────────────────────────────────────────
 import { Signup } from './pages/signup'
 import { Login } from './pages/login'
+import { SignInReturn } from './pages/signin-return'
 import { Onboarding } from './pages/onboarding'
 import { Coupon } from './pages/coupon'
 import { heldCouponRedirect, readHeldCoupon } from './lib/coupon'
@@ -417,6 +418,7 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/invite\//,
   /^\/auth\/impersonate(\/|$)/,
   /^\/cookies(\/|$)/,
+  /^\/signin(\/|$)/, // the account page's return address (account-signin 25)
   /^\/return-to-app(\/|$)/, // checkout return page for native apps (task 1743)
   /^\/surveys\//, // exit survey: the emailed link is the credential (task 1920)
   /^\/erase-request\/cancel(\/|$)/, // erase-request cancel link (task 1918)
@@ -606,6 +608,8 @@ export function App() {
               </GuestRoute>
             }
           />
+          {/* The account page sends the browser back here with a one-time code (account-signin 25). */}
+          <Route path="/signin" element={<SignInReturn />} />
           <Route
             path="/forgot-password"
             element={
