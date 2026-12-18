@@ -113,6 +113,18 @@ export const STATION_SCOPES: Record<string, { title: string; hint: string; alway
   'account:stations': { title: 'List your Stations', hint: 'And pair with them' },
 }
 
+/** The scopes left on: every one asked for except those toggled off. null when none were asked for. */
+export function chosenScopes(asked: string[] | null, off: Record<string, boolean>): string[] | null {
+  if (!asked || asked.length === 0) return null
+  return asked.filter((s) => STATION_SCOPES[s]?.always || !off[s])
+}
+
+/** The approve request with the chosen scopes in its body; the request is core's, unchanged otherwise. */
+export function withScopes<T extends { body?: unknown }>(req: T, scopes: string[] | null): T {
+  if (!scopes) return req
+  return { ...req, body: { ...((req.body as object | undefined) ?? {}), scopes } }
+}
+
 /** A Station asks for no keys (AS-08): compare the check words, name it, connect. */
 export function StationCard({
   facts,
@@ -121,7 +133,7 @@ export function StationCard({
   onOther,
 }: {
   facts: RequestFacts
-  onConnect: (name: string) => void
+  onConnect: (name: string, scopes: string[] | null) => void
   onDiffer: () => void
   onOther?: () => void
 }) {
@@ -178,7 +190,7 @@ export function StationCard({
       </div>
       <div className="grid grid-cols-2 gap-3 mt-5">
         <BBButton type="button" size="lg" onClick={onDiffer}>They differ</BBButton>
-        <BBButton type="button" variant="amber" size="lg" onClick={() => onConnect(name)}>The words match, connect</BBButton>
+        <BBButton type="button" variant="amber" size="lg" onClick={() => onConnect(name, chosenScopes(facts.scopes, off))}>The words match, connect</BBButton>
       </div>
       {onOther && <TextAction onClick={onOther}>Type another code</TextAction>}
     </AuthShell>
@@ -189,11 +201,14 @@ export function StationCard({
 export function ResultCard({
   kind,
   facts,
+  scopes,
   onAgain,
   devicesHref = withClient('/sessions'),
 }: {
   kind: 'approved' | EndCode
   facts: RequestFacts | null
+  /** The scopes a Station was given (shown after approval). */
+  scopes?: string[] | null
   onAgain: () => void
   devicesHref?: string
 }) {
@@ -201,6 +216,16 @@ export function ResultCard({
     return (
       <AuthShell title="Approved" subtitle={facts ? `${clientName(facts.client_label)} is signed in on ${facts.device_name}.` : 'The device is signed in.'}>
         <div data-testid="signin-done" className="mb-5"><Notice tone="green" icon="check">You can remove that device any time in Devices.</Notice></div>
+        {scopes && scopes.length > 0 && (
+          <div data-testid="granted-scopes" className="mb-5">
+            <h3 className="text-[13px] font-medium text-ink-2 mb-2">What it may do</h3>
+            <ul className="border border-line rounded-md divide-y divide-line bg-paper">
+              {scopes.map((s) => (
+                <li key={s} className="px-3 py-2 text-[13px] text-ink">{STATION_SCOPES[s]?.title ?? s}</li>
+              ))}
+            </ul>
+          </div>
+        )}
         <a href={devicesHref}><BBButton type="button" variant="amber" size="lg" className="w-full">See your devices</BBButton></a>
       </AuthShell>
     )

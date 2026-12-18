@@ -7,6 +7,7 @@ import { ApiError, IncorrectPasswordError } from '@beebeeb/shared'
 import { confirmPassword } from '../confirm'
 import { AccountKeyError, approveWithAccountKey, ensureKeyWasm, heldAccountKey } from '../key'
 import { forgetFragment, noteClient } from '../return'
+import { chosenScopes, withScopes } from './review'
 import { driveApproval, errorCode, type EndCode, type Outcome, type RequestFacts, type WireRequest } from './flow'
 
 export type ApproverState =
@@ -16,9 +17,9 @@ export type ApproverState =
   /** Approve was pressed and no key is open: confirm with password or passkey first. */
   | { kind: 'need-key'; facts: RequestFacts }
   /** A Station (no keys): the person confirms with the password. */
-  | { kind: 'confirm-station'; facts: RequestFacts; name: string; error?: string }
+  | { kind: 'confirm-station'; facts: RequestFacts; name: string; scopes: string[] | null; error?: string }
   | { kind: 'working'; facts: RequestFacts | null }
-  | { kind: 'approved'; facts: RequestFacts | null; redirectTo?: string }
+  | { kind: 'approved'; facts: RequestFacts | null; redirectTo?: string; scopes?: string[] | null }
   | { kind: 'ended'; reason: EndCode; facts: RequestFacts | null; atLookup: boolean }
   | { kind: 'failed'; code: string; retryAfter?: number; atLookup: boolean }
 
@@ -30,7 +31,8 @@ export interface Approver {
   approve: (accountId: string) => Promise<void>
   /** The key is open now (after the confirm step): go on and approve. */
   keyReady: (accountId: string) => Promise<void>
-  askStationPassword: (name: string) => void
+  /** `scopes`: what the person left on (null: the Station asked for none). */
+  askStationPassword: (name: string, scopes?: string[] | null) => void
   approveStation: (password: string) => Promise<void>
   deny: (reason: 'refused' | 'wrong_code') => Promise<void>
   backToReview: () => void
@@ -41,6 +43,7 @@ export function useApprover(): Approver {
   const [state, setState] = useState<ApproverState>({ kind: 'idle' })
   const approval = useRef<WasmApproval | null>(null)
   const facts = useRef<RequestFacts | null>(null)
+  const granted = useRef<string[] | null>(null)
   const mounted = useRef(true)
   const set = useCallback((s: ApproverState) => {
     if (mounted.current) setState(s)
@@ -62,7 +65,7 @@ export function useApprover(): Approver {
         return
       }
       forgetFragment()
-      if (out.kind === 'approved') set({ kind: 'approved', facts: facts.current, redirectTo: out.redirectTo })
+      if (out.kind === 'approved') set({ kind: 'approved', facts: facts.current, redirectTo: out.redirectTo, scopes: granted.current })
       else set({ kind: 'ended', reason: out.reason, facts: facts.current, atLookup })
     },
     [set],
@@ -112,7 +115,7 @@ export function useApprover(): Approver {
       const f = facts.current
       if (!a || !f) return
       if (f.via === 'none') {
-        set({ kind: 'confirm-station', facts: f, name: f.device_name })
+        set({ kind: 'confirm-station', facts: f, name: f.device_name, scopes: chosenScopes(f.scopes, {}) })
         return
       }
       if (!heldAccountKey()) {
@@ -137,8 +140,8 @@ export function useApprover(): Approver {
   )
 
   const askStationPassword = useCallback(
-    (name: string) => {
-      if (facts.current) set({ kind: 'confirm-station', facts: facts.current, name })
+    (name: string, scopes?: string[] | null) => {
+      if (facts.current) set({ kind: 'confirm-station', facts: facts.current, name, scopes: scopes === undefined ? chosenScopes(facts.current.scopes, {}) : scopes })
     },
     [set],
   )
@@ -152,7 +155,9 @@ export function useApprover(): Approver {
       try {
         const { confirmation_token } = await confirmPassword(password, { purpose: 'device_approval', requestId: f.request_id })
         const name = cur.name.trim() || f.device_name
-        await send(a.approveWithoutKey(confirmation_token, name) as WireRequest)
+        // Core builds the request; the chosen scopes ride in its body (the server grants only these).
+        granted.current = cur.scopes
+        await send(withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, cur.scopes))
       } catch (err) {
         const wrong = err instanceof IncorrectPasswordError
         set({ ...cur, error: wrong ? 'That password is not right.' : 'Could not confirm it is you. Try again.' })
@@ -182,6 +187,7 @@ export function useApprover(): Approver {
     approval.current?.free()
     approval.current = null
     facts.current = null
+    granted.current = null
     set({ kind: 'idle' })
   }, [set])
 

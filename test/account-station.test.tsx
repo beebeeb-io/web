@@ -2,7 +2,7 @@
 // purpose device_approval and the lookup's request_id (server 19 answers 403 confirmation_required without).
 import { expect, test } from 'bun:test'
 import { bindingFields } from '../src/account/confirm'
-import { STATION_SCOPES } from '../src/account/pages/review'
+import { STATION_SCOPES, chosenScopes, withScopes } from '../src/account/pages/review'
 
 test('station step-up body carries purpose and request_id', () => {
   expect(bindingFields({ purpose: 'device_approval', requestId: '5d1c0000-0000-4000-8000-000000000000' })).toEqual({
@@ -17,4 +17,17 @@ test('an ordinary step-up carries neither', () => {
 
 test('every v1 Station scope has a plain label', () => {
   for (const s of ['account:device', 'app:status', 'app:alerts']) expect(STATION_SCOPES[s]?.title).toBeTruthy()
+})
+
+test('alerts off leaves status and the always-on scope only', () => {
+  const asked = ['account:device', 'app:status', 'app:alerts']
+  expect(chosenScopes(asked, { 'app:alerts': true })).toEqual(['account:device', 'app:status'])
+  expect(chosenScopes(asked, {})).toEqual(asked)
+  expect(chosenScopes(null, {})).toBeNull()
+})
+
+test('the chosen scopes ride in the approve body, the rest of core\'s request is kept', () => {
+  const req = { method: 'POST', path: '/x/approve', body: { via: 'none', name: 'Box' } }
+  expect(withScopes(req, ['account:device', 'app:status']).body).toEqual({ via: 'none', name: 'Box', scopes: ['account:device', 'app:status'] })
+  expect(withScopes(req, null)).toBe(req)
 })
