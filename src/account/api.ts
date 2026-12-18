@@ -133,19 +133,54 @@ type StationRow = { name: string; claimed_at?: string | null; scopes?: string[] 
 
 /** What the server says a Station was granted: the newest connected Station of that name. null when the
  *  server does not say (an older server, or no such row). */
-export function pickGrantedScopes(devices: StationRow[], name: string): string[] | null {
-  const mine = devices.filter((d) => d.name === name && Array.isArray(d.scopes))
+export function pickGrantedScopes(devices: StationRow[], name: string, since?: number): string[] | null {
+  const mine = devices.filter(
+    (d) =>
+      d.name === name &&
+      Array.isArray(d.scopes) &&
+      // Only rows claimed after the approve started (the row appears when the box redeems it).
+      (since === undefined || (d.claimed_at ? Date.parse(d.claimed_at) >= since : false)),
+  )
   mine.sort((a, b) => (b.claimed_at ?? '').localeCompare(a.claimed_at ?? ''))
   return mine[0]?.scopes ?? null
 }
 
 /** Reads back the scopes the server stored for the Station just approved. */
-export async function getGrantedScopes(name: string): Promise<string[] | null> {
+export async function getGrantedScopes(name: string, since?: number): Promise<string[] | null> {
   try {
     const d = await request<{ devices?: StationRow[] }>('/api/v1/account/connected-devices')
-    return pickGrantedScopes(d.devices ?? [], name)
+    return pickGrantedScopes(d.devices ?? [], name, since)
   } catch {
     return null
+  }
+}
+
+/** The Station row exists only once the box redeems the approval (it polls every ~5 s), so read again
+ *  until it shows: every intervalMs, up to maxMs. Calls onScopes once; stops when cancelled(). */
+export async function pollGrantedScopes(
+  name: string,
+  since: number,
+  onScopes: (scopes: string[]) => void,
+  opts: {
+    cancelled: () => boolean
+    read?: (name: string, since: number) => Promise<string[] | null>
+    wait?: (ms: number) => Promise<void>
+    intervalMs?: number
+    maxMs?: number
+  },
+): Promise<void> {
+  const read = opts.read ?? getGrantedScopes
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const interval = opts.intervalMs ?? 2000
+  for (let waited = 0; waited <= (opts.maxMs ?? 20000); waited += interval) {
+    if (opts.cancelled()) return
+    const s = await read(name, since)
+    if (opts.cancelled()) return
+    if (s) {
+      onScopes(s)
+      return
+    }
+    await wait(interval)
   }
 }
 
