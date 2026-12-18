@@ -69,7 +69,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   if (s.kind === 'confirm-station') return <StationConfirm ap={ap} />
   if (s.kind === 'review') {
     return s.facts.via === 'none' ? (
-      <StationCard facts={s.facts} onConnect={(name) => ap.askStationPassword(name)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
+      <StationCard facts={s.facts} onConnect={(name, scopes) => ap.askStationPassword(name, scopes)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
     ) : (
       <ReviewCard facts={s.facts} error={s.error} onApprove={() => void ap.approve(user.user_id)} onDeny={() => void ap.deny('refused')} onOther={again} />
     )
@@ -81,7 +81,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       </AuthShell>
     )
   }
-  if (s.kind === 'approved') return <ResultCard kind="approved" facts={s.facts} onAgain={again} />
+  if (s.kind === 'approved') return <ResultCard kind="approved" facts={s.facts} scopes={s.scopes} onAgain={again} />
   if (s.kind === 'ended') return <ResultCard kind={s.reason} facts={s.facts} onAgain={again} />
   if (s.kind === 'failed') return <ResultCard kind="failed" facts={null} onAgain={again} />
 
