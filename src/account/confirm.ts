@@ -38,7 +38,7 @@ export interface StepUpBinding {
   requestId: string
 }
 
-function bindingFields(bind?: StepUpBinding): { purpose?: string; request_id?: string } {
+export function bindingFields(bind?: StepUpBinding): { purpose?: string; request_id?: string } {
   return bind ? { purpose: bind.purpose, request_id: bind.requestId } : {}
 }
 
