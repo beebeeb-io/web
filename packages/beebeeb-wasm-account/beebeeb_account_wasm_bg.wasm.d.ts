@@ -425,7 +425,9 @@ export const wasmsignin_new: (a: number, b: number, c: number, d: number, e: num
 export const wasmsignin_onStarted: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const wasmsignin_onToken: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
 export const wasmsignin_poll: (a: number, b: number) => void;
+export const wasmsignin_resume: (a: number, b: number, c: number, d: number, e: number) => void;
 export const wasmsignin_start: (a: number, b: number) => void;
+export const wasmsignin_suspend: (a: number, b: number, c: number, d: number) => void;
 export const wasmsignin_takeAccountKey: (a: number, b: number) => void;
 export const wasmsignupceremony_abandon: (a: number) => void;
 export const wasmsignupceremony_accountCreated: (a: number, b: number) => void;

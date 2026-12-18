@@ -1,0 +1,272 @@
+// Drive web signs in at the account page (epic account-signin, task 25).
+// "Sign in" sends the tab to account.beebeeb.io and back (core's redirect flow, client drive-web);
+// "Sign in with another device" shows a QR and a code and polls. Core builds every request and reads every
+// answer (WasmSignIn); this file only sends them. The account key the sign-in brings stays an opaque handle
+// that is freed at once: Drive opens its vault in the app (the password or the 12 words), as it always did.
+// Never log a request's form, a code, a QR text, a token, a key or a callback address.
+import type { WasmSignIn } from 'beebeeb-wasm-account'
+
+/** Where the account page sends the browser back to (registry I5: https://app.beebeeb.io/signin). */
+export const SIGNIN_RETURN_PATH = '/signin'
+export const DRIVE_CLIENT_ID = 'drive-web'
+
+/** The old password form stays one release behind this flag, so a problem with the account page cannot lock anyone out. */
+export function legacyLoginEnabled(): boolean {
+  return import.meta.env.VITE_LEGACY_LOGIN === '1'
+}
+
+/** The account page (never production from a dev build: VITE_ACCOUNT_URL points at the local one). */
+export function accountPageUrl(path = ''): string {
+  const base = (import.meta.env.VITE_ACCOUNT_URL as string | undefined) || 'https://account.beebeeb.io'
+  return base.replace(/\/+$/, '') + path
+}
+
+function apiUrl(): string {
+  return import.meta.env.VITE_API_URL || 'https://api.beebeeb.io'
+}
+
+// ── The trip to the account page ───────────────────────────────────────
+// The blob core seals (the PKCE verifier, the handoff key pair, the device code) goes to sessionStorage; the
+// 32-byte key that opens it is kept apart in localStorage. Both go the moment the trip is over.
+const BLOB_KEY = 'bb-signin-blob'
+const SEAL_KEY = 'bb-signin-seal'
+const NEXT_KEY = 'bb-signin-next'
+
+function ss(): Storage | null {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage
+  } catch {
+    return null
+  }
+}
+function ls(): Storage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
+export function clearTrip(): void {
+  try {
+    ss()?.removeItem(BLOB_KEY)
+    ss()?.removeItem(NEXT_KEY)
+    ls()?.removeItem(SEAL_KEY)
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
+function toHex(b: Uint8Array): string {
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
+}
+function fromHex(h: string): Uint8Array {
+  const out = new Uint8Array(h.length / 2)
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(h.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+interface WireRequest {
+  method: string
+  path: string
+  contentType: string
+  body?: unknown
+  form?: string
+}
+interface WireResponse {
+  status: number
+  text: string
+  retryAfter: number | null
+}
+
+/** Core builds paths from the API origin's root (/oauth/..., /api/v1/...). */
+async function send(req: WireRequest, signal?: AbortSignal): Promise<WireResponse> {
+  if (!req.path.startsWith('/') || req.path.startsWith('//')) throw new Error('protocol')
+  const res = await fetch(`${apiUrl()}${req.path}`, {
+    method: req.method,
+    headers: { 'Content-Type': req.contentType, Accept: 'application/json' },
+    body: req.form ?? (req.body !== undefined ? JSON.stringify(req.body) : undefined),
+    credentials: 'include',
+    cache: 'no-store',
+    signal,
+  })
+  const retry = Number(res.headers.get('Retry-After'))
+  return { status: res.status, text: await res.text(), retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null }
+}
+
+let wasmReady: Promise<typeof import('beebeeb-wasm-account')> | null = null
+/** Core's account WASM, loaded once and only when a sign-in starts (it is not part of Drive's first load). */
+export function loadAccountCore(): Promise<typeof import('beebeeb-wasm-account')> {
+  if (wasmReady === null) {
+    wasmReady = import('beebeeb-wasm-account').then(async (m) => {
+      await m.default()
+      return m
+    })
+    wasmReady.catch(() => {
+      wasmReady = null
+    })
+  }
+  return wasmReady
+}
+
+/** "Firefox on macOS", from the browser's own words: the name this browser has in the devices list. */
+export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
+  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
+  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
+  return os ? `${browser} on ${os}` : browser
+}
+
+function newSignIn(core: typeof import('beebeeb-wasm-account'), redirect: boolean): WasmSignIn {
+  const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0'
+  return new core.WasmSignIn(DRIVE_CLIENT_ID, describeBrowser(), 'web', version, redirect ? `${window.location.origin}${SIGNIN_RETURN_PATH}` : null)
+}
+
+interface Shown {
+  qrText: string
+  typedCode: string
+  authorizeUrl?: string
+  expiresIn: number
+  interval: number
+}
+
+/** The address the account page is opened at: only ever the page the server named for this request. */
+export function isAccountAuthorizeUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    const base = new URL(accountPageUrl('/'))
+    return u.origin === base.origin && u.pathname === '/authorize'
+  } catch {
+    return false
+  }
+}
+
+/**
+ * "Sign in": ask the server for a request, seal what the trip needs, and return the account page address (with
+ * the QR text after #: browsers never send that part to a server). `next` is the Drive path to come back to.
+ */
+export async function beginRedirectSignIn(next: string | null): Promise<string> {
+  const core = await loadAccountCore()
+  const si = newSignIn(core, true)
+  try {
+    const started = await send(si.start() as WireRequest)
+    const shown = si.onStarted(started.status, started.text, started.retryAfter) as Shown
+    if (!shown.authorizeUrl || !isAccountAuthorizeUrl(shown.authorizeUrl)) throw new Error('protocol')
+    const sealKey = crypto.getRandomValues(new Uint8Array(32))
+    const blob = si.suspend(sealKey)
+    clearTrip()
+    ss()?.setItem(BLOB_KEY, blob)
+    ls()?.setItem(SEAL_KEY, toHex(sealKey))
+    if (next) ss()?.setItem(NEXT_KEY, next)
+    sealKey.fill(0)
+    return shown.authorizeUrl
+  } finally {
+    si.free()
+  }
+}
+
+export type ReturnResult =
+  | { kind: 'done'; email: string; accountId: string; next: string | null }
+  | { kind: 'ended'; reason: 'denied' | 'wrong_code' | 'expired' | 'failed' | 'lost' }
+
+/** The account page sent the browser back with a code: exchange it, and turn the answer into a Drive session. */
+export async function finishRedirectSignIn(callbackUrl: string, signal?: AbortSignal): Promise<ReturnResult> {
+  const blob = ss()?.getItem(BLOB_KEY) ?? null
+  const seal = ls()?.getItem(SEAL_KEY) ?? null
+  const next = ss()?.getItem(NEXT_KEY) ?? null
+  clearTrip()
+  if (!blob || !seal || !/^[0-9a-f]{64}$/.test(seal)) return { kind: 'ended', reason: 'lost' }
+  const core = await loadAccountCore()
+  let si: WasmSignIn
+  try {
+    si = core.WasmSignIn.resume(blob, fromHex(seal))
+  } catch {
+    return { kind: 'ended', reason: 'lost' }
+  }
+  try {
+    let step: Step
+    try {
+      const req = si.finishRedirect(callbackUrl) as WireRequest
+      const res = await send(req, signal)
+      step = si.onToken(res.status, res.text, res.retryAfter) as Step
+    } catch (err) {
+      // A callback that is not this sign-in's, or a denial the account page reported.
+      return { kind: 'ended', reason: /denied/.test(String((err as Error)?.message)) ? 'denied' : 'failed' }
+    }
+    if (step.kind === 'done') return finishDone(si, step, next)
+    if (step.kind === 'ended') return { kind: 'ended', reason: step.reason }
+    return { kind: 'ended', reason: 'failed' }
+  } finally {
+    si.free()
+  }
+}
+
+type Step =
+  | { kind: 'waiting'; secs: number }
+  | { kind: 'done'; sessionToken?: string; sessionId: string; accountId: string; email: string }
+  | { kind: 'ended'; reason: 'denied' | 'wrong_code' | 'expired' | 'failed' }
+
+async function finishDone(si: WasmSignIn, step: Extract<Step, { kind: 'done' }>, next: string | null): Promise<ReturnResult> {
+  // The key the sign-in brought is freed at once: Drive opens its vault in the app.
+  try {
+    si.takeAccountKey().free()
+  } catch {
+    // None came (a passkey without PRF on the account page): the vault opens in the app the same way.
+  }
+  const ok = await adoptSession(step.sessionToken)
+  if (!ok) return { kind: 'ended', reason: 'failed' }
+  return { kind: 'done', email: step.email, accountId: step.accountId, next }
+}
+
+/** The token is traded for the API cookie, as Drive's boot does for an older session; nothing is kept in storage. */
+async function adoptSession(token: string | undefined): Promise<boolean> {
+  if (!token) return false
+  const res = await fetch(`${apiUrl()}/api/v1/auth/upgrade-session`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: '{}',
+  })
+  return res.ok
+}
+
+// ── "Sign in with another device": the QR and the code ──────────────────
+
+export function groupCode(code: string): string {
+  return (code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join('-')
+}
+
+export async function beginAnotherDevice(signal: AbortSignal): Promise<{ qrText: string; code: string; expiresIn: number; wait: () => Promise<ReturnResult> }> {
+  const core = await loadAccountCore()
+  const si = newSignIn(core, false)
+  let shown: Shown
+  try {
+    const started = await send(si.start() as WireRequest, signal)
+    shown = si.onStarted(started.status, started.text, started.retryAfter) as Shown
+  } catch (err) {
+    si.free()
+    throw err
+  }
+  const endsAt = Date.now() + shown.expiresIn * 1000
+  const wait = async (): Promise<ReturnResult> => {
+    try {
+      for (;;) {
+        await new Promise<void>((resolve, reject) => {
+          const t = setTimeout(resolve, Math.max(1, shown.interval) * 1000)
+          signal.addEventListener('abort', () => {
+            clearTimeout(t)
+            reject(new DOMException('aborted', 'AbortError'))
+          })
+        })
+        if (Date.now() >= endsAt) return { kind: 'ended', reason: 'expired' }
+        const res = await send(si.poll() as WireRequest, signal)
+        const step = si.onToken(res.status, res.text, res.retryAfter) as Step
+        if (step.kind === 'waiting') continue
+        if (step.kind === 'done') return await finishDone(si, step, null)
+        return { kind: 'ended', reason: step.reason }
+      }
+    } finally {
+      si.free()
+    }
+  }
+  return { qrText: shown.qrText, code: groupCode(shown.typedCode), expiresIn: shown.expiresIn, wait }
+}
