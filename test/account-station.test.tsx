@@ -2,6 +2,7 @@
 // purpose device_approval and the lookup's request_id (server 19 answers 403 confirmation_required without).
 import { expect, test } from 'bun:test'
 import { bindingFields } from '../src/account/confirm'
+import { pickGrantedScopes } from '../src/account/api'
 import { STATION_SCOPES, chosenScopes, withScopes } from '../src/account/pages/review'
 
 test('station step-up body carries purpose and request_id', () => {
@@ -30,4 +31,15 @@ test('the chosen scopes ride in the approve body, the rest of core\'s request is
   const req = { method: 'POST', path: '/x/approve', body: { via: 'none', name: 'Box' } }
   expect(withScopes(req, ['account:device', 'app:status']).body).toEqual({ via: 'none', name: 'Box', scopes: ['account:device', 'app:status'] })
   expect(withScopes(req, null)).toBe(req)
+})
+
+test('the granted scopes come from the server row of that name, newest first', () => {
+  const rows = [
+    { name: 'Box', claimed_at: '2026-12-01T00:00:00Z', scopes: ['account:device', 'app:status', 'app:alerts'] },
+    { name: 'Box', claimed_at: '2026-12-18T00:00:00Z', scopes: ['account:device', 'app:status'] },
+    { name: 'Other', claimed_at: '2026-12-19T00:00:00Z', scopes: ['account:device'] },
+  ]
+  expect(pickGrantedScopes(rows, 'Box')).toEqual(['account:device', 'app:status'])
+  expect(pickGrantedScopes(rows, 'Nope')).toBeNull()
+  expect(pickGrantedScopes([{ name: 'Box' }], 'Box')).toBeNull()
 })
