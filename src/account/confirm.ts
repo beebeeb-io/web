@@ -31,9 +31,20 @@ async function fail(res: Response): Promise<never> {
   throw new ApiError((body.message ?? body.error ?? fallbackMessage) as string, res.status)
 }
 
+/** What a token is for. A Station approval asks for purpose device_approval bound to the lookup's
+ *  request_id; without both the server answers 403 confirmation_required at approve. */
+export interface StepUpBinding {
+  purpose: 'device_approval'
+  requestId: string
+}
+
+function bindingFields(bind?: StepUpBinding): { purpose?: string; request_id?: string } {
+  return bind ? { purpose: bind.purpose, request_id: bind.requestId } : {}
+}
+
 /** Older accounts without an OPAQUE credential confirm with the password itself. */
-async function confirmPlaintext(password: string): Promise<ConfirmResult> {
-  const res = await post('/api/v1/auth/confirm', { password })
+async function confirmPlaintext(password: string, bind?: StepUpBinding): Promise<ConfirmResult> {
+  const res = await post('/api/v1/auth/confirm', { password, ...bindingFields(bind) })
   if (res.status === 401) {
     const body = (await res.json().catch(() => ({}))) as Record<string, unknown>
     if (body.error === 'session_too_old_for_confirmation') {
@@ -46,13 +57,13 @@ async function confirmPlaintext(password: string): Promise<ConfirmResult> {
 }
 
 /** Trade the password for a short-lived X-Confirm-Token. */
-export async function confirmPassword(password: string): Promise<ConfirmResult> {
+export async function confirmPassword(password: string, bind?: StepUpBinding): Promise<ConfirmResult> {
   const start = await opaqueLoginStart(password)
   const startRes = await post('/api/v1/auth/confirm-opaque-start', { client_message: toBase64(start.message) })
 
   if (startRes.status === 409) {
     const body = (await startRes.json().catch(() => ({}))) as Record<string, unknown>
-    if (body.opaque_unavailable === true) return confirmPlaintext(password)
+    if (body.opaque_unavailable === true) return confirmPlaintext(password, bind)
     throw new ApiError((body.message ?? body.error ?? startRes.statusText) as string, 409)
   }
   if (!startRes.ok) await fail(startRes)
@@ -72,6 +83,7 @@ export async function confirmPassword(password: string): Promise<ConfirmResult> 
   const finishRes = await post('/api/v1/auth/confirm-opaque-finish', {
     client_message: toBase64(finish.message),
     server_state: server.server_state,
+    ...bindingFields(bind),
   })
   if (finishRes.status === 401) throw new IncorrectPasswordError()
   if (!finishRes.ok) await fail(finishRes)

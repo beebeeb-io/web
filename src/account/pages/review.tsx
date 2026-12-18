@@ -106,6 +106,13 @@ export function ReviewCard({
   )
 }
 
+export const STATION_SCOPES: Record<string, { title: string; hint: string; always?: boolean }> = {
+  'account:device': { title: 'Keep its own record', hint: 'Name, model and version', always: true },
+  'app:status': { title: 'Send its status', hint: 'Online, and open alarms' },
+  'app:alerts': { title: 'Send alerts', hint: 'Kind and count, no text' },
+  'account:stations': { title: 'List your Stations', hint: 'And pair with them' },
+}
+
 /** A Station asks for no keys (AS-08): compare the check words, name it, connect. */
 export function StationCard({
   facts,
@@ -148,9 +155,18 @@ export function StationCard({
           <div className="min-w-0">
             <h3 className="text-[13px] font-medium text-ink-2 mb-2">What it may do</h3>
             <ul className="border border-line rounded-md divide-y divide-line bg-paper">
-              {facts.scopes.map((s) => (
-                <li key={s} className="px-3 py-2.5 text-[13px] text-ink">{s}</li>
-              ))}
+              {facts.scopes.map((s) => {
+                const m = STATION_SCOPES[s]
+                return (
+                  <li key={s} className="px-3 py-2.5 flex items-center justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="block text-[13px] text-ink">{m?.title ?? s}</span>
+                      {m && <span className="block text-[12px] text-ink-3">{m.hint}</span>}
+                    </span>
+                    <span className="text-[12px] text-ink-3 shrink-0">{m?.always ? 'Always' : 'Allowed'}</span>
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}

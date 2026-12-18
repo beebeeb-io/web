@@ -11,7 +11,9 @@ function kindIcon(kind: string): IconName {
   switch (kind) {
     case 'cli': return 'file-code'
     case 'desktop': return 'settings'
-    case 'station': return 'cloud'
+    case 'station':
+    case 'station-app':
+    case 'app': return 'cloud'
     case 'api': return 'link'
     case 'ios':
     case 'android': return 'shield'
@@ -19,7 +21,7 @@ function kindIcon(kind: string): IconName {
   }
 }
 
-const KIND_LABEL: Record<string, string> = { cli: 'Command line', desktop: 'Desktop app', api: 'Access token', ios: 'iPhone app', android: 'Android app', station: 'Station', web: 'Browser', browser: 'Browser' }
+const KIND_LABEL: Record<string, string> = { cli: 'Command line', desktop: 'Desktop app', api: 'Access token', ios: 'iPhone app', android: 'Android app', station: 'Station', 'station-app': 'Station app', app: 'Station app', web: 'Browser', browser: 'Browser' }
 function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? 'Browser'
 }
@@ -132,7 +134,7 @@ export function Sessions() {
                       <div className="text-[11px] font-mono text-ink-3">
                         {['web', 'browser'].includes(s.device_kind) ? null : <>{kindLabel(s.device_kind)}{' · '}</>}{lastActive(s.last_active_at ?? s.created_at)}
                         {s.country_code && <> · {s.country_code}</>}
-                        {s.device_kind === 'station' && <> · Has no keys</>}
+                        {['station', 'station-app', 'app'].includes(s.device_kind) && <> · Has no keys</>}
                       </div>
                     </div>
                     {!s.is_current && (

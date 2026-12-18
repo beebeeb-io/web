@@ -150,7 +150,7 @@ export function useApprover(): Approver {
       const cur = state
       if (!a || !f || cur.kind !== 'confirm-station') return
       try {
-        const { confirmation_token } = await confirmPassword(password)
+        const { confirmation_token } = await confirmPassword(password, { purpose: 'device_approval', requestId: f.request_id })
         const name = cur.name.trim() || f.device_name
         await send(a.approveWithoutKey(confirmation_token, name) as WireRequest)
       } catch (err) {
