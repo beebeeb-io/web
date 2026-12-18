@@ -129,6 +129,26 @@ export async function getConnectedStations(): Promise<AccountSession[]> {
   }
 }
 
+type StationRow = { name: string; claimed_at?: string | null; scopes?: string[] | null }
+
+/** What the server says a Station was granted: the newest connected Station of that name. null when the
+ *  server does not say (an older server, or no such row). */
+export function pickGrantedScopes(devices: StationRow[], name: string): string[] | null {
+  const mine = devices.filter((d) => d.name === name && Array.isArray(d.scopes))
+  mine.sort((a, b) => (b.claimed_at ?? '').localeCompare(a.claimed_at ?? ''))
+  return mine[0]?.scopes ?? null
+}
+
+/** Reads back the scopes the server stored for the Station just approved. */
+export async function getGrantedScopes(name: string): Promise<string[] | null> {
+  try {
+    const d = await request<{ devices?: StationRow[] }>('/api/v1/account/connected-devices')
+    return pickGrantedScopes(d.devices ?? [], name)
+  } catch {
+    return null
+  }
+}
+
 /** Removes a Station or a Station app; the box learns on its next beat and says it was removed. */
 export async function removeConnectedStation(id: string): Promise<void> {
   await request<void>(`/api/v1/account/connected-devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
