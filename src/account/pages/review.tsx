@@ -1,7 +1,7 @@
 // The review of a request (AS-07, AS-07b, AS-08) and its results (AS-09 to AS-09d). What Beebeeb
 // measured is kept apart from what the device says about itself, which can be wrong (I6.4).
 import { useState } from 'react'
-import { BBButton, BBInput, Icon } from '@beebeeb/shared'
+import { BBButton, BBInput, BBToggle, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { withClient } from '../return'
 import { FactTable, Notice, TextAction } from './card'
@@ -127,12 +127,13 @@ export function StationCard({
 }) {
   const [name, setName] = useState(facts.device_name)
   const words = facts.check_words ?? []
+  const [off, setOff] = useState<Record<string, boolean>>({})
   return (
     <AuthShell wide title="Connect this Station to your account?" subtitle="It gets no keys. It cannot open your files, your passwords or your notes.">
       <div className="rounded-md border border-line bg-paper-2 px-3.5 py-3 mb-5">
         <h3 className="text-[14px] font-medium text-ink">Compare the check words</h3>
         <p className="text-[13px] text-ink-3 mt-0.5">The Station shows the same four. If they differ, stop.</p>
-        <div className="flex flex-wrap gap-x-8 gap-y-1 mt-3 font-mono text-[20px] text-ink" aria-label="Check words">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-1 mt-3 font-mono text-[20px] text-ink" aria-label="Check words">
           {words.map((w, i) => (
             <span key={i}>{w}</span>
           ))}
@@ -158,12 +159,16 @@ export function StationCard({
               {facts.scopes.map((s) => {
                 const m = STATION_SCOPES[s]
                 return (
-                  <li key={s} className="px-3 py-2.5 flex items-center justify-between gap-3">
+                  <li key={s} className="px-3 py-3 flex items-center justify-between gap-3">
                     <span className="min-w-0">
                       <span className="block text-[13px] text-ink">{m?.title ?? s}</span>
                       {m && <span className="block text-[12px] text-ink-3">{m.hint}</span>}
                     </span>
-                    <span className="text-[12px] text-ink-3 shrink-0">{m?.always ? 'Always' : 'Allowed'}</span>
+                    {m?.always ? (
+                      <span className="text-[12px] text-ink-3 shrink-0">Always</span>
+                    ) : (
+                      <BBToggle on={!off[s]} onChange={(on) => setOff((o) => ({ ...o, [s]: !on }))} aria-label={m?.title ?? s} />
+                    )}
                   </li>
                 )
               })}
