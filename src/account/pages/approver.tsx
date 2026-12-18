@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WasmApproval } from 'beebeeb-wasm-account'
 import { ApiError, IncorrectPasswordError } from '@beebeeb/shared'
-import { getGrantedScopes } from '../api'
+import { pollGrantedScopes } from '../api'
 import { confirmPassword } from '../confirm'
 import { AccountKeyError, approveWithAccountKey, ensureKeyWasm, heldAccountKey } from '../key'
 import { forgetFragment, noteClient } from '../return'
@@ -156,10 +156,17 @@ export function useApprover(): Approver {
         const { confirmation_token } = await confirmPassword(password, { purpose: 'device_approval', requestId: f.request_id })
         const name = cur.name.trim() || f.device_name
         // Core builds the request; the chosen scopes ride in its body (the server grants only these).
+        // 30 s margin for clock skew between this browser and the server.
+        const since = Date.now() - 30_000
         await send(withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, cur.scopes))
-        // Show what the server stored, not what was chosen here.
-        const stored = await getGrantedScopes(name)
-        if (mounted.current) setState((s) => (s.kind === 'approved' ? { ...s, scopes: stored } : s))
+        // Show what the server stored, not what was chosen here: the approved card is already up, the
+        // scopes fill in once the box has redeemed the approval (not awaited).
+        void pollGrantedScopes(
+          name,
+          since,
+          (stored) => setState((s) => (s.kind === 'approved' ? { ...s, scopes: stored } : s)),
+          { cancelled: () => !mounted.current },
+        )
       } catch (err) {
         const wrong = err instanceof IncorrectPasswordError
         set({ ...cur, error: wrong ? 'That password is not right.' : 'Could not confirm it is you. Try again.' })
