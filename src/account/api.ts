@@ -108,6 +108,32 @@ export async function getSessions(): Promise<AccountSession[]> {
   return data.sessions
 }
 
+/** Stations and Station apps connected to the account: their own table behind `/account/connected-devices`
+ *  (not in the sessions). A server without that route answers 404: the list is then only the sessions. */
+export async function getConnectedStations(): Promise<AccountSession[]> {
+  type Row = { id: string; name: string; claimed_at?: string | null; last_seen?: string | null; last_used?: string | null }
+  try {
+    const d = await request<{ devices?: Row[]; apps?: Row[] }>('/api/v1/account/connected-devices')
+    const row = (kind: string) => (r: Row): AccountSession => ({
+      id: r.id,
+      device_name: r.name,
+      device_kind: kind,
+      country_code: null,
+      last_active_at: (kind === 'station' ? r.last_seen : r.last_used) ?? null,
+      created_at: r.claimed_at ?? new Date().toISOString(),
+      is_current: false,
+    })
+    return [...(d.devices ?? []).map(row('station')), ...(d.apps ?? []).map(row('station-app'))]
+  } catch {
+    return []
+  }
+}
+
+/** Removes a Station or a Station app; the box learns on its next beat and says it was removed. */
+export async function removeConnectedStation(id: string): Promise<void> {
+  await request<void>(`/api/v1/account/connected-devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 export async function endSession(id: string): Promise<void> {
   await request<void>(`/api/v1/account/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }

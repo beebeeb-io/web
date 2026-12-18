@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBChip, Icon, type AccountSession, type IconName } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
-import { endOtherSessions, endSession, getSessions } from '../api'
+import { endOtherSessions, endSession, getConnectedStations, getSessions, removeConnectedStation } from '../api'
 import { AccountShell, PageHeader, Row, Spinner } from '../shell'
 
 function kindIcon(kind: string): IconName {
@@ -51,25 +51,29 @@ export function Sessions() {
   const [confirmAll, setConfirmAll] = useState(false)
 
   useEffect(() => {
-    getSessions().then(setSessions).catch(() => setSessions('error'))
+    Promise.all([getSessions(), getConnectedStations()])
+      .then(([s, st]) => setSessions([...s, ...st]))
+      .catch(() => setSessions('error'))
   }, [])
 
   const confirmEnd = useCallback(async (id: string) => {
     try {
-      await endSession(id)
+      const st = Array.isArray(sessions) ? sessions.find((x) => x.id === id) : undefined
+      if (st && ['station', 'station-app'].includes(st.device_kind)) await removeConnectedStation(id)
+      else await endSession(id)
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.id !== id) : prev))
       setEnding(null)
       showToast({ icon: 'check', title: 'Device removed' })
     } catch {
       showToast({ icon: 'x', title: 'Could not remove that device. Try again.', danger: true })
     }
-  }, [showToast])
+  }, [showToast, sessions])
 
   const endAll = useCallback(async () => {
     setEndingAll(true)
     try {
       const n = await endOtherSessions()
-      setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current) : prev))
+      setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current || isStation(s)) : prev))
       setConfirmAll(false)
       showToast({ icon: 'check', title: `Signed out ${n} other ${n === 1 ? 'device' : 'devices'}` })
     } catch {
@@ -79,7 +83,8 @@ export function Sessions() {
     }
   }, [showToast])
 
-  const others = (Array.isArray(sessions) ? sessions : []).filter((s) => !s.is_current).length
+  const isStation = (s: AccountSession) => ['station', 'station-app'].includes(s.device_kind)
+  const others = (Array.isArray(sessions) ? sessions : []).filter((s) => !s.is_current && !isStation(s)).length
 
   return (
     <AccountShell>
