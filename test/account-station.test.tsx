@@ -1,8 +1,17 @@
 // Epic account-signin, task 21: approving a Station asks for a password step-up token that names
 // purpose device_approval and the lookup's request_id (server 19 answers 403 confirmation_required without).
-import { afterEach, expect, test } from 'bun:test'
-import { confirmPassword } from '../src/account/confirm'
-import { STATION_SCOPES } from '../src/account/pages/review'
+import { afterEach, expect, mock, test } from 'bun:test'
+
+// The OPAQUE handshake needs the wasm; the plaintext fallback below is the same body fields.
+mock.module('../src/lib/crypto', () => ({
+  opaqueLoginStart: async () => ({ message: new Uint8Array(), state: new Uint8Array() }),
+  opaqueLoginFinish: async () => ({}),
+  fromBase64: () => new Uint8Array(),
+  toBase64: () => '',
+  zeroize: () => {},
+}))
+const { confirmPassword } = await import('../src/account/confirm')
+const { STATION_SCOPES } = await import('../src/account/pages/review')
 
 const realFetch = globalThis.fetch
 afterEach(() => {
