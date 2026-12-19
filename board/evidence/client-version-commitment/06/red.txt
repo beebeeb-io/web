@@ -1,0 +1,81 @@
+[any-build] using legion (legion free=4 slots=4 load=0.40 cpus=16)
+[remote-build] gc: target total 299M, cap 15G
+[remote-build] slot 1/4 on GLegion, 16 CPUs, target ~/bb-local/target/web/cvc_06-web-version-restore
+[remote-build] web@cvc/06-web-version-restore = 98de7f23bfd214beadf4300553de8ae39ea10e24
+bun test v1.3.4 (5eb2145b)
+
+test/version-restore-metadata.test.ts:
+80 |   test('a protected restore posts the sealed name twice, with the capability header', async () => {
+81 |     await restoreOwnerVersion(args)
+82 |     const posts = restoreCalls()
+83 |     expect(posts).toHaveLength(1)
+84 |     expect(posts[0]!.method).toBe('POST')
+85 |     expect(JSON.parse(posts[0]!.body!)).toEqual({ name_encrypted: 'sealed-name', version_metadata_encrypted: 'sealed-name' })
+                                             ^
+error: expect(received).toEqual(expected)
+
+- {
+-   "name_encrypted": "sealed-name",
+-   "version_metadata_encrypted": "sealed-name",
+- }
++ null
+
+- Expected  - 4
++ Received  + 1
+
+      at <anonymous> (~/bb-local/src/web/cvc_06-web-version-restore/test/version-restore-metadata.test.ts:85:41)
+(fail) restoreOwnerVersion: version commitment > a protected restore posts the sealed name twice, with the capability header [1.54ms]
+93 |     sealResult = undefined
+94 |     await restoreOwnerVersion(args)
+95 |     const posts = restoreCalls()
+96 |     expect(posts).toHaveLength(1)
+97 |     expect(posts[0]!.body).toBeNull()
+98 |     expect(released).toEqual([9])
+                          ^
+error: expect(received).toEqual(expected)
+
+- [
+-   9,
+- ]
++ []
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (~/bb-local/src/web/cvc_06-web-version-restore/test/version-restore-metadata.test.ts:98:22)
+(fail) restoreOwnerVersion: version commitment > a fully legacy file posts no body [0.17ms]
+ 98 |     expect(released).toEqual([9])
+ 99 |   })
+100 | 
+101 |   test('a refusal from core posts nothing and surfaces VersionUnreadableError', async () => {
+102 |     sealError = new real.VersionUnreadableError('refused')
+103 |     await expect(restoreOwnerVersion(args)).rejects.toBeInstanceOf(real.VersionUnreadableError)
+                                                          ^
+error: 
+
+Expected promise that rejects
+Received promise that resolved: Promise { <resolved> }
+
+      at <anonymous> (~/bb-local/src/web/cvc_06-web-version-restore/test/version-restore-metadata.test.ts:103:53)
+      at <anonymous> (~/bb-local/src/web/cvc_06-web-version-restore/test/version-restore-metadata.test.ts:101:81)
+(fail) restoreOwnerVersion: version commitment > a refusal from core posts nothing and surfaces VersionUnreadableError [0.17ms]
+107 | 
+108 |   test('an unreadable current name (resolve refuses) posts nothing', async () => {
+109 |     const r = await import('../src/lib/crypto')
+110 |     expect(r.resolveWriteTarget).toBeDefined()
+111 |     sealError = new real.VersionUnreadableError('name')
+112 |     await expect(restoreOwnerVersion(args)).rejects.toBeInstanceOf(real.VersionUnreadableError)
+                                                          ^
+error: 
+
+Expected promise that rejects
+Received promise that resolved: Promise { <resolved> }
+
+      at <anonymous> (~/bb-local/src/web/cvc_06-web-version-restore/test/version-restore-metadata.test.ts:112:53)
+(fail) restoreOwnerVersion: version commitment > an unreadable current name (resolve refuses) posts nothing [0.23ms]
+
+ 0 pass
+ 4 fail
+ 9 expect() calls
+Ran 4 tests across 1 file. [108.00ms]
+[remote-build] exit 1

@@ -102,6 +102,11 @@ export async function installWasmCryptoMirror(
         const r = w.encrypt_metadata(fileKey, filename) as { nonce: Uint8Array; ciphertext: Uint8Array }
         return { nonce: r.nonce, ciphertext: r.ciphertext }
       },
+      // cvc 06: a restore resolves a write target and asks core for the sealed name. These rows are legacy
+      // (no commitment), so core answers "nothing protected" and the restore posts no body.
+      resolveWriteTarget: async () => ({ handle: 1, itemId: '', pin: 0, versionId: null, versionCounter: null, name: null, mime: null }),
+      sealRestoreName: async () => undefined,
+      releaseWriteTarget: async () => {},
       ownerRepairNameKey: async (masterKey: Uint8Array, fileId: string, nameEncrypted: string) =>
         w.ownerFileKeyForName(masterKey, fileId, nameEncrypted),
       ownerRepairContentKey: async (masterKey: Uint8Array, fileId: string, firstChunkFrame: Uint8Array) => {

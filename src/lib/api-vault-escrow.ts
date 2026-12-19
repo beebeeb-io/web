@@ -1,6 +1,7 @@
 // ─── API: Vault key escrow ───
 // SECTION_MARKER_END
 import { API_URL } from './api'
+import { versionMetadataHeaders } from './api-files'
 import type { AcceptInviteResponse, AccountActivity, AccountSession, ActivityResponse, FileVersion, HealthResponse, InviteInfo, InvitePreview, Notification, SecurityScore, Session, VersionSetting, Workspace, WorkspaceMembersResponse } from './api'
 import { request, ApiError, getApiUrl, getToken, readErrorResponse, setToken } from '@beebeeb/shared'
 
@@ -198,8 +199,23 @@ export async function downloadVersion(fileId: string, versionId: string): Promis
   return res.blob()
 }
 
-export async function restoreVersion(fileId: string, versionId: string): Promise<{ message: string; version_number: number }> {
-  return request(`/api/v1/files/${fileId}/versions/${versionId}/restore`, { method: 'POST' })
+/**
+ * Restore a kept version. `sealedName` is the name core sealed for it (`sealRestoreName`): sent as both
+ * `name_encrypted` and `version_metadata_encrypted`, with the capability header. Undefined (nothing
+ * protected) posts no body.
+ */
+export async function restoreVersion(
+  fileId: string,
+  versionId: string,
+  sealedName?: string,
+): Promise<{ message: string; version_number: number }> {
+  const url = `/api/v1/files/${fileId}/versions/${versionId}/restore`
+  if (sealedName === undefined) return request(url, { method: 'POST' })
+  return request(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...versionMetadataHeaders() },
+    body: JSON.stringify({ name_encrypted: sealedName, version_metadata_encrypted: sealedName }),
+  })
 }
 
 /**

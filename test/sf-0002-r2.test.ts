@@ -333,6 +333,13 @@ function server(current: Uint8Array, version: Uint8Array = current, fresh: () =>
     if (method === 'GET' && url.endsWith('/download')) {
       return new Response(current, { status: 200, headers: { 'X-Chunk-Count': '1', 'X-Chunk-Size': String(current.length - 28) } })
     }
+    // cvc 06: a restore lists the versions first (a legacy file: none carries metadata).
+    if (method === 'GET' && url.endsWith('/versions')) {
+      return new Response(JSON.stringify({ file_id: V1.file_id, current_version: 2, versions: [{ id: VERSION_ID, version_number: 1 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
     if (method === 'POST' && url.includes('/restore')) {
       return new Response(JSON.stringify({ message: 'restored', version_number: 3 }), {
         status: 200,

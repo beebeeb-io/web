@@ -23,8 +23,8 @@
 // (X7): the version is the server's current object version from a fresh
 // `GET /files/:id`, never the listing row.
 
-import { getFile, restoreVersion, type DriveFile, type FileVersion } from './api'
-import { ownerRepairContentKey } from './crypto'
+import { getFile, listVersions, restoreVersion, type DriveFile, type FileVersion } from './api'
+import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRestoreName } from './crypto'
 import { parseHeaderInt, requestEncryptedBody } from './encrypted-download'
 import { isRequestUpload } from './request-row'
 import {
@@ -52,6 +52,7 @@ const MAX_FRAME = 256 * 1024 * 1024 + NONCE_AND_TAG
 export type WriteTarget = Pick<
   DriveFile,
   | 'id'
+  | 'name_encrypted'
   | 'is_folder'
   | 'size_bytes'
   | 'chunk_count'
@@ -401,7 +402,34 @@ export async function restoreOwnerVersion(args: {
   residentUserId: string | null
 }): Promise<{ message: string; version_number: number }> {
   await assertRestoreWritable(args.file, args.version, args.masterKey, { viewerId: args.residentUserId })
-  return restoreVersion(args.file.id, args.version.id)
+  const { file, version, masterKey } = args
+  // A row that is not the owner's own (a member's, a request upload) has no write target here: as before, no body.
+  if (!masterKey || file.is_folder || !isOwnerContentRow(file, args.residentUserId)) {
+    return restoreVersion(file.id, version.id)
+  }
+  // Core decides the counter and the pin; nothing is posted when it refuses (VersionUnreadableError).
+  const list = await listVersions(file.id)
+  const restored = list.versions.find((v) => v.id === version.id)
+  const listed = list.versions.flatMap((v) => (v.version_metadata_encrypted ? [v.version_metadata_encrypted] : []))
+  const target = await resolveWriteTarget({
+    masterKey,
+    itemId: file.id,
+    kind: 1,
+    nameEncrypted: file.name_encrypted,
+  })
+  let sealed: string | undefined
+  try {
+    sealed = await sealRestoreName(
+      target.handle,
+      target.name ?? '',
+      target.mime ?? undefined,
+      restored?.version_metadata_encrypted,
+      listed,
+    )
+  } finally {
+    await releaseWriteTarget(target.handle)
+  }
+  return restoreVersion(file.id, version.id, sealed)
 }
 
 /** The message to show for a refused owner write, or null when `err` is some other failure. */
