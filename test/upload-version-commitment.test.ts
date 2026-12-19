@@ -23,6 +23,7 @@ const cap = {
   completes: [] as Array<{ fileId: string; commit: unknown }>,
   seals: [] as Array<Record<string, unknown>>,
   previous: [] as Array<number | null>,
+  resolves: [] as Array<Record<string, unknown>>,
 }
 let currentCommitment: { pin: number; versionId: string; versionCounter: number } | null = null
 let unreadable = false
@@ -54,8 +55,9 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   deriveFileKey: async () => new Uint8Array(32),
   VersionUnreadableError,
   readFileMetadata: async () => ({ pin: 2 }),
-  resolveWriteTarget: async () => {
+  resolveWriteTarget: async (args: Record<string, unknown>) => {
     cap.events.push('resolve')
+    cap.resolves.push({ itemId: args.itemId, sharedFolderId: args.sharedFolderId, hasWrap: !!args.folderWrap, name: args.nameEncrypted })
     if (unreadable) throw new VersionUnreadableError()
     return { handle: 9, itemId: 'row', pin: 2, versionId: null, versionCounter: null, name: 'a', mime: null }
   },
@@ -66,6 +68,7 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
     if (unreadable) throw new VersionUnreadableError()
     return currentCommitment
   },
+  wrapFolderChild: async () => new Uint8Array([4, 2]),
   createTargetEncryptor: async () => encryptor(),
   startEncryptedStreamForNewItem: async () => encryptor(),
   startEncryptedStream: async () => encryptor(),
@@ -82,6 +85,11 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   },
   encryptFilename: async () => ({ nonce: new Uint8Array([1]), ciphertext: new Uint8Array([2]) }),
   serializeEncryptedBlob: () => 'plain-legacy-name',
+})
+await mockModuleScoped('../src/lib/folder-share-crypto', import.meta.dir, {
+  sealFolderChild: async () => 'child-wrap',
+  folderKeyId: async () => 'kid',
+  wireWrapFormat: () => 'l7',
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T,>(fn: () => Promise<T>) => fn(),
@@ -109,6 +117,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
       is_uploading: false, created_at: '2026-12-19T00:00:00Z', updated_at: '2026-12-19T00:00:00Z',
     }
   },
+  addFolderKeys: async () => ({}),
   getUploadStatus: async () => ({ uploaded_chunks: [] }),
   abandonUpload: async () => {
     cap.events.push('abandon')
@@ -182,6 +191,21 @@ describe('web upload version commitment', () => {
     expect(cap.inits[0].name_encrypted).toBe('plain-legacy-name')
     expect(cap.inits[0].version_metadata_encrypted).toBeUndefined()
     expect(cap.completes[0].commit).toBeUndefined()
+  })
+
+  // The same member in an L7 custody folder: core seals the first name through a write target opened by
+  // the member's own child wrap (folder_wrap origin), so the owner can open the content (v2 frames need it).
+  test('a member\'s new file in an L7 shared folder seals its name through the child wrap target', async () => {
+    const ctx = { folderKey: key, format: 'l7' as const, sharedFolderId: 'folder', inviteId: 'inv' }
+    await encryptedUpload(file(), 'F-member', key, key, 'folder', undefined, undefined, ctx, undefined, {
+      newItemId: { idText: 'F-member', tag: new Uint8Array(1) },
+    })
+    expect(cap.resolves).toEqual([{ itemId: 'F-member', sharedFolderId: 'folder', hasWrap: true, name: 'plain-legacy-name' }])
+    expect(cap.seals).toEqual([{ kind: 'replace', current: 'plain-legacy-name', name: 'report.txt', versionId: VERSION_ID, counter: 1 }])
+    expect(cap.previous).toEqual([null])
+    expect(cap.inits[0].version_metadata_encrypted).toBe('sealed-replace')
+    expect(cap.completes[0].commit).toBe('sealed-replace')
+    expect(cap.events).toContain('release')
   })
 
   test('an unreadable current name makes no init', async () => {

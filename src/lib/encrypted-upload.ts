@@ -32,6 +32,7 @@ import {
   readVersionCommitment,
   sealVersionName,
   sealNewItemVersionName,
+  wrapFolderChild,
   createTargetEncryptor,
   type ResolveOwnedItemArgs,
   type ContentPin,
@@ -239,7 +240,10 @@ async function uploadFileWith(
   // A member's new file in a shared folder carries a FOREIGN id. Core seals a new row's name with a
   // version commitment only for an owner id (a foreign row is adopted first, then written through
   // its write target), so a foreign create goes out as web always sent it: a plain sealed name.
-  let foreignCreate = newItemId ? await ownedItem.isForeign(newItemId.idText) : false
+  // With an L7 shared-folder wrap its name is still sealed with a commitment: core opens the member's own
+  // child wrap as a write target (folder_wrap origin) and seals through that (`sealForeignNewName`).
+  let foreignNew = newItemId ? await ownedItem.isForeign(newItemId.idText) : false
+  let foreignCreate = foreignNew && sharedFolderContext?.format !== 'l7'
 
   // Replace only: the existing file's recorded pin, read BEFORE anything
   // reaches the server. A new file stays `null` and never applies a pin.
@@ -356,6 +360,36 @@ async function uploadFileWith(
     return await serializeEncryptedBlob(encName.nonce, encName.ciphertext)
   }
 
+  /**
+   * A member's new file (foreign id): its first name is the plain one sealed under the member's own key, and
+   * the member's child wrap of that key (the one published after the upload) lets core open it as a write
+   * target, which seals the name with this upload's commitment. The target lives only for this call.
+   */
+  async function sealForeignNewName(
+    itemId: string,
+    ctx: SharedFolderUploadContext,
+    mime: string | undefined,
+    versionId: string,
+    versionCounter: number,
+  ): Promise<string> {
+    const plainName = await encryptMetadata(activeFileKey)
+    const wrap = await wrapFolderChild(ctx.folderKey, ctx.sharedFolderId, itemId, 1, activeFileKey)
+    const opened = await resolveWriteTarget({
+      masterKey,
+      itemId,
+      kind: 1,
+      nameEncrypted: plainName,
+      sharedFolderId: ctx.sharedFolderId,
+      folderKey: ctx.folderKey,
+      folderWrap: wrap,
+    })
+    try {
+      return await sealVersionName(opened.itemId, plainName, file.name, mime, versionId, versionCounter)
+    } finally {
+      await releaseWriteTarget(opened.handle)
+    }
+  }
+
   /** True when this upload publishes a version commitment: a replace (write target) or a create with its minted id. */
   function commitsVersion(): boolean {
     return target !== null || (newItemId !== undefined && isCreate() && !foreignCreate)
@@ -387,6 +421,9 @@ async function uploadFileWith(
           const current = await readVersionCommitment(target.itemId, replaceName)
           const c = await enc.versionCommitment(current ? current.versionCounter : null)
           name = await sealVersionName(target.itemId, replaceName, file.name, mime, c.versionId, c.versionCounter)
+        } else if (newItemId && foreignNew && sharedFolderContext) {
+          const c = await enc.versionCommitment(null)
+          name = await sealForeignNewName(newItemId.idText, sharedFolderContext, mime, c.versionId, c.versionCounter)
         } else if (newItemId) {
           const c = await enc.versionCommitment(null)
           const pin = (await enc.format()) === 2 ? 2 : 0
@@ -630,7 +667,8 @@ async function uploadFileWith(
         }
         await ownedItem.resume(masterKey, plan.newItemId.idText, plan.newItemId.tag)
         newItemId = plan.newItemId
-        foreignCreate = await ownedItem.isForeign(plan.newItemId.idText)
+        foreignNew = await ownedItem.isForeign(plan.newItemId.idText)
+        foreignCreate = foreignNew && sharedFolderContext?.format !== 'l7'
       }
       await removeUploadState(record.fileId)
       await writeUnderOwnId(plan.fileId)
@@ -729,6 +767,7 @@ async function uploadFileWith(
         const minted = await mintFileId(masterKey)
         await ownedItem.resume(masterKey, minted.idText, minted.tag)
         newItemId = minted
+        foreignNew = false
         foreignCreate = false
         staleRecordId = serverFileId
         await writeUnderOwnId(minted.idText)
