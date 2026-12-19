@@ -226,15 +226,16 @@ describe('resume never applies a pin recorded for a different file id', () => {
     stored = recordFor({ replace_pin: 2, replace_pin_file_id: V2_FILE_ID } as Partial<UploadState>)
     await upload(NEW_ID, NEW_KEY, undefined, NEW_ID)
     expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([])
-    expect(cap.events).toContain('policy(1)=continue')
-    expect(cap.puts).toEqual([{ fileId: NEW_ID, session: 'new-session' }])
+    // Core 57e8116 writes only v2, so a recorded v1 session restarts (it continued before); the pin is still not applied.
+    expect(cap.events).toContain('policy(1)=restart')
+    expect(cap.puts.map((p) => p.session)).not.toContain('new-session')
   })
 
   test('a record with a pin but no owning file id (unknown origin) is resumed without the pin', async () => {
     stored = recordFor({ replace_pin: 2 })
     await upload(NEW_ID, NEW_KEY, undefined, NEW_ID)
     expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([])
-    expect(cap.events).toContain('policy(1)=continue')
+    expect(cap.events).toContain('policy(1)=restart')
   })
 
   test('a record whose pin names its own file still resumes with that pin (a resumed replace)', async () => {
