@@ -345,8 +345,8 @@ const cryptoWorker = {
   },
 
   /** A streaming content decryptor for one file; returns an opaque handle. */
-  async createDecryptor(fileKey: Uint8Array, fileId: string, pin: ContentPin): Promise<number> {
-    return (await content()).createDecryptor(fileKey, fileId, pin)
+  async createDecryptor(fileKey: Uint8Array, fileId: string, metadata: PinnedMetadata): Promise<number> {
+    return (await content()).createDecryptor(fileKey, fileId, metadata)
   },
 
   /** Open the next frame in order; the plaintext buffer is transferred back (zero-copy). */
@@ -418,6 +418,7 @@ const cryptoWorker = {
       return handle
     },
     async (reader) => (await content()).registerRequestReader(reader),
+    (handle) => liveEncryptors.get(handle),
   ),
 
   /** Generate a 12-word BIP39 recovery phrase and the corresponding master key. */

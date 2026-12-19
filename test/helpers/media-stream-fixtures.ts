@@ -11,7 +11,7 @@
  * `FakeClock` is the injected clock (never bun's fake timers).
  */
 import { loadWasm } from './wasm-crypto-mirror'
-import type { ContentOps, ContentPin } from '../../src/lib/content-crypto'
+import type { ContentOps, ContentPin, PinnedMetadata } from '../../src/lib/content-crypto'
 import type {
   ChunkFrameSource,
   Clock,
@@ -55,6 +55,8 @@ export interface Fixture {
   frames: Uint8Array[]
   chunkCount: number
   pin: ContentPin
+  /** What `readFileMetadata` returns for this file: the pin and, for v2, the version commitment of its upload. */
+  metadata: PinnedMetadata
 }
 
 export interface FixtureOptions {
@@ -63,36 +65,77 @@ export interface FixtureOptions {
   plaintext?: Uint8Array
   chunkSize?: number
   pin?: ContentPin
+  /** v2 only: the counter of the version this upload replaces (omitted for a new file). */
+  previousCounter?: number
 }
 
-/** Encrypt a fixture with the same core writer the web uploader uses. */
+function hexOf(bytes: Uint8Array): string {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** Legacy v1 frames of `plain` (nonce || ciphertext || tag each), as written before the v2 switch. */
+export function legacyV1Frames(fileKey: Uint8Array, plain: Uint8Array, chunkSize: number): Uint8Array[] {
+  const frames: Uint8Array[] = []
+  for (let off = 0; off < plain.length; off += chunkSize) {
+    const c = wasm.encrypt_chunk(fileKey, plain.slice(off, off + chunkSize)) as { nonce: Uint8Array; ciphertext: Uint8Array }
+    const frame = new Uint8Array(c.nonce.length + c.ciphertext.length)
+    frame.set(c.nonce, 0)
+    frame.set(c.ciphertext, c.nonce.length)
+    frames.push(frame)
+  }
+  return frames
+}
+
+/**
+ * Encrypt a fixture. pin 2 uses the same core writer the web uploader uses
+ * (core only writes v2 now, with a version commitment in the metadata). pin 0
+ * is a LEGACY v1 file, as written before the v2 switch: each frame is core's
+ * generic `encrypt_chunk` (nonce || ciphertext || tag), the metadata records
+ * no format and no commitment.
+ */
 export function encryptFixture(opts: FixtureOptions = {}): Fixture {
   const masterKey = opts.masterKey ?? seededKey(7)
   const fileId = opts.fileId ?? deterministicFileId('fixture')
   const plaintext = opts.plaintext ?? patternBytes(150)
   const chunkSize = opts.chunkSize ?? 64
   const pin = opts.pin ?? 0
-  let enc = wasm.WasmChunkEncryptor.withChunkSize(
-    masterKey,
-    fileId,
-    BigInt(plaintext.length),
-    BigInt(chunkSize),
-  )
-  if (pin === 2) enc = enc.withRecordedPin(2)
+  const fileKey = wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array
   const frames: Uint8Array[] = []
-  for (let off = 0; off < plaintext.length; off += chunkSize) {
-    frames.push(enc.pushChunk(plaintext.slice(off, off + chunkSize)) as Uint8Array)
+  let metadata: PinnedMetadata = { name: 'fixture.bin', mimeType: null, pin, versionId: null, versionCounter: null }
+  if (pin === 2) {
+    const enc = wasm.WasmChunkEncryptor.withChunkSize(
+      masterKey,
+      fileId,
+      BigInt(plaintext.length),
+      BigInt(chunkSize),
+    )
+    for (let off = 0; off < plaintext.length; off += chunkSize) {
+      frames.push(enc.pushChunk(plaintext.slice(off, off + chunkSize)) as Uint8Array)
+      if (off === 0) {
+        const vc = enc.versionCommitment(opts.previousCounter ?? null) as { versionId: Uint8Array; versionCounter: number }
+        metadata = { ...metadata, versionId: hexOf(vc.versionId), versionCounter: vc.versionCounter }
+      }
+    }
+    enc.finish()
+  } else {
+    for (let off = 0; off < plaintext.length; off += chunkSize) {
+      const c = wasm.encrypt_chunk(fileKey, plaintext.slice(off, off + chunkSize)) as { nonce: Uint8Array; ciphertext: Uint8Array }
+      const frame = new Uint8Array(c.nonce.length + c.ciphertext.length)
+      frame.set(c.nonce, 0)
+      frame.set(c.ciphertext, c.nonce.length)
+      frames.push(frame)
+    }
   }
-  enc.finish()
   return {
     masterKey,
-    fileKey: wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array,
+    fileKey,
     fileId,
     plaintext,
     chunkSize,
     frames,
     chunkCount: frames.length,
     pin,
+    metadata,
   }
 }
 
@@ -258,10 +301,10 @@ export function inProcessReaderFactory(
     repairs: 0,
   },
 ): StreamReaderFactory {
-  return async ({ fileKey, fileId, pin, headFrame, repair }) => {
+  return async ({ fileKey, fileId, metadata, headFrame, repair }) => {
     let key = fileKey
     let repairedKey: Uint8Array | undefined
-    let decryptor = ops.createDecryptor(key, fileId, pin)
+    let decryptor = ops.createDecryptor(key, fileId, metadata)
     let headPlaintext: Uint8Array
     try {
       headPlaintext = ops.decryptorPushFrame(decryptor, headFrame)
@@ -273,7 +316,7 @@ export function inProcessReaderFactory(
       if (!repaired) throw err
       key = repaired
       repairedKey = repaired
-      decryptor = ops.createDecryptor(key, fileId, pin)
+      decryptor = ops.createDecryptor(key, fileId, metadata)
       headPlaintext = ops.decryptorPushFrame(decryptor, headFrame)
     }
     const handle = ops.createChunkReader(decryptor)

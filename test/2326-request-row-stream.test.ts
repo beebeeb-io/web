@@ -16,7 +16,7 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { hexToBytes, loadVectors, loadWasm } from './helpers/wasm-crypto-mirror'
+import { loadWasm, pinMeta } from './helpers/wasm-crypto-mirror'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { FakeChunkSource, FakeClock } from './helpers/media-stream-fixtures'
 import { createContentOps, isChunkAuthenticationError } from '../src/lib/content-crypto'
@@ -188,7 +188,7 @@ describe('2326 P2-1: the real request-row source streams through the worker port
 
     // The metadata read accepts the source directly and reports its pin.
     const meta = await openFileMetadata(FILE_ID, resolved.content, 'clip.mp4')
-    expect(meta.content).toEqual({ fileId: FILE_ID, pin: 0 })
+    expect(meta.content).toEqual({ fileId: FILE_ID, metadata: { ...pinMeta(0, 'clip.mp4'), mimeType: 'video/mp4' } })
     expect(meta.name).toBe('clip.mp4')
 
     const frames = [
@@ -202,7 +202,7 @@ describe('2326 P2-1: the real request-row source streams through the worker port
       async startDecryptStream(fileKey) {
         // The session hands the SOURCE over, not bytes.
         sawSource = fileKey
-        return startDecryptStream(fileKey, FILE_ID, 0)
+        return startDecryptStream(fileKey, FILE_ID, pinMeta(0))
       },
       async createChunkReader(decryptor) {
         // The worker-side random-access reader, over the handle the source
@@ -266,32 +266,35 @@ describe('2326 P2-1: the real request-row source streams through the worker port
  * to a request whose recorded pin is 2.
  */
 describe('2326 P3-1: a pin-2 request row streams v2 frames and refuses a reorder/truncation', () => {
-  const vectors = loadVectors()
-  const v2 = vectors.chunk_v2_stream as unknown as {
-    file_key_hex: string
-    file_id: string
-    version_id_hex: string
-    chunk_count: number
-    chunk_size: number
-    plaintext_hex: string
-    frames: Array<{ frame_hex: string; index: number | string; is_last: boolean | string }>
+  // Core 57e8116 opens v2 content only against the version commitment sealed in
+  // the name, so the row is made the way a sender's client makes one: a new
+  // owner item, frames from core's writer, the name sealed with the commitment.
+  const v2 = { chunk_size: 32 }
+  const itemId = wasm.newOwnerItemId(MASTER)
+  const V2_FILE_ID = itemId.idText
+  const V2_CONTENT = wasm.derive_file_key(MASTER, new TextEncoder().encode(V2_FILE_ID)) as Uint8Array
+  const V2_PLAIN = new Uint8Array(80).map((_, i) => (i * 13 + 5) & 0xff)
+  const v2Enc = wasm.WasmChunkEncryptor.withChunkSize(MASTER, V2_FILE_ID, BigInt(V2_PLAIN.length), BigInt(v2.chunk_size))
+  const V2_FRAMES: Uint8Array[] = []
+  for (let off = 0; off < V2_PLAIN.length; off += v2.chunk_size) {
+    V2_FRAMES.push(v2Enc.pushChunk(V2_PLAIN.slice(off, off + v2.chunk_size)) as Uint8Array)
   }
-  const V2_CONTENT = hexToBytes(v2.file_key_hex)
-  const V2_FILE_ID = v2.file_id
-  const V2_FRAMES = v2.frames.map((f) => hexToBytes(f.frame_hex))
-  const V2_PLAIN = hexToBytes(v2.plaintext_hex)
+  const v2Commitment = v2Enc.versionCommitment(null) as { versionId: Uint8Array; versionCounter: number }
+  v2Enc.finish()
 
   function v2Row() {
     const sealedV2 = wasm.seal_to_request(rPub, EMPTY, V2_CONTENT) as {
       e_pub: Uint8Array
       wrapped_key: Uint8Array
     }
-    const nameEncrypted = wasm.encrypt_name_for(
-      V2_CONTENT,
+    const nameEncrypted = wasm.encryptNameForNewItemVersion(
+      itemId,
       'vector-v2.pdf',
       'application/pdf',
       2,
-    ) as string
+      v2Commitment.versionId,
+      v2Commitment.versionCounter,
+    )
     return {
       id: V2_FILE_ID,
       name_encrypted: nameEncrypted,
@@ -308,7 +311,11 @@ describe('2326 P3-1: a pin-2 request row streams v2 frames and refuses a reorder
     expect(resolved.chunkFormat).toBe(2)
 
     const meta = await openFileMetadata(V2_FILE_ID, resolved.content, 'vector-v2.pdf')
-    expect(meta.content).toEqual({ fileId: V2_FILE_ID, pin: 2 })
+    // A request row's content is a core-held reader: core checks the commitment itself.
+    expect(meta.content).toEqual({
+      fileId: V2_FILE_ID,
+      metadata: { ...pinMeta(2, 'vector-v2.pdf'), mimeType: 'application/pdf' },
+    })
 
     // The reader is built from chunk 0 (whose authenticated version id and
     // format it remembers) — exactly the production path.

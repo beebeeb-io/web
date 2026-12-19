@@ -16,6 +16,8 @@ export interface UploadInitMetadata {
   is_media?: boolean
   /** True when this upload is the Keep Both result of a same-name conflict. */
   conflict_created?: boolean
+  /** The sealed name carrying this upload's version commitment (CLI 0.17.5 order). */
+  version_metadata_encrypted?: string
 }
 
 export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<string, unknown> {
@@ -36,5 +38,8 @@ export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<stri
     profile: 'web',
     is_media: metadata.is_media ?? false,
     conflict_created: metadata.conflict_created ?? false,
+    ...(metadata.version_metadata_encrypted !== undefined
+      ? { version_metadata_encrypted: metadata.version_metadata_encrypted }
+      : {}),
   }
 }

@@ -13,10 +13,26 @@ import { consumeAccountDeletedNotice, type NoticeStorage } from './account-delet
 import { ACCOUNT_INACTIVE_NOTICE } from './account-inactive'
 import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
-import { PausedVersionRefusedError } from './upload-resume'
+import { FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
 import { strictRefusalMessage } from './storage-regions'
 import { shareRefusalCopy, startTrialErrorCopy, trialBillingRefusalCopy } from './no-card-trial'
+
+/** Client version commitment: the server refused a write from an app too old for this file. */
+export const VERSION_NEWER_APP_COPY =
+  'This file was changed by a newer Beebeeb app. Reload Beebeeb to get the latest version, then try again.'
+/** Client version commitment: the file's current name or details cannot be opened here, so nothing was written. */
+export const VERSION_UNREADABLE_COPY =
+  "Beebeeb can't read this file's details on this device, so it left the file unchanged. Open it in the desktop app or the CLI."
+
+/** The copy for the version-commitment refusals (426, 400, unreadable name), or null for any other error. */
+export function versionRefusalCopy(err: unknown): string | null {
+  if (err instanceof ApiError && (err.code === 'client_upgrade_required' || err.code === 'version_metadata_required')) {
+    return VERSION_NEWER_APP_COPY
+  }
+  if (err instanceof Error && err.name === 'VersionUnreadableError') return VERSION_UNREADABLE_COPY
+  return null
+}
 
 /** Maximum length below which we trust the existing message as user-facing. */
 const SHORT_MESSAGE_MAX = 80
@@ -131,6 +147,9 @@ export function userFriendlyError(err: unknown): string {
   // SF-0001 round 3: a paused new version whose file is gone or unverifiable.
   // Its sentences say what happened and what to do; over the generic cutoff.
   if (err instanceof PausedVersionRefusedError) return err.message
+  // A resume or restart met another client's live upload session (409, not ours): nothing was
+  // abandoned. Its sentence is over the generic cutoff, so it is passed through whole.
+  if (err instanceof FileChangedElsewhereError) return err.message
 
   // Contract 2237 §2: a folder with legacy rows needs the upgrade before it can
   // get a link or a new invite. Its own sentence, never a generic conflict.
@@ -150,6 +169,9 @@ export function userFriendlyError(err: unknown): string {
   // catch-all that already calls userFriendlyError().
   const accountDeleted = accountDeletedMessage(err)
   if (accountDeleted) return accountDeleted
+
+  const versionRefusal = versionRefusalCopy(err)
+  if (versionRefusal) return versionRefusal
 
   if (err instanceof ApiError) {
     // Upgrade rate-limit (task 1057) — a 400 whose message we want to soften,

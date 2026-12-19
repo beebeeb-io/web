@@ -11,12 +11,37 @@
  * (the shared path fell through) refuses the rename: a name is never destroyed.
  */
 import { getFile, updateFile, type DriveFile } from './api'
-import { encryptFilename, serializeEncryptedBlob } from './crypto'
+import {
+  releaseWriteTarget,
+  resolveWriteTarget,
+  sealRenameName,
+  sealRenameNameWithKey,
+  VersionUnreadableError,
+} from './crypto'
 import { contentKeyBytes, isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentKey } from './request-row'
 export { RENAME_KEY_UNAVAILABLE } from './request-row'
 import { needsOwnership } from './owner-adoption'
 import { assertOwnerRepairWritable } from './owner-repair'
 import { assertCurrentVersionWritable } from './owner-write-guard'
+
+/** The calls a rename makes; tests pass the worker's ops in process. */
+export interface RenameDeps {
+  resolveWriteTarget: typeof resolveWriteTarget
+  sealRenameName: typeof sealRenameName
+  sealRenameNameWithKey: typeof sealRenameNameWithKey
+  releaseWriteTarget: typeof releaseWriteTarget
+  updateFile: typeof updateFile
+  assertWritable: typeof assertCurrentVersionWritable
+}
+
+const defaultDeps: RenameDeps = {
+  resolveWriteTarget,
+  sealRenameName,
+  sealRenameNameWithKey,
+  releaseWriteTarget,
+  updateFile,
+  assertWritable: assertCurrentVersionWritable,
+}
 
 export interface RenameKeyArgs {
   fileId: string
@@ -74,21 +99,53 @@ export async function renameOwnerRow(
     masterKey: Uint8Array | undefined
     /** The account the resident key belongs to (`useKeys().getResidentUserId()`). */
     residentUserId: string | null
+    deps?: Partial<RenameDeps>
   },
 ): Promise<void> {
+  const deps: RenameDeps = { ...defaultDeps, ...args.deps }
   assertOwnerRepairWritable(args.fileId)
   const file = args.file && args.file.id === args.fileId ? args.file : await getFile(args.fileId)
-  await assertCurrentVersionWritable(file, args.masterKey, { viewerId: args.residentUserId })
+  await deps.assertWritable(file, args.masterKey, { viewerId: args.residentUserId })
   // §15: a request row has no key of ours to seal with. Its rename goes only
   // through core's string-convention seal (never C); an upper-repair row has no
   // rename target and is refused by the resolver.
   if (isRequestUpload(file)) {
     if (!args.sealRequestRename) throw new Error(RENAME_KEY_UNAVAILABLE)
     const sealed = await args.sealRequestRename(file, args.newName)
-    await updateFile(args.fileId, { name_encrypted: sealed })
+    await deps.updateFile(args.fileId, { name_encrypted: sealed })
     return
   }
-  const fileKey = await renameKeyFor({ ...args, file })
-  const enc = await encryptFilename(fileKey, args.newName)
-  await updateFile(args.fileId, { name_encrypted: await serializeEncryptedBlob(enc.nonce, enc.ciphertext) })
+  // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
+  if (needsOwnership(file, args.viewerId)) {
+    const fileKey = await renameKeyFor({ ...args, file })
+    try {
+      const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName)
+      await deps.updateFile(args.fileId, { name_encrypted: sealed })
+    } finally {
+      fileKey.fill(0)
+    }
+    return
+  }
+  // An owner row: core resolves the row's write target and holds it; the seal keeps a protected name's
+  // version id and counter (a legacy name stays a plain seal). An unreadable name throws and sends nothing.
+  if (!args.masterKey) throw new VersionUnreadableError('Unlock the vault before renaming this file.')
+  let target
+  try {
+    target = await deps.resolveWriteTarget({
+      masterKey: args.masterKey,
+      itemId: file.id,
+      kind: file.is_folder ? 2 : 1,
+      nameEncrypted: file.name_encrypted,
+    })
+  } catch (err) {
+    // Core could not open the current name under any key it may use: nothing is sealed or sent.
+    if (err instanceof Error && err.name === 'VersionUnreadableError') throw err
+    throw new VersionUnreadableError()
+  }
+  try {
+    const sealed = await deps.sealRenameName(file.id, file.name_encrypted, args.newName, target.mime ?? undefined)
+    await deps.updateFile(args.fileId, { name_encrypted: sealed })
+  } finally {
+    await deps.releaseWriteTarget(target.handle)
+  }
 }

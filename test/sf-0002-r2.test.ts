@@ -3,7 +3,8 @@
 // Driven through the real WASM build (core's own vectors) and the real guard.
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { DriveFile } from '../src/lib/api'
-import { hexToBytes, installWasmCryptoMirror, loadVectors, loadWasm } from './helpers/wasm-crypto-mirror'
+import { ownedItemWorkerOps } from '../src/workers/crypto-owned-item'
+import { hexToBytes, installWasmCryptoMirror, loadVectors, loadWasm, pinMeta } from './helpers/wasm-crypto-mirror'
 import {
   OWNER_REPAIR_READ_ONLY,
   clearOwnerRepairReadOnly,
@@ -333,6 +334,13 @@ function server(current: Uint8Array, version: Uint8Array = current, fresh: () =>
     if (method === 'GET' && url.endsWith('/download')) {
       return new Response(current, { status: 200, headers: { 'X-Chunk-Count': '1', 'X-Chunk-Size': String(current.length - 28) } })
     }
+    // cvc 06: a restore lists the versions first (a legacy file: none carries metadata).
+    if (method === 'GET' && url.endsWith('/versions')) {
+      return new Response(JSON.stringify({ file_id: V1.file_id, current_version: 2, versions: [{ id: VERSION_ID, version_number: 1 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
     if (method === 'POST' && url.includes('/restore')) {
       return new Response(JSON.stringify({ message: 'restored', version_number: 3 }), {
         status: 200,
@@ -349,6 +357,23 @@ function ordinaryFrame(): Uint8Array {
   return v1Frame(derived, new Uint8Array(UPPER_PLAINTEXT_LEN).fill(7))
 }
 
+/** The crypto worker is absent under bun: the rename's seal runs over the worker's own ops in process. */
+function inProcessSeal() {
+  const wasm = loadWasm()
+  const ops = ownedItemWorkerOps(
+    async () => wasm,
+    () => 1,
+    () => 1,
+    () => undefined,
+  )
+  return {
+    resolveWriteTarget: (a: Parameters<typeof ops.resolveWriteTarget>[0]) => ops.resolveWriteTarget(a),
+    sealRenameName: (id: string, cur: string, name: string, mime?: string) => ops.sealRenameName(id, cur, name, mime),
+    sealRenameNameWithKey: (k: Uint8Array, cur: string, name: string, mime?: string) => ops.sealRenameNameWithKey(k, cur, name, mime),
+    releaseWriteTarget: (h: number | string) => ops.releaseWriteTarget(h),
+  }
+}
+
 function renameArgs(file: DriveFile) {
   const master = hexToBytes(V1.master_key_hex)
   const derived = () => loadWasm().derive_file_key(master, enc.encode(V1.file_id))
@@ -362,6 +387,7 @@ function renameArgs(file: DriveFile) {
     getFileKey: async () => derived(),
     getFileKeyForFile: async () => derived(),
     readName: async () => undefined,
+    deps: inProcessSeal(),
   }
 }
 
@@ -627,7 +653,7 @@ describe('W6 instrument: the worker hop detaches a pushed frame, as in the brows
     const master = hexToBytes(V1.master_key_hex)
     const derived = loadWasm().derive_file_key(master, enc.encode(V1.file_id))
     const frame = v1Frame(derived, enc.encode('detach me'))
-    const dec = await startDecryptStream(derived, V1.file_id, PIN_UNRECORDED)
+    const dec = await startDecryptStream(derived, V1.file_id, pinMeta(0))
     try {
       await dec.pushFrame(frame)
       expect(frame.byteLength).toBe(0)
@@ -641,7 +667,7 @@ describe('W6 instrument: the worker hop detaches a pushed frame, as in the brows
     const derived = loadWasm().derive_file_key(master, enc.encode(V1.file_id))
     const plaintext = await decryptEncryptedBytes(
       derived,
-      { fileId: V1.file_id, pin: PIN_UNRECORDED },
+      { fileId: V1.file_id, metadata: pinMeta(0) },
       hexToBytes(V1.content_frame_hex),
       1,
       UPPER_PLAINTEXT_LEN,
@@ -665,7 +691,7 @@ describe('W6: the content fallback follows the owner key the caller resolved', (
 
     const plaintext = await decryptEncryptedBytes(
       nameKey,
-      { fileId: SPLIT.file_id, pin: PIN_UNRECORDED },
+      { fileId: SPLIT.file_id, metadata: pinMeta(0) },
       hexToBytes(SPLIT.content_v2_frame_hex),
       1,
       SPLIT.content_v2_plaintext_hex.length / 2,
@@ -683,7 +709,7 @@ describe('W6: the content fallback follows the owner key the caller resolved', (
     await pipeDecryptedChunks(
       streamOf(frame),
       nameKey,
-      { fileId: SPLIT.file_id, pin: PIN_UNRECORDED },
+      { fileId: SPLIT.file_id, metadata: pinMeta(0) },
       1,
       SPLIT.content_v2_plaintext_hex.length / 2,
       frame.length - 28,
@@ -706,7 +732,7 @@ describe('W6: the content fallback follows the owner key the caller resolved', (
     await expect(
       decryptEncryptedBytes(
         binaryKey,
-        { fileId: V1.file_id, pin: PIN_UNRECORDED },
+        { fileId: V1.file_id, metadata: pinMeta(0) },
         v1Frame(derived, enc.encode('string content')),
         1,
         'string content'.length,
@@ -731,7 +757,7 @@ describe('W7: repaired content keys are zeroized', () => {
     mirror.contentRepairKeys.length = 0
     const plaintext = await decryptEncryptedBytes(
       derived,
-      { fileId: V1.file_id, pin: PIN_UNRECORDED },
+      { fileId: V1.file_id, metadata: pinMeta(0) },
       hexToBytes(V1.content_frame_hex),
       1,
       UPPER_PLAINTEXT_LEN,
@@ -752,7 +778,7 @@ describe('W7: repaired content keys are zeroized', () => {
     await pipeDecryptedChunks(
       streamOf(frame),
       derived,
-      { fileId: V1.file_id, pin: PIN_UNRECORDED },
+      { fileId: V1.file_id, metadata: pinMeta(0) },
       1,
       UPPER_PLAINTEXT_LEN,
       frame.length - 28,
@@ -947,7 +973,7 @@ describe('X3: pushHeadWithRepair wipes the repaired key on every path', () => {
     } as unknown as Parameters<typeof pushHeadWithRepair>[0]
     mirror.contentRepairKeys.length = 0
     await expect(
-      pushHeadWithRepair(failing, hexToBytes(V1.content_frame_hex), derived, { fileId: V1.file_id, pin: PIN_UNRECORDED }, master),
+      pushHeadWithRepair(failing, hexToBytes(V1.content_frame_hex), derived, { fileId: V1.file_id, metadata: pinMeta(0) }, master),
     ).rejects.toThrow('dispose failed')
     expect(mirror.contentRepairKeys.length).toBeGreaterThan(0)
     expect(mirror.contentRepairKeys.every((k) => k.length === 32 && k.every((b) => b === 0))).toBe(true)

@@ -18,6 +18,8 @@ import {
   zeroize,
   computeRecoveryCheck,
   toBase64,
+  releaseAllWriteTargets,
+  sealRequestRenameWorker,
 } from './crypto'
 import {
   clearOwnerRepairReadOnly,
@@ -63,7 +65,7 @@ import { isSealedName } from './sealed-name'
 import { decryptLinkLabel } from './link-label'
 import { useAuth } from './auth-context'
 import { isImpersonationSessionActive, shouldReconcileLock } from './impersonation-context'
-import { isRequestUpload, type ContentKey } from './request-row'
+import { isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentKey } from './request-row'
 import {
   createRequestRowResolver,
   type ResolvedRequestRow,
@@ -724,8 +726,25 @@ export function KeyProvider({ children }: { children: ReactNode }) {
 
   const sealRequestRename = useCallback(async (file: DriveFile, newName: string): Promise<string> => {
     if (!isBoundTo()) throw new Error('Vault is locked — unlock first')
+    const masterKey = masterKeyRef.current as Uint8Array
     if (!requestResolverRef.current) requestResolverRef.current = createRequestRowResolver()
-    return requestResolverRef.current.sealRename(file, newName, masterKeyRef.current as Uint8Array)
+    const resolver = requestResolverRef.current
+    // The row's name may still be sealed under the uploader's key C, which the owner resolver cannot open,
+    // so the version commitment comes from core's own row resolution (renameTarget), never from the name.
+    const row = await resolver.resolveRow(file, masterKey)
+    if (!row.renameTarget) throw new Error(RENAME_KEY_UNAVAILABLE)
+    const { versionId, versionCounter } = row.renameTarget
+    const sealed = await sealRequestRenameWorker(
+      masterKey,
+      file.id,
+      row.renameTarget.pin,
+      newName,
+      row.mimeType,
+      versionId !== undefined && versionCounter !== undefined ? { versionId, versionCounter } : null,
+    )
+    // The cached row's name is now stale: drop it and its decrypt-only reader.
+    resolver.clear()
+    return sealed
   }, [isBoundTo])
 
   const getSharedFileOrigin = useCallback(async (file: DriveFile, folderId: string): Promise<string | null> => {
@@ -806,6 +825,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     forgetSharedFolderSession()
     clearCachedKey()
     clearOwnerRepairReadOnly()
+    // Per-file keys held by the worker must not outlive the master key.
+    void releaseAllWriteTargets().catch(() => {})
     void clearOfflineCaches()
     void clearThumbnailCache()
     setKeyPresent(false)

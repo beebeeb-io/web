@@ -183,7 +183,7 @@ export function useDriveActions(params: DriveActionsParams) {
       showToast({
         icon: 'x',
         title: 'Rename failed',
-        description: err instanceof Error ? err.message : 'Could not rename file.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {

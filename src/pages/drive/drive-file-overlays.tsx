@@ -11,6 +11,7 @@ import { FilePreview } from '../../components/preview/file-preview'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { TrustFile } from '../../components/trust-details-panel'
 import type { DriveFile, MyShare } from '../../lib/api'
+import { freshPreviewFile } from '../../hooks/use-file-preview'
 import { fileStorageCountry } from '../../lib/storage-regions'
 import type { BundleShareFile } from '../../lib/bundle-share'
 
@@ -148,9 +149,10 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
         const hasNext = previewIdx < files.length - 1
         return (
           <FilePreview
-            file={previewFile}
+            file={freshPreviewFile(previewFile, files)}
             decryptedName={externalDecryptedNames[previewFile.id] ?? undefined}
             onClose={onClosePreview}
+            onVersionRestored={onVersionRestored}
             startInEditMode={previewEditFileId === previewFile.id}
             folderId={currentParentId ?? undefined}
             onDelete={onDeletePreview}

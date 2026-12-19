@@ -42,6 +42,7 @@ function scriptedProxy() {
   return {
     init: async () => {},
     liveEncryptorCount: async () => 0,
+    liveWriteTargetCount: async () => 0,
     liveDecryptorCount: async () => {
       const i = Math.min(state.decryptorCalls, script.decryptorCounts.length - 1)
       state.decryptorCalls++

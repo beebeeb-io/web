@@ -1,5 +1,10 @@
 import { describe, test, expect, beforeEach } from 'bun:test'
 import { installFakeIndexedDB } from './helpers/fake-indexeddb'
+import { preserveGlobals } from './helpers/scoped-global'
+
+// The fake window/document/localStorage below must not outlive this file: a
+// later file importing codemirror reads document.documentElement at load.
+preserveGlobals('window', 'document', 'localStorage')
 
 // Task 1532 (Guus ruling, 2026-09-25): "1532 unlocked should be allowed for
 // more than 30m, 60m of inactivity should be good". The "stay unlocked"
