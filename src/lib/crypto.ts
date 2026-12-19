@@ -209,6 +209,80 @@ export async function resolveOwnedItemWorker(args: ResolveOwnedItemArgs): Promis
   return withProxy((p) => p.resolveOwnedItem(args))
 }
 
+// ─── Client version commitment: the seals every write path calls ────────────
+// The WasmWriteTarget stays in the worker (kept by `resolveOwnedItemWorker`, freed by
+// `releaseWriteTarget`). A name that does not open throws VersionUnreadableError and nothing
+// falls back to a plain seal.
+
+/** The current name of an item cannot be read, so nothing may be written for it. */
+export class VersionUnreadableError extends Error {
+  constructor(message = 'The current name of this item cannot be read; nothing was written.') {
+    super(message)
+    this.name = 'VersionUnreadableError'
+  }
+}
+
+/** Comlink carries an Error's name and message only; turn the worker's refusal back into the class. */
+export function rethrowVersionUnreadable(err: unknown): never {
+  if (err instanceof Error && err.name === 'VersionUnreadableError' && !(err instanceof VersionUnreadableError)) {
+    throw new VersionUnreadableError(err.message)
+  }
+  throw err
+}
+
+async function sealing<T>(fn: (p: Parameters<Parameters<typeof withProxy>[0]>[0]) => Promise<T>): Promise<T> {
+  try {
+    return await withProxy(fn)
+  } catch (err) {
+    return rethrowVersionUnreadable(err)
+  }
+}
+
+/** Rename of an owned item (resolve it first with `resolveOwnedItemWorker`): keeps the commitment of a protected name. */
+export function sealRenameName(itemId: string, currentNameEncrypted: string, newName: string, mime?: string): Promise<string> {
+  return sealing((p) => p.sealRenameName(itemId, currentNameEncrypted, newName, mime))
+}
+
+/** Rename by item key (member and request rows): core opens the current name and carries its commitment. */
+export function sealRenameNameWithKey(
+  fileKey: Uint8Array,
+  currentNameEncrypted: string,
+  newName: string,
+  mime?: string,
+): Promise<string> {
+  return sealing((p) => p.sealRenameNameWithKey(fileKey, currentNameEncrypted, newName, mime))
+}
+
+/** Replace and restore: seal the new version id (24 hex chars) under `versionCounter`. */
+export function sealVersionName(
+  itemId: string,
+  currentNameEncrypted: string,
+  newName: string,
+  mime: string | undefined,
+  versionId: string,
+  versionCounter: number,
+): Promise<string> {
+  return sealing((p) => p.sealVersionName(itemId, currentNameEncrypted, newName, mime, versionId, versionCounter))
+}
+
+/** The commitment of a sealed name, or null for a legacy name. Throws VersionUnreadableError when it does not open. */
+export function readVersionCommitment(
+  itemId: string,
+  nameEncrypted: string,
+): Promise<{ pin: number; versionId: string; versionCounter: number } | null> {
+  return sealing((p) => p.readVersionCommitment(itemId, nameEncrypted))
+}
+
+/** Free the write target the worker holds for `itemId` (call when the write is done). Idempotent. */
+export function releaseWriteTarget(itemId: string): Promise<void> {
+  return withProxy((p) => p.releaseWriteTarget(itemId))
+}
+
+/** Free every held write target (lock, logout). */
+export function releaseAllWriteTargets(): Promise<void> {
+  return withProxy((p) => p.releaseAllWriteTargets())
+}
+
 export async function childWrapMatchesWorker(
   folderKey: Uint8Array,
   sharedFolderId: string,
@@ -297,8 +371,10 @@ export async function sealRequestRenameWorker(
   pin: number,
   filename: string,
   mimeType: string | null = null,
+  /** The row's version commitment (readVersionCommitment); a protected row is sealed carrying it. */
+  version: { versionId: string; versionCounter: number } | null = null,
 ): Promise<string> {
-  return withProxy((p) => p.sealRequestRename(masterKey, itemId, pin, filename, mimeType))
+  return sealing((p) => p.sealRequestRename(masterKey, itemId, pin, filename, mimeType, version))
 }
 
 /** L12: mint a guest (F-class) item id from core. Needs no master key. */
@@ -879,6 +955,7 @@ export {
   StreamingEncryptor,
   startEncryptedStream,
   startEncryptedStreamForNewItem,
+  startEncryptedStreamForTarget,
   startEncryptedStreamWithChunkSize,
 } from './crypto-stream-encrypt'
 export type { ChunkEncryptorSummary, ChunkProfile } from './crypto-stream-encrypt'

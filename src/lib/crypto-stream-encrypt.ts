@@ -54,6 +54,15 @@ export class StreamingEncryptor {
     return withProxy((p) => p.encryptorApplyRecordedPin(this.#handle, pin))
   }
 
+  /**
+   * The commitment of this upload, read after frame 0 (core `versionCommitment`): `versionId` is
+   * 24 hex chars, the counter follows `previousCounter` (null for a first version). Seal it with
+   * `sealVersionName`.
+   */
+  async versionCommitment(previousCounter: number | null): Promise<{ versionId: string; versionCounter: number }> {
+    return withProxy((p) => p.encryptorVersionCommitment(this.#handle, previousCounter))
+  }
+
   /** The chunk format this encryptor writes: 1 = v1, 2 = v2. Record it with the session. */
   async format(): Promise<number> {
     return withProxy((p) => p.encryptorFormat(this.#handle))
@@ -135,6 +144,19 @@ export async function startEncryptedStreamForNewItem(
   const handle = await withProxy((p) =>
     p.createEncryptorForNewItem(masterKey, newItemId.idText, newItemId.tag, fileSize, profile),
   )
+  return new StreamingEncryptor(handle)
+}
+
+/**
+ * Start a streaming encryptor for a REPLACE of an owned item, from the write target the worker
+ * holds for `itemId` (resolve the row first). Core keeps the recorded pin.
+ */
+export async function startEncryptedStreamForTarget(
+  itemId: string,
+  fileSize: number,
+  profile: ChunkProfile = 'web',
+): Promise<StreamingEncryptor> {
+  const handle = await withProxy((p) => p.createEncryptorForTarget(itemId, fileSize, profile))
   return new StreamingEncryptor(handle)
 }
 
