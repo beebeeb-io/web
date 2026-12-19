@@ -1,11 +1,30 @@
 import { afterEach, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
-import { hexToBytes, installWasmCryptoMirror, loadVectors, toHex } from './helpers/wasm-crypto-mirror'
+import { hexToBytes, installWasmCryptoMirror, toHex } from './helpers/wasm-crypto-mirror'
 
 const mirror = await installWasmCryptoMirror()
 const { wasm } = mirror
-const vector = loadVectors().chunk_v2_single_frame
-const name = loadVectors().metadata_v2_name.name_encrypted as string
+// Core 57e8116 opens v2 content only against the commitment sealed in the name, so each file is made
+// like a new upload: a new owner item, core's frames, the name sealed with the commitment.
+function made(length: number, chunk: number) {
+  const master = new Uint8Array(32).fill(3)
+  const id = wasm.newOwnerItemId(master)
+  const plain = new Uint8Array(length).map((_, i) => (i * 7 + 1) & 0xff)
+  const enc = wasm.WasmChunkEncryptor.withChunkSize(master, id.idText, BigInt(length), BigInt(chunk))
+  const frames: Uint8Array[] = []
+  for (let off = 0; off < length; off += chunk) frames.push(enc.pushChunk(plain.slice(off, off + chunk)) as Uint8Array)
+  const vc = enc.versionCommitment(null) as { versionId: Uint8Array; versionCounter: number }
+  enc.finish()
+  return {
+    file_id: id.idText,
+    file_key_hex: toHex(wasm.derive_file_key(master, new TextEncoder().encode(id.idText)) as Uint8Array),
+    plaintext_hex: toHex(plain),
+    frames,
+    name: wasm.encryptNameForNewItemVersion(id, 'direct.bin', null, 2, vc.versionId, vc.versionCounter),
+  }
+}
+const single = made(40, 64)
+const multi = made(96, 32)
 const pair = { host: 's3.storage.test', bucket: 'bb-01' }
 let initFailure = false
 await mockModuleScoped('../src/lib/direct/session', import.meta.dir, {
@@ -28,7 +47,9 @@ for (const mode of ['recover', 'init', 'truncated'] as const) {
   const fallback = mode === 'init'
   test(`${mode}: direct reader authenticates content and checks completion`, async () => {
     initFailure = fallback
-    const healthy = hexToBytes(mode === 'truncated' ? loadVectors().chunk_v2_stream.frames[0].frame_hex : vector.wire_hex)
+    const vector = mode === 'truncated' ? multi : single
+    const name = vector.name
+    const healthy = vector.frames[0].slice()
     const bad = healthy.slice(); bad[bad.length - 1] ^= 1
     const size = healthy.length - 28
     globalThis.fetch = (async (input: RequestInfo | URL) => {

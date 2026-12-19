@@ -4,7 +4,7 @@
  * frames; a row that needs 1 MiB chunks uses the synthetic reader instead.
  */
 import { describe, expect, test } from 'bun:test'
-import { loadWasm } from './helpers/wasm-crypto-mirror'
+import { loadWasm, pinMeta, toHex, v2Meta } from './helpers/wasm-crypto-mirror'
 import {
   deterministicFileId,
   encryptFixture,
@@ -59,7 +59,7 @@ function open(fx: Fixture, extra: Partial<OpenStreamOptions> = {}): Promise<Stre
   return openStreamSession({
     fileId: fx.fileId,
     fileKey: fx.fileKey,
-    content: { fileId: fx.fileId, pin: fx.pin },
+    content: { fileId: fx.fileId, metadata: fx.metadata },
     row: rowFor(fx),
     source: new FakeChunkSource(fx.frames),
     clock: new FakeClock(),
@@ -272,12 +272,17 @@ describe('LD-0001 r3 A4: no setup failure leaves plaintext behind', () => {
 function emptyFile(pin: 0 | 2) {
   const masterKey = seededKey(7)
   const fileId = deterministicFileId(`empty-${pin}`)
-  let enc = wasm.WasmChunkEncryptor.withChunkSize(masterKey, fileId, 0n, BigInt(4 * MiB))
-  if (pin === 2) enc = enc.withRecordedPin(2)
-  const frame = enc.pushChunk(new Uint8Array(0)) as Uint8Array
-  enc.finish()
   const fileKey = wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array
-  return { fileId, fileKey, frame }
+  if (pin === 0) {
+    // A legacy v1 file: core only writes v2 now, so the frame is the generic v1 seal.
+    const sealed = wasm.encrypt_chunk(fileKey, new Uint8Array(0)) as { nonce: Uint8Array; ciphertext: Uint8Array }
+    return { fileId, fileKey, frame: new Uint8Array([...sealed.nonce, ...sealed.ciphertext]), metadata: pinMeta(0) }
+  }
+  const enc = wasm.WasmChunkEncryptor.withChunkSize(masterKey, fileId, 0n, BigInt(4 * MiB))
+  const frame = enc.pushChunk(new Uint8Array(0)) as Uint8Array
+  const vc = enc.versionCommitment(null) as { versionId: Uint8Array; versionCounter: number }
+  enc.finish()
+  return { fileId, fileKey, frame, metadata: v2Meta(toHex(vc.versionId), vc.versionCounter) }
 }
 
 function emptyRow(chunkCount: number): StreamRow {
@@ -304,7 +309,7 @@ describe('LD-0001 r3 A5: a zero-length file', () => {
       const session = await openStreamSession({
         fileId: empty.fileId,
         fileKey: empty.fileKey,
-        content: { fileId: empty.fileId, pin },
+        content: { fileId: empty.fileId, metadata: empty.metadata },
         row: emptyRow(1),
         source: new FakeChunkSource([empty.frame]),
         clock: new FakeClock(),
@@ -325,7 +330,7 @@ describe('LD-0001 r3 A5: a zero-length file', () => {
       openStreamSession({
         fileId: empty.fileId,
         fileKey: empty.fileKey,
-        content: { fileId: empty.fileId, pin: 0 },
+        content: { fileId: empty.fileId, metadata: pinMeta(0) },
         row: emptyRow(2),
         source: new FakeChunkSource([empty.frame, empty.frame]),
         clock: new FakeClock(),
@@ -366,7 +371,7 @@ describe('LD-0001 r3 A6: a re-fetched tail', () => {
     const session = await openStreamSession({
       fileId: 'tail-size',
       fileKey: new Uint8Array(32),
-      content: { fileId: 'tail-size', pin: 0 },
+      content: { fileId: 'tail-size', metadata: pinMeta(0) },
       row: syntheticRow(S, N),
       source,
       clock: new FakeClock(),

@@ -56,7 +56,7 @@ function open(fx: Fixture, extra: Partial<OpenStreamOptions> = {}): Promise<Stre
   return openStreamSession({
     fileId: fx.fileId,
     fileKey: fx.fileKey,
-    content: { fileId: fx.fileId, pin: fx.pin },
+    content: { fileId: fx.fileId, metadata: fx.metadata },
     row: rowFor(fx),
     source: new FakeChunkSource(fx.frames),
     clock: new FakeClock(),

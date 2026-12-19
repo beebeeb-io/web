@@ -84,7 +84,7 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   }),
   serializeEncryptedBlob: (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
-  readFileMetadata: async () => ({ name: 'report.bin', mime_type: null, pin: 0 }),
+  readFileMetadata: async () => ({ name: 'report.bin', mime_type: null, pin: 0, versionId: null, versionCounter: null }),
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),

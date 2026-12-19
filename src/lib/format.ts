@@ -29,6 +29,15 @@ ensureWasm()
 
 const toBytes = (bytes: number) => BigInt(Math.round(bytes))
 
+/** Core's `format_compact` throws on a count it cannot format: show the plain byte count instead of failing the screen. */
+function compactOrNull(bytes: number, decimals: number): string | null {
+  try {
+    return formatCompact(toBytes(bytes), decimals)
+  } catch {
+    return null
+  }
+}
+
 /** Decimal storage form (1 KB = 1,000 B), core's canonical `format_si`. */
 export function formatStorageSI(bytes: number): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—'
@@ -55,14 +64,15 @@ export function formatBinarySize(bytes: number): string {
 export function formatSize(bytes: number): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '0 B'
   if (!wasmReady) return `${bytes} B`
-  return formatCompact(toBytes(bytes), 1).replace(/\.0 (B|KB|MB|GB|TB)$/, ' $1')
+  const text = compactOrNull(bytes, 1)
+  return text === null ? `${bytes} B` : text.replace(/\.0 (B|KB|MB|GB|TB)$/, ' $1')
 }
 
 /** Decimal with an explicit decimal count, for dense tables — core's `format_compact`. */
 export function formatCompactBytes(bytes: number, decimals: 0 | 1 | 2): string {
   if (bytes == null || !Number.isFinite(bytes)) return '—'
   if (!wasmReady) return `${bytes} B`
-  return formatCompact(toBytes(bytes), decimals)
+  return compactOrNull(bytes, decimals) ?? `${bytes} B`
 }
 
 /**

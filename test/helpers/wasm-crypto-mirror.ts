@@ -21,7 +21,7 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import * as wasm from 'beebeeb-wasm'
-import { createContentOps, type ContentOps, type ContentPin } from '../../src/lib/content-crypto'
+import { createContentOps, type ContentOps, type ContentPin, type PinnedMetadata } from '../../src/lib/content-crypto'
 import type { DecryptorPort, ResolveOwnedItemArgs, StreamingDecryptor } from '../../src/lib/crypto'
 import { decodeEnvelope, encodeEnvelope } from '../../src/lib/metadata-envelope'
 import { mockModuleScoped } from './scoped-module-mock'
@@ -56,8 +56,8 @@ export function inProcessPort(ops: ContentOps, transferFrames = false): Decrypto
 export interface WasmCryptoMirror {
   wasm: typeof wasm
   ops: ContentOps
-  /** Every `startDecryptStream` call: which file id and pin the caller passed. */
-  decryptStreams: Array<{ fileId: string; pin: ContentPin }>
+  /** Every `startDecryptStream` call: which file id and metadata (pin, commitment) the caller passed. */
+  decryptStreams: Array<{ fileId: string; pin: ContentPin; metadata: PinnedMetadata }>
   /** Every `readFileMetadata` call's `nameEncrypted` argument. */
   fileMetadataReads: string[]
   /** Every key `ownerRepairContentKey` handed out (SF-0002: callers must zeroize them). */
@@ -85,9 +85,9 @@ export async function installWasmCryptoMirror(
       },
       readNameMetadata: async (fileKey: Uint8Array, nameEncrypted: string) =>
         ops.readNameMetadata(fileKey, nameEncrypted),
-      startDecryptStream: async (fileKey: Uint8Array, fileId: string, pin: ContentPin) => {
-        mirror.decryptStreams.push({ fileId, pin })
-        return new RealDecryptor(ops.createDecryptor(fileKey, fileId, pin), inProcessPort(ops, opts.transferFrames))
+      startDecryptStream: async (fileKey: Uint8Array, fileId: string, metadata: PinnedMetadata) => {
+        mirror.decryptStreams.push({ fileId, pin: metadata.pin, metadata })
+        return new RealDecryptor(ops.createDecryptor(fileKey, fileId, metadata), inProcessPort(ops, opts.transferFrames))
       },
       // The envelope writer/reader are worker crossings (W-P3-2); run core's
       // codec in-process so a rename that re-seals a name does not hang.
@@ -149,6 +149,16 @@ export async function installWasmCryptoMirror(
 
 // ── Vector helpers ────────────────────────────────────────────────────────────
 
+/** The metadata of a file with no version commitment: unrecorded (0) is a legacy v1 file; a v2 record without one is refused by core. */
+export function pinMeta(pin: ContentPin, name = 'file.bin'): PinnedMetadata {
+  return { name, mimeType: null, pin, versionId: null, versionCounter: null }
+}
+
+/** The metadata of a v2 vector or fixture that carries its upload's version commitment. */
+export function v2Meta(versionIdHex: string, versionCounter = 1, name = 'file.bin'): PinnedMetadata {
+  return { name, mimeType: null, pin: 2, versionId: versionIdHex, versionCounter }
+}
+
 export function hexToBytes(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2)
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
@@ -164,7 +174,7 @@ export type Vector = Record<string, any>
 
 /** The vendored copy of core's test-vectors/vectors.json (byte-identical; see core-vectors-kat.test.ts). */
 export function loadVectors(): Record<string, Vector> {
-  const path = fileURLToPath(new URL('../vectors/core-vectors.v13.json', import.meta.url))
+  const path = fileURLToPath(new URL('../vectors/core-vectors.v18.json', import.meta.url))
   const root = JSON.parse(readFileSync(path, 'utf8')) as { version: number; vectors: Vector[] }
   return Object.fromEntries(root.vectors.map((v) => [v.name as string, v]))
 }
