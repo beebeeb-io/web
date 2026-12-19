@@ -2,6 +2,7 @@
 import * as Comlink from 'comlink'
 import type { ContentPin, DecryptSummary, PinnedMetadata } from './content-crypto'
 import type { ContentKey } from './request-row'
+import type { WorkerWriteTarget } from '../workers/crypto-owned-item'
 import { withProxy } from './crypto/service'
 import { fromBase64, toBase64, x25519SharedSecret, zeroize } from './crypto/helpers'
 import { withCryptoError } from './crypto/errors'
@@ -273,9 +274,46 @@ export function readVersionCommitment(
   return sealing((p) => p.readVersionCommitment(itemId, nameEncrypted))
 }
 
-/** Free the write target the worker holds for `itemId` (call when the write is done). Idempotent. */
-export function releaseWriteTarget(itemId: string): Promise<void> {
-  return withProxy((p) => p.releaseWriteTarget(itemId))
+/** Resolve an owned row and keep its write target in the worker under `handle`. Free it with `releaseWriteTarget(handle)`. */
+export function resolveWriteTarget(args: ResolveOwnedItemArgs): Promise<WorkerWriteTarget> {
+  return sealing((p) => p.resolveWriteTarget(args))
+}
+
+/** First-version name of a NEW item (upload): the minted id and tag, the pin and this upload's commitment (24 hex chars). */
+export function sealNewItemVersionName(
+  masterKey: Uint8Array,
+  newItemId: { idText: string; tag: Uint8Array },
+  newName: string,
+  mime: string | undefined,
+  pin: number,
+  versionId: string,
+  versionCounter: number,
+): Promise<string> {
+  return sealing((p) =>
+    p.sealNewItemVersionName(masterKey, newItemId.idText, newItemId.tag, newName, mime, pin, versionId, versionCounter),
+  )
+}
+
+/**
+ * The name to publish when restoring a version: the restored version's id under a counter above every one seen.
+ * `undefined` means nothing is protected (a plain restore, empty body). A restored version with no metadata
+ * (`restoredMetadataEncrypted` undefined) on a protected file throws VersionUnreadableError.
+ */
+export function sealRestoreName(
+  targetHandle: number,
+  newName: string,
+  mime: string | undefined,
+  restoredMetadataEncrypted: string | null | undefined,
+  listedMetadataEncrypted: string[],
+): Promise<string | undefined> {
+  return sealing((p) =>
+    p.sealRestoreName(targetHandle, newName, mime, restoredMetadataEncrypted ?? undefined, listedMetadataEncrypted),
+  )
+}
+
+/** Free a held write target, by handle (or by item id, as before). Idempotent. */
+export function releaseWriteTarget(handleOrItemId: number | string): Promise<void> {
+  return withProxy((p) => p.releaseWriteTarget(handleOrItemId))
 }
 
 /** Free every held write target (lock, logout). */
@@ -955,6 +993,7 @@ export {
   StreamingEncryptor,
   startEncryptedStream,
   startEncryptedStreamForNewItem,
+  createTargetEncryptor,
   startEncryptedStreamForTarget,
   startEncryptedStreamWithChunkSize,
 } from './crypto-stream-encrypt'

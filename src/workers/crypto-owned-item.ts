@@ -76,8 +76,31 @@ export interface OwnedItemWorkerOps {
     itemId: string,
     nameEncrypted: string,
   ): Promise<{ pin: number; versionId: string; versionCounter: number } | null>
-  /** Free the write target held for an item. Idempotent. */
-  releaseWriteTarget(itemId: string): Promise<void>
+  /** Resolve an owned row and keep its write target under a handle (never leaves the worker). */
+  resolveWriteTarget(args: Parameters<OwnedItemWorkerOps['resolveOwnedItem']>[0]): Promise<WorkerWriteTarget>
+  /** Name for a NEW item's first version (upload): the minted id, its tag, pin, and this upload's commitment. */
+  sealNewItemVersionName(
+    masterKey: Uint8Array,
+    itemId: string,
+    tag: Uint8Array,
+    newName: string,
+    mime: string | undefined,
+    pin: number,
+    versionId: string,
+    versionCounter: number,
+  ): Promise<string>
+  /** Restore: the name to publish, or undefined when nothing is protected (a plain restore). */
+  sealRestoreName(
+    targetHandle: number,
+    newName: string,
+    mime: string | undefined,
+    restoredMetadataEncrypted: string | undefined,
+    listedMetadataEncrypted: string[],
+  ): Promise<string | undefined>
+  /** A push-form encryptor for a replace, from a target handle. */
+  createTargetEncryptor(targetHandle: number, fileSize: number, profile: string): Promise<number>
+  /** Free a held write target, by handle or (older callers) by item id. Idempotent. */
+  releaseWriteTarget(handleOrItemId: number | string): Promise<void>
   /** Free every held write target (lock / logout). */
   releaseAllWriteTargets(): Promise<void>
   /** The commitment of this encryptor's upload (call after frame 0); `versionId` is 24 hex chars. */
@@ -129,6 +152,17 @@ export interface OwnedItemWorkerOps {
 
 type Wasm = typeof WasmTypes
 
+/** What `resolveWriteTarget` returns: the handle names the worker-held target. `versionId` is 24 hex chars. */
+export interface WorkerWriteTarget {
+  handle: number
+  itemId: string
+  pin: number
+  versionId: string | null
+  versionCounter: number | null
+  name: string | null
+  mime: string | null
+}
+
 /** The error name the main thread maps back to `VersionUnreadableError` (Comlink keeps name and message only). */
 export const VERSION_UNREADABLE_NAME = 'VersionUnreadableError'
 
@@ -140,6 +174,8 @@ function unreadable(why: string): Error {
 
 /** A write target the worker keeps from `resolveOwnedKey`, with the item key and the name it was resolved from. */
 interface HeldTarget {
+  handle: number
+  itemId: string
   target: WasmTypes.WasmWriteTarget
   key: Uint8Array
   nameEncrypted: string
@@ -171,11 +207,64 @@ export function ownedItemWorkerOps(
   registerRequestReader: (reader: WasmTypes.WasmRequestContentReader) => number | Promise<number>,
   lookupEncryptor: (handle: number) => WasmTypes.WasmChunkEncryptor | undefined = () => undefined,
 ): OwnedItemWorkerOps {
-  const heldTargets = new Map<string, HeldTarget>()
+  const heldByHandle = new Map<number, HeldTarget>()
+  /** The newest handle per item id, for the item-id keyed seals. */
+  const handleByItem = new Map<string, number>()
+  let nextTargetHandle = 1
+
+  function itemTarget(itemId: string): HeldTarget | undefined {
+    const h = handleByItem.get(itemId)
+    return h === undefined ? undefined : heldByHandle.get(h)
+  }
+
+  function handleTarget(handle: number): HeldTarget {
+    const held = heldByHandle.get(handle)
+    if (!held) throw unreadable('no write target for this handle')
+    return held
+  }
+
+  function release(held: HeldTarget): void {
+    heldByHandle.delete(held.handle)
+    if (handleByItem.get(held.itemId) === held.handle) handleByItem.delete(held.itemId)
+    freeHeld(held)
+  }
+
+  function hold(target: WasmTypes.WasmWriteTarget, key: Uint8Array, nameEncrypted: string, itemId: string): HeldTarget {
+    const old = itemTarget(itemId)
+    if (old) release(old)
+    const held = { handle: nextTargetHandle++, itemId, target, key: Uint8Array.from(key), nameEncrypted }
+    heldByHandle.set(held.handle, held)
+    handleByItem.set(itemId, held.handle)
+    return held
+  }
+
+  async function resolveCore(args: Parameters<OwnedItemWorkerOps['resolveOwnedItem']>[0]) {
+    const wasm = await ensureWasm()
+    const resolved = wasm.resolveOwnedKey(
+      args.masterKey,
+      args.itemId,
+      args.kind,
+      args.ownerWrap ?? null,
+      args.nameEncrypted,
+      args.sharedFolderId ?? null,
+      args.folderKey ?? null,
+      args.folderWrap ?? null,
+      args.firstChunkFrame ?? null,
+    ) as {
+      key: Uint8Array
+      contentKey?: Uint8Array | null
+      origin: string
+      name?: { name?: string; mimeType?: string | null; plaintext?: string; chunkFormat: number }
+      writeTarget?: unknown
+    }
+    const target = (resolved.writeTarget ?? null) as WasmTypes.WasmWriteTarget | null
+    const held = target ? hold(target, resolved.key, args.nameEncrypted, args.itemId) : null
+    return { resolved, target, held }
+  }
 
   /** The held target for `itemId`, only when it was resolved from exactly this current name. */
   function heldFor(itemId: string, currentNameEncrypted: string): HeldTarget {
-    const held = heldTargets.get(itemId)
+    const held = itemTarget(itemId)
     if (!held) throw unreadable('no write target for this item')
     if (held.nameEncrypted !== currentNameEncrypted) throw unreadable('the name changed since it was resolved')
     return held
@@ -222,35 +311,7 @@ export function ownedItemWorkerOps(
     },
 
     async resolveOwnedItem(args) {
-      const wasm = await ensureWasm()
-      const resolved = wasm.resolveOwnedKey(
-        args.masterKey,
-        args.itemId,
-        args.kind,
-        args.ownerWrap ?? null,
-        args.nameEncrypted,
-        args.sharedFolderId ?? null,
-        args.folderKey ?? null,
-        args.folderWrap ?? null,
-        args.firstChunkFrame ?? null,
-      ) as {
-        key: Uint8Array
-        contentKey?: Uint8Array | null
-        origin: string
-        name?: { name?: string; mimeType?: string | null; plaintext?: string; chunkFormat: number }
-        writeTarget?: { itemId: string; pin: number } | null
-      }
-      const target = resolved.writeTarget as unknown as WasmTypes.WasmWriteTarget | null | undefined
-      if (target) {
-        // Keep the target in the worker; the page gets its id and pin only.
-        const old = heldTargets.get(args.itemId)
-        if (old) freeHeld(old)
-        heldTargets.set(args.itemId, {
-          target,
-          key: Uint8Array.from(resolved.key),
-          nameEncrypted: args.nameEncrypted,
-        })
-      }
+      const { resolved, target } = await resolveCore(args)
       return {
         key: resolved.key,
         contentKey: resolved.contentKey ?? null,
@@ -258,6 +319,50 @@ export function ownedItemWorkerOps(
         name: resolved.name ?? null,
         writeTarget: target ? { itemId: target.itemId, pin: target.pin } : null,
       }
+    },
+
+    async resolveWriteTarget(args) {
+      const { resolved, target, held } = await resolveCore(args)
+      if (!target || !held) throw unreadable('this item is not writable here')
+      return {
+        handle: held.handle,
+        itemId: target.itemId,
+        pin: target.pin,
+        versionId: target.versionId ? bytesToHex(target.versionId) : null,
+        versionCounter: target.versionCounter ?? null,
+        name: resolved.name?.name ?? null,
+        mime: resolved.name?.mimeType ?? null,
+      }
+    },
+
+    async sealNewItemVersionName(masterKey, itemId, tag, newName, mime, pin, versionId, versionCounter) {
+      const wasm = await ensureWasm()
+      const newItem = wasm.resumeNewItemId(masterKey, itemId, tag)
+      try {
+        return wasm.encryptNameForNewItemVersion(newItem, newName, mime ?? null, pin, hexToBytes(versionId), versionCounter)
+      } finally {
+        newItem.free()
+      }
+    },
+
+    async sealRestoreName(targetHandle, newName, mime, restoredMetadataEncrypted, listedMetadataEncrypted) {
+      const wasm = await ensureWasm()
+      const held = handleTarget(targetHandle)
+      if (restoredMetadataEncrypted === undefined || restoredMetadataEncrypted === null) {
+        // The restored version has no metadata: a plain restore, unless the row or a listed version is protected.
+        const protectedHere =
+          held.target.versionCounter !== undefined ||
+          listedMetadataEncrypted.some((n) => openCurrent(wasm, held.key, n).versionId !== null)
+        if (protectedHere) throw unreadable('the restored version has no metadata but the file is protected')
+        return undefined
+      }
+      openCurrent(wasm, held.key, restoredMetadataEncrypted)
+      return wasm.encryptNameForRestore(held.target, newName, mime ?? null, restoredMetadataEncrypted, listedMetadataEncrypted)
+    },
+
+    async createTargetEncryptor(targetHandle, fileSize, profile) {
+      const wasm = await ensureWasm()
+      return register(wasm.WasmChunkEncryptor.forTarget(handleTarget(targetHandle).target, BigInt(fileSize), profile))
     },
 
     async sealRenameName(itemId, currentNameEncrypted, newName, mime) {
@@ -282,23 +387,20 @@ export function ownedItemWorkerOps(
 
     async readVersionCommitment(itemId, nameEncrypted) {
       const wasm = await ensureWasm()
-      const held = heldTargets.get(itemId)
+      const held = itemTarget(itemId)
       if (!held) throw unreadable('no write target for this item')
       const meta = openCurrent(wasm, held.key, nameEncrypted)
       if (meta.versionId === null || meta.versionCounter === null) return null
       return { pin: meta.pin, versionId: meta.versionId, versionCounter: meta.versionCounter }
     },
 
-    async releaseWriteTarget(itemId) {
-      const held = heldTargets.get(itemId)
-      if (!held) return
-      heldTargets.delete(itemId)
-      freeHeld(held)
+    async releaseWriteTarget(handleOrItemId) {
+      const held = typeof handleOrItemId === 'number' ? heldByHandle.get(handleOrItemId) : itemTarget(handleOrItemId)
+      if (held) release(held)
     },
 
     async releaseAllWriteTargets() {
-      for (const held of heldTargets.values()) freeHeld(held)
-      heldTargets.clear()
+      for (const held of [...heldByHandle.values()]) release(held)
     },
 
     async encryptorVersionCommitment(handle, previousCounter) {
@@ -310,7 +412,7 @@ export function ownedItemWorkerOps(
 
     async createEncryptorForTarget(itemId, fileSize, profile) {
       const wasm = await ensureWasm()
-      const held = heldTargets.get(itemId)
+      const held = itemTarget(itemId)
       if (!held) throw unreadable('no write target for this item')
       return register(wasm.WasmChunkEncryptor.forTarget(held.target, BigInt(fileSize), profile))
     },

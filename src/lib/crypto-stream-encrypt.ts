@@ -160,6 +160,16 @@ export async function startEncryptedStreamForTarget(
   return new StreamingEncryptor(handle)
 }
 
+/** Like `startEncryptedStreamForTarget`, from the handle `resolveWriteTarget` returned. */
+export async function createTargetEncryptor(
+  targetHandle: number,
+  fileSize: number,
+  profile: ChunkProfile = 'web',
+): Promise<StreamingEncryptor> {
+  const handle = await withProxy((p) => p.createTargetEncryptor(targetHandle, fileSize, profile))
+  return new StreamingEncryptor(handle)
+}
+
 /**
  * Start a streaming encryptor with an explicit, server-dictated chunk size.
  * Use when the v2 upload-init response overrode `chunk_size` so the client plan

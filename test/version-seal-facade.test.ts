@@ -14,10 +14,16 @@ const MASTER = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff)
 const KIND_FILE = 1
 const MIME = 'application/octet-stream'
 
+const encryptors = new Map<number, InstanceType<typeof wasm.WasmChunkEncryptor>>()
 const ops = ownedItemWorkerOps(
   async () => wasm,
+  (enc) => {
+    const h = encryptors.size + 1
+    encryptors.set(h, enc)
+    return h
+  },
   () => 1,
-  () => 1,
+  (h) => encryptors.get(h),
 )
 
 interface Row {
@@ -162,6 +168,86 @@ describe('sealRequestRename takes the row version', () => {
     expect([meta.name, meta.versionId, meta.versionCounter]).toEqual(['r.bin', versionId, 3])
     const plain = await ops.sealRequestRename(MASTER, id, 0, 'r2.bin', null)
     expect(content.readNameMetadata(key, plain).versionId).toBeNull()
+  })
+})
+
+const resolveArgs = (row: Row) => ({ masterKey: MASTER, itemId: row.itemId, kind: KIND_FILE, nameEncrypted: row.nameEncrypted })
+
+describe('resolveWriteTarget and the handle', () => {
+  test('returns the handle, item id, pin, commitment, name and mime; release by handle frees it', async () => {
+    const row = protectedRow('shown.bin')
+    const wt = await ops.resolveWriteTarget(resolveArgs(row))
+    expect(wt).toMatchObject({ itemId: row.itemId, pin: 2, versionId: row.versionId, versionCounter: 1, name: 'shown.bin' })
+    expect(typeof wt.handle).toBe('number')
+    await ops.releaseWriteTarget(wt.handle)
+    await expect(ops.sealRestoreName(wt.handle, 'x', undefined, row.nameEncrypted, [])).rejects.toMatchObject({
+      name: 'VersionUnreadableError',
+    })
+    await ops.releaseWriteTarget(wt.handle) // idempotent
+  })
+
+  test('a legacy row has no commitment', async () => {
+    const wt = await ops.resolveWriteTarget(resolveArgs(legacyRow()))
+    expect(wt.versionId).toBeNull()
+    expect(wt.versionCounter).toBeNull()
+  })
+
+  test('the item-id keyed seals keep working on a handle-resolved row', async () => {
+    const row = protectedRow()
+    await ops.resolveWriteTarget(resolveArgs(row))
+    const sealed = await ops.sealRenameName(row.itemId, row.nameEncrypted, 'n.bin', MIME)
+    expect(content.readNameMetadata(row.fileKey, sealed).versionId).toBe(row.versionId)
+  })
+})
+
+describe('sealNewItemVersionName', () => {
+  test('seals a new upload\'s first version under the minted id', async () => {
+    const id = wasm.newOwnerItemId(MASTER)
+    const versionId = 'cd'.repeat(12)
+    const sealed = await ops.sealNewItemVersionName(MASTER, id.idText, id.tag, 'up.bin', MIME, 2, versionId, 1)
+    const key = wasm.derive_file_key(MASTER, new TextEncoder().encode(id.idText)) as Uint8Array
+    const meta = content.readNameMetadata(key, sealed)
+    expect([meta.name, meta.pin, meta.versionId, meta.versionCounter]).toEqual(['up.bin', 2, versionId, 1])
+    await expect(ops.sealNewItemVersionName(MASTER, id.idText, new Uint8Array(32), 'x', MIME, 2, versionId, 1)).rejects.toThrow()
+  })
+})
+
+describe('sealRestoreName', () => {
+  test('keeps the restored version id under a counter above every one seen', async () => {
+    const row = protectedRow() // counter 1
+    const wt = await ops.resolveWriteTarget(resolveArgs(row))
+    const older = row.nameEncrypted
+    const listed = [await ops.sealVersionName(row.itemId, row.nameEncrypted, 'c.bin', MIME, 'ef'.repeat(12), 2)]
+    const sealed = await ops.sealRestoreName(wt.handle, 'restored.bin', MIME, older, listed)
+    const meta = content.readNameMetadata(row.fileKey, sealed as string)
+    expect([meta.name, meta.versionId, meta.versionCounter]).toEqual(['restored.bin', row.versionId, 3])
+  })
+
+  test('nothing protected is undefined; a protected file with an unprotected restored version throws', async () => {
+    const l = legacyRow()
+    const wl = await ops.resolveWriteTarget(resolveArgs(l))
+    expect(await ops.sealRestoreName(wl.handle, 'r.bin', MIME, l.nameEncrypted, [l.nameEncrypted])).toBeUndefined()
+    expect(await ops.sealRestoreName(wl.handle, 'r.bin', MIME, undefined, [])).toBeUndefined()
+    const p = protectedRow()
+    const wp = await ops.resolveWriteTarget(resolveArgs(p))
+    await expect(ops.sealRestoreName(wp.handle, 'r.bin', MIME, undefined, [])).rejects.toMatchObject({ name: 'VersionUnreadableError' })
+    await expect(ops.sealRestoreName(wp.handle, 'r.bin', MIME, legacyRow().nameEncrypted, [])).rejects.toBeDefined()
+  })
+})
+
+describe('createTargetEncryptor and the encryptor commitment', () => {
+  test('a replace encryptor keeps the pin and reports a commitment above the previous counter', async () => {
+    const row = protectedRow()
+    const wt = await ops.resolveWriteTarget(resolveArgs(row))
+    const h = await ops.createTargetEncryptor(wt.handle, 4, 'web')
+    encryptors.get(h)!.pushChunk(new Uint8Array(4))
+    const vc = await ops.encryptorVersionCommitment(h, 1)
+    expect(vc.versionId).toMatch(/^[0-9a-f]{24}$/)
+    expect(vc.versionCounter).toBe(2)
+    // and it seals through sealVersionName
+    const sealed = await ops.sealVersionName(row.itemId, row.nameEncrypted, 'r.bin', MIME, vc.versionId, vc.versionCounter)
+    expect(content.readNameMetadata(row.fileKey, sealed).versionCounter).toBe(2)
+    await expect(ops.createTargetEncryptor(99999, 4, 'web')).rejects.toMatchObject({ name: 'VersionUnreadableError' })
   })
 })
 
