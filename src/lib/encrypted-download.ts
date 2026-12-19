@@ -780,10 +780,12 @@ export async function decryptVersionToBlob(
     ownMetadata || nameEncryptedJson,
     opts?.nameKey,
   )
-  // No metadata of its own: the file's name carries the CURRENT upload's commitment,
-  // which core would hold this older version's frames to. Drop it.
+  // No metadata of its own: the file's name carries the CURRENT upload's pin and commitment,
+  // which core would hold this older version's frames to (and refuse: a pin 2 record without
+  // a commitment). Such a version predates version metadata, so it opens unrecorded: no
+  // commitment and no pin.
   if (!ownMetadata) {
-    meta.content.metadata = { ...meta.content.metadata, versionId: null, versionCounter: null }
+    meta.content.metadata = { ...meta.content.metadata, pin: toContentPin(0), versionId: null, versionCounter: null }
   }
   guardMediaCap(meta, sizeBytes, opts?.mediaCapBytes, opts?.rowMimeType)
   const token = getToken()

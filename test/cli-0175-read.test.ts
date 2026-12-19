@@ -9,7 +9,7 @@
 // (forNewItem + encryptNameForNewItemVersion; forTarget + encryptNameForTargetVersion).
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { installWasmCryptoMirror, loadWasm, pinMeta } from './helpers/wasm-crypto-mirror'
-import { patternBytes, encryptFixture } from './helpers/media-stream-fixtures'
+import { patternBytes, encryptFixture, legacyV1Frames } from './helpers/media-stream-fixtures'
 
 const mirror = await installWasmCryptoMirror()
 const wasm = loadWasm()
@@ -177,5 +177,43 @@ describe('a past version opens with its own metadata', () => {
       })
       expect(Array.from(new Uint8Array(await blob.arrayBuffer()))).toEqual(Array.from(fx.plaintext))
     }
+  })
+
+  // rc-fix B: a file uploaded by today's web (v1 frames, no version metadata) and then replaced
+  // by CLI 0.17.5: the FILE's name now carries pin 2 and a commitment, version 1 has neither.
+  test('a v1-frame version without its own metadata opens under no pin, though the file is pinned 2', async () => {
+    const v2 = cliNewFile(patternBytes(100).map((b) => b ^ 0x5a))
+    const plain = patternBytes(150)
+    const frames = legacyV1Frames(v2.fileKey, plain, 64)
+    served = concat(frames)
+    chunkCount = frames.length
+    chunkSize = 64
+    const fileMeta = await openFileMetadata(v2.itemId, v2.fileKey, v2.nameEncrypted)
+    expect(fileMeta.content.metadata.pin).toBe(2)
+    for (const own of [undefined, null, '']) {
+      const before = mirror.decryptStreams.length
+      const blob = await decryptVersionToBlob(v2.itemId, 'ver-0', v2.fileKey, v2.nameEncrypted, null, frames.length, plain.length, {
+        versionMetadataEncrypted: own,
+      })
+      expect(Array.from(new Uint8Array(await blob.arrayBuffer()))).toEqual(Array.from(plain))
+      const call = mirror.decryptStreams.slice(before).at(-1)!
+      expect(call.metadata.pin).toBe(0)
+      expect(call.metadata.versionId).toBeNull()
+    }
+  })
+
+  test('a version WITH its own metadata keeps its pin and commitment', async () => {
+    const v1 = cliNewFile(patternBytes(150))
+    const v2 = cliReplace(v1, patternBytes(100).map((b) => b ^ 0x5a))
+    served = v1.wire
+    chunkCount = v1.chunkCount
+    chunkSize = CHUNK
+    const before = mirror.decryptStreams.length
+    await decryptVersionToBlob(v2.itemId, 'ver-1', v2.fileKey, v2.nameEncrypted, null, v1.chunkCount, v1.plain.length, {
+      versionMetadataEncrypted: v1.nameEncrypted,
+    })
+    const call = mirror.decryptStreams.slice(before).at(-1)!
+    expect(call.metadata.pin).toBe(2)
+    expect(call.metadata.versionCounter).toBe(1)
   })
 })

@@ -11,6 +11,7 @@ import {
   getExtension,
 } from '../../lib/preview-load-policy'
 import { formatSize } from '../../lib/format-size'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import {
   HEIC_IMAGE_EXTS,
   IMAGE_EXTENSIONS_SET,
@@ -518,7 +519,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             if (cancelled) return
             continue
           }
-          setError(err instanceof Error ? err.message : 'Failed to load file')
+          setError(userFriendlyError(err))
           return
         }
       }

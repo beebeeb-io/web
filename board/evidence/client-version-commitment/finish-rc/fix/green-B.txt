@@ -1,0 +1,6 @@
+bun test v1.3.4 (5eb2145b)
+
+ 8 pass
+ 0 fail
+ 32 expect() calls
+Ran 8 tests across 1 file. [615.00ms]
