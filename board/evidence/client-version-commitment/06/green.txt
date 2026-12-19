@@ -1,5 +1,0 @@
-bun test && bun run build on legion @ b69bcc37 (cvc/06-web-version-restore)
- 4126 pass
- 0 fail
-✓ built in 8.39s
-rc=0

@@ -1,7 +1,0 @@
-bun test v1.3.4 (5eb2145b)
-
- 8 pass
- 0 fail
- 28 expect() calls
-Ran 8 tests across 1 file. [106.00ms]
-done check: bun test (4141 pass, 0 fail) && bun run build -> exit 0
