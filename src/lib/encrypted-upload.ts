@@ -1,6 +1,6 @@
 // Encrypts and uploads one file, reporting honest progress and shared-folder context.
 import { WorkQueue } from './work-queue'
-import { ApiError, expectedUserHeaders } from '@beebeeb/shared'
+import { expectedUserHeaders } from '@beebeeb/shared'
 // ─── Encrypted chunked upload ──────────────────────
 // Encrypts and uploads one chunk at a time. That keeps browser memory bounded
 // to one plaintext chunk plus one encrypted chunk, even when the server returns
@@ -51,6 +51,7 @@ import {
   recordedCountry,
   planResume,
   PausedVersionRefusedError,
+  initOverOwnSession,
   type ResumePlan,
   type UploadState,
 } from './upload-resume'
@@ -582,13 +583,8 @@ async function uploadFileWith(
    * client's own, so it is abandoned once (the row keeps its current version) and the init is retried.
    */
   async function startOverOwnSession(record: UploadState | null | undefined, id: string): Promise<void> {
-    try {
-      await startUpload(id)
-    } catch (err) {
-      if (!(err instanceof ApiError) || err.status !== 409 || !record?.upload_session_id) throw err
-      await abandonUpload(id)
-      await startUpload(id)
-    }
+    // The abandon is file-wide: only when the 409 proves the open session is ours or stale (upload-resume.ts).
+    await initOverOwnSession(() => startUpload(id), () => abandonUpload(id), record?.upload_session_id)
   }
 
   /**
