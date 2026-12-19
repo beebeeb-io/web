@@ -18,6 +18,10 @@ import {
   zeroize,
   computeRecoveryCheck,
   toBase64,
+  readVersionCommitment,
+  releaseWriteTarget,
+  resolveWriteTarget,
+  sealRequestRenameWorker,
 } from './crypto'
 import {
   clearOwnerRepairReadOnly,
@@ -63,7 +67,7 @@ import { isSealedName } from './sealed-name'
 import { decryptLinkLabel } from './link-label'
 import { useAuth } from './auth-context'
 import { isImpersonationSessionActive, shouldReconcileLock } from './impersonation-context'
-import { isRequestUpload, type ContentKey } from './request-row'
+import { isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentKey } from './request-row'
 import {
   createRequestRowResolver,
   type ResolvedRequestRow,
@@ -724,8 +728,35 @@ export function KeyProvider({ children }: { children: ReactNode }) {
 
   const sealRequestRename = useCallback(async (file: DriveFile, newName: string): Promise<string> => {
     if (!isBoundTo()) throw new Error('Vault is locked — unlock first')
+    const masterKey = masterKeyRef.current as Uint8Array
     if (!requestResolverRef.current) requestResolverRef.current = createRequestRowResolver()
-    return requestResolverRef.current.sealRename(file, newName, masterKeyRef.current as Uint8Array)
+    const resolver = requestResolverRef.current
+    // The row's version commitment travels with the new name. The write target is resolved only to read it;
+    // an unreadable name throws VersionUnreadableError and nothing is sealed.
+    const target = await resolveWriteTarget({
+      masterKey,
+      itemId: file.id,
+      kind: 1,
+      nameEncrypted: file.name_encrypted,
+    })
+    try {
+      const version = await readVersionCommitment(file.id, file.name_encrypted)
+      const row = await resolver.resolveRow(file, masterKey)
+      if (!row.renameTarget) throw new Error(RENAME_KEY_UNAVAILABLE)
+      const sealed = await sealRequestRenameWorker(
+        masterKey,
+        file.id,
+        row.renameTarget.pin,
+        newName,
+        row.mimeType,
+        version ? { versionId: version.versionId, versionCounter: version.versionCounter } : null,
+      )
+      // The cached row's name is now stale: drop it and its decrypt-only reader.
+      resolver.clear()
+      return sealed
+    } finally {
+      await releaseWriteTarget(target.handle)
+    }
   }, [isBoundTo])
 
   const getSharedFileOrigin = useCallback(async (file: DriveFile, folderId: string): Promise<string | null> => {

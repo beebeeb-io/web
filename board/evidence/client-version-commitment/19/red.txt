@@ -1,0 +1,145 @@
+bun test v1.3.4 (5eb2145b)
+
+test/owner-rename-version.test.ts:
+326 |   let fresh: FreshRow
+327 |   try {
+328 |     fresh = (await getFile(file.id)) as FreshRow
+329 |   } catch (err) {
+330 |     if (isAbort(err)) throw err
+331 |     throw checkFailed(err)
+                ^
+error: Couldn't check this file before changing it. Try again.
+      at assertCurrentVersionWritable (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-write-guard.ts:331:11)
+      at async renameOwnerRow (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-rename.ts:81:9)
+      at async rename (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:72:9)
+      at async <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:90:11)
+
+163 |       if (consecutiveFailures >= CONNECTION_FAILURE_THRESHOLD) {
+164 |         reportConnection('flaky')
+165 |       }
+166 |       const message = 'Could not reach the server. Check your connection and try again.'
+167 |       fireErrorNotifier(message)
+168 |       throw new ApiError(message, 0)
+                  ^
+ApiError: Could not reach the server. Check your connection and try again.
+  status: 0,
+    code: undefined,
+ details: undefined,
+
+      at request (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/packages/shared/src/api/request.ts:168:13)
+48 | }
+49 | 
+50 | afterEach(() => {
+51 |   if (attempts.length === 0) return
+52 |   const tried = attempts.splice(0)
+53 |   throw new Error(`a unit test tried to reach production: ${tried.join(', ')}`)
+                                                                                   ^
+error: a unit test tried to reach production: https://api.beebeeb.io/api/v1/files/0813dc5a-eba1-4f49-8d98-3f1b79a38d60, https://api.beebeeb.io/api/v1/files/0813dc5a-eba1-4f49-8d98-3f1b79a38d60
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/helpers/no-prod-network.ts:53:79)
+(fail) renameOwnerRow carries the version commitment > a protected name keeps its version id and counter and gets the new name [842.93ms]
+326 |   let fresh: FreshRow
+327 |   try {
+328 |     fresh = (await getFile(file.id)) as FreshRow
+329 |   } catch (err) {
+330 |     if (isAbort(err)) throw err
+331 |     throw checkFailed(err)
+                ^
+error: Couldn't check this file before changing it. Try again.
+      at assertCurrentVersionWritable (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-write-guard.ts:331:11)
+      at async renameOwnerRow (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-rename.ts:81:9)
+      at async rename (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:72:9)
+      at async <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:102:11)
+
+163 |       if (consecutiveFailures >= CONNECTION_FAILURE_THRESHOLD) {
+164 |         reportConnection('flaky')
+165 |       }
+166 |       const message = 'Could not reach the server. Check your connection and try again.'
+167 |       fireErrorNotifier(message)
+168 |       throw new ApiError(message, 0)
+                  ^
+ApiError: Could not reach the server. Check your connection and try again.
+  status: 0,
+    code: undefined,
+ details: undefined,
+
+      at request (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/packages/shared/src/api/request.ts:168:13)
+48 | }
+49 | 
+50 | afterEach(() => {
+51 |   if (attempts.length === 0) return
+52 |   const tried = attempts.splice(0)
+53 |   throw new Error(`a unit test tried to reach production: ${tried.join(', ')}`)
+                                                                                   ^
+error: a unit test tried to reach production: https://api.beebeeb.io/api/v1/files/8b667cdb-5d44-4894-8cf1-8549c351236e, https://api.beebeeb.io/api/v1/files/8b667cdb-5d44-4894-8cf1-8549c351236e
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/helpers/no-prod-network.ts:53:79)
+(fail) renameOwnerRow carries the version commitment > a legacy name stays a plain seal [805.90ms]
+108 | 
+109 |   test('an unreadable name throws VersionUnreadableError and sends nothing', async () => {
+110 |     const row = protectedRow()
+111 |     const other = protectedRow()
+112 |     const { deps, patches } = harness()
+113 |     await expect(rename(row, fileOf(row, other.nameEncrypted), 'x.bin', deps)).rejects.toMatchObject({ name: 'VersionUnreadableError' })
+                                                                                             ^
+error: expect(received).toMatchObject(expected)
+
+- {
+-   "name": "VersionUnreadableError",
+- }
++ [Error: Couldn't check this file before changing it. Try again.]
+
+- Expected  - 3
++ Received  + 1
+
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:113:88)
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:109:78)
+48 | }
+49 | 
+50 | afterEach(() => {
+51 |   if (attempts.length === 0) return
+52 |   const tried = attempts.splice(0)
+53 |   throw new Error(`a unit test tried to reach production: ${tried.join(', ')}`)
+                                                                                   ^
+error: a unit test tried to reach production: https://api.beebeeb.io/api/v1/files/3be70459-3df5-4d21-a7a6-6f17e19208d5, https://api.beebeeb.io/api/v1/files/3be70459-3df5-4d21-a7a6-6f17e19208d5
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/helpers/no-prod-network.ts:53:79)
+(fail) renameOwnerRow carries the version commitment > an unreadable name throws VersionUnreadableError and sends nothing [814.88ms]
+326 |   let fresh: FreshRow
+327 |   try {
+328 |     fresh = (await getFile(file.id)) as FreshRow
+329 |   } catch (err) {
+330 |     if (isAbort(err)) throw err
+331 |     throw checkFailed(err)
+                ^
+error: Couldn't check this file before changing it. Try again.
+      at assertCurrentVersionWritable (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-write-guard.ts:331:11)
+      at async renameOwnerRow (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/src/lib/owner-rename.ts:81:9)
+      at async rename (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:72:9)
+      at async <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/owner-rename-version.test.ts:120:11)
+
+163 |       if (consecutiveFailures >= CONNECTION_FAILURE_THRESHOLD) {
+164 |         reportConnection('flaky')
+165 |       }
+166 |       const message = 'Could not reach the server. Check your connection and try again.'
+167 |       fireErrorNotifier(message)
+168 |       throw new ApiError(message, 0)
+                  ^
+ApiError: Could not reach the server. Check your connection and try again.
+  status: 0,
+    code: undefined,
+ details: undefined,
+
+      at request (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/packages/shared/src/api/request.ts:168:13)
+48 | }
+49 | 
+50 | afterEach(() => {
+51 |   if (attempts.length === 0) return
+52 |   const tried = attempts.splice(0)
+53 |   throw new Error(`a unit test tried to reach production: ${tried.join(', ')}`)
+                                                                                   ^
+error: a unit test tried to reach production: https://api.beebeeb.io/api/v1/files/a37947ac-322b-4328-8c18-c77572b4cf43, https://api.beebeeb.io/api/v1/files/a37947ac-322b-4328-8c18-c77572b4cf43
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-client-version-commitment-19-web-owner-rename/test/helpers/no-prod-network.ts:53:79)
+(fail) renameOwnerRow carries the version commitment > the write target is released after the rename [808.23ms]
+
+ 0 pass
+ 4 fail
+ 1 expect() calls
+Ran 4 tests across 1 file. [3.38s]
