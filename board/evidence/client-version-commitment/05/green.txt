@@ -1,0 +1,20 @@
+[any-build] using linux (linux free=8 slots=8 load=0.00 cpus=16; testrig free=6 slots=6 load=5.52 cpus=16; legion free=4 slots=4 load=0.50 cpus=16)
+[remote-build] slot 1/8 on bb-build-linux, 16 CPUs, target /home/bb/bb/target/web/cvc_05-web-member-rename
+[remote-build] web@cvc/05-web-member-rename = bddfe2ee993def62c7fc5a0fb3b03409a4801d5e
+EXIT=1
+(pass) verify sends the passphrase in NFC and refuses an empty one without a request [0.19ms]
+
+1 tests skipped:
+(skip) office bundle version is content-addressed (1581#1) > two full precompress runs write the same manifest.json version
+
+
+2 tests failed:
+(fail) memberRename > re-seals the name with the item key, not the folder key [10.95ms]
+(fail) memberRename > L7b: in a custody folder the item key comes from its L7 wrap; a legacy wrap on the row is refused [8.37ms]
+
+ 4122 pass
+ 1 skip
+ 2 fail
+ 12365 expect() calls
+Ran 4125 tests across 344 files. [89.40s]
+[remote-build] exit 0
