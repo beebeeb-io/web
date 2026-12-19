@@ -134,6 +134,7 @@ async function hasLiveWorkerInstances(proxy: Comlink.Remote<CryptoWorker>): Prom
     (await proxy.liveEncryptorCount()) > 0 ||
     (await proxy.liveDecryptorCount()) > 0 ||
     (await proxy.liveReaderCount()) > 0 ||
+    (await proxy.liveWriteTargetCount()) > 0 ||
     (await proxy.liveSearchIndexCount()) > 0 ||
     (await proxy.liveCeremonyCount()) > 0
   )

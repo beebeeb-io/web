@@ -19,6 +19,7 @@ import {
   computeRecoveryCheck,
   toBase64,
   readVersionCommitment,
+  releaseAllWriteTargets,
   releaseWriteTarget,
   resolveWriteTarget,
   sealRequestRenameWorker,
@@ -837,6 +838,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     forgetSharedFolderSession()
     clearCachedKey()
     clearOwnerRepairReadOnly()
+    // Per-file keys held by the worker must not outlive the master key.
+    void releaseAllWriteTargets().catch(() => {})
     void clearOfflineCaches()
     void clearThumbnailCache()
     setKeyPresent(false)
