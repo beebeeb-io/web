@@ -75,6 +75,16 @@ interface FilePreviewProps {
 }
 
 
+/**
+ * Whether the preview should ask the server for the version list. Drive rows
+ * carry no `version_number` (the server's file list omits it; the list route
+ * returns `current_version` and per-item `version_number`), so only a row that
+ * SAYS it is version 1 skips the fetch. The scrubber hides itself for <= 1.
+ */
+export function shouldFetchVersions(file: { version_number?: number | null }): boolean {
+  return file.version_number == null || file.version_number > 1
+}
+
 export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, startInEditMode, folderId, onDelete }: FilePreviewProps) {
   const { getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   // SF-0002: the row's name or a version was sealed under the iOS Files-app
@@ -262,7 +272,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // Fetch the version list once per file (only if there's actually history).
   useEffect(() => {
     if (!isUnlocked) return
-    if ((file.version_number ?? 1) <= 1) {
+    if (!shouldFetchVersions(file)) {
       setVersions(null)
       return
     }
