@@ -1,0 +1,10 @@
+ 4127 pass
+ 0 fail
+Ran 4127 tests across 344 files. [86.67s]
+bun test v1.3.4 (5eb2145b)
+
+ 5 pass
+ 0 fail
+ 19 expect() calls
+Ran 5 tests across 1 file. [101.00ms]
+done check: bun test && bun run build -> exit 0

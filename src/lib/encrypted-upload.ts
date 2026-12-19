@@ -27,8 +27,16 @@ import {
   UnverifiedFileMetadataError,
   deriveFileKey,
   zeroize,
+  resolveWriteTarget,
+  releaseWriteTarget,
+  readVersionCommitment,
+  sealVersionName,
+  sealNewItemVersionName,
+  createTargetEncryptor,
+  type ResolveOwnedItemArgs,
   type ContentPin,
 } from './crypto'
+import type { StreamingEncryptor } from './crypto-stream-encrypt'
 import { abandonUpload, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { lookupOwnRow } from './stored-row'
@@ -109,7 +117,11 @@ interface EncryptedUploadOptions {
    * the web can never create a v2 file before the gated write switch.
    * test/1943-writer-pin.test.ts holds both rules.
    */
-  replaceOf?: { nameEncrypted: string }
+  replaceOf?: {
+    nameEncrypted: string
+    /** What core also needs to open the row's write target when it is not an O id (owner wrap, shared folder). */
+    resolve?: Pick<ResolveOwnedItemArgs, 'ownerWrap' | 'sharedFolderId' | 'folderKey' | 'folderWrap'>
+  }
   /**
    * L13 (contract 2275): the `NewItemId` this create proposes, minted by core
    * for THIS upload (`mintUploadIdentity`). When present the id text must be
@@ -156,6 +168,9 @@ export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnT
   }, args[8])
 }
 
+/** The keys an upload derived, plus what to free when it ends (the held write target, a sealed encryptor). */
+type OwnKeys = Uint8Array[] & { cleanup?: () => Promise<void> }
+
 /** `uploadFile`'s parameters: `uploadFileWith`'s, without its own-keys list. */
 type UploadFileArgs = Parameters<typeof uploadFileWith> extends [Uint8Array[], ...infer Rest] ? Rest : never
 
@@ -165,16 +180,17 @@ type UploadFileArgs = Parameters<typeof uploadFileWith> extends [Uint8Array[], .
  * outcome; keys the caller passed in stay the caller's.
  */
 async function uploadFile(...args: UploadFileArgs): Promise<DriveFile> {
-  const ownKeys: Uint8Array[] = []
+  const ownKeys: OwnKeys = []
   try {
     return await uploadFileWith(ownKeys, ...args)
   } finally {
+    await ownKeys.cleanup?.().catch(() => {})
     for (const key of ownKeys) zeroize(key)
   }
 }
 
 async function uploadFileWith(
-  ownKeys: Uint8Array[],
+  ownKeys: OwnKeys,
   file: File,
   fileId: string,
   fileKey: Uint8Array,
@@ -227,7 +243,29 @@ async function uploadFileWith(
   // against it, so it cannot change under the pin). A pin is resumed only from
   // a record that names that id (`adoptRecordedReplacePin`).
   let replacePin: ContentPin | null = null
-  if (options.replaceOf) replacePin = await readReplacedPin(options.replaceOf.nameEncrypted)
+  // The row's write target (a replace), opened BEFORE anything else so a current name that cannot
+  // be read throws VersionUnreadableError before any init. Held in the worker until the upload ends.
+  let replaceName: string | null = null
+  let target: { handle: number; itemId: string } | null = null
+  // Frame 0 sealed, the commitment taken and the name sealed, ready for the next init (CLI 0.17.5 order).
+  let prepared: { enc: StreamingEncryptor; frame0: Uint8Array; chunkBytes: number; name: string | null } | null = null
+  async function disposePrepared(): Promise<void> {
+    const p = prepared
+    prepared = null
+    await p?.enc.dispose()
+  }
+  ownKeys.cleanup = async () => {
+    await disposePrepared()
+    if (target) await releaseWriteTarget(target.handle)
+  }
+  async function openTarget(nameEncrypted: string, resolve?: NonNullable<typeof options.replaceOf>['resolve']): Promise<void> {
+    target = await resolveWriteTarget({ masterKey, itemId: fileId, kind: 1, nameEncrypted, ...resolve })
+    replaceName = nameEncrypted
+  }
+  if (options.replaceOf) {
+    await openTarget(options.replaceOf.nameEncrypted, options.replaceOf.resolve)
+    replacePin = await readReplacedPin(options.replaceOf.nameEncrypted)
+  }
 
   /** The pin a replaced row's own stored name records; refused if it does not authenticate. */
   async function readReplacedPin(rowName: string): Promise<ContentPin> {
@@ -264,6 +302,8 @@ async function uploadFileWith(
   // when the row is gone it INSERTs the body's name, and a freshly sealed
   // `encryptFilename` name records no pin: a v2 file would come back unpinned.
   // A new file seals a name of its own (no pin, core's write rule).
+  // (Only a legacy upload with no write target and no minted id keeps this plain name; every other
+  // upload publishes the name sealed with its version commitment, see `prepareWrite`.)
   let nameEncrypted = options.replaceOf
     ? options.replaceOf.nameEncrypted
     : await encryptMetadata(activeFileKey)
@@ -311,7 +351,53 @@ async function uploadFileWith(
     return await serializeEncryptedBlob(encName.nonce, encName.ciphertext)
   }
 
+  /** True when this upload publishes a version commitment: a replace (write target) or a create with its minted id. */
+  function commitsVersion(): boolean {
+    return target !== null || (newItemId !== undefined && isCreate())
+  }
+
+  /**
+   * CLI 0.17.5 order: create the encryptor (a replace through the row's write target, a new file through
+   * `forNewItem`), seal frame 0, take `versionCommitment(previous)`, seal the name. The sealed name goes
+   * out at init and again, as the same value, at complete. A fresh encryptor (a new version id) per init.
+   */
+  async function prepareWrite(): Promise<NonNullable<typeof prepared>> {
+    await disposePrepared()
+    const chunk = fallbackPlan.chunk_size_bytes
+    const commits = commitsVersion()
+    const enc = target
+      ? await createTargetEncryptor(target.handle, file.size, 'web')
+      : newItemId && isCreate()
+        ? await startEncryptedStreamForNewItem(masterKey, newItemId, file.size, 'web')
+        : await startEncryptedStream(masterKey, serverFileId, file.size, 'web')
+    try {
+      // A target encryptor keeps the row's recorded pin itself; only the legacy path applies one.
+      const legacyPin = target ? null : pinForCurrentFile()
+      if (legacyPin !== null) await enc.applyRecordedPin(legacyPin)
+      const frame0 = await enc.pushChunk(new Uint8Array(await file.slice(0, Math.min(chunk, file.size)).arrayBuffer()))
+      let name: string | null = null
+      if (commits) {
+        const mime = mimeType ?? undefined
+        if (target && replaceName !== null) {
+          const current = await readVersionCommitment(target.itemId, replaceName)
+          const c = await enc.versionCommitment(current ? current.versionCounter : null)
+          name = await sealVersionName(target.itemId, replaceName, file.name, mime, c.versionId, c.versionCounter)
+        } else if (newItemId) {
+          const c = await enc.versionCommitment(null)
+          const pin = (await enc.format()) === 2 ? 2 : 0
+          name = await sealNewItemVersionName(masterKey, newItemId, file.name, mime, pin, c.versionId, c.versionCounter)
+        }
+      }
+      prepared = { enc, frame0, chunkBytes: chunk, name }
+      return prepared
+    } catch (err) {
+      await enc.dispose()
+      throw err
+    }
+  }
+
   async function startUpload(requestedFileId: string = serverFileId): Promise<void> {
+    const sealed = await prepareWrite()
     // `signal` MUST reach the actual `fetch()` call, not just `withNetworkRetry`
     // (task 1571 web PR #106, Codex P1) — otherwise a discard-during-save
     // aborts nothing server-side: `/api/v1/uploads/init` runs to completion
@@ -329,7 +415,8 @@ async function uploadFileWith(
     try {
       init = await withNetworkRetry(() => initUpload({
         file_id: requestedFileId,
-        name_encrypted: nameEncrypted,
+        name_encrypted: sealed.name ?? nameEncrypted,
+        ...(sealed.name !== null ? { version_metadata_encrypted: sealed.name } : {}),
         size_bytes: file.size,
         chunk_count: fallbackChunkCount,
         parent_id: parentId ?? null,
@@ -360,6 +447,12 @@ async function uploadFileWith(
     objectVersionId = init.object_version_id
     chunkBytes = init.chunk_size_bytes
     region = init.region
+    // Frame 0 is sealed before init at the client's chunk size: a server plan that differs would
+    // leave the commitment bound to frames that are never sent. Refuse rather than seal wrongly.
+    if (sealed.name !== null && chunkBytes !== sealed.chunkBytes) {
+      await disposePrepared()
+      throw new Error('The server chose a different chunk size than this upload sealed; nothing was written.')
+    }
   }
 
   // L13 (SF-0001): a stored session is adopted only when THIS client marked
@@ -504,6 +597,7 @@ async function uploadFileWith(
   async function restartStoredSession(record: UploadState, plan: ResumePlan): Promise<void> {
     if (plan.kind === 'restart-version') {
       if (!options.replaceOf) {
+        await openTarget(plan.replaceOf.nameEncrypted)
         replacePin = await readReplacedPin(plan.replaceOf.nameEncrypted)
         nameEncrypted = plan.replaceOf.nameEncrypted
       }
@@ -672,23 +766,32 @@ async function uploadFileWith(
     // use the web ladder, which is identical to the `planChunks()` proposal above
     // (both call core's `plan_chunks`), so chunk_count stays consistent with init.
     const serverOverrodeChunkSize = chunkBytes !== fallbackPlan.chunk_size_bytes
-    // L13: a create seals through core's `forNewItem` under the id it minted
-    // (same content key derivation; the tag is re-checked there). A replace or
-    // version writes under the listed row's own id, as before. An explicit
-    // server chunk size has no forNewItem variant, so that rare path keeps the
-    // id-bound derive (the tag was already checked above).
-    const enc = newItemId && isCreate() && !serverOverrodeChunkSize
-      ? await startEncryptedStreamForNewItem(masterKey, newItemId, file.size, 'web')
-      : serverOverrodeChunkSize
-        ? await startEncryptedStreamWithChunkSize(masterKey, serverFileId, file.size, chunkBytes)
-        : await startEncryptedStream(masterKey, serverFileId, file.size, 'web')
+    // The encryptor `startUpload` sealed before init (frame 0, commitment, name), if any. A legacy
+    // upload (no write target, no minted id) whose server plan differs falls back to the id-bound
+    // derive at the server's chunk size; a protected one never does (it refused at init).
+    let sealed = prepared
+    prepared = null
+    if (sealed && serverOverrodeChunkSize && sealed.name === null) {
+      await sealed.enc.dispose()
+      sealed = null
+    }
+    if (!sealed && (!serverOverrodeChunkSize || commitsVersion())) {
+      // A resume that never inits (continuing stored frames): seal now, same rule.
+      sealed = await prepareWrite()
+      prepared = null
+    }
+    const enc = sealed
+      ? sealed.enc
+      : await startEncryptedStreamWithChunkSize(masterKey, serverFileId, file.size, chunkBytes)
+    const frame0 = sealed?.frame0
+    const versionName = sealed?.name ?? undefined
 
     try {
       // Replace of an existing file (or a version of it): write in the format
       // its recorded pin requires, before the first chunk. A new file has no
       // pin and writes core's write format.
       const pin = pinForCurrentFile()
-      if (pin !== null) {
+      if (pin !== null && !sealed && !target) {
         await enc.applyRecordedPin(pin)
       }
 
@@ -715,10 +818,10 @@ async function uploadFileWith(
 
         const start = i * chunkBytes
         const end = Math.min(start + chunkBytes, file.size)
-        const buffer = await file.slice(start, end).arrayBuffer()
+        const buffer = i === 0 && frame0 ? new ArrayBuffer(0) : await file.slice(start, end).arrayBuffer()
         // pushChunk transfers the plaintext into the worker (zero-copy) and
         // returns the full wire frame (nonce || ciphertext || tag) to PUT directly.
-        const frame = await enc.pushChunk(new Uint8Array(buffer))
+        const frame = i === 0 && frame0 ? frame0 : await enc.pushChunk(new Uint8Array(buffer))
 
         if (skipChunks.has(i)) continue // already uploaded — pushed for alignment only
 
@@ -747,7 +850,7 @@ async function uploadFileWith(
     // under that same id. Nothing else uses it: a Retry of the card or a new
     // upload of the same file starts under a fresh id (and drops the record as
     // another id's). Nothing is abandoned (the upload may have committed).
-    return completeUpload(serverFileId, uploadSessionId)
+    return completeUpload(serverFileId, uploadSessionId, versionName)
   }
 
   // ── Upload chunks + complete ──────────────────────

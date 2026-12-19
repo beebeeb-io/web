@@ -28,6 +28,7 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { hexToBytes, loadVectors, loadWasm } from './helpers/wasm-crypto-mirror'
 import { createContentOps } from '../src/lib/content-crypto'
 import type { UploadState } from '../src/lib/upload-resume'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const ops = createContentOps(wasm)
@@ -86,17 +87,23 @@ function coreBackedEncryptor() {
   }
 }
 
+let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  ...versionSealMocks((id) => coreBackedEncryptor(), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async () => coreBackedEncryptor(),
-  startEncryptedStreamWithChunkSize: async () => coreBackedEncryptor(),
+  startEncryptedStream: async () => withCommitment(coreBackedEncryptor()),
+  startEncryptedStreamWithChunkSize: async () => withCommitment(coreBackedEncryptor()),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
   }),
   serializeEncryptedBlob: (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
-  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => ops.readFileMetadata(fileKey, nameEncrypted),
+  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => {
+    const meta = await ops.readFileMetadata(fileKey, nameEncrypted)
+    lastPin = meta.pin as number
+    return meta
+  },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),
