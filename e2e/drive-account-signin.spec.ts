@@ -48,6 +48,38 @@ async function keyStepIfAsked(page: Page, words: string[], askedForPassword = fa
   }
 }
 
+/**
+ * After Approve the account page asks again, in order: "Confirm it is you" (the password; the OPAQUE login runs in WASM and
+ * the button reads "Signing in…" until it ends, a few seconds in Firefox), then "This browser needs your key" (the 12 words),
+ * then it shows the "Approved" screen. Wait for whichever comes next instead of clicking a button that is busy.
+ */
+async function afterApprove(page: Page, words: string[]): Promise<void> {
+  const done = page.getByTestId('signin-done')
+  const password = page.getByPlaceholder('Your password')
+  const phrase = page.getByTestId('phrase-input')
+  for (let i = 0; i < 4; i++) {
+    await Promise.race([
+      done.waitFor({ timeout: 90_000 }),
+      password.waitFor({ timeout: 90_000 }),
+      phrase.waitFor({ timeout: 90_000 }),
+    ])
+    if (await done.isVisible().catch(() => false)) return
+    if (await password.isVisible().catch(() => false)) {
+      await password.fill(PASSWORD)
+      const t0 = Date.now()
+      await page.locator('form').getByRole('button', { name: /^sign in$/i }).click()
+      // The form leaves the screen once the login ends (to the words, the approved screen or an error that keeps it).
+      await Promise.race([done.waitFor({ timeout: 90_000 }), phrase.waitFor({ timeout: 90_000 }), password.waitFor({ state: 'detached', timeout: 90_000 })])
+      if (process.env.E2E_TRACE) console.log(page.context().browser()?.browserType().name(), 'approver login took', Date.now() - t0, 'ms')
+    } else if (await phrase.isVisible().catch(() => false)) {
+      await phrase.click()
+      await page.keyboard.insertText(words.join(' '))
+      await page.getByRole('button', { name: /continue|unlock|open/i }).first().click()
+      await Promise.race([done.waitFor({ timeout: 90_000 }), phrase.waitFor({ state: 'detached', timeout: 90_000 })])
+    }
+  }
+}
+
 /** Drive: a new browser has no vault: the 12 words open it. */
 async function provisionWithWords(page: Page, words: string[]): Promise<void> {
   const first = page.getByLabel('Recovery word 1', { exact: true })
@@ -94,6 +126,7 @@ test('another device: the code a signed-in device approves signs this browser in
   await approver.getByTestId('approve-continue').click()
   await keyStepIfAsked(approver, words, true)
   await approver.getByRole('button', { name: /^approve/i }).click({ timeout: 60_000 })
+  await afterApprove(approver, words)
   await expect(approver.getByTestId('signin-done')).toBeVisible({ timeout: 60_000 })
   await provisionWithWords(newDevice, words)
 })
