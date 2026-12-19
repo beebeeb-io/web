@@ -1,0 +1,14 @@
+bun test v1.3.4 (5eb2145b)
+
+test/member-rename-version.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+error: Cannot find package 'beebeeb-wasm' from '/home/guus/code/bb-worktrees/lg-client-version-commitment-05-web-member-rename/test/helpers/wasm-preload.ts'
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [28.00ms]
