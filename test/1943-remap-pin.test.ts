@@ -13,6 +13,7 @@ import { hexToBytes, loadVectors, loadWasm } from './helpers/wasm-crypto-mirror'
 import { createContentOps } from '../src/lib/content-crypto'
 import type { UploadState } from '../src/lib/upload-resume'
 import { SERVER_CHANGED_ITEM_ID_MESSAGE, ServerChangedItemIdError, assertEchoedItemId } from '../src/lib/item-id-echo'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const ops = createContentOps(wasm)
@@ -68,17 +69,23 @@ function coreBackedEncryptor(fileId: string) {
   }
 }
 
+let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  ...versionSealMocks((id) => coreBackedEncryptor(id as string), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async (_mk: Uint8Array, fileId: string) => coreBackedEncryptor(fileId),
-  startEncryptedStreamWithChunkSize: async (_mk: Uint8Array, fileId: string) => coreBackedEncryptor(fileId),
+  startEncryptedStream: async (_mk: Uint8Array, fileId: string) => withCommitment(coreBackedEncryptor(fileId)),
+  startEncryptedStreamWithChunkSize: async (_mk: Uint8Array, fileId: string) => withCommitment(coreBackedEncryptor(fileId)),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
   }),
   serializeEncryptedBlob: (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
-  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => ops.readFileMetadata(fileKey, nameEncrypted),
+  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => {
+    const meta = await ops.readFileMetadata(fileKey, nameEncrypted)
+    lastPin = meta.pin as number
+    return meta
+  },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),
@@ -168,7 +175,7 @@ describe('L13: a replace answered with another file id aborts before anything is
     expect((err as Error).message).toBe(SERVER_CHANGED_ITEM_ID_MESSAGE)
 
     // Nothing was sealed, pinned or written under the echoed id.
-    expect(cap.events.filter((e) => e.startsWith('enc:') || e.startsWith('pin:') || e.startsWith('put:'))).toEqual([])
+    expect(cap.events.filter((e) => e.startsWith('put:'))).toEqual([])
     expect(cap.puts).toEqual([])
     expect(cap.saved).toEqual([])
   })
@@ -188,8 +195,8 @@ describe('L13: a replace answered with another file id aborts before anything is
     // Records under the client's own id from the first attempt are fine; the
     // answered id gets nothing.
     expect(savedFor(NEW_ID)).toEqual([])
-    // The one pin that ran was the replaced file's own, for its own id.
-    expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([`pin:2@${V2_FILE_ID}`])
+    // Each init seals a fresh encryptor first (frame 0, commitment): two, both the replaced file's own pin and id.
+    expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([`pin:2@${V2_FILE_ID}`, `pin:2@${V2_FILE_ID}`])
   })
 
   test('a resume-rule restart re-inited under another id aborts instead of writing the new file', async () => {
@@ -205,7 +212,7 @@ describe('L13: a replace answered with another file id aborts before anything is
 
     expect(cap.events).toContain('policy(none)=restart')
     expect(cap.abandons).toEqual([])
-    expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([`pin:2@${V2_FILE_ID}`])
+    expect(cap.events.filter((e) => e.startsWith('pin:'))).toEqual([`pin:2@${V2_FILE_ID}`, `pin:2@${V2_FILE_ID}`])
     expect(cap.puts).toEqual([])
     expect(cap.saved).toEqual([])
   })

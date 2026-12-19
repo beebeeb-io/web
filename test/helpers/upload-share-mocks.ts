@@ -102,6 +102,7 @@ let pageImpl: (opts: { parentId?: string; cursor?: string }) => { files: Child[]
 export function setListPage(fn: typeof pageImpl): void { pageImpl = fn }
 
 const stubStream = (masterKey: Uint8Array) => ({
+  versionCommitment: async (previous: number | null) => ({ versionId: 'ab'.repeat(12), versionCounter: (previous ?? 0) + 1 }),
   // Task 1943: the upload asks the encryptor's format (recorded with the
   // session) and, on a resume, core's resume policy. A new v1 upload here.
   format: async () => 1,
@@ -142,6 +143,24 @@ export async function installMocks(): Promise<void> {
     // F9: a restart that carries the id it minted starts core's new-item
     // encryptor (it re-checks the tag); the stub answers like a fresh stream.
     startEncryptedStreamForNewItem: async (masterKey: Uint8Array) => stubStream(masterKey),
+    // Version commitment seals (an upload calls these): a replace keeps the row's own name, a new file
+    // seals the same plaintext the encryptFilename stub records. A target encryptor applies the row's pin (0).
+    resolveWriteTarget: async (args: { itemId: string }) => ({
+      handle: 1, itemId: args.itemId, pin: 0, versionId: null, versionCounter: null, name: null, mime: null,
+    }),
+    releaseWriteTarget: async () => {},
+    readVersionCommitment: async () => null,
+    createTargetEncryptor: async () => {
+      const enc = stubStream(new Uint8Array(1))
+      await enc.applyRecordedPin(0)
+      return enc
+    },
+    sealVersionName: async (_id: string, current: string) => current,
+    sealNewItemVersionName: async (_mk: Uint8Array, _id: unknown, name: string, mime: string | undefined) => {
+      const plaintext = JSON.stringify({ name, mime_type: mime ?? null })
+      cap.sealedPlaintexts.push(plaintext)
+      return JSON.stringify({ nonce: [0], ciphertext: Array.from(new TextEncoder().encode(plaintext)) })
+    },
     encryptFilename: async (fileKey: Uint8Array, plaintext: string) => {
       cap.encryptedMetadataKeys.push(fileKey[0])
       cap.sealedPlaintexts.push(plaintext)

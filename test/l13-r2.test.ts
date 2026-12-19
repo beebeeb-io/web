@@ -220,9 +220,10 @@ describe('E3: uploadFile never adopts a stored session this client did not mark 
     expect(uploadedId).toBe(fresh)
     // Never into the stored session, never under the stored id.
     expect(cap.uploadedChunks).toEqual([{ fileId: fresh, index: 0, firstByte: 9, uploadSessionId: 'upload-session-id' }])
-    // Its own key, derived for its own id, sealed the name the init sent.
+    // Its own key was derived for its own id; core seals the name the init sent (the version commitment
+    // seal, stubbed here) under the minted id, not under that key.
     expect(cap.derivedKeyIds).toEqual([fresh])
-    expect(initName(0).nonce).toEqual([0xd0])
+    expect(initName(0).nonce).toEqual([0])
     // The legacy record goes locally; nothing is abandoned server-side.
     expect(cap.removedStates).toContain('legacy-id')
     expect(cap.abandons).toEqual([])

@@ -143,6 +143,9 @@ export async function initUpload(
     const v2 = await request<UploadInitV2Response>('/api/v1/uploads/init', {
       method: 'POST',
       body: JSON.stringify(buildUploadInitV2Body(metadata)),
+      headers: metadata.version_metadata_encrypted !== undefined
+        ? versionMetadataHeaders(['file-write-v2'])
+        : undefined,
       signal,
     })
     assertEchoedItemId(metadata.file_id, v2.file_id)
@@ -153,6 +156,10 @@ export async function initUpload(
     }
   }
 
+  // The v1 route cannot carry a version commitment: never post a plain name for a protected file.
+  if (metadata.version_metadata_encrypted !== undefined) {
+    throw new Error('This server cannot accept a protected upload; nothing was sent.')
+  }
   const v1 = await request<UploadInitV1Response>('/api/v1/files/upload/init', {
     method: 'POST',
     body: JSON.stringify(metadata),
@@ -258,12 +265,22 @@ async function uploadChunkRequest(
 export async function completeUpload(
   fileId: string,
   uploadSessionId?: string | null,
+  /** The sealed name of a protected upload, sent as both fields (the same value as at init). */
+  versionName?: string,
 ): Promise<DriveFile> {
+  if (versionName !== undefined && !uploadSessionId) {
+    throw new Error('A protected upload cannot complete on the v1 route; nothing was sent.')
+  }
   // No legacy fallback on a v2 404 (task 1589) — see uploadChunk() above.
   const completed = uploadSessionId
     ? await request<DriveFile>(`/api/v1/uploads/${uploadSessionId}/complete`, {
         method: 'POST',
-        body: JSON.stringify({}),
+        body: JSON.stringify(
+          versionName !== undefined
+            ? { name_encrypted: versionName, version_metadata_encrypted: versionName }
+            : {},
+        ),
+        headers: versionName !== undefined ? versionMetadataHeaders(['file-write-v2']) : undefined,
       })
     : await request<DriveFile>(`/api/v1/files/${fileId}/upload/complete`, {
         method: 'POST',

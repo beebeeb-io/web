@@ -25,6 +25,7 @@ import { hexToBytes, inProcessPort, loadVectors, loadWasm, toHex, v2Meta } from 
 import { applyRecordedPinInRegistry, createContentOps } from '../src/lib/content-crypto'
 
 import { ServerChangedItemIdError, assertEchoedItemId } from '../src/lib/item-id-echo'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const ops = createContentOps(wasm)
@@ -66,10 +67,12 @@ function capturingEncryptor() {
   }
 }
 
+let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  ...versionSealMocks((id) => capturingEncryptor(), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async () => capturingEncryptor(),
-  startEncryptedStreamWithChunkSize: async () => capturingEncryptor(),
+  startEncryptedStream: async () => withCommitment(capturingEncryptor()),
+  startEncryptedStreamWithChunkSize: async () => withCommitment(capturingEncryptor()),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
@@ -78,7 +81,9 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
   readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => {
     cap.metadataReads.push(nameEncrypted)
-    return ops.readFileMetadata(fileKey, nameEncrypted)
+    const meta = await ops.readFileMetadata(fileKey, nameEncrypted)
+    lastPin = meta.pin as number
+    return meta
   },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
@@ -193,7 +198,8 @@ describe('replace: the pin is read from the existing file’s authenticated meta
     await expect(upload(V2_FILE_ID, V2_KEY, { replaceOf: { nameEncrypted: V2_NAME } })).rejects.toBeInstanceOf(
       ServerChangedItemIdError,
     )
-    expect(cap.events).toEqual([])
+    // Frame 0 is sealed locally before init; nothing was PUT.
+    expect(cap.events).toEqual(['pin:2', 'push', 'dispose'])
   })
 })
 
