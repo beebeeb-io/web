@@ -14,6 +14,7 @@
  */
 import type { DriveFile } from './api'
 import { isRequestUpload } from './request-row'
+import { userFriendlyError } from './user-friendly-error'
 import { ownedItem, type NewItemIdHandle } from './owned-item'
 
 /** The fields a save decision reads. Anything else stays with the editor. */
@@ -85,4 +86,20 @@ export async function saveTargetFor({
     replaceOf: sameFile ? { nameEncrypted: file.name_encrypted } : undefined,
     isNewItem: targetFileId !== file.id,
   }
+}
+
+/** Plain copy when the current version's name cannot be read: nothing was written. */
+export const VERSION_UNREADABLE_SAVE_COPY =
+  "We can't read this file's current version, so nothing was saved. Your edits are still here; copy them out, then reopen the file."
+
+/**
+ * What an editor shows when a save fails, and whether a retry makes sense.
+ * A VersionUnreadableError (also when only its name survived the worker) stops
+ * the save: no retry, no autosave loop. Matched by name, like owner-rename.
+ */
+export function editorSaveFailure(err: unknown): { message: string; retryable: boolean } {
+  if (err instanceof Error && err.name === 'VersionUnreadableError') {
+    return { message: VERSION_UNREADABLE_SAVE_COPY, retryable: false }
+  }
+  return { message: userFriendlyError(err), retryable: true }
 }

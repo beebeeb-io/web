@@ -32,7 +32,7 @@ import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-r
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
-import { saveTargetFor } from '../../lib/owner-save-target'
+import { editorSaveFailure, saveTargetFor } from '../../lib/owner-save-target'
 import { useKeys } from '../../lib/key-context'
 import {
   hasVersionConflict,
@@ -363,7 +363,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
         }
       } catch (err) {
         if (!isAbortError(err)) {
-          setSaveError(err instanceof Error ? err.message : 'Save failed. Try again.')
+          setSaveError(editorSaveFailure(err).message)
         }
       } finally {
         setSaving(false)
@@ -448,7 +448,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           }
         } catch (err) {
           if (!isAbortError(err)) {
-            setSaveError(err instanceof Error ? err.message : 'Save failed. Try again.')
+            setSaveError(editorSaveFailure(err).message)
           }
         } finally {
           setSaving(false)

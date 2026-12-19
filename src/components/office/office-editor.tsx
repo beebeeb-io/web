@@ -25,7 +25,7 @@ import { abandonUpload, listVersions } from '../../lib/api'
 import { discardInFlightUpload } from '../../lib/upload-discard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
-import { saveTargetFor } from '../../lib/owner-save-target'
+import { editorSaveFailure, saveTargetFor } from '../../lib/owner-save-target'
 import { useKeys } from '../../lib/key-context'
 import { useTheme } from '../../lib/theme-context'
 import type { OfficeApp } from '../../lib/office/office-file-kind'
@@ -657,7 +657,7 @@ export function OfficeEditor({
         }
       } catch (err) {
         if (!(err instanceof DOMException && err.name === 'AbortError')) {
-          setSaveError(err instanceof Error ? err.message : 'Save failed. Try again.')
+          setSaveError(editorSaveFailure(err).message)
         }
       } finally {
         setSaving(false)
@@ -734,7 +734,7 @@ export function OfficeEditor({
           }
         } catch (err) {
           if (!(err instanceof DOMException && err.name === 'AbortError')) {
-            setSaveError(err instanceof Error ? err.message : 'Save failed. Try again.')
+            setSaveError(editorSaveFailure(err).message)
           }
         } finally {
           setSaving(false)
