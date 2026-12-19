@@ -1,6 +1,6 @@
 // Encrypts and uploads one file, reporting honest progress and shared-folder context.
 import { WorkQueue } from './work-queue'
-import { expectedUserHeaders } from '@beebeeb/shared'
+import { ApiError, expectedUserHeaders } from '@beebeeb/shared'
 // ─── Encrypted chunked upload ──────────────────────
 // Encrypts and uploads one chunk at a time. That keeps browser memory bounded
 // to one plaintext chunk plus one encrypted chunk, even when the server returns
@@ -577,6 +577,21 @@ async function uploadFileWith(
   }
 
   /**
+   * Init the fresh session of a restart of OUR OWN stored session (the user picked this paused file).
+   * The server may still hold the killed session of that row under its lease (409): it is this
+   * client's own, so it is abandoned once (the row keeps its current version) and the init is retried.
+   */
+  async function startOverOwnSession(record: UploadState | null | undefined, id: string): Promise<void> {
+    try {
+      await startUpload(id)
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 409 || !record?.upload_session_id) throw err
+      await abandonUpload(id)
+      await startUpload(id)
+    }
+  }
+
+  /**
    * L13: a stored session this client did not mark as its own (written before
    * the marker existed) is never adopted: no stored frame, chunk status or
    * session of it is reused, and it is not abandoned (see above). The upload
@@ -617,7 +632,7 @@ async function uploadFileWith(
       await removeUploadState(record.fileId)
       await writeUnderOwnId(plan.fileId)
     }
-    await startUpload(serverFileId)
+    await startOverOwnSession(plan.kind === 'restart-version' ? record : null, serverFileId)
   }
 
   /** Move this upload to an id minted here: its own key, and its name sealed under it. */
@@ -694,14 +709,38 @@ async function uploadFileWith(
    * offer and can be retried (Codex P2, web#170).
    */
   async function restartInFreshSession(): Promise<void> {
+    let staleRecordId: string | null = null
+    // The user resumed a stored session of ours that a v2 writer cannot continue, and nothing seals
+    // without the commitment: a replace (its record pins its own row) restarts as a version of the row
+    // as it is NOW; a create has no stored tag, so it restarts under a fresh id minted here.
+    if (!commitsVersion()) {
+      if (replacePin !== null) {
+        const row = await lookupOwnRow(serverFileId, activeFileKey)
+        if (row.state !== 'live') {
+          await removeUploadState(serverFileId)
+          throw new PausedVersionRefusedError(row.state)
+        }
+        await openTarget(row.nameEncrypted)
+        replacePin = await readReplacedPin(row.nameEncrypted)
+      } else {
+        const minted = await mintFileId(masterKey)
+        await ownedItem.resume(masterKey, minted.idText, minted.tag)
+        newItemId = minted
+        staleRecordId = serverFileId
+        await writeUnderOwnId(minted.idText)
+      }
+    }
     const id = serverFileId
+    const hadSession = uploadSessionId
     skipChunks = new Set()
     uploadSessionId = null
     objectVersionId = null
     chunkBytes = fallbackPlan.chunk_size_bytes
     totalChunks = fallbackChunkCount
     region = null
-    await startUpload(id)
+    await startOverOwnSession(hadSession ? ({ upload_session_id: hadSession } as UploadState) : null, id)
+    // A create restarted under a fresh id: the old id's record goes only now that the fresh init succeeded.
+    if (staleRecordId !== null && staleRecordId !== id) await removeUploadState(staleRecordId)
     // Same id (the init answer is checked against it): this write replaces
     // the old record.
     await persistResumeState()

@@ -8,6 +8,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 
+import { ApiError } from '@beebeeb/shared'
+
 class VersionUnreadableError extends Error {
   constructor() {
     super('unreadable')
@@ -24,6 +26,8 @@ const cap = {
 }
 let currentCommitment: { pin: number; versionId: string; versionCounter: number } | null = null
 let unreadable = false
+let storedRecord: Record<string, unknown> | null = null
+let initFailures: Error[] = []
 const VERSION_ID = 'ab'.repeat(12)
 
 function encryptor() {
@@ -47,6 +51,7 @@ function encryptor() {
 
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
+  deriveFileKey: async () => new Uint8Array(32),
   VersionUnreadableError,
   readFileMetadata: async () => ({ pin: 2 }),
   resolveWriteTarget: async () => {
@@ -86,6 +91,8 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
   initUpload: async (metadata: Record<string, unknown>) => {
     cap.events.push('init')
     cap.inits.push(metadata)
+    const failure = initFailures.shift()
+    if (failure) throw failure
     return {
       protocol: 'v2', file_id: metadata.file_id, tenant_id: 't', object_version_id: 'ov', upload_session_id: 'us',
       chunk_size_bytes: 4, chunk_count: 1, storage_format_version: 2, storage_pool_id: 'p', region: 'Europe',
@@ -101,11 +108,15 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
     }
   },
   getUploadStatus: async () => ({ uploaded_chunks: [] }),
-  abandonUpload: async () => ({}),
+  abandonUpload: async () => {
+    cap.events.push('abandon')
+    return {}
+  },
+  getFile: async (id: string) => ({ id, name_encrypted: 'row-name', is_folder: false, is_trashed: false }),
 })
 await mockModuleScoped('../src/lib/upload-resume', import.meta.dir, {
   computeFingerprint: async () => 'fp',
-  findByFingerprint: async () => null,
+  findByFingerprint: async () => storedRecord,
   saveUploadState: async () => {},
   removeUploadState: async () => {},
 })
@@ -116,6 +127,8 @@ beforeEach(() => {
   for (const k of Object.keys(cap) as Array<keyof typeof cap>) cap[k].length = 0
   currentCommitment = null
   unreadable = false
+  storedRecord = null
+  initFailures = []
 })
 
 const file = () => new File([new Uint8Array([1, 2, 3, 4])], 'report.txt', { type: 'text/plain' })
@@ -164,6 +177,40 @@ describe('web upload version commitment', () => {
     ).rejects.toThrow('unreadable')
     expect(cap.inits.length).toBe(0)
     expect(cap.completes.length).toBe(0)
+  })
+})
+
+const record = (extra: Record<string, unknown>) => ({
+  fingerprint: 'fp', fileId: 'row', fileName: 'report.txt', fileSize: 4, totalChunks: 1, upload_session_id: 'old-session',
+  object_version_id: 'ov0', chunk_size_bytes: 4, chunk_count: 1, chunk_format: 2, selfMinted: true, parentId: null,
+  createdAt: 1, ...extra,
+})
+
+describe('a paused upload resumed by the user', () => {
+  test('a paused replace restarts as a version carrying the commitment, never a bare init', async () => {
+    currentCommitment = { pin: 2, versionId: 'cd'.repeat(12), versionCounter: 1 }
+    storedRecord = record({ replace_pin: 2, replace_pin_file_id: 'row' })
+    await encryptedUpload(file(), 'row', key, key, undefined, undefined, 'row')
+    expect(cap.inits.length).toBe(1)
+    expect(cap.inits[0].version_metadata_encrypted).toBe('sealed-replace')
+    expect(cap.seals).toEqual([{ kind: 'replace', current: 'row-name', name: 'report.txt', versionId: VERSION_ID, counter: 2 }])
+    expect(cap.completes[0].commit).toBe('sealed-replace')
+  })
+
+  test('the server still holding the killed session (409): abandon it, init again with the commitment', async () => {
+    storedRecord = record({ replace_pin: 2, replace_pin_file_id: 'row' })
+    initFailures = [Object.assign(new ApiError('upload is already in progress for this file', 409), {})]
+    await encryptedUpload(file(), 'row', key, key, undefined, undefined, 'row')
+    expect(cap.events.filter((e) => e === 'init' || e === 'abandon')).toEqual(['init', 'abandon', 'init'])
+    expect(cap.inits.every((i) => i.version_metadata_encrypted === 'sealed-replace')).toBe(true)
+  })
+
+  test('a paused create (no stored tag) restarts under a fresh minted id and seals its name', async () => {
+    storedRecord = record({})
+    await encryptedUpload(file(), 'row', key, key, undefined, undefined, 'row')
+    expect(cap.inits[0].file_id).toBe('new')
+    expect(cap.inits[0].version_metadata_encrypted).toBe('sealed-new')
+    expect(cap.seals).toEqual([{ kind: 'new', name: 'report.txt', versionId: VERSION_ID, counter: 1 }])
   })
 })
 

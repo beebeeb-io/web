@@ -22,6 +22,7 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { loadWasm } from './helpers/wasm-crypto-mirror'
 import type { UploadState } from '../src/lib/upload-resume'
 import { ServerChangedItemIdError, assertEchoedItemId } from '../src/lib/item-id-echo'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const MK = new Uint8Array(32).fill(5)
@@ -75,9 +76,11 @@ function coreBackedEncryptor() {
 }
 
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  deriveFileKey: async () => new Uint8Array(32),
+  ...versionSealMocks((id) => coreBackedEncryptor()),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async () => coreBackedEncryptor(),
-  startEncryptedStreamWithChunkSize: async () => coreBackedEncryptor(),
+  startEncryptedStream: async () => withCommitment(coreBackedEncryptor()),
+  startEncryptedStreamWithChunkSize: async () => withCommitment(coreBackedEncryptor()),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
@@ -85,6 +88,10 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   serializeEncryptedBlob: (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
   readFileMetadata: async () => ({ name: 'report.bin', mime_type: null, pin: 0, versionId: null, versionCounter: null }),
+})
+await mockModuleScoped('../src/lib/owned-item', import.meta.dir, {
+  // A resumed create has no stored tag: it restarts under an id minted here (the suite's own id again).
+  ownedItem: { resume: async () => {}, mint: async () => ({ idText: FILE_ID, tag: new Uint8Array(1) }) },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),
