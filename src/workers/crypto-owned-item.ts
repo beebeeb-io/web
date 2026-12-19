@@ -103,6 +103,8 @@ export interface OwnedItemWorkerOps {
   releaseWriteTarget(handleOrItemId: number | string): Promise<void>
   /** Free every held write target (lock / logout). */
   releaseAllWriteTargets(): Promise<void>
+  /** How many write targets (and file-key copies) the worker holds; a recycle must wait for 0. */
+  liveWriteTargetCount(): number
   /** The commitment of this encryptor's upload (call after frame 0); `versionId` is 24 hex chars. */
   encryptorVersionCommitment(
     handle: number,
@@ -229,16 +231,15 @@ export function ownedItemWorkerOps(
     freeHeld(held)
   }
 
+  /** Never evicts another handle: a held target belongs to the caller that got its handle, until it releases it. */
   function hold(target: WasmTypes.WasmWriteTarget, key: Uint8Array, nameEncrypted: string, itemId: string): HeldTarget {
-    const old = itemTarget(itemId)
-    if (old) release(old)
     const held = { handle: nextTargetHandle++, itemId, target, key: Uint8Array.from(key), nameEncrypted }
     heldByHandle.set(held.handle, held)
     handleByItem.set(itemId, held.handle)
     return held
   }
 
-  async function resolveCore(args: Parameters<OwnedItemWorkerOps['resolveOwnedItem']>[0]) {
+  async function resolveCore(args: Parameters<OwnedItemWorkerOps['resolveOwnedItem']>[0], holdTarget: boolean) {
     const wasm = await ensureWasm()
     const resolved = wasm.resolveOwnedKey(
       args.masterKey,
@@ -258,7 +259,7 @@ export function ownedItemWorkerOps(
       writeTarget?: unknown
     }
     const target = (resolved.writeTarget ?? null) as WasmTypes.WasmWriteTarget | null
-    const held = target ? hold(target, resolved.key, args.nameEncrypted, args.itemId) : null
+    const held = target && holdTarget ? hold(target, resolved.key, args.nameEncrypted, args.itemId) : null
     return { resolved, target, held }
   }
 
@@ -311,18 +312,25 @@ export function ownedItemWorkerOps(
     },
 
     async resolveOwnedItem(args) {
-      const { resolved, target } = await resolveCore(args)
+      const { resolved, target } = await resolveCore(args, false)
+      // A read resolve holds nothing: free the target now (a held one would be swept by the next resolve or never freed).
+      const writeTarget = target ? { itemId: target.itemId, pin: target.pin } : null
+      try {
+        target?.free()
+      } catch {
+        // already freed
+      }
       return {
         key: resolved.key,
         contentKey: resolved.contentKey ?? null,
         origin: resolved.origin,
         name: resolved.name ?? null,
-        writeTarget: target ? { itemId: target.itemId, pin: target.pin } : null,
+        writeTarget,
       }
     },
 
     async resolveWriteTarget(args) {
-      const { resolved, target, held } = await resolveCore(args)
+      const { resolved, target, held } = await resolveCore(args, true)
       if (!target || !held) throw unreadable('this item is not writable here')
       return {
         handle: held.handle,
@@ -397,6 +405,10 @@ export function ownedItemWorkerOps(
     async releaseWriteTarget(handleOrItemId) {
       const held = typeof handleOrItemId === 'number' ? heldByHandle.get(handleOrItemId) : itemTarget(handleOrItemId)
       if (held) release(held)
+    },
+
+    liveWriteTargetCount() {
+      return heldByHandle.size
     },
 
     async releaseAllWriteTargets() {

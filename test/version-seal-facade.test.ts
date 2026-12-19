@@ -53,8 +53,9 @@ function legacyRow(name = 'old.bin'): Row {
 }
 
 async function resolve(row: Row) {
-  const r = await ops.resolveOwnedItem({ masterKey: MASTER, itemId: row.itemId, kind: KIND_FILE, nameEncrypted: row.nameEncrypted })
-  expect(r.writeTarget).not.toBeNull()
+  // Only resolveWriteTarget holds a target; a read resolve frees it.
+  const r = await ops.resolveWriteTarget({ masterKey: MASTER, itemId: row.itemId, kind: KIND_FILE, nameEncrypted: row.nameEncrypted })
+  expect(r.itemId).toBe(row.itemId)
   return r
 }
 

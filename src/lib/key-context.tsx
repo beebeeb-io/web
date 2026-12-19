@@ -18,6 +18,7 @@ import {
   zeroize,
   computeRecoveryCheck,
   toBase64,
+  releaseAllWriteTargets,
   sealRequestRenameWorker,
 } from './crypto'
 import {
@@ -824,6 +825,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     forgetSharedFolderSession()
     clearCachedKey()
     clearOwnerRepairReadOnly()
+    // Per-file keys held by the worker must not outlive the master key.
+    void releaseAllWriteTargets().catch(() => {})
     void clearOfflineCaches()
     void clearThumbnailCache()
     setKeyPresent(false)
