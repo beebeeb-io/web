@@ -1,0 +1,65 @@
+bun test v1.3.4 (5eb2145b)
+
+test/1973-sync-user-seq.test.ts:
+[SyncClient] gap-fill failed, falling back to snapshot warn: 503
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/test/1973-sync-user-seq.test.ts:322:17)
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/test/1973-sync-user-seq.test.ts:321:34)
+      at userSeqPage (/home/guus/code/bb-worktrees/lg-rc-fix/test/1973-sync-user-seq.test.ts:142:21)
+      at opsSinceUserSeq (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync/transport.ts:74:24)
+      at catchUpByUserSeq (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync-client.ts:961:40)
+      at catchUpByUserSeq (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync-client.ts:956:61)
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync-client.ts:743:38)
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync-client.ts:737:18)
+
+
+test/paginate.test.ts:
+[collectPaged] hit 250-item cap — listing truncated
+
+test/core-vectors-kat.test.ts:
+SKIP family=envelope_serialization: not implemented client-side in web: repos/core/beebeeb-wasm/src/lib.rs exposes no OpaqueEnvelope::to_bytes/from_bytes WASM binding (checked the full export list — only opaque_registration_start/finish and opaque_login_start/finish are exposed, none return or accept a raw 96-byte envelope). The envelope type is core/server-internal (repos/core/beebeeb-core/src/opaque.rs:8) — web never constructs or parses one.
+SKIP family=item_ids: added by core v15+ (item id classes); web mints ids through the worker, covered by test/l13-new-item-id.test.ts.
+SKIP family=client_meta_device_hostname: task 1922 client-meta envelopes are consumed by the desktop/CLI sync clients, not web; web imports no client-meta binding (grep of src/ finds none). Core does expose ClientMetaKey in the vendored WASM, so a future web consumer can add a KAT here.
+SKIP family=client_meta_session_paths: same as client_meta_device_hostname: the desktop/CLI client-meta lane (task 1922), not web.
+SKIP family=client_meta_padding_buckets: same as client_meta_device_hostname: the desktop/CLI client-meta lane (task 1922), not web.
+SKIP family=link_label_v1: link labels are sealed by the share-link lane (later task); no reader here.
+SKIP family=folder_actor_name_v1: shared-folder actor names: a member-write lane, not the content reader of this task.
+SKIP family=legacy_child_refusal_v1: shared-folder child wraps: a member-write lane, not the content reader of this task.
+SKIP family=key_proof_session_v1: session key proofs are answered inside core's sign-in flows; web calls no separate binding.
+
+test/1700-review-sync-coverage.test.ts:
+[SyncClient] coverage resync failed warn: sync request timed out after 30ms
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync/transport.ts:35:18)
+
+[SyncClient] coverage resync failed warn: sync request timed out after 30ms
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/sync/transport.ts:35:18)
+
+
+test/1581-office-bundle-version.test.ts:
+1581 determinism: version(a)=c1cc555798f5521a version(b)=c1cc555798f5521a
+
+test/rv198-owner-writes.test.ts:
+[move] shared-folder keys not published after a move {
+  status: undefined,
+}
+
+test/2326-decrypted-names-plaintext.test.tsx:
+[file-list] decryption failed {
+  fileId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+  error: "invalid input: request row name check: a request row's name must be an encrypted envelope",
+}
+
+test/1943-restart-lock.test.ts:
+[crypto] worker recycled at 512.0 MB WASM memory
+
+test/rv198d-fixes.test.ts:
+[move] shared-folder keys not published after a move {
+  status: undefined,
+}
+[move] shared-folder keys not published after a move {
+  status: undefined,
+}
+
+ 4174 pass
+ 0 fail
+ 12521 expect() calls
+Ran 4174 tests across 357 files. [85.43s]

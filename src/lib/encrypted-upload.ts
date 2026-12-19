@@ -236,6 +236,10 @@ async function uploadFileWith(
   // and, when a stored session restarts under a fresh id, becomes the id minted
   // here — so the restart re-proves its tag instead of discarding it.
   let newItemId = options.newItemId
+  // A member's new file in a shared folder carries a FOREIGN id. Core seals a new row's name with a
+  // version commitment only for an owner id (a foreign row is adopted first, then written through
+  // its write target), so a foreign create goes out as web always sent it: a plain sealed name.
+  let foreignCreate = newItemId ? await ownedItem.isForeign(newItemId.idText) : false
 
   // Replace only: the existing file's recorded pin, read BEFORE anything
   // reaches the server. A new file stays `null` and never applies a pin.
@@ -354,7 +358,7 @@ async function uploadFileWith(
 
   /** True when this upload publishes a version commitment: a replace (write target) or a create with its minted id. */
   function commitsVersion(): boolean {
-    return target !== null || (newItemId !== undefined && isCreate())
+    return target !== null || (newItemId !== undefined && isCreate() && !foreignCreate)
   }
 
   /**
@@ -626,6 +630,7 @@ async function uploadFileWith(
         }
         await ownedItem.resume(masterKey, plan.newItemId.idText, plan.newItemId.tag)
         newItemId = plan.newItemId
+        foreignCreate = await ownedItem.isForeign(plan.newItemId.idText)
       }
       await removeUploadState(record.fileId)
       await writeUnderOwnId(plan.fileId)
@@ -724,6 +729,7 @@ async function uploadFileWith(
         const minted = await mintFileId(masterKey)
         await ownedItem.resume(masterKey, minted.idText, minted.tag)
         newItemId = minted
+        foreignCreate = false
         staleRecordId = serverFileId
         await writeUnderOwnId(minted.idText)
       }

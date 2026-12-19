@@ -74,7 +74,9 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
     cap.seals.push({ kind: 'replace', current, name, versionId, counter })
     return 'sealed-replace'
   },
-  sealNewItemVersionName: async (_mk: unknown, _id: unknown, name: string, _m: unknown, _pin: number, versionId: string, counter: number) => {
+  sealNewItemVersionName: async (_mk: unknown, id: { idText: string }, name: string, _m: unknown, _pin: number, versionId: string, counter: number) => {
+    // Core (encrypt.rs new_item_name_key): only an owner id is sealed this way.
+    if (id.idText.startsWith('F-')) throw new Error('a new foreign item is sealed after adoption, through its write target')
     cap.seals.push({ kind: 'new', name, versionId, counter })
     return 'sealed-new'
   },
@@ -85,7 +87,7 @@ await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T,>(fn: () => Promise<T>) => fn(),
 })
 await mockModuleScoped('../src/lib/owned-item', import.meta.dir, {
-  ownedItem: { resume: async () => {}, mint: async () => ({ idText: 'new', tag: new Uint8Array(1) }) },
+  ownedItem: { resume: async () => {}, isForeign: async (id: string) => id.startsWith('F-'), mint: async () => ({ idText: 'new', tag: new Uint8Array(1) }) },
 })
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
   initUpload: async (metadata: Record<string, unknown>) => {
@@ -166,6 +168,20 @@ describe('web upload version commitment', () => {
     expect(cap.seals).toEqual([{ kind: 'new', name: 'report.txt', versionId: VERSION_ID, counter: 1 }])
     expect(cap.inits[0].version_metadata_encrypted).toBe('sealed-new')
     expect(cap.completes[0].commit).toBe('sealed-new')
+  })
+
+  // rc-fix D: a member's new file in a shared folder has a foreign (F) id. Core cannot seal its name with a
+  // commitment before adoption, so it goes out the way web main sent it: a plain sealed name, no version metadata.
+  test('a member\'s new file (foreign id) uploads with the plain name and no commitment', async () => {
+    await encryptedUpload(file(), 'F-member', key, key, 'folder', undefined, undefined, undefined, undefined, {
+      newItemId: { idText: 'F-member', tag: new Uint8Array(1) },
+    })
+    expect(cap.seals).toEqual([])
+    expect(cap.previous).toEqual([])
+    expect(cap.inits).toHaveLength(1)
+    expect(cap.inits[0].name_encrypted).toBe('plain-legacy-name')
+    expect(cap.inits[0].version_metadata_encrypted).toBeUndefined()
+    expect(cap.completes[0].commit).toBeUndefined()
   })
 
   test('an unreadable current name makes no init', async () => {

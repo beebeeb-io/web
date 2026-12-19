@@ -1,0 +1,23 @@
+bun test v1.3.4 (5eb2145b)
+
+test/upload-version-commitment.test.ts:
+74 |     cap.seals.push({ kind: 'replace', current, name, versionId, counter })
+75 |     return 'sealed-replace'
+76 |   },
+77 |   sealNewItemVersionName: async (_mk: unknown, id: { idText: string }, name: string, _m: unknown, _pin: number, versionId: string, counter: number) => {
+78 |     // Core (encrypt.rs new_item_name_key): only an owner id is sealed this way.
+79 |     if (id.idText.startsWith('F-')) throw new Error('a new foreign item is sealed after adoption, through its write target')
+                                                   ^
+error: a new foreign item is sealed after adoption, through its write target
+      at <anonymous> (/home/guus/code/bb-worktrees/lg-rc-fix/test/upload-version-commitment.test.ts:79:47)
+      at sealNewItemVersionName (/home/guus/code/bb-worktrees/lg-rc-fix/test/upload-version-commitment.test.ts:77:34)
+      at prepareWrite (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/encrypted-upload.ts:389:24)
+      at async startUpload (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/encrypted-upload.ts:401:26)
+      at async uploadFileWith (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/encrypted-upload.ts:561:13)
+      at async uploadFile (/home/guus/code/bb-worktrees/lg-rc-fix/src/lib/encrypted-upload.ts:186:18)
+(fail) web upload version commitment > a member's new file (foreign id) uploads with the plain name and no commitment [0.56ms]
+
+ 8 pass
+ 1 fail
+ 28 expect() calls
+Ran 9 tests across 1 file. [108.00ms]
