@@ -165,6 +165,7 @@ describe('v2 content (core vectors) opens through web download code', () => {
     served = { body: V2_WIRE, chunkCount: v2.chunk_count, chunkSize: v2.chunk_size }
     const plaintext = await dl.decryptVersionToBlob(
       V2_FILE_ID, 'version-1', V2_KEY, V2_NAME, null, v2.chunk_count, V2_PLAIN_LEN,
+      { versionMetadataEncrypted: V2_NAME }, // a version with no metadata of its own drops the commitment
     )
     expect(await blobHex(plaintext)).toBe(V2_PLAIN)
     expect(fetched[0]).toBe(`http://api.test/api/v1/files/${V2_FILE_ID}/versions/version-1/download`)
