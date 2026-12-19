@@ -71,6 +71,7 @@ function coreBackedEncryptor(fileId: string) {
 
 let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  deriveFileKey: async () => new Uint8Array(32),
   ...versionSealMocks((id) => coreBackedEncryptor(id as string), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
   startEncryptedStream: async (_mk: Uint8Array, fileId: string) => withCommitment(coreBackedEncryptor(fileId)),
@@ -87,10 +88,16 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
     return meta
   },
 })
+await mockModuleScoped('../src/lib/owned-item', import.meta.dir, {
+  // A resumed create has no stored tag: it restarts under an id minted here (the suite's own id again).
+  ownedItem: { resume: async () => {}, mint: async () => ({ idText: V2_FILE_ID, tag: new Uint8Array(1) }) },
+})
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),
 })
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
+  // A resumed replace reads its row as it is now (the suite's v2 name).
+  getFile: async (id: string) => ({ id, name_encrypted: V2_NAME, is_folder: false, is_trashed: false }),
   initUpload: async (metadata: { file_id: string }) => {
     cap.inits.push(metadata.file_id)
     const answer = initAnswers.length > 1 ? initAnswers.shift()! : initAnswers[0]

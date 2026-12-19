@@ -1,0 +1,8 @@
+710 packages installed [143.00ms]
+error: expect(received).toBe(expected)
+(fail) a paused upload resumed by the user > a paused replace restarts as a version carrying the commitment, never a bare init [1.12ms]
+(fail) a paused upload resumed by the user > the server still holding the killed session (409): abandon it, init again with the commitment [0.75ms]
+error: expect(received).toBe(expected)
+(fail) a paused upload resumed by the user > a paused create (no stored tag) restarts under a fresh minted id and seals its name [0.56ms]
+ 5 pass
+ 3 fail
