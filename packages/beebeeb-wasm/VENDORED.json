@@ -1,8 +1,8 @@
 {
   "note": "Written by the re-vendor step. Source the vendored wasm was built from, and the hashes the web tests pin.",
   "core_repo": "github.com/beebeeb-io/core",
-  "core_branch": "main",
-  "core_sha": "57e8116",
+  "core_branch": "cvc/integ",
+  "core_sha": "dd8798e",
   "wasm_sha256": "0ddc1ca7ac49e28b9e8d70d149297a07c936e512f06bfa782d0eb01b750afb78",
   "core_vectors_json_sha256_at_core_sha": "c55d9464b8dd5226a2a5f3af4891c2da4a2e101694033e7f9ee5e84b1488a584",
   "core_vectors_version_at_core_sha": 18,
