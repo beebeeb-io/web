@@ -1,0 +1,18 @@
+bun test v1.3.4 (5eb2145b)
+
+test/rc-fix-c-preview-restore.test.ts:
+
+# Unhandled error between tests
+-------------------------------
+1 | })
+2 | {
+    ^
+SyntaxError: Export named 'freshPreviewFile' not found in module '/home/guus/code/bb-worktrees/lg-rc-fix/src/hooks/use-file-preview.ts'.
+      at loadAndEvaluateModule (2:1)
+-------------------------------
+
+
+ 0 pass
+ 1 fail
+ 1 error
+Ran 1 test across 1 file. [101.00ms]

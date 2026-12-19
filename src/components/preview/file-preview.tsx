@@ -60,7 +60,7 @@ interface FilePreviewProps {
   decryptedName?: string
   onClose: () => void
   /** Fires after a successful "Restore this version" so the parent can refresh listings. */
-  onVersionRestored?: () => void
+  onVersionRestored?: () => void | Promise<void>
   /** Prev/next navigation callbacks for image galleries */
   onPrev?: () => void
   onNext?: () => void
@@ -551,12 +551,18 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
       })
-      // After restore: refetch versions, snap back to live.
+      // After restore: refetch versions, refresh the file the caller holds (its size and sealed name
+      // are the restored version's now), then snap back to live.
       const res = await listVersions(file.id)
       setVersions(res.versions)
       setCurrentVersionNumber(res.current_version)
+      // The restore is done; a failed list refresh must not read as a failed restore.
+      try {
+        await onVersionRestored?.()
+      } catch {
+        /* the list refetches on its own */
+      }
       setSelectedVersionId(null)
-      onVersionRestored?.()
     } catch (err) {
       setError(ownerWriteRefusal(err) ?? 'Restore failed. The version may have been deleted.')
     }
