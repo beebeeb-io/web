@@ -26,6 +26,7 @@
 import { getFile, listVersions, restoreVersion, type DriveFile, type FileVersion } from './api'
 import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRestoreName } from './crypto'
 import { parseHeaderInt, requestEncryptedBody } from './encrypted-download'
+import { versionRefusalCopy } from './user-friendly-error'
 import { isRequestUpload } from './request-row'
 import {
   OWNER_REPAIR_READ_ONLY,
@@ -435,6 +436,8 @@ export async function restoreOwnerVersion(args: {
 /** The message to show for a refused owner write, or null when `err` is some other failure. */
 export function ownerWriteRefusal(err: unknown): string | null {
   if (!(err instanceof Error)) return null
+  const version = versionRefusalCopy(err)
+  if (version) return version
   return err.message === OWNER_REPAIR_READ_ONLY ||
     err.message === OWNER_WRITE_CHECK_FAILED ||
     err.message === OWNER_WRITE_NEEDS_UNLOCK

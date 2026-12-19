@@ -32,6 +32,7 @@ import { sharedFoldersEnabled } from '../lib/use-feature-flag'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { formatBytes } from '../lib/format'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 /**
  * The level a member page may offer. Custody is authoritative when the folder
@@ -472,7 +473,7 @@ export function SharedFolder() {
       setActionError("You don't have permission to change this folder.")
       return
     }
-    setActionError(err instanceof Error ? err.message : 'That change did not go through.')
+    setActionError(userFriendlyError(err))
   }, [folderId, invite])
 
   const handleUpload = useCallback(async (picked: File[]) => {
