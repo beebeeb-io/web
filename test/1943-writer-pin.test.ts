@@ -21,10 +21,11 @@
  */
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
-import { hexToBytes, inProcessPort, loadVectors, loadWasm, toHex } from './helpers/wasm-crypto-mirror'
+import { hexToBytes, inProcessPort, loadVectors, loadWasm, toHex, v2Meta } from './helpers/wasm-crypto-mirror'
 import { applyRecordedPinInRegistry, createContentOps } from '../src/lib/content-crypto'
 
 import { ServerChangedItemIdError, assertEchoedItemId } from '../src/lib/item-id-echo'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const ops = createContentOps(wasm)
@@ -66,10 +67,12 @@ function capturingEncryptor() {
   }
 }
 
+let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  ...versionSealMocks((id) => capturingEncryptor(), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async () => capturingEncryptor(),
-  startEncryptedStreamWithChunkSize: async () => capturingEncryptor(),
+  startEncryptedStream: async () => withCommitment(capturingEncryptor()),
+  startEncryptedStreamWithChunkSize: async () => withCommitment(capturingEncryptor()),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
@@ -78,7 +81,9 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
   readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => {
     cap.metadataReads.push(nameEncrypted)
-    return ops.readFileMetadata(fileKey, nameEncrypted)
+    const meta = await ops.readFileMetadata(fileKey, nameEncrypted)
+    lastPin = meta.pin as number
+    return meta
   },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
@@ -193,7 +198,8 @@ describe('replace: the pin is read from the existing file’s authenticated meta
     await expect(upload(V2_FILE_ID, V2_KEY, { replaceOf: { nameEncrypted: V2_NAME } })).rejects.toBeInstanceOf(
       ServerChangedItemIdError,
     )
-    expect(cap.events).toEqual([])
+    // Frame 0 is sealed locally before init; nothing was PUT.
+    expect(cap.events).toEqual(['pin:2', 'push', 'dispose'])
   })
 })
 
@@ -209,31 +215,33 @@ describe('the worker’s pin helper over real core encryptors', () => {
 
   test('pin 2 makes the encryptor write v2, and web’s reader opens those frames under pin 2', async () => {
     const registry = freshRegistry()
-    expect(registry.get(1)!.format).toBe(1)
+    // Core 57e8116 writes v2 for every new encryptor; pin 2 keeps it.
+    expect(registry.get(1)!.format).toBe(2)
     expect(applyRecordedPinInRegistry(registry, 1, 2)).toBe(2)
     const enc = registry.get(1)!
     const plain = new Uint8Array([10, 11, 12, 13, 14, 15, 16, 17, 18, 19])
     const frames = [enc.pushChunk(plain.slice(0, 4)), enc.pushChunk(plain.slice(4, 8)), enc.pushChunk(plain.slice(8))] as Uint8Array[]
+    const vc = enc.versionCommitment(null) as { versionId: Uint8Array; versionCounter: number }
     enc.finish()
 
     const fileKey = wasm.derive_file_key(mk, new TextEncoder().encode(fileId)) as Uint8Array
     const { StreamingDecryptor } = await import('../src/lib/crypto')
-    const dec = new StreamingDecryptor(ops.createDecryptor(fileKey, fileId, 2), inProcessPort(ops))
+    const dec = new StreamingDecryptor(ops.createDecryptor(fileKey, fileId, v2Meta(toHex(vc.versionId), vc.versionCounter)), inProcessPort(ops))
     const out: number[] = []
     for (const f of frames) out.push(...(await dec.pushFrame(f)))
     expect((await dec.finish()).format).toBe(2)
     expect(toHex(new Uint8Array(out))).toBe(toHex(plain))
   })
 
-  test('pin 0 keeps the write format (v1 in the read-only phase)', () => {
+  test('pin 0 keeps the write format (v2 from core 57e8116 on)', () => {
     const registry = freshRegistry()
-    expect(applyRecordedPinInRegistry(registry, 1, 0)).toBe(1)
+    expect(applyRecordedPinInRegistry(registry, 1, 0)).toBe(2)
   })
 
   test('an unknown pin code is refused and leaves the encryptor in place', () => {
     const registry = freshRegistry()
     expect(() => applyRecordedPinInRegistry(registry, 1, 1 as 0)).toThrow()
-    expect(registry.get(1)!.format).toBe(1)
+    expect(registry.get(1)!.format).toBe(2)
   })
 
   test('applying a pin after the first chunk fails in core, and the consumed encryptor leaves the registry', () => {

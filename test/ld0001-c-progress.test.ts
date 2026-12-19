@@ -10,6 +10,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { installWasmCryptoMirror, toHex } from './helpers/wasm-crypto-mirror'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
+import { legacyV1Frames } from './helpers/media-stream-fixtures'
 
 const mirror = await installWasmCryptoMirror()
 const { wasm, ops } = mirror
@@ -53,13 +54,8 @@ function buildFixture(): Fixture {
   const fileKey = wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array
   const chunkSize = 64
   const plain = new Uint8Array(150).map((_, i) => (i * 31 + 11) & 0xff)
-  // Exactly what encrypted-upload.ts does for a NEW file: no pin applied (v1).
-  const enc = wasm.WasmChunkEncryptor.withChunkSize(masterKey, fileId, BigInt(plain.length), BigInt(chunkSize))
-  const wireParts: Uint8Array[] = []
-  for (let off = 0; off < plain.length; off += chunkSize) {
-    wireParts.push(enc.pushChunk(plain.slice(off, off + chunkSize)) as Uint8Array)
-  }
-  enc.finish()
+  // A legacy v1 file (no recorded format, no commitment): core only writes v2 now.
+  const wireParts = legacyV1Frames(fileKey, plain, chunkSize)
   const meta = wasm.encrypt_metadata(fileKey, JSON.stringify({ name: 'progress.bin', mime_type: null })) as {
     nonce: Uint8Array
     ciphertext: Uint8Array

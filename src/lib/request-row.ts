@@ -44,6 +44,9 @@ export interface RequestRenameTarget {
   origin: string
   /** The row's recorded chunk-format pin (`chunkFormat`), never a wire field. */
   pin: number
+  /** The row's version commitment as core read it (absent on an unprotected row). */
+  versionId?: string
+  versionCounter?: number
 }
 
 /** Core's answer for one request row, before any worker transport. */
@@ -109,7 +112,7 @@ export function resolveRequestRowWith(
     mimeType?: string | null
     chunkFormat?: number
     seal?: RequestSeal
-    renameTarget?: { origin?: string; pin?: number } | null
+    renameTarget?: { origin?: string; pin?: number; versionId?: string; versionCounter?: number } | null
   }
   // 2326 review P3-4: fail closed. Core always reports both, and a guessed
   // chunkFormat 0 would read a v2 row with the v1 frame layout, while a guessed
@@ -130,7 +133,14 @@ export function resolveRequestRowWith(
     seal: raw.seal,
     renameTarget:
       raw.renameTarget && typeof raw.renameTarget.pin === 'number'
-        ? { origin: raw.renameTarget.origin ?? 'derived', pin: raw.renameTarget.pin }
+        ? {
+            origin: raw.renameTarget.origin ?? 'derived',
+            pin: raw.renameTarget.pin,
+            ...(typeof raw.renameTarget.versionId === 'string' &&
+            typeof raw.renameTarget.versionCounter === 'number'
+              ? { versionId: raw.renameTarget.versionId, versionCounter: raw.renameTarget.versionCounter }
+              : {}),
+          }
         : null,
   }
 }

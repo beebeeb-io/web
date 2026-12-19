@@ -19,8 +19,11 @@ import {
   hexToBytes,
   installWasmCryptoMirror,
   loadVectors,
+  pinMeta,
   toHex,
+  v2Meta,
 } from './helpers/wasm-crypto-mirror'
+import { legacyV1Frames } from './helpers/media-stream-fixtures'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 
 const mirror = await installWasmCryptoMirror()
@@ -51,6 +54,8 @@ const V2_NAME = v2name.name_encrypted as string
 const V2_WIRE = hexToBytes(v2.wire_hex)
 const V2_PLAIN = v2.plaintext_hex as string
 const V2_PLAIN_LEN = V2_PLAIN.length / 2
+// Core 57e8116: v2 frames open only against the commitment in the name's record (vector v18: c0c0…, counter 7).
+const V2_META = v2Meta(v2name.expected_version_id_hex as string, v2name.expected_version_counter as number)
 
 // ── The stub server ──────────────────────────────────────────────────────────
 
@@ -133,32 +138,45 @@ describe('v2 content (core vectors) opens through web download code', () => {
     // The pin and the file id reached the reader; the pin came from the
     // authenticated name, not from any server field.
     expect(mirror.fileMetadataReads).toEqual([V2_NAME])
-    expect(mirror.decryptStreams).toEqual([{ fileId: V2_FILE_ID, pin: 2 }])
+    expect(mirror.decryptStreams).toMatchObject([
+      { fileId: V2_FILE_ID, pin: 2, metadata: { pin: 2, versionId: V2_META.versionId, versionCounter: V2_META.versionCounter } },
+    ])
     expect(decryptedSignals).toEqual([V2_FILE_ID])
     expect(ops.liveDecryptorCount()).toBe(0)
   })
 
-  test('decryptToBlob: the single-frame v2 fixture decrypts', async () => {
-    served = { body: hexToBytes(v2single.wire_hex), chunkCount: 1, chunkSize: v2single.chunk_size }
-    const { plaintext } = await dl.decryptToBlob(
-      V2_FILE_ID, V2_KEY, V2_NAME, null, 1, v2single.plaintext_hex.length / 2,
-    )
-    expect(await blobHex(plaintext)).toBe(v2single.plaintext_hex)
+  test('decryptToBlob: a single-frame v2 file with its own commitment decrypts', async () => {
+    // The vector's single frame belongs to another upload than the name vector; make a file whose name matches.
+    const master = new Uint8Array(32).fill(11)
+    const id = wasm.newOwnerItemId(master)
+    const plain = new Uint8Array(40).map((_, i) => (i * 3 + 1) & 0xff)
+    const enc = wasm.WasmChunkEncryptor.withChunkSize(master, id.idText, 40n, 64n)
+    const frame = enc.pushChunk(plain) as Uint8Array
+    const vc = enc.versionCommitment(null) as { versionId: Uint8Array; versionCounter: number }
+    enc.finish()
+    const name = wasm.encryptNameForNewItemVersion(id, 'one.bin', null, 2, vc.versionId, vc.versionCounter)
+    const key = wasm.derive_file_key(master, new TextEncoder().encode(id.idText)) as Uint8Array
+    served = { body: frame, chunkCount: 1, chunkSize: 64 }
+    const { plaintext } = await dl.decryptToBlob(id.idText, key, name, null, 1, plain.length)
+    expect(await blobHex(plaintext)).toBe(toHex(plain))
   })
 
   test('decryptVersionToBlob: a version is read with the FILE’s pin (versions share the file metadata)', async () => {
     served = { body: V2_WIRE, chunkCount: v2.chunk_count, chunkSize: v2.chunk_size }
     const plaintext = await dl.decryptVersionToBlob(
       V2_FILE_ID, 'version-1', V2_KEY, V2_NAME, null, v2.chunk_count, V2_PLAIN_LEN,
+      { versionMetadataEncrypted: V2_NAME }, // a version with no metadata of its own drops the commitment
     )
     expect(await blobHex(plaintext)).toBe(V2_PLAIN)
     expect(fetched[0]).toBe(`http://api.test/api/v1/files/${V2_FILE_ID}/versions/version-1/download`)
-    expect(mirror.decryptStreams).toEqual([{ fileId: V2_FILE_ID, pin: 2 }])
+    expect(mirror.decryptStreams).toMatchObject([
+      { fileId: V2_FILE_ID, pin: 2, metadata: { pin: 2, versionId: V2_META.versionId, versionCounter: V2_META.versionCounter } },
+    ])
   })
 
   test('decryptEncryptedBytes (the share-link entry point) decrypts the v2 fixture with {fileId, pin}', async () => {
     const out = await dl.decryptEncryptedBytes(
-      V2_KEY, { fileId: V2_FILE_ID, pin: 2 }, V2_WIRE, v2.chunk_count, V2_PLAIN_LEN, v2.chunk_size,
+      V2_KEY, { fileId: V2_FILE_ID, metadata: V2_META }, V2_WIRE, v2.chunk_count, V2_PLAIN_LEN, v2.chunk_size,
     )
     expect(toHex(out)).toBe(V2_PLAIN)
   })
@@ -174,7 +192,7 @@ describe('v2 content (core vectors) opens through web download code', () => {
     const out: Uint8Array[] = []
     const progress: number[] = []
     await dl.pipeDecryptedChunks(
-      body, V2_KEY, { fileId: V2_FILE_ID, pin: 2 }, v2.chunk_count, V2_PLAIN_LEN, v2.chunk_size,
+      body, V2_KEY, { fileId: V2_FILE_ID, metadata: V2_META }, v2.chunk_count, V2_PLAIN_LEN, v2.chunk_size,
       undefined, async (chunk) => { out.push(chunk) }, (n) => progress.push(n),
     )
     expect(toHex(concat(out))).toBe(V2_PLAIN)
@@ -204,23 +222,17 @@ describe('v1 files (every file that exists today) keep opening', () => {
     const { plaintext, filename } = await dl.decryptToBlob(fileId, key, name, null, 1, plainLen)
     expect(await blobHex(plaintext)).toBe(v1chunk.plaintext_hex)
     expect(filename).toBe(v1name.metadata)
-    expect(mirror.decryptStreams).toEqual([{ fileId, pin: 0 }])
+    expect(mirror.decryptStreams).toMatchObject([{ fileId, pin: 0, metadata: { pin: 0, versionId: null, versionCounter: null } }])
   })
 
-  test('a multi-chunk v1 file written by the current web upload path (core encryptor, default format) opens, buffered and streamed', async () => {
+  test('a multi-chunk legacy v1 file opens, buffered and streamed', async () => {
     const masterKey = new Uint8Array(32).map((_, i) => (i * 7 + 3) & 0xff)
     const fileId = '1943aaaa-0000-4000-8000-00000000c0de'
     const fileKey = wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array
     const chunkSize = 64
     const plain = new Uint8Array(150).map((_, i) => (i * 31 + 11) & 0xff)
-    // Exactly what encrypted-upload.ts does for a NEW file: no pin applied.
-    const enc = wasm.WasmChunkEncryptor.withChunkSize(masterKey, fileId, BigInt(plain.length), BigInt(chunkSize))
-    expect(enc.format).toBe(1)
-    const wireParts: Uint8Array[] = []
-    for (let off = 0; off < plain.length; off += chunkSize) {
-      wireParts.push(enc.pushChunk(plain.slice(off, off + chunkSize)) as Uint8Array)
-    }
-    enc.finish()
+    // A legacy multi-chunk v1 file (core only writes v2 now): the generic v1 seal per frame.
+    const wireParts = legacyV1Frames(fileKey, plain, chunkSize)
     const wire = concat(wireParts)
     const name = v1NameEnvelope(fileKey, 'notes.bin', null)
 
@@ -231,7 +243,7 @@ describe('v1 files (every file that exists today) keep opening', () => {
     const streamed: Uint8Array[] = []
     await dl.pipeDecryptedChunks(
       new ReadableStream<Uint8Array>({ start(c) { c.enqueue(wire.slice()); c.close() } }),
-      fileKey, { fileId, pin: 0 }, wireParts.length, plain.length, chunkSize,
+      fileKey, { fileId, metadata: pinMeta(0) }, wireParts.length, plain.length, chunkSize,
       undefined, async (chunk) => { streamed.push(chunk) }, undefined,
     )
     expect(toHex(concat(streamed))).toBe(toHex(plain))
@@ -306,7 +318,7 @@ describe('a server that alters v2 content is refused, and nothing is signalled o
     await expect(
       dl.pipeDecryptedChunks(
         new ReadableStream<Uint8Array>({ start(c) { c.enqueue(concat([f0, f1])); c.close() } }),
-        V2_KEY, { fileId: V2_FILE_ID, pin: 2 }, 2, 64, v2.chunk_size,
+        V2_KEY, { fileId: V2_FILE_ID, metadata: V2_META }, 2, 64, v2.chunk_size,
         undefined, async (chunk) => { out.push(chunk) }, undefined,
       ),
     ).rejects.toThrow()

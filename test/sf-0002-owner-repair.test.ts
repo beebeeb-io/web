@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { hexToBytes, installWasmCryptoMirror, loadVectors, toHex } from './helpers/wasm-crypto-mirror'
+import { hexToBytes, installWasmCryptoMirror, loadVectors, toHex, pinMeta } from './helpers/wasm-crypto-mirror'
 import {
   OWNER_REPAIR_READ_ONLY,
   assertOwnerRepairWritable,
@@ -13,7 +13,7 @@ import {
 
 // SF-0002: rows the iOS Files app sealed under the UPPERCASE file id open on
 // web, read-only. The fixtures are core's own vectors (core 064c622), vendored
-// byte-for-byte as test/vectors/core-vectors.v13.json, driven through the real
+// byte-for-byte as test/vectors/core-vectors.v18.json, driven through the real
 // WASM build and the real download reader.
 const mirror = await installWasmCryptoMirror()
 const { wasm } = mirror
@@ -69,7 +69,7 @@ describe('SF-0002 owner repair keys', () => {
     expect(toHex(repaired!.fileKey)).toBe(V1.expected_key_hex)
 
     const derived = wasm.derive_file_key(master, enc.encode(V1.file_id))
-    const decryptor = wasm.WasmChunkDecryptor.fromFileKey(derived, V1.file_id, PIN_UNRECORDED)
+    const decryptor = wasm.WasmChunkDecryptor.fromFileKey(derived, V1.file_id, { chunk_format: PIN_UNRECORDED })
     let refused = false
     try {
       decryptor.pushFrame(frame)
@@ -90,7 +90,7 @@ describe('SF-0002 content fallback in the real reader', () => {
 
     const plaintext = await decryptEncryptedBytes(
       derived,
-      { fileId: V1.file_id, pin: PIN_UNRECORDED },
+      { fileId: V1.file_id, metadata: pinMeta(0) },
       hexToBytes(V1.content_frame_hex),
       1,
       V1.content_plaintext_hex.length / 2,
@@ -110,7 +110,7 @@ describe('SF-0002 content fallback in the real reader', () => {
 
     const v1 = await decryptEncryptedBytes(
       derived,
-      { fileId: SPLIT.file_id, pin: PIN_UNRECORDED },
+      { fileId: SPLIT.file_id, metadata: pinMeta(0) },
       hexToBytes(SPLIT.content_v1_frame_hex),
       1,
       SPLIT.content_v1_plaintext_hex.length / 2,
@@ -122,7 +122,7 @@ describe('SF-0002 content fallback in the real reader', () => {
 
     const v2 = await decryptEncryptedBytes(
       derived,
-      { fileId: SPLIT.file_id, pin: PIN_UNRECORDED },
+      { fileId: SPLIT.file_id, metadata: pinMeta(0) },
       hexToBytes(SPLIT.content_v2_frame_hex),
       1,
       SPLIT.content_v2_plaintext_hex.length / 2,

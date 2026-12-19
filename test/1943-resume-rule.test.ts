@@ -28,6 +28,7 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { hexToBytes, loadVectors, loadWasm } from './helpers/wasm-crypto-mirror'
 import { createContentOps } from '../src/lib/content-crypto'
 import type { UploadState } from '../src/lib/upload-resume'
+import { versionSealMocks, withCommitment } from './helpers/version-seal-mocks'
 
 const wasm = loadWasm()
 const ops = createContentOps(wasm)
@@ -86,22 +87,35 @@ function coreBackedEncryptor() {
   }
 }
 
+let lastPin = 0
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  deriveFileKey: async () => new Uint8Array(32),
+  ...versionSealMocks((id) => coreBackedEncryptor(), () => lastPin),
   planChunks: async () => ({ chunk_size_bytes: 4, chunk_count: 1 }),
-  startEncryptedStream: async () => coreBackedEncryptor(),
-  startEncryptedStreamWithChunkSize: async () => coreBackedEncryptor(),
+  startEncryptedStream: async () => withCommitment(coreBackedEncryptor()),
+  startEncryptedStreamWithChunkSize: async () => withCommitment(coreBackedEncryptor()),
   encryptFilename: async (_key: Uint8Array, plaintext: string) => ({
     nonce: new Uint8Array([1]),
     ciphertext: new TextEncoder().encode(plaintext),
   }),
   serializeEncryptedBlob: (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
-  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => ops.readFileMetadata(fileKey, nameEncrypted),
+  readFileMetadata: async (fileKey: Uint8Array, nameEncrypted: string) => {
+    const meta = await ops.readFileMetadata(fileKey, nameEncrypted)
+    lastPin = meta.pin as number
+    return meta
+  },
+})
+await mockModuleScoped('../src/lib/owned-item', import.meta.dir, {
+  // A resumed create has no stored tag: it restarts under an id minted here (the suite's own id again).
+  ownedItem: { resume: async () => {}, mint: async () => ({ idText: stored?.fileId ?? V2_FILE_ID, tag: new Uint8Array(1) }) },
 })
 await mockModuleScoped('../src/lib/net-retry', import.meta.dir, {
   withNetworkRetry: <T>(fn: () => Promise<T>) => fn(),
 })
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
+  // A resumed replace reads its row as it is now (the suite's v2 name).
+  getFile: async (id: string) => ({ id, name_encrypted: V2_NAME, is_folder: false, is_trashed: false }),
   initUpload: async (metadata: { file_id: string }) => {
     cap.inits.push(metadata.file_id)
     cap.events.push('init')
@@ -166,16 +180,16 @@ async function upload(fileId: string, fileKey: Uint8Array, options?: { replaceOf
 }
 
 describe('the resume record says which frames the session holds', () => {
-  test('a new upload records chunk_format 1 (the encryptor’s format) before its first PUT', async () => {
+  test('a new upload records chunk_format 2 (the encryptor’s format; core 57e8116 writes v2) before its first PUT', async () => {
     await upload('1943feed-0000-4000-8000-000000000001', new Uint8Array(32).fill(1))
     const withFormat = cap.saved.filter((s) => s.chunk_format !== undefined)
-    expect(withFormat.at(-1)?.chunk_format).toBe(1)
+    expect(withFormat.at(-1)?.chunk_format).toBe(2)
     expect(withFormat.at(-1)?.replace_pin).toBeUndefined()
     expect(withFormat.at(-1)?.replace_pin_file_id).toBeUndefined()
     // recorded before the first chunk went out
     const firstPut = cap.events.indexOf('put:fresh-session')
     expect(firstPut).toBeGreaterThan(-1)
-    expect(cap.saved.findIndex((s) => s.chunk_format === 1)).toBeGreaterThan(-1)
+    expect(cap.saved.findIndex((s) => s.chunk_format === 2)).toBeGreaterThan(-1)
   })
 
   test('a replace of a v2-pinned file records chunk_format 2 and the pin it applied', async () => {
@@ -188,13 +202,12 @@ describe('the resume record says which frames the session holds', () => {
 })
 
 describe('resuming obeys core’s resume rule', () => {
-  test('a v1 session (recorded chunk_format 1) resumed by a v1 writer continues the SAME session', async () => {
+  test('a v1 session (recorded chunk_format 1) is restarted by core 57e8116’s v2 writer: fresh session, never the old one', async () => {
+    // Core now only writes v2, so no writer can continue a v1 session any more (it did, before this core).
     stored = record({ fileId: '1943feed-0000-4000-8000-000000000002', chunk_format: 1 })
     await upload('1943feed-0000-4000-8000-000000000002', new Uint8Array(32).fill(2))
-    expect(cap.events).toContain('policy(1)=continue')
-    expect(cap.abandons).toEqual([])
-    expect(cap.inits).toEqual([])
-    expect(cap.puts.map((p) => p.session)).toEqual(['old-session'])
+    expect(cap.events).toContain('policy(1)=restart')
+    expect(cap.puts.map((p) => p.session)).toEqual(['fresh-session'])
   })
 
   test('a record from before this change (no chunk_format) RESTARTS: fresh init, chunk 0, never the old session, no file-wide abandon', async () => {

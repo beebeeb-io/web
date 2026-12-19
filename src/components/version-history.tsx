@@ -109,7 +109,7 @@ export function VersionHistory({
 
   if (!open) return null
 
-  async function handleDownload(version: FileVersion) {
+  async function handleDownload(version: VersionListItem) {
     try {
       const fileKey = await getFileKey(fileId)
       const plaintext = await decryptVersionToBlob(
@@ -120,7 +120,7 @@ export function VersionHistory({
         mimeType ?? 'application/octet-stream',
         version.chunk_count,
         version.size_bytes,
-        { masterKey: getMasterKey() },
+        { masterKey: getMasterKey(), versionMetadataEncrypted: version.version_metadata_encrypted },
       )
       const url = URL.createObjectURL(plaintext)
       const a = document.createElement('a')

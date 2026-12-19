@@ -14,6 +14,7 @@
  */
 import type { DriveFile } from './api'
 import { isRequestUpload } from './request-row'
+import { userFriendlyError } from './user-friendly-error'
 import { ownedItem, type NewItemIdHandle } from './owned-item'
 
 /** The fields a save decision reads. Anything else stays with the editor. */
@@ -85,4 +86,38 @@ export async function saveTargetFor({
     replaceOf: sameFile ? { nameEncrypted: file.name_encrypted } : undefined,
     isNewItem: targetFileId !== file.id,
   }
+}
+
+/**
+ * saveTargetFor, but a same-row replace reads the row fresh first. The editor's
+ * `file` prop is captured at preview open, so its name_encrypted carries a
+ * stale version counter; prepareWrite takes the next counter from it, and a
+ * save after another app wrote N+1 would publish a rollback. `current` is the
+ * row to use for the writable check and key lookup.
+ */
+export async function freshSaveTargetFor<F extends SaveTargetFile>(
+  args: SaveTargetArgs & { file: F; fetchFile: (id: string) => Promise<F> },
+): Promise<{ target: SaveTarget; current: F }> {
+  const { fetchFile, ...rest } = args
+  const first = await saveTargetFor(rest)
+  if (!first.replaceOf) return { target: first, current: args.file }
+  const current = await fetchFile(args.file.id)
+  const target = await saveTargetFor({ ...rest, file: current })
+  return { target, current }
+}
+
+/** Plain copy when the current version's name cannot be read: nothing was written. */
+export const VERSION_UNREADABLE_SAVE_COPY =
+  "We can't read this file's current version, so nothing was saved. Your edits are still here; copy them out, then reopen the file."
+
+/**
+ * What an editor shows when a save fails, and whether a retry makes sense.
+ * A VersionUnreadableError (also when only its name survived the worker) stops
+ * the save: no retry, no autosave loop. Matched by name, like owner-rename.
+ */
+export function editorSaveFailure(err: unknown): { message: string; retryable: boolean } {
+  if (err instanceof Error && err.name === 'VersionUnreadableError') {
+    return { message: VERSION_UNREADABLE_SAVE_COPY, retryable: false }
+  }
+  return { message: userFriendlyError(err), retryable: true }
 }

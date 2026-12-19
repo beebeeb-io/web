@@ -52,15 +52,16 @@ describe('retry vector (one backoff policy)', () => {
       expect(retryDelayMs(policy, retry)).toBe(ms)
     }
     // The shipped policy itself: six requests in all, 500 ms base, 30 s cap.
-    expect(policy).toEqual({ max_attempts: 6, base_ms: 500, cap_ms: 30000, jitter: 'none' })
+    expect(policy).toEqual({ max_attempts: 6, base_ms: 500, cap_ms: 30000, jitter: 'full' })
   })
 
   it('full jitter shortens the ladder by the sample; none ignores it; the cap holds', () => {
     const full: RetryPolicy = { ...policy, jitter: 'full' }
+    const none: RetryPolicy = { ...policy, jitter: 'none' }
     expect(retryJitteredDelayMs(full, 1, 0)).toBe(0)
     expect(retryJitteredDelayMs(full, 1, 250)).toBe(125)
     expect(retryJitteredDelayMs(full, 1, 1000)).toBe(500)
-    expect(retryJitteredDelayMs(policy, 1, 250)).toBe(500)
+    expect(retryJitteredDelayMs(none, 1, 250)).toBe(500)
     expect(retryJitteredDelayMs(full, 7, 1000)).toBe(30000)
   })
 
@@ -68,7 +69,8 @@ describe('retry vector (one backoff policy)', () => {
     // [attempts_made, outcome, retry_after, expected ms]
     const rows: Array<[number, unknown, number | null, number | null]> = [
       [1, { status: 429 }, 5, 5000],
-      [1, { status: 429 }, null, 500],
+      // Core 57e8116: a 429 with no Retry-After waits 2 s on its first retry (it was the 500 ms ladder step).
+      [1, { status: 429 }, null, 2000],
       [2, { status: 503 }, null, 1000],
       [3, 'network', null, 2000],
       [1, { status: 400 }, null, null],
@@ -77,12 +79,14 @@ describe('retry vector (one backoff policy)', () => {
       [1, 'success', null, null],
       [1, 'fatal', null, null],
     ]
+    // Core now ships full jitter; the table pins the un-jittered ladder, so it runs under jitter 'none'.
+    const policyNone: RetryPolicy = { ...policy, jitter: 'none' }
     for (const [attempts, outcome, retryAfter, ms] of rows) {
-      const fromWasm = retryDecide(policy, attempts, outcome, retryAfter)
+      const fromWasm = retryDecide(policyNone, attempts, outcome, retryAfter)
       expect(fromWasm === null ? null : fromWasm).toBe(ms)
       // …and the same through the shared wrapper the request helper calls.
       const fromShared = await decideRetry(
-        policy,
+        policyNone,
         attempts,
         outcome as 'success' | 'network' | 'fatal' | { status: number },
         retryAfter,

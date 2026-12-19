@@ -1,4 +1,4 @@
-import { PIN_V2, type ContentPin } from '../../lib/crypto'
+import { PIN_V2, type PinnedMetadata } from '../../lib/crypto'
 
 export const V2_NEEDS_FILE_ID_COPY =
   'This file uses a newer encryption format that this server cannot serve through a link yet. Please try again later.'
@@ -10,9 +10,9 @@ export const V2_NEEDS_FILE_ID_COPY =
  */
 export function shareContentRef(
   fileId: string | undefined,
-  pin: ContentPin,
-): { fileId: string; pin: ContentPin } | null {
-  if (fileId) return { fileId, pin }
-  if (pin === PIN_V2) return null
-  return { fileId: '', pin }
+  metadata: PinnedMetadata,
+): { fileId: string; metadata: PinnedMetadata } | null {
+  if (fileId) return { fileId, metadata }
+  if (metadata.pin === PIN_V2) return null
+  return { fileId: '', metadata }
 }

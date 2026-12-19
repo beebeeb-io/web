@@ -2,7 +2,7 @@
 // what a client can open or write.
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { DriveFile } from '../src/lib/api'
-import { hexToBytes, installWasmCryptoMirror, loadVectors, toHex } from './helpers/wasm-crypto-mirror'
+import { hexToBytes, installWasmCryptoMirror, loadVectors, pinMeta, toHex } from './helpers/wasm-crypto-mirror'
 import {
   OWNER_REPAIR_READ_ONLY,
   clearOwnerRepairReadOnly,
@@ -35,7 +35,7 @@ describe('SF-0002 review: content fallback stays with the owner key', () => {
     await expect(
       decryptEncryptedBytes(
         sharedKey,
-        { fileId: V1.file_id, pin: PIN_UNRECORDED },
+        { fileId: V1.file_id, metadata: pinMeta(0) },
         hexToBytes(V1.content_frame_hex),
         1,
         V1.content_plaintext_hex.length / 2,
@@ -61,7 +61,7 @@ describe('SF-0002 review: content fallback stays with the owner key', () => {
     await expect(
       decryptEncryptedBytes(
         derived,
-        { fileId: V1.file_id, pin: PIN_UNRECORDED },
+        { fileId: V1.file_id, metadata: pinMeta(0) },
         body,
         1,
         plaintext.length,

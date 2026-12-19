@@ -7,7 +7,7 @@ import { setClientInfo, setApiUrl, getAuthStamp, setAuthIdentity, isCurrentAuthS
 import { scrubText } from '../packages/shared/src/telemetry/scrub'
 import v from './fixtures/direct_transfer.json'
 import { createContentOps } from '../src/lib/content-crypto'
-import { hexToBytes, loadVectors } from './helpers/wasm-crypto-mirror'
+import { hexToBytes, loadVectors, pinMeta, v2Meta } from './helpers/wasm-crypto-mirror'
 
 wasm.initSync({ module: readFileSync('packages/beebeeb-wasm/beebeeb_wasm_bg.wasm') })
 const original = globalThis.fetch
@@ -191,7 +191,7 @@ test('a zero-byte direct file authenticates to empty plaintext through the exist
   install(url => url.endsWith('capabilities') ? json(disc) : url.endsWith('download-grants') ? json(windowBody()) : new Response(wire, { headers: { 'Content-Length': '28' } }))
   const source = await directChunks(file, { versionId: version, chunkFormat: 0 }, new AbortController().signal, { session: session(), pairs: [pair] })
   const ops = createContentOps(wasm)
-  const handle = ops.createDecryptor(key, file, 0)
+  const handle = ops.createDecryptor(key, file, pinMeta(0))
   let opened = 0
   for await (const frame of source!) opened += ops.decryptorPushFrame(handle, frame).length
   expect(opened).toBe(0)
@@ -222,7 +222,7 @@ for (const mismatch of ['corrupt', 'format', 'both corrupt'] as const) {
       return new Response(bad.slice(), { headers: { 'Content-Length': String(bad.length) } })
     })
     const ops = createContentOps(wasm)
-    const handle = ops.createDecryptor(key, file, 2)
+    const handle = ops.createDecryptor(key, file, v2Meta(vector.version_id_hex))
     try {
       const source = await directChunks(file, { versionId: version, chunkFormat: 2 }, new AbortController().signal, {
         session: session({ ...wasm, WasmDownloadPlanner: Planner }), pairs: [pair],

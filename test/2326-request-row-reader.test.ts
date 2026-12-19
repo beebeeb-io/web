@@ -134,7 +134,7 @@ describe('§15: core opens a request row and hands back a decrypt-only reader', 
       ciphertext: Uint8Array
     }
     // It opens under the derived key and NOT under C — a rename never goes under C.
-    expect(JSON.parse(wasm.decrypt_metadata(DERIVED, nonce, ciphertext) as string).name).toBe('renamed.txt')
+    expect((wasm.decrypt_name_metadata_with_key(DERIVED, renamed) as { name: string }).name).toBe('renamed.txt')
     expect(() => wasm.decrypt_metadata(CONTENT, nonce, ciphertext)).toThrow()
 
     // A reader of the renamed row resolves the name under the derivation.

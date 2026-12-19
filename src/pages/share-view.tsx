@@ -22,7 +22,7 @@ import {
 } from '../lib/api'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
 import { shareContentRef, V2_NEEDS_FILE_ID_COPY } from './share-view/share-content-ref'
-import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto, readFileMetadata, readNameMetadata, type ContentPin } from '../lib/crypto'
+import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto, readFileMetadata, readNameMetadata, type PinnedMetadata } from '../lib/crypto'
 import { decryptEncryptedBytes, inferChunkCountFromEncryptedSize, UNVERIFIED_FILE_COPY } from '../lib/encrypted-download'
 import { withNetworkRetry } from '../lib/net-retry'
 import { formatBytes } from '../lib/format'
@@ -358,16 +358,16 @@ export function ShareViewPage() {
 
       // The content pin from the file's authenticated metadata (core's FILE
       // reader, task 1943). Unreadable: refuse before downloading anything.
-      let pin: ContentPin
+      let metadata: PinnedMetadata
       try {
-        pin = (await readFileMetadata(fileKey, shareData.name_encrypted ?? '')).pin
+        metadata = await readFileMetadata(fileKey, shareData.name_encrypted ?? '')
       } catch {
         setDownloadError(UNVERIFIED_FILE_COPY)
         return
       }
       // Every v2 frame binds the file id. A server that predates `file_id` on
       // the single-file share response cannot open a v2-pinned file here.
-      const contentRef = shareContentRef(shareData.file_id, pin)
+      const contentRef = shareContentRef(shareData.file_id, metadata)
       if (!contentRef) {
         setDownloadError(V2_NEEDS_FILE_ID_COPY)
         return

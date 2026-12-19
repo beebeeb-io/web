@@ -46,7 +46,6 @@ const CORE_ONLY_EXTENSIONS = [
   'ex',
   'exs',
   'graphql',
-  'gz',
   'hpp',
   'htm',
   'less',
@@ -60,8 +59,6 @@ const CORE_ONLY_EXTENSIONS = [
   'rtf',
   'scss',
   'svelte',
-  'tar',
-  'tgz',
   'v',
   'vue',
   'yml',
@@ -106,7 +103,7 @@ describe('W-P3-3 preview list is core\'s web column', () => {
       expect(WEB_PRE_SWITCH_EXTENSIONS).toContain(ext as (typeof WEB_PRE_SWITCH_EXTENSIONS)[number])
       expect(isPreviewable(null, `report.${ext}`), ext).toBe(true)
     }
-    expect(CORE_ONLY_EXTENSIONS.length).toBe(30)
+    expect(CORE_ONLY_EXTENSIONS.length).toBe(27)
     for (const ext of CORE_ONLY_EXTENSIONS) {
       expect(WEB_PRE_SWITCH_EXTENSIONS).not.toContain(ext as (typeof WEB_PRE_SWITCH_EXTENSIONS)[number])
       expect(isPreviewable(null, `report.${ext}`), ext).toBe(false)
@@ -131,10 +128,10 @@ describe('W-P3-3 preview list is core\'s web column', () => {
     expect(isPreviewable('', 'photo.heic')).toBe(true)
     expect(isPreviewable(null, 'photo.heic')).toBe(true)
     expect(isPreviewable(null, 'no-dot')).toBe(false)
-    // Only the last segment counts: web previews `zip`, and never previewed
-    // `gz` (core-only), which is also why the compound archive stays closed.
+    // Only the last segment counts. Core 57e8116's web column adds `gz`, `tar` and `tgz`
+    // (archive listing); a compound name is judged by its last segment.
     expect(isPreviewable(null, 'archive.zip')).toBe(true)
-    expect(isPreviewable(null, 'archive.tar.gz')).toBe(false)
+    expect(isPreviewable(null, 'archive.tar.gz')).toBe(true)
     expect(isPreviewable(null, 'notes.txt.backup')).toBe(false)
   })
 })

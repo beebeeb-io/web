@@ -33,7 +33,7 @@ export async function directResponse(
     if (signal.aborted) throw signal.reason ?? error
     return null
   }
-  return transport.directResponse(content.fileId, content.pin, signal,
+  return transport.directResponse(content.fileId, content.metadata.pin, signal,
     () => openRepairingStream(fileKey, content, masterKey))
 }
 
@@ -47,7 +47,7 @@ async function openRepairingStream(
   content: FileContentRef,
   masterKey: Uint8Array | undefined,
 ): Promise<FrameOpener> {
-  let inner = await startDecryptStream(fileKey, content.fileId, content.pin)
+  let inner = await startDecryptStream(fileKey, content.fileId, content.metadata)
   let headPending = true
   return {
     async pushFrame(frame: Uint8Array) {

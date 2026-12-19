@@ -1,6 +1,6 @@
 // The preview overlay that picks and hosts the right renderer for a file.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listVersions, type DriveFile, type FileVersion } from '../../lib/api'
+import { listVersions, type DriveFile, type FileVersion, type VersionListItem } from '../../lib/api'
 import { decryptToBlob, decryptVersionToBlob, streamOverCapDownload, type TransferProgress } from '../../lib/encrypted-download'
 import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-repair'
 import { ownerWriteRefusal, restoreOwnerVersion } from '../../lib/owner-write-guard'
@@ -11,6 +11,7 @@ import {
   getExtension,
 } from '../../lib/preview-load-policy'
 import { formatSize } from '../../lib/format-size'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import {
   HEIC_IMAGE_EXTS,
   IMAGE_EXTENSIONS_SET,
@@ -59,7 +60,7 @@ interface FilePreviewProps {
   decryptedName?: string
   onClose: () => void
   /** Fires after a successful "Restore this version" so the parent can refresh listings. */
-  onVersionRestored?: () => void
+  onVersionRestored?: () => void | Promise<void>
   /** Prev/next navigation callbacks for image galleries */
   onPrev?: () => void
   onNext?: () => void
@@ -74,6 +75,16 @@ interface FilePreviewProps {
   onDelete?: (file: DriveFile) => void | Promise<void>
 }
 
+
+/**
+ * Whether the preview should ask the server for the version list. Drive rows
+ * carry no `version_number` (the server's file list omits it; the list route
+ * returns `current_version` and per-item `version_number`), so only a row that
+ * SAYS it is version 1 skips the fetch. The scrubber hides itself for <= 1.
+ */
+export function shouldFetchVersions(file: { version_number?: number | null }): boolean {
+  return file.version_number == null || file.version_number > 1
+}
 
 export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, startInEditMode, folderId, onDelete }: FilePreviewProps) {
   const { getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
@@ -262,7 +273,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // Fetch the version list once per file (only if there's actually history).
   useEffect(() => {
     if (!isUnlocked) return
-    if ((file.version_number ?? 1) <= 1) {
+    if (!shouldFetchVersions(file)) {
       setVersions(null)
       return
     }
@@ -458,6 +469,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
               masterKey: ownerDerived ? getMasterKey() : undefined,
               // A9c: a request row's name lives under its own key, its content under C.
               nameKey,
+              // The version's own sealed metadata (listVersions); absent: the file's.
+              versionMetadataEncrypted: (v as VersionListItem).version_metadata_encrypted,
             },
           )
         }
@@ -506,7 +519,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             if (cancelled) return
             continue
           }
-          setError(err instanceof Error ? err.message : 'Failed to load file')
+          setError(userFriendlyError(err))
           return
         }
       }
@@ -538,12 +551,18 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
       })
-      // After restore: refetch versions, snap back to live.
+      // After restore: refetch versions, refresh the file the caller holds (its size and sealed name
+      // are the restored version's now), then snap back to live.
       const res = await listVersions(file.id)
       setVersions(res.versions)
       setCurrentVersionNumber(res.current_version)
+      // The restore is done; a failed list refresh must not read as a failed restore.
+      try {
+        await onVersionRestored?.()
+      } catch {
+        /* the list refetches on its own */
+      }
       setSelectedVersionId(null)
-      onVersionRestored?.()
     } catch (err) {
       setError(ownerWriteRefusal(err) ?? 'Restore failed. The version may have been deleted.')
     }
