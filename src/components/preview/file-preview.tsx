@@ -1,6 +1,6 @@
 // The preview overlay that picks and hosts the right renderer for a file.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { listVersions, type DriveFile, type FileVersion } from '../../lib/api'
+import { listVersions, type DriveFile, type FileVersion, type VersionListItem } from '../../lib/api'
 import { decryptToBlob, decryptVersionToBlob, streamOverCapDownload, type TransferProgress } from '../../lib/encrypted-download'
 import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-repair'
 import { ownerWriteRefusal, restoreOwnerVersion } from '../../lib/owner-write-guard'
@@ -458,6 +458,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
               masterKey: ownerDerived ? getMasterKey() : undefined,
               // A9c: a request row's name lives under its own key, its content under C.
               nameKey,
+              // The version's own sealed metadata (listVersions); absent: the file's.
+              versionMetadataEncrypted: (v as VersionListItem).version_metadata_encrypted,
             },
           )
         }

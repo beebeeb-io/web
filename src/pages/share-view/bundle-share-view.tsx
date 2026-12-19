@@ -6,7 +6,7 @@ import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { fetchRemainingPages } from '../../lib/bundle-pages'
 import { getShare, downloadBundleItem, ApiError, type ShareView as ShareViewData, type ShareItem } from '../../lib/api'
-import { unwrapBundleItemKey, initCrypto, readFileMetadata, ContentPin } from '../../lib/crypto'
+import { unwrapBundleItemKey, initCrypto, readFileMetadata, type PinnedMetadata } from '../../lib/crypto'
 import { decryptEncryptedBytes, inferChunkCountFromEncryptedSize, UNVERIFIED_FILE_COPY } from '../../lib/encrypted-download'
 import { withNetworkRetry } from '../../lib/net-retry'
 import { formatBytes } from '../../lib/format'
@@ -35,7 +35,7 @@ interface BundleRow {
    * reader, task 1943), or null when that cannot be read (a legacy plaintext
    * name): the name still shows, but the content is not opened.
    */
-  pin: ContentPin | null
+  metadata: PinnedMetadata | null
 }
 
 /**
@@ -48,7 +48,7 @@ interface BundleRow {
 async function decryptBundleItem(clientKey: Uint8Array, item: ShareItem): Promise<BundleRow> {
   let fileKey: Uint8Array | null = null
   let name: string | null = null
-  let pin: ContentPin | null = null
+  let metadata: PinnedMetadata | null = null
   try {
     fileKey = await unwrapBundleItemKey(clientKey, item.wrapped_file_key)
     if (fileKey.length !== KEY_BYTES) {
@@ -56,14 +56,14 @@ async function decryptBundleItem(clientKey: Uint8Array, item: ShareItem): Promis
     } else if (item.name_encrypted.startsWith('{')) {
       const meta = await readFileMetadata(fileKey, item.name_encrypted)
       name = meta.name
-      pin = meta.pin
+      metadata = meta
     } else {
       name = item.name_encrypted // legacy plaintext name: shown, but carries no pin
     }
   } catch {
     fileKey = null
     name = null
-    pin = null
+    metadata = null
   }
   return {
     file_id: item.file_id,
@@ -72,7 +72,7 @@ async function decryptBundleItem(clientKey: Uint8Array, item: ShareItem): Promis
     size: item.size,
     chunk_count: item.chunk_count,
     fileKey,
-    pin,
+    metadata,
   }
 }
 
@@ -143,7 +143,7 @@ export function BundleShareView({
       setDownloadError(`Couldn’t open “${row.name ?? 'this file'}” — the key in the link doesn’t match it.`)
       return false
     }
-    if (row.pin === null) {
+    if (row.metadata === null) {
       setDownloadError(UNVERIFIED_FILE_COPY)
       return false
     }
@@ -157,7 +157,7 @@ export function BundleShareView({
         ?? row.chunk_count
         ?? inferChunkCountFromEncryptedSize(encrypted.length, originalSize)
       const plaintext = await decryptEncryptedBytes(
-        row.fileKey, { fileId: row.file_id, pin: row.pin }, encrypted, chunkCount, originalSize, hdrSize ?? undefined,
+        row.fileKey, { fileId: row.file_id, metadata: row.metadata }, encrypted, chunkCount, originalSize, hdrSize ?? undefined,
       )
       const url = URL.createObjectURL(new Blob([plaintext as BlobPart]))
       const a = document.createElement('a')

@@ -60,7 +60,7 @@ export async function encryptChunk(
  *
  * Never for file content (task 1908 / 1943): it has no position, opens only
  * v1 frames and cannot be told the file's pin. File content goes through
- * `startDecryptStream` with the pin from `readFileMetadata`. Never for names
+ * `startDecryptStream` with the metadata from `readFileMetadata`. Never for names
  * or notes either (core's readers: `readFileMetadata`, `readNameMetadata`,
  * `decryptNote`). test/1943-no-generic-content-decrypt.test.ts holds the list
  * of files allowed to call this.
@@ -413,7 +413,8 @@ export interface StreamDecryptor {
 
 /**
  * Start reading one file's content. `fileId` is the id the file was uploaded
- * under (v2 frames bind it); `pin` comes from `readFileMetadata` of that file.
+ * under (v2 frames bind it); `metadata` is `readFileMetadata` of that file (or of
+ * a past version's own `version_metadata_encrypted`): its pin and version commitment.
  *
  * A request row has no key to pass: its `RequestContentSource` starts the
  * decryptor core bound to the row (and ignores `fileId`/`pin`, which core
@@ -422,12 +423,12 @@ export interface StreamDecryptor {
 export async function startDecryptStream(
   fileKey: ContentKey,
   fileId: string,
-  pin: ContentPin,
+  metadata: PinnedMetadata,
 ): Promise<StreamDecryptor> {
   if (!(fileKey instanceof Uint8Array)) {
     return await fileKey.startStream()
   }
-  const handle = await withProxy((p) => p.createDecryptor(fileKey, fileId, pin))
+  const handle = await withProxy((p) => p.createDecryptor(fileKey, fileId, metadata))
   return new StreamingDecryptor(handle)
 }
 

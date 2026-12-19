@@ -52,7 +52,7 @@ import { decryptThumbnailBlob } from '../src/lib/thumbnail'
 // relate to this one).
 //
 // ── Vendoring + refresh procedure ───────────────────────────────────────────
-// The vendored copy lives at test/vectors/core-vectors.v13.json and MUST be a
+// The vendored copy lives at test/vectors/core-vectors.v18.json and MUST be a
 // byte-for-byte copy of repos/core/test-vectors/vectors.json (so the drift
 // check below is a real sha256 comparison, not a comparison against a
 // modified copy). To refresh after core bumps the vector file:
@@ -95,9 +95,11 @@ import { decryptThumbnailBlob } from '../src/lib/thumbnail'
 // never touch the worker — so those ARE called directly, exactly as the app
 // calls them.
 
-const VENDORED_PATH = fileURLToPath(new URL('./vectors/core-vectors.v13.json', import.meta.url))
+const VENDORED_PATH = fileURLToPath(new URL('./vectors/core-vectors.v18.json', import.meta.url))
 
-// Pin from: shasum -a 256 test/vectors/core-vectors.v13.json
+// Pin from: shasum -a 256 test/vectors/core-vectors.v18.json
+// v18 = core 57e8116 (the vendored WASM's source): v2 content opens only
+// against the version commitment in its metadata.
 // v13 = core 064c622 (core#54, SF-0002): adds upper_repair_v1 and
 // upper_repair_split_v1, the owner-only read repair for rows the iOS Files
 // app sealed under the uppercase file id; web's owner-repair module is the
@@ -115,8 +117,8 @@ const VENDORED_PATH = fileURLToPath(new URL('./vectors/core-vectors.v13.json', i
 // key_wrap_v1 (the legacy unbound shape, pinned so a reader can prove it refuses it);
 // v9 = core 9cbf856 (core#42, task 2237b): adds combine_folder_link_key;
 // v8 = core edf7cd4 (core#41, task 2237): adds shared_folder_index_key.
-const PINNED_SHA256 = '71fb633774fcb13d7cca0613603282ea47ab77e265abd09b3a2ec189689c1464'
-const EXPECTED_VERSION = 13
+const PINNED_SHA256 = 'c55d9464b8dd5226a2a5f3af4891c2da4a2e101694033e7f9ee5e84b1488a584'
+const EXPECTED_VERSION = 18
 
 function hexToBytes(hex: string): Uint8Array {
   const out = new Uint8Array(hex.length / 2)
@@ -149,7 +151,7 @@ beforeAll(() => {
 // ─── 1. Vendored-file checksum guard ────────────────────────────────────────
 
 describe('vendored vector checksum guard', () => {
-  test('test/vectors/core-vectors.v13.json matches the pinned sha256', () => {
+  test('test/vectors/core-vectors.v18.json matches the pinned sha256', () => {
     const buf = readFileSync(VENDORED_PATH)
     expect(sha256Hex(buf)).toBe(PINNED_SHA256)
   })
@@ -217,6 +219,11 @@ const IMPLEMENTED_FAMILIES = new Set([
 ])
 
 const SKIPPED_FAMILIES: Record<string, string> = {
+  item_ids: 'added by core v15+ (item id classes); web mints ids through the worker, covered by test/l13-new-item-id.test.ts.',
+  link_label_v1: 'link labels are sealed by the share-link lane (later task); no reader here.',
+  folder_actor_name_v1: 'shared-folder actor names: a member-write lane, not the content reader of this task.',
+  legacy_child_refusal_v1: 'shared-folder child wraps: a member-write lane, not the content reader of this task.',
+  key_proof_session_v1: "session key proofs are answered inside core's sign-in flows; web calls no separate binding.",
   client_meta_device_hostname:
     'task 1922 client-meta envelopes are consumed by the desktop/CLI sync clients, not web; ' +
     'web imports no client-meta binding (grep of src/ finds none). Core does expose ClientMetaKey ' +
@@ -460,6 +467,9 @@ describe('core vectors KAT (production code paths)', () => {
 // web's end-to-end consumer tests over these same vectors (download, stream,
 // version, share link, hostile server) are test/1943-content-reader.test.ts.
 
+/** The metadata a v2 vector's reader gets: the pin and the upload's version commitment (core 57e8116 refuses v2 content without it). */
+const v2m = (v: Vector) => ({ chunk_format: 2, version_id: v.version_id_hex as string, version_counter: 1 })
+
 describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
   interface V2Frame { index: number; is_last: boolean; nonce_hex: string; frame_hex: string; plaintext_hex: string }
 
@@ -467,7 +477,7 @@ describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
     test(`${family} — the streaming reader opens every frame in order under pin 2 (fromFileKey, as share recipients do)`, () => {
       const v = vectors[family]
       expect(v.chunk_format).toBe(2)
-      const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, 2)
+      const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, v2m(v))
       const parts: string[] = []
       for (const f of v.frames as V2Frame[]) {
         const pt = dec.pushFrame(hexToBytes(f.frame_hex))
@@ -485,7 +495,7 @@ describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
       const v = vectors[family]
       const fileKey = derive_file_key(hexToBytes(v.master_key_hex), new TextEncoder().encode(v.file_id)) as Uint8Array
       expect(toHex(fileKey)).toBe(v.file_key_hex)
-      const dec = new WasmChunkDecryptor(hexToBytes(v.master_key_hex), v.file_id, 2)
+      const dec = new WasmChunkDecryptor(hexToBytes(v.master_key_hex), v.file_id, v2m(v))
       const out = (v.frames as V2Frame[]).map((f) => toHex(dec.pushFrame(hexToBytes(f.frame_hex)))).join('')
       dec.finish()
       expect(out).toBe(v.plaintext_hex)
@@ -495,8 +505,8 @@ describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
       const v = vectors[family]
       for (const f of v.frames as V2Frame[]) {
         const pt = decrypt_chunk_frame(
-          hexToBytes(v.file_key_hex), v.file_id, hexToBytes(v.version_id_hex),
-          f.index, f.is_last, 2, hexToBytes(f.frame_hex),
+          hexToBytes(v.file_key_hex), v.file_id, v2m(v),
+          f.index, f.is_last, hexToBytes(f.frame_hex),
         )
         expect(toHex(pt)).toBe(f.plaintext_hex)
       }
@@ -510,17 +520,20 @@ describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
     })
   }
 
-  test('chunk_v2_stream — a pin-0 (unrecorded) reader detects v2 at chunk 0 and still opens the file', () => {
+  test('chunk_v2_stream — a record with no commitment (unrecorded) opens v1 only: chunk 0 of a v2 file is refused', () => {
     const v = vectors.chunk_v2_stream
-    const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, 0)
-    const out = (v.frames as V2Frame[]).map((f) => toHex(dec.pushFrame(hexToBytes(f.frame_hex)))).join('')
-    expect(dec.finish()).toEqual({ chunk_count: 3, format: 2 })
-    expect(out).toBe(v.plaintext_hex)
+    const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, { chunk_format: 0 })
+    expect(() => dec.pushFrame(hexToBytes((v.frames as V2Frame[])[0].frame_hex))).toThrow()
+  })
+
+  test('chunk_v2_stream — a chunk_format 2 record without a commitment is refused at construction', () => {
+    const v = vectors.chunk_v2_stream
+    expect(() => WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, { chunk_format: 2 })).toThrow()
   })
 
   test('chunk_v2_stream — dropping the last frame fails finish() (truncation is detected)', () => {
     const v = vectors.chunk_v2_stream
-    const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, 2)
+    const dec = WasmChunkDecryptor.fromFileKey(hexToBytes(v.file_key_hex), v.file_id, v2m(v))
     for (const f of (v.frames as V2Frame[]).slice(0, 2)) dec.pushFrame(hexToBytes(f.frame_hex))
     expect(() => dec.finish()).toThrow()
   })
@@ -528,13 +541,19 @@ describe('core vectors KAT — chunk format v2 and v2 name metadata', () => {
   test('metadata_v2_name — decrypt_file_metadata (owner) returns the name, MIME and pin 2', () => {
     const v = vectors.metadata_v2_name
     const meta = decrypt_file_metadata(hexToBytes(v.master_key_hex), v.file_id, v.name_encrypted)
-    expect(meta).toEqual({ name: v.expected_name, mime_type: v.expected_mime_type, chunk_format: v.expected_chunk_format })
+    expect(meta).toEqual({
+      name: v.expected_name,
+      mime_type: v.expected_mime_type,
+      chunk_format: v.expected_chunk_format,
+      version_id: v.expected_version_id_hex,
+      version_counter: v.expected_version_counter,
+    })
   })
 
   test('metadata_v2_name — decrypt_file_metadata_with_key (readFileMetadata, src/lib/content-crypto.ts) returns the same', () => {
     const v = vectors.metadata_v2_name
     const meta = decrypt_file_metadata_with_key(hexToBytes(v.file_key_hex), v.name_encrypted)
-    expect(meta).toEqual({ name: v.expected_name, mime_type: v.expected_mime_type, chunk_format: 2 })
+    expect(meta).toMatchObject({ name: v.expected_name, mime_type: v.expected_mime_type, chunk_format: 2 })
   })
 
   test('metadata_v2_name — it is sealed under the name subkey: the raw-key decrypt_metadata (the old web name path) cannot open it', () => {
@@ -716,8 +735,8 @@ describe('core vectors KAT — owned-key resolution (2237d, v11)', () => {
     const frame = hexToBytes(v.expected_frame_hex)
     // Contract 2275 L12: "Adoption writes an L8 envelope only for an F id;
     // core's wrap_owner_file_key and unwrap_owner_file_key refuse an O id."
-    // The vector's id is an O id, so the pinned frame must now be refused.
-    expect(() => unwrapOwnerFileKey(master, v.file_id, frame)).toThrow(/foreign item id/)
+    // Core 57e8116 pins the record under an F id (vectors v18): it opens for its item.
+    expect(toHex(unwrapOwnerFileKey(master, v.file_id, frame))).toBe(v.child_key_hex)
     // The same record round-trips under an F id, and still binds that id.
     const fId = '22222222-2222-8222-8222-222222222222'
     const again = wrapOwnerFileKey(master, fId, hexToBytes(v.child_key_hex))

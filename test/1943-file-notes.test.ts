@@ -18,6 +18,7 @@ import {
   hexToBytes,
   installWasmCryptoMirror,
   loadVectors,
+  pinMeta,
   toHex,
 } from './helpers/wasm-crypto-mirror'
 
@@ -86,11 +87,11 @@ describe('a note on a v2-pinned file is sealed under the note subkey', () => {
     expect(() => ops.readNameMetadata(V2_KEY, stored)).toThrow()
     const { nonce, ciphertext } = parseBlob(stored)
     const frame = new Uint8Array([...nonce, ...ciphertext])
-    for (const pin of [0, 2] as const) {
-      const h = ops.createDecryptor(V2_KEY, V2_FILE_ID, pin)
-      expect(() => ops.decryptorPushFrame(h, frame)).toThrow()
-      ops.decryptorDispose(h)
-    }
+    // Unrecorded (no commitment): the frame is refused. A v2 record with no commitment is refused even earlier.
+    const h = ops.createDecryptor(V2_KEY, V2_FILE_ID, pinMeta(0))
+    expect(() => ops.decryptorPushFrame(h, frame)).toThrow()
+    ops.decryptorDispose(h)
+    expect(() => ops.createDecryptor(V2_KEY, V2_FILE_ID, pinMeta(2))).toThrow()
     expect(ops.liveDecryptorCount()).toBe(0)
   })
 
@@ -104,13 +105,13 @@ describe('a note on a v2-pinned file is sealed under the note subkey', () => {
 })
 
 describe('a note on a file with no recorded pin (every file today) during the read-only phase', () => {
-  test('is sealed exactly as before, under the raw key, so web tabs not yet on this core still open it', async () => {
-    const stored = await notes.sealFileNote(V1_KEY, 'still readable by old tabs', {
+  test('core 57e8116 has made the v2 switch: the note is sealed under the note subkey, not the raw key, and opens through the note reader', async () => {
+    const stored = await notes.sealFileNote(V1_KEY, 'sealed under the note subkey', {
       nameEncrypted: v1Name(V1_KEY, 'contract.pdf'),
     })
     const { nonce, ciphertext } = parseBlob(stored)
-    expect(wasm.decrypt_metadata(V1_KEY, nonce, ciphertext)).toBe('still readable by old tabs')
-    expect(await notes.openFileNote(V1_KEY, stored)).toBe('still readable by old tabs')
+    expect(() => wasm.decrypt_metadata(V1_KEY, nonce, ciphertext)).toThrow()
+    expect(await notes.openFileNote(V1_KEY, stored)).toBe('sealed under the note subkey')
   })
 })
 

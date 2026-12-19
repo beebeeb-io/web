@@ -9,6 +9,7 @@ import { beforeEach, describe, expect, test } from 'bun:test'
 import { installWasmCryptoMirror } from './helpers/wasm-crypto-mirror'
 import { preserveGlobals } from './helpers/scoped-global'
 import type { PublicFolderItem } from '../src/lib/folder-link-types'
+import { legacyV1Frames } from './helpers/media-stream-fixtures'
 
 const mirror = await installWasmCryptoMirror()
 
@@ -35,17 +36,8 @@ let status = 200
 let serverChunkSize: number | null = null
 
 function encryptedFrames(fileId: string, chunkSize = CHUNK_SIZE): Uint8Array {
-  const encryptor = mirror.wasm.WasmChunkEncryptor.withChunkSize(
-    MASTER,
-    fileId,
-    BigInt(PLAINTEXT.length),
-    BigInt(chunkSize),
-  ).withRecordedPin(2)
-  const frames: Uint8Array[] = []
-  for (let offset = 0; offset < PLAINTEXT.length; offset += chunkSize) {
-    frames.push(encryptor.pushChunk(PLAINTEXT.slice(offset, offset + chunkSize)))
-  }
-  encryptor.finish()
+  // A legacy v1 file (no recorded format, no commitment): core only writes v2 now.
+  const frames = legacyV1Frames(fileKeyFor(fileId), PLAINTEXT, chunkSize)
   const total = frames.reduce((sum, frame) => sum + frame.length, 0)
   const out = new Uint8Array(total)
   let offset = 0
@@ -57,7 +49,7 @@ function encryptedFrames(fileId: string, chunkSize = CHUNK_SIZE): Uint8Array {
 }
 
 function item(fileId: string, overrides: Partial<PublicFolderItem> = {}): PublicFolderItem {
-  const nameEncrypted = mirror.wasm.encrypt_name_for(fileKeyFor(fileId), 'note.txt', 'text/plain', 2)
+  const nameEncrypted = mirror.wasm.encrypt_name_for(fileKeyFor(fileId), 'note.txt', 'text/plain', 0)
   return {
     id: fileId,
     parent_id: null,

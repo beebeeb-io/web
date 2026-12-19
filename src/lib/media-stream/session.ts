@@ -16,7 +16,7 @@
  * It knows nothing about the Service Worker or the player: no UI, no
  * `MessagePort`, no component. Keys never leave this module or the worker.
  */
-import { isChunkAuthenticationError, type ContentPin } from '../content-crypto'
+import { isChunkAuthenticationError, type PinnedMetadata } from '../content-crypto'
 import { startDecryptStream, createChunkReader, type ChunkReader, type StreamDecryptor } from '../crypto'
 import type { FileContentRef } from '../encrypted-download'
 import type { ContentKey } from '../request-row'
@@ -88,7 +88,7 @@ export interface StreamReader {
 export interface StreamHeadArgs {
   fileKey: ContentKey
   fileId: string
-  pin: ContentPin
+  metadata: PinnedMetadata
   headFrame: Uint8Array
   /**
    * Try the SF-0002 owner-repair key for chunk 0 and return it, or `null` when
@@ -180,7 +180,7 @@ export interface StreamSession {
  * `createChunkReader`.
  */
 export interface WorkerReaderDeps {
-  startDecryptStream(fileKey: ContentKey, fileId: string, pin: ContentPin): Promise<StreamDecryptor>
+  startDecryptStream(fileKey: ContentKey, fileId: string, metadata: PinnedMetadata): Promise<StreamDecryptor>
   createChunkReader(decryptor: { handle: number; release?(): void }): Promise<ChunkReader>
 }
 
@@ -193,8 +193,8 @@ export interface WorkerReaderDeps {
  * retry disposes its decryptor and wipes the repaired key.
  */
 export function createWorkerReaderFactory(deps: WorkerReaderDeps): StreamReaderFactory {
-  return async ({ fileKey, fileId, pin, headFrame, repair }) => {
-    let decryptor = await deps.startDecryptStream(fileKey, fileId, pin)
+  return async ({ fileKey, fileId, metadata, headFrame, repair }) => {
+    let decryptor = await deps.startDecryptStream(fileKey, fileId, metadata)
     let headPlaintext: Uint8Array
     let repairedKey: Uint8Array | undefined
     try {
@@ -206,7 +206,7 @@ export function createWorkerReaderFactory(deps: WorkerReaderDeps): StreamReaderF
       if (!repaired) throw err
       let retry: StreamDecryptor | null = null
       try {
-        retry = await deps.startDecryptStream(repaired, fileId, pin)
+        retry = await deps.startDecryptStream(repaired, fileId, metadata)
         headPlaintext = await retry.pushFrame(headFrame.slice())
       } catch (retryErr) {
         if (retry) await retry.dispose()
@@ -295,7 +295,7 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
   const factory = opts.readerFactory ?? workerReaderFactory
   const N = opts.row.chunk_count
   const fileId = opts.content.fileId
-  const pin = opts.content.pin
+  const metadata = opts.content.metadata
   const signal = opts.signal
   const abortReason = (): unknown =>
     signal?.reason ?? new DOMException('stream open aborted', 'AbortError')
@@ -725,7 +725,7 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
     setupHead = await factory({
       fileKey: opts.fileKey,
       fileId,
-      pin,
+      metadata,
       headFrame: head.frame,
       repair: opts.repair,
     })

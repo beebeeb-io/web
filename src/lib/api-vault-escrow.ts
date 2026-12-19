@@ -164,6 +164,12 @@ export interface VersionListItem extends FileVersion {
   is_current?: boolean
   deletable?: boolean
   source?: 'object_version' | 'file_version'
+  /**
+   * This version's own sealed metadata (pin and version commitment). A past
+   * version opens with it; absent or null (an older server, a version written
+   * before the commitment) it opens with the file's metadata.
+   */
+  version_metadata_encrypted?: string | null
 }
 
 export interface VersionList {

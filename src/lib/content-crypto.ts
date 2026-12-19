@@ -64,6 +64,31 @@ export interface PinnedMetadata {
   name: string
   mimeType: string | null
   pin: ContentPin
+  /** The version commitment's upload id (24 hex chars), or null on a file written without one. */
+  versionId: string | null
+  /** The commitment's counter, or null with it. */
+  versionCounter: number | null
+}
+
+/**
+ * What core's content readers take as `metadata` (the shape `decrypt_file_metadata`
+ * returns): the pin and, when the record carries one, the version commitment
+ * frame 0 must match. Core refuses a v2 record without it.
+ */
+export interface ContentMetadata {
+  chunk_format: number
+  version_id?: string
+  version_counter?: number
+}
+
+/** The reader metadata of one version's authenticated record. */
+export function contentMetadataOf(meta: Pick<PinnedMetadata, 'pin' | 'versionId' | 'versionCounter'>): ContentMetadata {
+  const out: ContentMetadata = { chunk_format: toContentPin(meta.pin) }
+  if (meta.versionId !== null && meta.versionCounter !== null) {
+    out.version_id = meta.versionId
+    out.version_counter = meta.versionCounter
+  }
+  return out
 }
 
 /** What `WasmChunkDecryptor.finish()` returns. */
@@ -74,12 +99,20 @@ export interface DecryptSummary {
 }
 
 function pinnedFrom(raw: unknown): PinnedMetadata {
-  const m = raw as { name?: unknown; mime_type?: unknown; chunk_format?: unknown } | null
+  const m = raw as {
+    name?: unknown
+    mime_type?: unknown
+    chunk_format?: unknown
+    version_id?: unknown
+    version_counter?: unknown
+  } | null
   if (!m || typeof m.name !== 'string') throw new Error('metadata reader returned no name')
   return {
     name: m.name,
     mimeType: typeof m.mime_type === 'string' ? m.mime_type : null,
     pin: toContentPin(m.chunk_format),
+    versionId: typeof m.version_id === 'string' ? m.version_id : null,
+    versionCounter: typeof m.version_counter === 'number' ? m.version_counter : null,
   }
 }
 
@@ -118,6 +151,8 @@ export function createContentOps(wasm: ContentWasm) {
     fileId: string
     /** The authenticated pin the decryptor was created under. */
     pin: ContentPin
+    /** The record the decryptor was created from (pin and commitment); the random-access reader opens frames under it. */
+    metadata: ContentMetadata
     /**
      * §15/2326: set when this decryptor came from a request row's reader. Its
      * random-access reader then opens frames THROUGH the request reader and
@@ -129,6 +164,8 @@ export function createContentOps(wasm: ContentWasm) {
     key: Uint8Array
     fileId: string
     versionId: Uint8Array
+    /** The authenticated record frames open under (core checks the commitment). */
+    metadata: ContentMetadata
     /** 1 = v1, 2 = v2. */
     format: number
     /** §15/2326: frames open through this request reader; no key is held. */
@@ -177,14 +214,21 @@ export function createContentOps(wasm: ContentWasm) {
   return {
     /**
      * A streaming decryptor for ONE file's content. `fileId` is the id the file
-     * was uploaded under (v2 frames bind it); `pin` comes from `readFileMetadata`
-     * of that file. With pin 2 only v2 frames open; with pin 0 chunk 0 decides
-     * (v2, else v1) and the format is then locked.
+     * was uploaded under (v2 frames bind it); `metadata` is `readFileMetadata`
+     * of THAT version (the file's, or a past version's own). With a commitment
+     * only that upload's v2 frames open; without one only v1 frames do.
      */
-    createDecryptor(fileKey: Uint8Array, fileId: string, pin: ContentPin): number {
-      const d = wasm.WasmChunkDecryptor.fromFileKey(fileKey, fileId, toContentPin(pin))
+    createDecryptor(fileKey: Uint8Array, fileId: string, metadata: PinnedMetadata): number {
+      const wire = contentMetadataOf(metadata)
+      const d = wasm.WasmChunkDecryptor.fromFileKey(fileKey, fileId, wire)
       const handle = nextHandle++
-      liveDecryptors.set(handle, { decryptor: d, key: fileKey.slice(), fileId, pin })
+      liveDecryptors.set(handle, {
+        decryptor: d,
+        key: fileKey.slice(),
+        fileId,
+        pin: toContentPin(wire.chunk_format),
+        metadata: wire,
+      })
       return handle
     },
 
@@ -262,6 +306,7 @@ export function createContentOps(wasm: ContentWasm) {
         key: entry.requestReaderHandle === undefined ? entry.key : new Uint8Array(0),
         fileId: entry.fileId,
         versionId,
+        metadata: entry.metadata,
         format,
         requestReaderHandle: entry.requestReaderHandle,
       })
@@ -288,15 +333,7 @@ export function createContentOps(wasm: ContentWasm) {
         return openRequestFrame(r.requestReaderHandle, r.versionId, index, isLast, r.format, frame)
       }
       try {
-        return wasm.decrypt_chunk_frame(
-          r.key,
-          r.fileId,
-          r.versionId.length ? r.versionId : new Uint8Array(0),
-          index,
-          isLast,
-          r.format,
-          frame,
-        )
+        return wasm.decrypt_chunk_frame(r.key, r.fileId, r.metadata, index, isLast, frame)
       } catch (err) {
         // The frame did not open at this index (and last flag, for v2).
         throw chunkAuthError(err)
@@ -343,6 +380,7 @@ export function createContentOps(wasm: ContentWasm) {
         key: new Uint8Array(0),
         fileId: reader.fileId,
         pin: toContentPin(reader.chunkFormat),
+        metadata: { chunk_format: toContentPin(reader.chunkFormat) },
         requestReaderHandle: readerHandle,
       })
       return handle

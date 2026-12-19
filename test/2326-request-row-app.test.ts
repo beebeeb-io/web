@@ -155,7 +155,7 @@ describe('§15 resolver: request rows are read only through core', () => {
       nonce: Uint8Array
       ciphertext: Uint8Array
     }
-    expect(JSON.parse(wasm.decrypt_metadata(DERIVED, nonce, ciphertext) as string).name).toBe('renamed.txt')
+    expect((wasm.decrypt_name_metadata_with_key(DERIVED, renamed) as { name: string }).name).toBe('renamed.txt')
     expect(() => wasm.decrypt_metadata(CONTENT, nonce, ciphertext)).toThrow()
 
     // The resolver re-reads the renamed row under the derivation.

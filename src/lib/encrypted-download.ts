@@ -24,7 +24,7 @@ import {
   startDecryptStream,
   UnverifiedFileMetadataError,
   toContentPin,
-  type ContentPin,
+  type PinnedMetadata,
 } from './crypto'
 import { getToken, getApiUrl, ApiError } from './api'
 import { dispatchDecrypted } from './decrypt-events'
@@ -41,8 +41,8 @@ export { UnverifiedFileMetadataError }
 export interface FileContentRef {
   /** The id the file was uploaded under: every v2 frame binds it. */
   fileId: string
-  /** The chunk-format pin from `readFileMetadata` of this file, never a server field. */
-  pin: ContentPin
+  /** The authenticated metadata (pin and version commitment) of the version being read, never a server field. */
+  metadata: PinnedMetadata
 }
 
 /** Shown when a file's metadata (and so its pin) cannot be verified. */
@@ -69,14 +69,23 @@ export async function openFileMetadata(
     return {
       name: fileKey.name ?? '',
       mimeType: fileKey.mimeType,
-      content: { fileId: fileKey.fileId, pin: toContentPin(fileKey.chunkFormat) },
+      content: {
+        fileId: fileKey.fileId,
+        metadata: {
+          name: fileKey.name ?? '',
+          mimeType: fileKey.mimeType,
+          pin: toContentPin(fileKey.chunkFormat),
+          versionId: null,
+          versionCounter: null,
+        },
+      },
     }
   }
   try {
     // Ordinary rows read the name under the resolved key; the same key opens
     // the file's content.
     const meta = await readFileMetadata(nameKey ?? contentKeyBytes(fileKey), nameEncryptedJson)
-    return { name: meta.name, mimeType: meta.mimeType, content: { fileId, pin: meta.pin } }
+    return { name: meta.name, mimeType: meta.mimeType, content: { fileId, metadata: meta } }
   } catch (err) {
     throw new UnverifiedFileMetadataError(UNVERIFIED_FILE_COPY, { cause: err })
   }
@@ -161,7 +170,7 @@ export async function decryptEncryptedBytes(
   const decryptedParts: Uint8Array[] = []
   let offset = 0
 
-  let decryptor = await startDecryptStream(fileKey, content.fileId, content.pin)
+  let decryptor = await startDecryptStream(fileKey, content.fileId, content.metadata)
   try {
     for (let i = 0; i < chunkCount; i++) {
       // Calculate the plaintext size for this chunk
@@ -247,6 +256,12 @@ export interface WholeFileOptions {
    * (see `pushHeadWithRepair`); without it a repaired row simply fails to open.
    */
   masterKey?: Uint8Array
+  /**
+   * `decryptVersionToBlob` only: the version's own `version_metadata_encrypted`
+   * from the versions list. A past version opens under its own pin and commitment;
+   * null or absent, it opens with the file's metadata.
+   */
+  versionMetadataEncrypted?: string | null
   /**
    * Reject a video/audio file larger than this without fetching the body. The
    * decision is made from the file's AUTHENTICATED metadata (the encrypted
@@ -374,7 +389,7 @@ export async function pipeDecryptedChunks(
 
   let decryptor: Awaited<ReturnType<typeof startDecryptStream>> | null = null
   try {
-    decryptor = await startDecryptStream(fileKey, content.fileId, content.pin)
+    decryptor = await startDecryptStream(fileKey, content.fileId, content.metadata)
     while (chunkIndex < chunkCount) {
       // Determine size of the next encrypted chunk on the wire.
       const isLast = chunkIndex === chunkCount - 1
@@ -743,10 +758,10 @@ export async function decryptToBlob(
  * the parent file's mime_type — only the chunked content changes per
  * version, not the file key or filename.
  *
- * `nameEncryptedJson` is the FILE's current `name_encrypted`: every version of
- * a file id is read with the file's one recorded pin (core 1908 — the server
- * keeps one metadata blob per file, and a recorded v2 pin covers every upload
- * of that id).
+ * `nameEncryptedJson` is the FILE's current `name_encrypted`. A version that has
+ * its own `version_metadata_encrypted` (`opts.versionMetadataEncrypted`) opens
+ * with that: its pin and version commitment bind that upload's frames. One
+ * without it opens with the file's metadata.
  */
 export async function decryptVersionToBlob(
   fileId: string,
@@ -758,7 +773,12 @@ export async function decryptVersionToBlob(
   sizeBytes: number,
   opts?: WholeFileOptions,
 ): Promise<Blob> {
-  const meta = await openFileMetadata(fileId, fileKey, nameEncryptedJson, opts?.nameKey)
+  const meta = await openFileMetadata(
+    fileId,
+    fileKey,
+    opts?.versionMetadataEncrypted || nameEncryptedJson,
+    opts?.nameKey,
+  )
   guardMediaCap(meta, sizeBytes, opts?.mediaCapBytes, opts?.rowMimeType)
   const token = getToken()
   const headers: Record<string, string> = {}

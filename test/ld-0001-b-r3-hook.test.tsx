@@ -17,6 +17,7 @@ import {
   type MediaStreamHandle,
   type UseMediaStreamArgs,
 } from '../src/lib/media-stream/use-media-stream'
+import { pinMeta } from './helpers/wasm-crypto-mirror'
 
 preserveGlobals('window', 'document', 'navigator')
 
@@ -161,7 +162,7 @@ type OpenSession = NonNullable<UseMediaStreamArgs['openSession']>
 type OpenMetadata = NonNullable<UseMediaStreamArgs['openMetadata']>
 
 const neverOpens: OpenSession = () => new Promise<StreamSession>(() => {})
-const okMetadata = (async (fileId: string) => ({ content: { fileId, pin: 0 } })) as unknown as OpenMetadata
+const okMetadata = (async (fileId: string) => ({ content: { fileId, metadata: pinMeta(0) } })) as unknown as OpenMetadata
 
 function argsFor(file: DriveFile, overrides: Partial<UseMediaStreamArgs> = {}): UseMediaStreamArgs {
   return {

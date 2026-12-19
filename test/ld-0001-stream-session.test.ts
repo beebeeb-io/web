@@ -7,7 +7,7 @@
  * web #204 (SF-0002): its repair helper is not on main yet.
  */
 import { describe, expect, test } from 'bun:test'
-import { loadWasm, hexToBytes, toHex, loadVectors } from './helpers/wasm-crypto-mirror'
+import { loadWasm, hexToBytes, toHex, loadVectors, pinMeta, v2Meta } from './helpers/wasm-crypto-mirror'
 import {
   encryptFixture,
   FakeChunkSource,
@@ -69,7 +69,7 @@ function open(fx: Fixture, opts: OpenOptions = {}): Promise<StreamSession> {
   return openStreamSession({
     fileId: fx.fileId,
     fileKey: fx.fileKey,
-    content: { fileId: fx.fileId, pin: fx.pin },
+    content: { fileId: fx.fileId, metadata: fx.metadata },
     row: { ...rowFor(fx), ...opts.row },
     source: opts.source ?? new FakeChunkSource(fx.frames),
     clock: opts.clock ?? new FakeClock(),
@@ -212,7 +212,7 @@ describe('LD-0001 stream integrity', () => {
     const session = await openStreamSession({
       fileId: fx.fileId,
       fileKey: fx.fileKey,
-      content: { fileId: fx.fileId, pin: 2 },
+      content: { fileId: fx.fileId, metadata: fx.metadata },
       row: rowFor(fx),
       source: pinned,
       clock: new FakeClock(),
@@ -369,7 +369,7 @@ describe('LD-0001 stream cache and window', () => {
     const session = await openStreamSession({
       fileId: 'cache-budget',
       fileKey: new Uint8Array(32),
-      content: { fileId: 'cache-budget', pin: 0 },
+      content: { fileId: 'cache-budget', metadata: pinMeta(0) },
       row: syntheticRow(S, N),
       source,
       clock: new FakeClock(),
@@ -396,7 +396,7 @@ describe('LD-0001 stream cache and window', () => {
     const session = await openStreamSession({
       fileId: 'cache-wipe',
       fileKey: new Uint8Array(32),
-      content: { fileId: 'cache-wipe', pin: 0 },
+      content: { fileId: 'cache-wipe', metadata: pinMeta(0) },
       row: syntheticRow(S, N),
       source,
       clock: new FakeClock(),
@@ -476,7 +476,7 @@ describe('LD-0001 stream cache and window', () => {
     const session = await openStreamSession({
       fileId: 'idle-ranges',
       fileKey: new Uint8Array(32),
-      content: { fileId: 'idle-ranges', pin: 0 },
+      content: { fileId: 'idle-ranges', metadata: pinMeta(0) },
       row: syntheticRow(S, N),
       source,
       clock: new FakeClock(),
@@ -524,7 +524,7 @@ describe('LD-0001 stream network behaviour', () => {
     const pending = openStreamSession({
       fileId: fx.fileId,
       fileKey: fx.fileKey,
-      content: { fileId: fx.fileId, pin: 2 },
+      content: { fileId: fx.fileId, metadata: fx.metadata },
       row: rowFor(fx),
       source,
       clock,
@@ -574,7 +574,7 @@ describe('LD-0001 v2 vector full guarantee', () => {
     return openStreamSession({
       fileId: V2_FILE_ID,
       fileKey: V2_KEY,
-      content: { fileId: V2_FILE_ID, pin: 2 },
+      content: { fileId: V2_FILE_ID, metadata: v2Meta(v2.version_id_hex as string) },
       row,
       source,
       clock: new FakeClock(),
@@ -666,7 +666,7 @@ describe('LD-0001 v2 vector full guarantee', () => {
     const foreignSession = await openStreamSession({
       fileId: foreignA.fileId,
       fileKey: foreignA.fileKey,
-      content: { fileId: foreignA.fileId, pin: 2 },
+      content: { fileId: foreignA.fileId, metadata: foreignA.metadata },
       row: rowFor(foreignA),
       source: foreignSource,
       clock: new FakeClock(),
