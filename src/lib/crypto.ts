@@ -1,7 +1,7 @@
 // The crypto facade: named re-exports of the key, chunk, and folder-link primitives.
 import * as Comlink from 'comlink'
 import type { ContentPin, DecryptSummary, PinnedMetadata } from './content-crypto'
-import type { ContentKey } from './request-row'
+import type { ContentKey, RequestRenameTarget } from './request-row'
 import type { WorkerWriteTarget } from '../workers/crypto-owned-item'
 import { withProxy } from './crypto/service'
 import { fromBase64, toBase64, x25519SharedSecret, zeroize } from './crypto/helpers'
@@ -358,7 +358,7 @@ export interface WorkerResolvedRequestRow {
   name: string | null
   mimeType: string | null
   seal: 'bound' | 'unbound'
-  renameTarget: { origin: string; pin: number } | null
+  renameTarget: RequestRenameTarget | null
 }
 
 export async function resolveRequestRowWorker(
