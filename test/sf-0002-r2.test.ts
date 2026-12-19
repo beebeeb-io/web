@@ -3,6 +3,7 @@
 // Driven through the real WASM build (core's own vectors) and the real guard.
 import { beforeEach, describe, expect, test } from 'bun:test'
 import type { DriveFile } from '../src/lib/api'
+import { ownedItemWorkerOps } from '../src/workers/crypto-owned-item'
 import { hexToBytes, installWasmCryptoMirror, loadVectors, loadWasm, pinMeta } from './helpers/wasm-crypto-mirror'
 import {
   OWNER_REPAIR_READ_ONLY,
@@ -356,6 +357,23 @@ function ordinaryFrame(): Uint8Array {
   return v1Frame(derived, new Uint8Array(UPPER_PLAINTEXT_LEN).fill(7))
 }
 
+/** The crypto worker is absent under bun: the rename's seal runs over the worker's own ops in process. */
+function inProcessSeal() {
+  const wasm = loadWasm()
+  const ops = ownedItemWorkerOps(
+    async () => wasm,
+    () => 1,
+    () => 1,
+    () => undefined,
+  )
+  return {
+    resolveWriteTarget: (a: Parameters<typeof ops.resolveWriteTarget>[0]) => ops.resolveWriteTarget(a),
+    sealRenameName: (id: string, cur: string, name: string, mime?: string) => ops.sealRenameName(id, cur, name, mime),
+    sealRenameNameWithKey: (k: Uint8Array, cur: string, name: string, mime?: string) => ops.sealRenameNameWithKey(k, cur, name, mime),
+    releaseWriteTarget: (h: number | string) => ops.releaseWriteTarget(h),
+  }
+}
+
 function renameArgs(file: DriveFile) {
   const master = hexToBytes(V1.master_key_hex)
   const derived = () => loadWasm().derive_file_key(master, enc.encode(V1.file_id))
@@ -369,6 +387,7 @@ function renameArgs(file: DriveFile) {
     getFileKey: async () => derived(),
     getFileKeyForFile: async () => derived(),
     readName: async () => undefined,
+    deps: inProcessSeal(),
   }
 }
 
