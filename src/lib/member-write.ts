@@ -16,7 +16,7 @@
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
 import { ApiError, bulkTrashFiles, updateFile } from './api'
-import { encryptFilename, serializeEncryptedBlob } from './crypto'
+import { sealRenameNameWithKey } from './crypto'
 import { encryptedUpload, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
 import { openFolderChild, type FolderWrapFormat } from './folder-share-crypto'
@@ -124,17 +124,30 @@ export async function memberUploadFiles(
   return { added, failed }
 }
 
+/** Seams for the unit test (bun's mock.module is process-global). */
+export interface MemberRenameDeps {
+  openKey: (ctx: MemberContext, item: DriveFile) => Promise<Uint8Array>
+  seal: typeof sealRenameNameWithKey
+  update: typeof updateFile
+}
+
+/**
+ * Core opens the current name and carries its version commitment into the new
+ * one (a legacy name stays plain). A name that cannot be read throws
+ * VersionUnreadableError before anything is sent; `writeErrorAction` maps it to 'report'.
+ */
 export async function memberRename(
   ctx: MemberContext,
   item: DriveFile,
   newName: string,
+  deps: MemberRenameDeps = { openKey: itemFileKey, seal: sealRenameNameWithKey, update: updateFile },
 ): Promise<DriveFile> {
   if (!memberPermissions(ctx.level).canRename) {
     throw new Error("This link can't rename files.")
   }
-  const fileKey = await itemFileKey(ctx, item)
-  const enc = await encryptFilename(fileKey, newName)
-  return updateFile(item.id, { name_encrypted: await serializeEncryptedBlob(enc.nonce, enc.ciphertext) })
+  const fileKey = await deps.openKey(ctx, item)
+  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, item.mime_type ?? undefined)
+  return deps.update(item.id, { name_encrypted: sealed })
 }
 
 export async function memberTrash(

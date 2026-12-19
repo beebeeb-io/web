@@ -1,0 +1,64 @@
+[any-build] using linux (linux free=8 slots=8 load=0.00 cpus=16; testrig free=6 slots=6 load=5.21 cpus=16; legion free=4 slots=4 load=0.54 cpus=16)
+[remote-build] slot 1/8 on bb-build-linux, 16 CPUs, target /home/bb/bb/target/web/cvc_05-web-member-rename
+[remote-build] web@cvc/05-web-member-rename = 6e172b7e36e846fac60cca2f2548af1370dd3f73
+bun test v1.4.4 (38afee6c8)
+
+test/member-rename-version.test.ts:
+611 |   ref: FolderChildRef,
+612 |   wrappedB64: string,
+613 | ): Promise<Uint8Array> {
+614 |   if (format === 'l7') return openChildKey(folderKey, ref, wrappedB64)
+615 |   if (format === 'legacy_invite') return legacyInviteChildKey(folderKey, wrappedB64)
+616 |   throw new Error(`unknown folder wrap format: ${String(format)}`)
+                  ^
+error: unknown folder wrap format: v1
+      at openFolderChild (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/folder-share-crypto.ts:616:13)
+      at itemFileKey (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:73:12)
+      at memberRename (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:135:25)
+      at <anonymous> (/home/bb/bb/src/web/cvc_05-web-member-rename/test/member-rename-version.test.ts:26:11)
+(fail) memberRename carries the version commitment > protected name: sealed by core with the current name, sent via updateFile [0.42ms]
+611 |   ref: FolderChildRef,
+612 |   wrappedB64: string,
+613 | ): Promise<Uint8Array> {
+614 |   if (format === 'l7') return openChildKey(folderKey, ref, wrappedB64)
+615 |   if (format === 'legacy_invite') return legacyInviteChildKey(folderKey, wrappedB64)
+616 |   throw new Error(`unknown folder wrap format: ${String(format)}`)
+                  ^
+error: unknown folder wrap format: v1
+      at openFolderChild (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/folder-share-crypto.ts:616:13)
+      at itemFileKey (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:73:12)
+      at memberRename (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:135:25)
+      at <anonymous> (/home/bb/bb/src/web/cvc_05-web-member-rename/test/member-rename-version.test.ts:32:11)
+(fail) memberRename carries the version commitment > legacy name stays plain (core returns a plain blob, sent as is) [0.10ms]
+34 |   })
+35 |   test('unreadable name: nothing sent, maps to report', async () => {
+36 |     const t = deps(async () => { throw new VersionUnreadableError() })
+37 |     let err: unknown
+38 |     try { await memberRename(ctx, item, 'x', t.d) } catch (e) { err = e }
+39 |     expect(err).toBeInstanceOf(VersionUnreadableError)
+                     ^
+error: expect(received).toBeInstanceOf(expected)
+
+Expected constructor: [class VersionUnreadableError extends Error]
+Received value: 611 |   ref: FolderChildRef,
+612 |   wrappedB64: string,
+613 | ): Promise<Uint8Array> {
+614 |   if (format === 'l7') return openChildKey(folderKey, ref, wrappedB64)
+615 |   if (format === 'legacy_invite') return legacyInviteChildKey(folderKey, wrappedB64)
+616 |   throw new Error(`unknown folder wrap format: ${String(format)}`)
+                  ^
+error: unknown folder wrap format: v1
+      at openFolderChild (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/folder-share-crypto.ts:616:13)
+      at itemFileKey (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:73:12)
+      at memberRename (/home/bb/bb/src/web/cvc_05-web-member-rename/src/lib/member-write.ts:135:25)
+      at <anonymous> (/home/bb/bb/src/web/cvc_05-web-member-rename/test/member-rename-version.test.ts:38:17)
+
+
+      at <anonymous> (/home/bb/bb/src/web/cvc_05-web-member-rename/test/member-rename-version.test.ts:39:17)
+(fail) memberRename carries the version commitment > unreadable name: nothing sent, maps to report [0.20ms]
+
+ 0 pass
+ 3 fail
+ 1 expect() calls
+Ran 3 tests across 1 file. [32.00ms]
+[remote-build] exit 1

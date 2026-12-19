@@ -1,0 +1,26 @@
+[any-build] using linux (linux free=8 slots=8 load=0.44 cpus=16; testrig free=6 slots=6 load=4.85 cpus=16; legion free=3 slots=4 load=1.94 cpus=16)
+[remote-build] slot 1/8 on bb-build-linux, 16 CPUs, target /home/bb/bb/target/web/cvc_05-web-member-rename
+[remote-build] web@cvc/05-web-member-rename = 0959c5b1d213763d4777c773b32eb4a0fe73146b
+
+ 4124 pass
+ 1 skip
+ 0 fail
+ 12373 expect() calls
+Ran 4125 tests across 344 files. [89.30s]
+$ tsc --noEmit && vite build && node gen-wasm-sri.mjs && bun scripts/check-storage-csp.ts --check
+▲ [WARNING] "import.meta" is not available with the "cjs" output format and will be empty [empty-import-meta]
+
+    src/lib/direct/allowlist.ts:31:6:
+      31 │   if (import.meta.env?.DEV && import.meta.env.VITE_DEV_STORAGE_PAI...
+         ╵       ~~~~~~~~~~~
+
+  You need to set the output format to "esm" for "import.meta" to work correctly.
+
+▲ [WARNING] "import.meta" is not available with the "cjs" output format and will be empty [empty-import-meta]
+
+    src/lib/direct/allowlist.ts:31:30:
+      31 │ ... (import.meta.env?.DEV && import.meta.env.VITE_DEV_STORAGE_PAIR) {
+         ╵                              ~~~~~~~~~~~
+
+[remote-build] exit 0
+--- build: tsc passed; vite config load fails on the VM: ERR_REQUIRE_ESM @tailwindcss/vite (node version on VM, unrelated)
