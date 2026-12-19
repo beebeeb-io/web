@@ -13,7 +13,7 @@ function deps(seal: (...a: unknown[]) => Promise<string>) {
     sent,
     sealCalls,
     d: {
-      openKey: async () => new Uint8Array(32).fill(7),
+      openKey: async (..._a: unknown[]) => new Uint8Array(32).fill(7),
       seal: (...a: unknown[]) => { sealCalls.push(a); return seal(...a) },
       update: async (id: string, u: unknown) => { sent.push([id, u]); return { id } as never },
     },
