@@ -501,7 +501,9 @@ async function uploadFileWith(
         } catch {
           // Status check failed — server record may be gone, start fresh
           skipChunks = new Set()
-          await startUpload()
+          // A resume has no commitment of its own (no target, no minted id): restart commit-sealed,
+          // never through the bare-id writer, whose v2 content core refuses to read.
+          await restartInFreshSession()
         }
       }
     }
@@ -814,6 +816,10 @@ async function uploadFileWith(
       // A resume that never inits (continuing stored frames): seal now, same rule.
       sealed = await prepareWrite()
       prepared = null
+    }
+    // A resume never writes with the bare-id encryptor: no commitment, so core refuses the content.
+    if (!sealed && resumeFileId && !commitsVersion()) {
+      throw new Error('resume would write without a version commitment')
     }
     const enc = sealed
       ? sealed.enc
