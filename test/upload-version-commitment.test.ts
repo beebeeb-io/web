@@ -197,9 +197,9 @@ describe('a paused upload resumed by the user', () => {
     expect(cap.completes[0].commit).toBe('sealed-replace')
   })
 
-  test('the server still holding the killed session (409): abandon it, init again with the commitment', async () => {
+  test('a 409 that proves the open session is ours (or stale): abandon it, init again with the commitment', async () => {
     storedRecord = record({ replace_pin: 2, replace_pin_file_id: 'row' })
-    initFailures = [Object.assign(new ApiError('upload is already in progress for this file', 409), {})]
+    initFailures = [new ApiError('upload is already in progress for this file', 409, undefined, { upload_session_id: 'old-session' })]
     await encryptedUpload(file(), 'row', key, key, undefined, undefined, 'row')
     expect(cap.events.filter((e) => e === 'init' || e === 'abandon')).toEqual(['init', 'abandon', 'init'])
     expect(cap.inits.every((i) => i.version_metadata_encrypted === 'sealed-replace')).toBe(true)

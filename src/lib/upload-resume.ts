@@ -160,6 +160,62 @@ export const PAUSED_VERSION_GONE_COPY =
 export const PAUSED_VERSION_UNVERIFIED_COPY =
   "We couldn't verify the file this paused upload was a new version of, so nothing was uploaded."
 
+// ─── Abandon scope on an init conflict ──────────────
+
+/** What the person reads when the file's open upload session is not provably this client's own. */
+export const FILE_CHANGED_ELSEWHERE_COPY =
+  'This file is being changed somewhere else (another device or tab). Nothing was lost. Try again when that upload has finished.'
+
+export class FileChangedElsewhereError extends Error {
+  /** Still the init's 409 to callers that branch on it. */
+  readonly status = 409
+  constructor() {
+    super(FILE_CHANGED_ELSEWHERE_COPY)
+    this.name = 'FileChangedElsewhereError'
+  }
+}
+
+/**
+ * Does the 409 of an init say the file's open session is ours or stale?
+ *
+ * The server's only abandon is file-wide (`POST /files/{id}/upload/abandon`, no session id), and its
+ * 409 ("upload is already in progress for this file") means a LIVE lease: an expired one is taken over
+ * inside the init, so it never answers 409. The body names no session, so today this is never provable
+ * and nothing is abandoned. A server that adds `upload_session_id` (the open session) or
+ * `lease_expired: true` to that 409 makes the abandon safe: we abandon only when the open session is
+ * the one this client stored, or is expired.
+ */
+export function conflictIsOurOwnOrStale(
+  err: { status?: number; details?: Record<string, unknown> },
+  ownSessionId: string | null | undefined,
+): boolean {
+  if (err.status !== 409) return false
+  const d = err.details
+  if (!d) return false
+  if (d.lease_expired === true) return true
+  return !!ownSessionId && d.upload_session_id === ownSessionId
+}
+
+/**
+ * Run `init`; on a 409 abandon (file-wide) and retry ONLY when the 409 proves the open session is ours
+ * or stale. Any other 409 is another client's live upload: it is left alone and the person is told.
+ */
+export async function initOverOwnSession(
+  init: () => Promise<void>,
+  abandon: () => Promise<unknown>,
+  ownSessionId: string | null | undefined,
+): Promise<void> {
+  try {
+    await init()
+  } catch (err) {
+    const e = err as { status?: number; details?: Record<string, unknown> }
+    if (e?.status !== 409) throw err
+    if (!conflictIsOurOwnOrStale(e, ownSessionId)) throw new FileChangedElsewhereError()
+    await abandon()
+    await init()
+  }
+}
+
 /** A stored version upload that may not restart (`ResumePlan` kind `refuse`). */
 export class PausedVersionRefusedError extends Error {
   readonly reason: 'gone' | 'unverified'
