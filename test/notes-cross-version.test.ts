@@ -4,8 +4,8 @@
  * build (production web, wasm of drop-confirm-3-web-wasm-mkn), and the reverse?
  *
  * Loads two real wasm builds side by side: the vendored one in this tree (new)
- * and the one of OLD_WEB_REF (default 850d146c, web main before cvc/02), read
- * out of git. No mocks: raw core crypto, both directions, every pin a note
+ * and the one of web main 850d146c (before cvc/02), committed under
+ * test/fixtures/wasm-850d146c (OLD_WEB_REF=<ref> reads another ref out of git). No mocks: raw core crypto, both directions, every pin a note
  * can be sealed with, plus notes stored before the subkey existed.
  */
 import { describe, expect, test } from 'bun:test'
@@ -24,7 +24,13 @@ async function load(js: string, wasmBytes: Uint8Array) {
 }
 
 const scratch = mkdtempSync(join(tmpdir(), 'bb-notes-xver-'))
-const show = (f: string) => execFileSync('git', ['show', `${OLD_REF}:${PKG}/${f}`], { maxBuffer: 64 << 20 })
+// The old build is committed as a fixture (a CI checkout is shallow, so git history cannot be read).
+// OLD_WEB_REF still works locally to compare against another ref.
+const FIXTURE = join(process.cwd(), 'test/fixtures/wasm-850d146c')
+const show = (f: string) =>
+  process.env.OLD_WEB_REF
+    ? execFileSync('git', ['show', `${OLD_REF}:${PKG}/${f}`], { maxBuffer: 64 << 20 })
+    : readFileSync(join(FIXTURE, f))
 writeFileSync(join(scratch, 'old.js'), show('beebeeb_wasm.js'))
 const oldWasm = await load(join(scratch, 'old.js'), show('beebeeb_wasm_bg.wasm'))
 const newWasm = await load(
