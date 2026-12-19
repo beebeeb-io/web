@@ -148,6 +148,23 @@ describe('a past version opens with its own metadata', () => {
     expect(Array.from(new Uint8Array(await blob.arrayBuffer()))).toEqual(Array.from(v1.plain))
   })
 
+  test('a version without its own metadata is not opened under the current upload\'s commitment', async () => {
+    const v1 = cliNewFile(patternBytes(150))
+    const v2 = cliReplace(v1, patternBytes(100).map((b) => b ^ 0x5a))
+    served = v1.wire
+    chunkCount = v1.chunkCount
+    chunkSize = CHUNK
+    for (const own of [undefined, null, '']) {
+      const before = mirror.decryptStreams.length
+      await decryptVersionToBlob(v2.itemId, 'ver-1', v2.fileKey, v2.nameEncrypted, null, v1.chunkCount, v1.plain.length, {
+        versionMetadataEncrypted: own,
+      }).catch(() => undefined)
+      const call = mirror.decryptStreams.slice(before).at(-1)!
+      expect(call.metadata.versionId).toBeNull()
+      expect(call.metadata.versionCounter).toBeNull()
+    }
+  })
+
   test('a version without its own metadata opens with the file\'s (legacy v1 history)', async () => {
     const fx = encryptFixture({ pin: 0, chunkSize: 64, plaintext: patternBytes(150) })
     const nameEncrypted = wasm.encrypt_name_for(fx.fileKey, 'old.bin', null, 0)

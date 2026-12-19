@@ -773,12 +773,18 @@ export async function decryptVersionToBlob(
   sizeBytes: number,
   opts?: WholeFileOptions,
 ): Promise<Blob> {
+  const ownMetadata = opts?.versionMetadataEncrypted
   const meta = await openFileMetadata(
     fileId,
     fileKey,
-    opts?.versionMetadataEncrypted || nameEncryptedJson,
+    ownMetadata || nameEncryptedJson,
     opts?.nameKey,
   )
+  // No metadata of its own: the file's name carries the CURRENT upload's commitment,
+  // which core would hold this older version's frames to. Drop it.
+  if (!ownMetadata) {
+    meta.content.metadata = { ...meta.content.metadata, versionId: null, versionCounter: null }
+  }
   guardMediaCap(meta, sizeBytes, opts?.mediaCapBytes, opts?.rowMimeType)
   const token = getToken()
   const headers: Record<string, string> = {}
