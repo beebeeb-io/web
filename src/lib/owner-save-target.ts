@@ -88,6 +88,24 @@ export async function saveTargetFor({
   }
 }
 
+/**
+ * saveTargetFor, but a same-row replace reads the row fresh first. The editor's
+ * `file` prop is captured at preview open, so its name_encrypted carries a
+ * stale version counter; prepareWrite takes the next counter from it, and a
+ * save after another app wrote N+1 would publish a rollback. `current` is the
+ * row to use for the writable check and key lookup.
+ */
+export async function freshSaveTargetFor<F extends SaveTargetFile>(
+  args: SaveTargetArgs & { file: F; fetchFile: (id: string) => Promise<F> },
+): Promise<{ target: SaveTarget; current: F }> {
+  const { fetchFile, ...rest } = args
+  const first = await saveTargetFor(rest)
+  if (!first.replaceOf) return { target: first, current: args.file }
+  const current = await fetchFile(args.file.id)
+  const target = await saveTargetFor({ ...rest, file: current })
+  return { target, current }
+}
+
 /** Plain copy when the current version's name cannot be read: nothing was written. */
 export const VERSION_UNREADABLE_SAVE_COPY =
   "We can't read this file's current version, so nothing was saved. Your edits are still here; copy them out, then reopen the file."

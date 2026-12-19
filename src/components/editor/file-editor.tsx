@@ -32,7 +32,7 @@ import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-r
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
-import { editorSaveFailure, saveTargetFor } from '../../lib/owner-save-target'
+import { editorSaveFailure, freshSaveTargetFor } from '../../lib/owner-save-target'
 import { useKeys } from '../../lib/key-context'
 import {
   hasVersionConflict,
@@ -223,19 +223,19 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     // and lands there — never as a version under the request row's id and never
     // under its content key C. Every other save keeps its id and replaces the
     // row's current version.
-    const target = await saveTargetFor({ file, targetFileId, masterKey: getMasterKey() })
+    const { target, current } = await freshSaveTargetFor({ file, targetFileId, masterKey: getMasterKey(), fetchFile: getFile })
     const uploadFileId = target.uploadFileId
     // SF-0002 review: a new version under this id needs the CURRENT version's
     // content writable, not only a mark set when the file was opened. A request
     // row is never versioned here (it saves as a new owner item), so it skips
     // the check with its content key untouched.
     if (target.replaceOf) {
-      await assertCurrentVersionWritable(file, getMasterKey(), { viewerId: getResidentUserId() })
+      await assertCurrentVersionWritable(current, getMasterKey(), { viewerId: getResidentUserId() })
     }
     // A same-row save goes through the RESOLVED key (SF-0002: a binary-convention
     // or repair row opens under its own key, not the plain derivation). A new
     // item's key is the plain derivation of its freshly minted id.
-    const fileKey = target.replaceOf ? contentKeyBytes(await getFileKeyForFile(file)) : await getFileKey(uploadFileId)
+    const fileKey = target.replaceOf ? contentKeyBytes(await getFileKeyForFile(current)) : await getFileKey(uploadFileId)
     const name = nameOverride ?? decryptedName
     const effectiveType = mimeType ?? (isMarkdown ? 'text/markdown' : 'text/plain')
     const uploadFile = new File([doc], name, { type: effectiveType })
