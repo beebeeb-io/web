@@ -318,6 +318,14 @@ export async function downloadFile(id: string): Promise<Blob> {
   return res.blob()
 }
 
+/** The capability a client declares when it seals names carrying the version commitment. */
+export const VERSION_METADATA_CAPABILITY = 'version-metadata-v1'
+
+/** `X-Beebeeb-Capabilities`, with any other capability of the same call joined by a comma. */
+export function versionMetadataHeaders(extra: string[] = []): Record<string, string> {
+  return { 'X-Beebeeb-Capabilities': [VERSION_METADATA_CAPABILITY, ...extra].join(',') }
+}
+
 export async function updateFile(
   fileId: string,
   updates: { parent_id?: string | null; name_encrypted?: string; note_encrypted?: string | null },
@@ -333,6 +341,7 @@ export async function updateFile(
   return request<DriveFile>(`/api/v1/files/${fileId}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
+    headers: updates.name_encrypted !== undefined ? versionMetadataHeaders() : undefined,
     signal,
   })
 }

@@ -418,6 +418,7 @@ const cryptoWorker = {
       return handle
     },
     async (reader) => (await content()).registerRequestReader(reader),
+    (handle) => liveEncryptors.get(handle),
   ),
 
   /** Generate a 12-word BIP39 recovery phrase and the corresponding master key. */
