@@ -18,6 +18,7 @@ let calls: Call[] = []
 let sealResult: string | undefined = 'sealed-name'
 let sealError: Error | null = null
 let sealArgs: unknown[] | null = null
+let resolveError: Error | null = null
 let resolved: unknown[] = []
 let released: number[] = []
 let listed: Array<{ id: string; version_number: number; version_metadata_encrypted?: string | null }> = []
@@ -25,6 +26,7 @@ let listed: Array<{ id: string; version_number: number; version_metadata_encrypt
 const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) => ({
   ...r,
   resolveWriteTarget: async (args: unknown) => {
+    if (resolveError) throw resolveError
     resolved.push(args)
     return { handle: 9, itemId: FILE, pin: 2, versionId: null, versionCounter: null, name: 'a.txt', mime: 'text/plain' }
   },
@@ -43,6 +45,7 @@ beforeEach(() => {
   calls = []
   sealResult = 'sealed-name'
   sealError = null
+  resolveError = null
   sealArgs = null
   resolved = []
   released = []
@@ -106,9 +109,7 @@ describe('restoreOwnerVersion: version commitment', () => {
   })
 
   test('an unreadable current name (resolve refuses) posts nothing', async () => {
-    const r = await import('../src/lib/crypto')
-    expect(r.resolveWriteTarget).toBeDefined()
-    sealError = new real.VersionUnreadableError('name')
+    resolveError = new real.VersionUnreadableError('name')
     await expect(restoreOwnerVersion(args)).rejects.toBeInstanceOf(real.VersionUnreadableError)
     expect(restoreCalls()).toHaveLength(0)
   })
