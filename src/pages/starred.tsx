@@ -144,7 +144,7 @@ export function Starred() {
       showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
       fetchFiles()
     } catch (err) {
-      showToast({ icon: 'x', title: 'Rename failed', description: err instanceof Error ? err.message : 'Could not rename file.', danger: true })
+      showToast({ icon: 'x', title: 'Rename failed', description: userFriendlyError(err), danger: true })
     } finally {
       setRenameFileId(null)
     }
