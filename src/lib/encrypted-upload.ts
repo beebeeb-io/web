@@ -58,7 +58,7 @@ import {
 } from './upload-resume'
 import { isLikelyAlbumArtOrIcon } from './photo-library'
 import { assertOwnerRepairWritable } from './owner-repair'
-import { runWithSessionReinit } from './upload-session-reinit'
+import { runWithSessionReinit, isUploadSessionGone, UploadRestartFailedError } from './upload-session-reinit'
 import { ownedItem } from './owned-item'
 
 /**
@@ -955,6 +955,19 @@ async function uploadFileWith(
     return transferAndComplete()
   }
 
+  // A failed chunk PUT or `complete` (a 500, a refusal, a dropped connection) must not leave THIS upload's
+  // session pending for its whole lease (3600 s: the file would sit "upload pending" for an hour). The
+  // failure abandons it (best effort, the original error still surfaces) so the retry starts clean.
+  // Not for: a cancel (the caller abandons that, see 1571), an answer naming another id (the upload may
+  // have committed, see the `complete` note above), or a session the server already swept.
+  const abandonOwnSessionOnFailure = async (err: unknown): Promise<void> => {
+    // No session of ours open (a restart whose init was refused leaves it null): the open one is another device's.
+    if (uploadSessionId === null) return
+    if (signal?.aborted || (err as { name?: string } | null)?.name === 'AbortError') return
+    if (isServerChangedItemIdError(err) || err instanceof UploadRestartFailedError || isUploadSessionGone(err)) return
+    await abandonUpload(serverFileId).catch(() => {})
+  }
+
   const fileMeta = await runWithSessionReinit({
     attempt: transferObeyingResumeRule,
     hasSession: () => uploadSessionId !== null,
@@ -971,6 +984,9 @@ async function uploadFileWith(
       await persistResumeState()
     },
     signal,
+  }).catch(async (err: unknown) => {
+    await abandonOwnSessionOnFailure(err)
+    throw err
   })
 
   // Clean up IndexedDB state on success
