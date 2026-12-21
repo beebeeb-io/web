@@ -5,6 +5,7 @@ import { BBButton } from '@beebeeb/shared'
 import { BBCheckbox } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
 import { BBLogo } from '@beebeeb/shared'
+import { UsernameField } from '../components/username-field'
 import { Icon } from '@beebeeb/shared'
 import { SignupEmailCodeStep } from '../components/signup-email-code-step'
 import {
@@ -562,8 +563,16 @@ export function Onboarding() {
                     Your password only unlocks your master key on this device.
                   </p>
 
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      if (strength.meetsMinimum && passwordsMatch) void handlePasswordSubmit()
+                    }}
+                  >
+                  <UsernameField email={email} />
                   <div className="mb-1.5">
                     <BBInput
+                      autoComplete="new-password"
                       label="Password"
                       type={showPassword ? 'text' : 'password'}
                       placeholder="At least 12 characters"
@@ -615,6 +624,7 @@ export function Onboarding() {
 
                   <div className="mb-1.5">
                     <BBInput
+                      autoComplete="new-password"
                       label="Confirm password"
                       type={showConfirmPassword ? 'text' : 'password'}
                       placeholder="Type it again"
@@ -662,19 +672,20 @@ export function Onboarding() {
                   )}
 
                   <div className="flex items-center gap-3">
-                    <BBButton variant="ghost" onClick={() => setStep('display')}>
+                    <BBButton type="button" variant="ghost" onClick={() => setStep('display')}>
                       Back
                     </BBButton>
                     <BBButton
+                      type="submit"
                       variant="amber"
                       size="lg"
                       className="flex-1"
                       disabled={!strength.meetsMinimum || !passwordsMatch}
-                      onClick={handlePasswordSubmit}
                     >
                       Create account
                     </BBButton>
                   </div>
+                  </form>
                 </>
               )}
             </div>
