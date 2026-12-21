@@ -183,6 +183,8 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
       // (f) Hand the fresh session token up so the caller persists it.
       onSuccess?.(result.session_token)
       onClose()
+      // With the form gone, a history update tells password managers the change went through; the URL stays.
+      window.history.replaceState(window.history.state, '')
     } catch (e) {
       if (e instanceof IncorrectPasswordError) {
         setError('Current password is incorrect.')
@@ -226,7 +228,13 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
         </div>
 
         {/* Body */}
-        <div className="p-xl">
+        <form
+          className="p-xl"
+          onSubmit={(e) => {
+            e.preventDefault()
+            void handleSubmit()
+          }}
+        >
           {/* Warning */}
           <div className="flex items-start gap-2.5 px-3 py-2.5 mb-lg rounded-md bg-amber-bg border border-amber-deep/20">
             <Icon name="shield" size={12} className="text-amber-deep mt-0.5 shrink-0" />
@@ -302,15 +310,15 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
 
           {/* Submit */}
           <BBButton
+            type="submit"
             variant="amber"
             size="lg"
             className="w-full justify-center"
-            onClick={handleSubmit}
             disabled={!canSubmit}
           >
             {loading ? 'Changing...' : 'Change password'}
           </BBButton>
-        </div>
+        </form>
       </div>
     </div>
   )

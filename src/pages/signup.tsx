@@ -218,6 +218,8 @@ export function Signup() {
         <BBInput
           label="Email"
           type="email"
+          name="username"
+          autoComplete="username"
           placeholder="you@example.com"
           value={email}
           onChange={(e) => setEmail(e.currentTarget.value)}
