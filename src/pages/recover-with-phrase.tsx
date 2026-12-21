@@ -44,6 +44,7 @@ import {
 } from '../lib/crypto'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
+import { UsernameField } from '../components/username-field'
 import { ResetSignInRequired, ResetTwoFactorStep } from '../components/reset-two-factor-step'
 import { isPasswordSetSignInRequired } from '../lib/reset-2fa'
 
@@ -353,6 +354,7 @@ export function RecoverWithPhrase() {
         totalSteps={2}
       >
         <form onSubmit={handlePasswordSubmit}>
+          <UsernameField email={email.trim().toLowerCase()} />
           <div className="space-y-4">
             <BBInput
               label="New password"
