@@ -222,7 +222,7 @@ describe('memberUploadFiles', () => {
       [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
       () => undefined,
     )
-    expect(result).toEqual({ added: 1, failed: 1 })
+    expect(result).toEqual({ added: 1, failed: ['a.txt'] })
   })
 })
 
