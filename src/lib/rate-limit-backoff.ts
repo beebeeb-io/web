@@ -122,6 +122,11 @@ function abortError(): Error {
   return new DOMException('Cancelled', 'AbortError')
 }
 
+/** How long the pause after a 429 still holds this browser's API requests; 0 when none runs. */
+export function rateLimitPauseMs(now: number = Date.now()): number {
+  return Math.max(0, pauseUntil - now)
+}
+
 async function waitForPause(clock: Clock, signal?: AbortSignal | null): Promise<void> {
   for (;;) {
     const left = pauseUntil - clock.now()

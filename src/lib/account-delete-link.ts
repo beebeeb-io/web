@@ -1,0 +1,90 @@
+/**
+ * The link in the account deletion email: `<APP_URL>/account/delete/confirm#t=<token>`.
+ *
+ * The link is the credential, so both calls work without a session. Same rules as
+ * `erase-request-link.ts`: the token travels in a JSON body only, a plain `fetch` without cookies
+ * or referrer, and no import of `./api` (which pulls in the crypto worker). Each call sends one
+ * request: a confirm is never repeated without a new press.
+ */
+import { getApiUrl } from '@beebeeb/shared'
+import type { LinkDeps } from './erase-request-link'
+import { rateLimitPauseMs } from './rate-limit-backoff'
+
+/** Why a call did not get through. `no-answer`: it may have arrived, so the outcome is unknown. */
+export type DeleteLinkProblem = 'offline' | 'rate-limited' | 'no-answer'
+
+export type DeleteConfirmResult =
+  /** Scheduled: the account works as usual until `shredAfter` and can be kept until `cancelUntil`. */
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string }
+  /** A live subscription refuses it. Nothing changed and the link stays valid. */
+  | { kind: 'subscription' }
+  /** Used, replaced, expired or never valid: the server says one thing for all. */
+  | { kind: 'invalid' }
+  | { kind: 'problem'; problem: DeleteLinkProblem }
+
+export type DeleteCancelResult = { kind: 'kept' } | { kind: 'invalid' } | { kind: 'problem'; problem: DeleteLinkProblem }
+
+export interface DeleteLinkDeps extends LinkDeps {
+  online?: boolean
+}
+
+type Answer = { status: number; body: Record<string, unknown> } | DeleteLinkProblem
+
+/** A call without an answer by then counts as `no-answer`, so the page never waits without end. */
+const ANSWER_TIMEOUT_MS = 20_000
+
+async function post(action: 'delete-confirm' | 'delete-cancel', token: string, deps: DeleteLinkDeps): Promise<Answer> {
+  // Checked before sending, so "you are offline" also means that nothing went out.
+  if (!(deps.online ?? navigator.onLine)) return 'offline'
+  // The app holds every request during this pause: a press would wait here and look like a lost answer.
+  if (rateLimitPauseMs() > 0) return 'rate-limited'
+  const doFetch = deps.fetchImpl ?? fetch
+  // Not `AbortSignal.timeout`: Safari 15 does not have it.
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), ANSWER_TIMEOUT_MS)
+  try {
+    const res = await doFetch(`${deps.apiUrl ?? getApiUrl()}/api/v1/auth/account/${action}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ token }),
+      credentials: 'omit',
+      cache: 'no-store',
+      referrerPolicy: 'no-referrer',
+      signal: abort.signal,
+    })
+    if (res.status === 429) return 'rate-limited'
+    const body: unknown = await res.json()
+    return body && typeof body === 'object' ? { status: res.status, body: body as Record<string, unknown> } : 'no-answer'
+  } catch {
+    return 'no-answer'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Never throws. */
+export async function confirmDeleteByLink(token: string, deps: DeleteLinkDeps = {}): Promise<DeleteConfirmResult> {
+  const answer = await post('delete-confirm', token, deps)
+  if (typeof answer === 'string') return { kind: 'problem', problem: answer }
+  const { status, body } = answer
+  if (status === 200 && isDate(body.shred_after) && isDate(body.cancel_until)) {
+    return { kind: 'scheduled', shredAfter: body.shred_after, cancelUntil: body.cancel_until }
+  }
+  if (status === 409 && body.error === 'delete_subscription_active') return { kind: 'subscription' }
+  if (status === 404 && body.error === 'delete_link_invalid') return { kind: 'invalid' }
+  return { kind: 'problem', problem: 'no-answer' }
+}
+
+/** Keeps the account: stops the deletion this same link scheduled. Never throws. */
+export async function cancelDeleteByLink(token: string, deps: DeleteLinkDeps = {}): Promise<DeleteCancelResult> {
+  const answer = await post('delete-cancel', token, deps)
+  if (typeof answer === 'string') return { kind: 'problem', problem: answer }
+  const { status, body } = answer
+  if (status === 200 && body.cancelled === true) return { kind: 'kept' }
+  if (status === 404 && body.error === 'delete_link_invalid') return { kind: 'invalid' }
+  return { kind: 'problem', problem: 'no-answer' }
+}
+
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
