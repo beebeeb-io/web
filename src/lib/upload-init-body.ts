@@ -18,6 +18,8 @@ export interface UploadInitMetadata {
   conflict_created?: boolean
   /** The sealed name carrying this upload's version commitment (CLI 0.17.5 order). */
   version_metadata_encrypted?: string
+  /** A new version of a file: the version it replaces. The server refuses the init when that is no longer the current one. */
+  base_version_number?: number
 }
 
 export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<string, unknown> {
@@ -41,5 +43,6 @@ export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<stri
     ...(metadata.version_metadata_encrypted !== undefined
       ? { version_metadata_encrypted: metadata.version_metadata_encrypted }
       : {}),
+    ...(metadata.base_version_number !== undefined ? { base_version_number: metadata.base_version_number } : {}),
   }
 }

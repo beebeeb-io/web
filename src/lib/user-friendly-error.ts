@@ -13,7 +13,7 @@ import { consumeAccountDeletedNotice, type NoticeStorage } from './account-delet
 import { ACCOUNT_INACTIVE_NOTICE } from './account-inactive'
 import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
-import { FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
+import { FILE_CHANGED_SINCE_COPY, fileChangedSince, FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
 import { strictRefusalMessage } from './storage-regions'
 import { shareRefusalCopy, startTrialErrorCopy, trialBillingRefusalCopy } from './no-card-trial'
@@ -150,6 +150,7 @@ export function userFriendlyError(err: unknown): string {
   // A resume or restart met another client's live upload session (409, not ours): nothing was
   // abandoned. Its sentence is over the generic cutoff, so it is passed through whole.
   if (err instanceof FileChangedElsewhereError) return err.message
+  if (fileChangedSince(err)) return FILE_CHANGED_SINCE_COPY
 
   // Contract 2237 §2: a folder with legacy rows needs the upgrade before it can
   // get a link or a new invite. Its own sentence, never a generic conflict.

@@ -314,6 +314,24 @@ export async function abandonUpload(fileId: string): Promise<UploadAbandonRespon
   })
 }
 
+/**
+ * True when this account's upload session is still open. The server renews its
+ * lease with the same call; a finished, swept or unknown session answers 404 or
+ * 409, and any other error is no answer and is thrown.
+ */
+export async function uploadSessionIsOpen(uploadSessionId: string): Promise<boolean> {
+  try {
+    await request(`/api/v1/uploads/${uploadSessionId}/heartbeat`, {
+      method: 'POST',
+      headers: versionMetadataHeaders(['file-write-v2']),
+    })
+    return true
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 409)) return false
+    throw err
+  }
+}
+
 export async function getFile(id: string): Promise<DriveFile> {
   return request<DriveFile>(`/api/v1/files/${id}`)
 }
@@ -417,8 +435,10 @@ export interface PermanentDeleteResult {
   deleted: string[]
   skipped_not_trashed: string[]
   missing: string[]
+  /** Folders that still hold something outside the trash. */
   kept: string[]
-  keptReason?: string
+  /** Folders that sit in a loop of folders. */
+  cycles: string[]
 }
 
 /**
@@ -431,19 +451,20 @@ export interface PermanentDeleteResult {
  *
  * A folder that still holds something outside the trash is kept while the rest
  * is erased; the server says so with a 409 that carries the same lists. That is
- * an answer, not a failure: those folders are in `kept`, with the server's words.
+ * an answer, not a failure: those folders are in `kept` or `cycles`. Its sentence
+ * is not passed on: it speaks for one request, and a selection can take several.
  */
 export async function bulkPermanentDelete(
   ids: string[],
   confirmToken: string,
 ): Promise<PermanentDeleteResult> {
   try {
-    const answer = await request<Omit<PermanentDeleteResult, 'kept' | 'keptReason'>>('/api/v1/files/permanent', {
+    const answer = await request<Omit<PermanentDeleteResult, 'kept' | 'cycles'>>('/api/v1/files/permanent', {
       method: 'POST',
       headers: { 'X-Confirm-Token': confirmToken },
       body: JSON.stringify({ ids }),
     })
-    return { ...answer, kept: [] }
+    return { ...answer, kept: [], cycles: [] }
   } catch (err) {
     const details = err instanceof ApiError && err.status === 409 ? err.details : undefined
     if (!details || !Array.isArray(details.deleted)) throw err
@@ -453,8 +474,8 @@ export async function bulkPermanentDelete(
       deleted: list(details.deleted),
       skipped_not_trashed: list(details.skipped_not_trashed),
       missing: list(details.missing),
-      kept: [...refused.map((folder) => folder.id), ...list(details.cycles)],
-      keptReason: (err as Error).message,
+      kept: refused.map((folder) => folder.id),
+      cycles: list(details.cycles),
     }
   }
 }

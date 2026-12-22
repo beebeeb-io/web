@@ -203,6 +203,11 @@ const fetchFiles = useCallback(async () => {
   if (!isUnlocked) return
   const cacheScope = getOfflineCacheScope()
   if (!isCurrentOfflineCacheScope(cacheScope)) return
+  // A caller can hold this function from before the person opened another
+  // folder: its rows are then not the ones on screen.
+  const scope = `${pathname}|${currentParentId ?? ''}`
+  const onScreen = () => syncScopeRef.current === scope
+  if (!onScreen()) return
   const trashed = pathname === '/trash'
 
   if (syncReadyRef.current && !trashed) {
@@ -228,7 +233,7 @@ const fetchFiles = useCallback(async () => {
   try {
     const data = withKnownLargeThumbs(await listAllFiles(currentParentId ?? undefined, { trashed }))
     learnAttribution(rowAttributionRef.current, data)
-    if (!isCurrentOfflineCacheScope(cacheScope)) return
+    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
     if (syncReadyRef.current) {
       learnPoolLocations(poolLocationsRef.current, sync.children(currentParentId ?? null), data)
     }
@@ -254,7 +259,7 @@ const fetchFiles = useCallback(async () => {
     }
     setSyncedAgo(0)
   } catch (err) {
-    if (!isCurrentOfflineCacheScope(cacheScope)) return
+    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
     console.error('[Drive] Failed to load files:', err)
     // 4xx errors are real failures (auth, permission, not found) — surface
     // them. Network errors (status 0, TypeError, offline navigator) and
@@ -272,7 +277,7 @@ const fetchFiles = useCallback(async () => {
       : null
     // Treat stale entries as missing — task spec says > 7d entries become a
     // "couldn't load files" error rather than misleadingly old data.
-    if (!isCurrentOfflineCacheScope(cacheScope)) return
+    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
     if (cached && !cached.stale) {
       setFiles(withKnownLargeThumbs(cached.files))
       setDriveOffline(true)
@@ -291,7 +296,7 @@ const fetchFiles = useCallback(async () => {
     }
   } finally {
     listingInFlightRef.current = false
-    if (isCurrentOfflineCacheScope(cacheScope)) setLoading(false)
+    if (isCurrentOfflineCacheScope(cacheScope) && onScreen()) setLoading(false)
   }
 // sync.ready intentionally read via syncReadyRef to avoid infinite re-fetch
 // loop: listing sync.ready as a dep would recreate fetchFiles on every sync

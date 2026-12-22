@@ -21,7 +21,7 @@ import {DriveFileList} from './drive/drive-file-list'
 import {DriveCreationOverlays} from './drive/drive-creation-overlays'
 import {DriveFileOverlays} from './drive/drive-file-overlays'
 import {DriveGuideOverlays} from './drive/drive-guide-overlays'
-import {useDriveUploads, type PendingUpload} from './drive/use-drive-uploads'
+import {useDriveUploads, type PendingConflictUpload, type PendingUpload} from './drive/use-drive-uploads'
 import {FirstFiles} from '../components/onboarding/first-files'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
@@ -34,7 +34,6 @@ import {getNewDocumentType, type NewDocumentType} from '../lib/new-document'
 import {FEATURE_OFFICE_EDITOR} from '../lib/flags'
 
 
-import {type ConflictItem} from '../components/duplicate-file-dialog'
 
 
 
@@ -262,13 +261,6 @@ export function Drive() {
   }, [externalDecryptedNames])
 
   // ─── Duplicate-file conflict dialog ─────────────────
-  type ResolvedUpload = { file: File; replaceFileId?: string; finalName?: string; conflictCreated?: boolean }
-  interface PendingConflictUpload {
-    conflicts: ConflictItem[]
-    autoVersioned: ResolvedUpload[]
-    nonConflicting: File[]
-    allFiles: File[]
-  }
   const [pendingConflict, setPendingConflict] = useState<PendingConflictUpload | null>(null)
 
   // ─── Smart folder suggestion state ───────────────────
@@ -713,7 +705,8 @@ export function Drive() {
     setDedupWarning,
     setRecentlyUploaded,
     markTourStepDone,
-    fetchFiles,
+    // An upload can end after another folder was opened: refresh that one.
+    fetchFiles: () => fetchFilesRef.current(),
     storageUsage,
     breadcrumbs,
     currentParentId,
