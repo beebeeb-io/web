@@ -20,7 +20,7 @@
 
 import { Zip, ZipPassThrough, ZipDeflate, strToU8 } from 'fflate'
 import { decryptToBlob } from './encrypted-download'
-import { listFiles, type DriveFile } from './api'
+import { listAllFiles, type DriveFile } from './api'
 import { decryptFileMetadata } from './crypto'
 import { ensureArchiveNameWasm, safeArchiveName } from './archive-name'
 import { contentKeyBytes, type ContentKey } from './request-row'
@@ -122,7 +122,7 @@ async function expandToFiles(
       children = await ports.listChildren(item.id)
     } catch (err) {
       // A folder we cannot list contributes no entries. The caller decides
-      // whether that is silently tolerated (owner drive) or an error (guest).
+      // how the gap is reported; it must never pass as a complete archive.
       onListError?.(childPrefix, err)
     }
     const nested = await expandToFiles(children, ports, childPrefix, onListError)
@@ -349,6 +349,8 @@ export interface ZipSource {
 export interface PackageZipOptions extends BulkDownloadOptions {
   /** Caller's size estimate, used for the 1 GiB warning and `bufferedLimitBytes`. */
   totalEstimatedBytes?: number
+  /** What was already lost before packing (a folder that could not be read); counted and named like a failed file. */
+  initialErrors?: string[]
   /**
    * Refuse, before anything is fetched, an archive larger than this when the
    * only available sink buffers the whole zip in memory (no service-worker
@@ -382,11 +384,12 @@ export async function packageZip(
     zipFilename = 'beebeeb-files.zip',
     sink: overrideSink,
     totalEstimatedBytes = 0,
+    initialErrors = [],
     bufferedLimitBytes,
     bufferedLimitMessage,
   } = options
 
-  if (sources.length === 0) {
+  if (sources.length === 0 && initialErrors.length === 0) {
     return { errorCount: 0, sizeWarning: false }
   }
 
@@ -413,7 +416,7 @@ export async function packageZip(
   // added and finalised. We forward each chunk to the sink. Decrypted file
   // bytes are pushed into per-file streams and the references dropped.
 
-  const errors: string[] = []
+  const errors: string[] = [...initialErrors]
   const usedZipPaths = new Set<string>()
 
   let zipError: Error | null = null
@@ -637,7 +640,8 @@ export function ownerDownloadPorts(
  * module-level default, so callers go through `ownerDownloadPorts`.
  */
 export const OWNER_DOWNLOAD_PORTS: BulkDownloadPorts = {
-  listChildren: (folderId) => listFiles(folderId),
+  // Every page: one page would leave the rest of a large folder out unnoticed.
+  listChildren: (folderId) => listAllFiles(folderId),
   getFileKey: async () => {
     throw new Error('The owner file key must be supplied by the caller (use ownerDownloadPorts).')
   },
@@ -665,7 +669,11 @@ export async function downloadAsZipWith(
   items: DriveFile[],
   options: BulkDownloadOptions = {},
 ): Promise<BulkDownloadResult> {
-  const entries = await expandToFiles(items, ports)
+  // A folder that cannot be read counts as an error and is named in `_errors.txt`.
+  const initialErrors: string[] = []
+  const entries = await expandToFiles(items, ports, '', (prefix, err) => {
+    initialErrors.push(`${prefix}: ${err instanceof Error ? err.message : 'Unknown error'}`)
+  })
   const totalEstimatedBytes = entries.reduce((s, e) => s + (e.file.size_bytes ?? 0), 0)
 
   return packageZip(
@@ -680,7 +688,7 @@ export async function downloadAsZipWith(
         return ports.decryptToBlob(file, key)
       },
     })),
-    { ...options, totalEstimatedBytes },
+    { ...options, totalEstimatedBytes, initialErrors },
   )
 }
 

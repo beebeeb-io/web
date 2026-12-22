@@ -218,6 +218,9 @@ export function Recent() {
 
   async function handleBulkDownload(ids: string[]) {
     const filesToDownload = files.filter((f) => ids.includes(f.id) && !f.is_folder && !f.is_trashed)
+    if (files.some((f) => ids.includes(f.id) && f.is_folder)) {
+      showToast({ icon: 'download', title: 'Folders not downloaded', description: 'Download a folder from All files.', danger: true })
+    }
     for (const file of filesToDownload) {
       await handleFileDownload(file)
     }

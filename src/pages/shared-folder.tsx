@@ -32,6 +32,7 @@ import { sharedFoldersEnabled } from '../lib/use-feature-flag'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { formatBytes } from '../lib/format'
+import { useLeaveWarning } from '../hooks/use-leave-warning'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 /**
@@ -314,6 +315,7 @@ export function SharedFolder() {
   const [currentParent, setCurrentParent] = useState<string | undefined>(undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [progress, setProgress] = useState<UploadRow[]>([])
+  useLeaveWarning(progress.length > 0)
   const [actionError, setActionError] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<DriveFile | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<DriveFile | null>(null)
@@ -491,6 +493,11 @@ export function SharedFolder() {
           setProgress((prev) => prev.map((row) => (row.name === name ? { ...row, percent } : row)))
         },
       )
+      // Said before the reload, so nothing that happens there can hide it.
+      if (result.failed.length > 0) {
+        const count = result.failed.length
+        setActionError(`${count} file${count !== 1 ? 's' : ''} could not be uploaded: ${result.failed.join(', ')}`)
+      }
       if (result.added > 0) {
         showToast({
           icon: 'check',
@@ -498,9 +505,6 @@ export function SharedFolder() {
           description: `${result.added} file${result.added !== 1 ? 's' : ''} added to this folder.`,
         })
         await loadFiles(currentParent)
-      }
-      if (result.failed > 0) {
-        setActionError(`${result.failed} file${result.failed !== 1 ? 's' : ''} could not be uploaded.`)
       }
     } catch (err) {
       await recoverFromWrite(err)

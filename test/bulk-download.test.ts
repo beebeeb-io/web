@@ -36,7 +36,7 @@ let tree: Record<string, DriveFile[]> = {
 }
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
-  listFiles: async (folderId: string) => tree[folderId] ?? [],
+  listAllFiles: async (folderId: string) => tree[folderId] ?? [],
 })
 
 const names: Record<string, string> = {
@@ -145,6 +145,35 @@ describe('bulk download ports', () => {
     expect(result.errorCount).toBe(1)
     const packed = entryNames(sink.bytes())
     expect(packed).toEqual(['Holiday/note.txt', '_errors.txt'])
+  })
+
+  test('a folder that cannot be listed is an error, never a complete archive', async () => {
+    const ports: BulkDownloadPorts = {
+      ...portsFor(),
+      listChildren: async (folderId) => {
+        if (folderId === 'f-sub') throw new Error('offline')
+        return tree[folderId] ?? []
+      },
+    }
+    const sink = recordingSink()
+    const result = await downloadAsZipWith(ports, [root], { sink: sink.sink })
+
+    expect(result.errorCount).toBe(1)
+    expect(entryNames(sink.bytes())).toEqual(['Holiday/note.txt', '_errors.txt'])
+  })
+
+  test('nothing but an unreadable folder still reports the error', async () => {
+    const ports: BulkDownloadPorts = {
+      ...portsFor(),
+      listChildren: async () => {
+        throw new Error('offline')
+      },
+    }
+    const sink = recordingSink()
+    const result = await downloadAsZipWith(ports, [root], { sink: sink.sink })
+
+    expect(result.errorCount).toBe(1)
+    expect(entryNames(sink.bytes())).toEqual(['_errors.txt'])
   })
 
   test('expandDownloadEntries walks the tree once and keeps zip prefixes', async () => {

@@ -17,6 +17,7 @@ import {
   type GuestUploadTask,
 } from '../../lib/guest-upload'
 import { readActorName, readActorNameCiphertext, storeActorName, storeActorNameSkipped } from '../../lib/guest-actor-name'
+import { useLeaveWarning } from '../../hooks/use-leave-warning'
 import { ActorNamePrompt } from './actor-name-prompt'
 
 /** The panel does not exist for a view-only link. */
@@ -96,6 +97,10 @@ export function GuestUploadPanel(props: {
   const encryptedNameRef = useRef<string | null>(null)
   const askedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  // Read by `start`, which a drop can reach before `busy` has rendered.
+  const busyRef = useRef(false)
+
+  useLeaveWarning(busy)
 
   useEffect(() => {
     if (!visible) return
@@ -121,6 +126,7 @@ export function GuestUploadPanel(props: {
   const run = useCallback(
     async (tasks: GuestUploadTask[], actorNameEncrypted: string | null) => {
       if (tasks.length === 0) return
+      busyRef.current = true
       setBusy(true)
       setError(null)
       const initial = new Map<string, GuestUploadState>()
@@ -149,6 +155,7 @@ export function GuestUploadPanel(props: {
       } catch {
         setError('The upload did not finish.')
       } finally {
+        busyRef.current = false
         setBusy(false)
       }
     },
@@ -166,6 +173,11 @@ export function GuestUploadPanel(props: {
   const start = useCallback(
     (tasks: GuestUploadTask[]) => {
       if (!visible || tasks.length === 0) return
+      if (busyRef.current) {
+        // A second batch would replace the rows of this one and hide what failed.
+        setError('These files were not added. Wait for the current upload, then drop them again.')
+        return
+      }
       props.setQueue(tasks)
       void (async () => {
         await nameRead.current
