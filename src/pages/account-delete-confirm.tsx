@@ -1,5 +1,5 @@
 // The page the account deletion email links to: confirm the deletion, or keep the account.
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { AuthShellFrame } from '../components/auth-shell-frame'
@@ -62,6 +62,8 @@ export function createPressGate(now: () => number = () => performance.now()) {
       closedUntil = now() + PAUSE_AFTER_ANSWER_MS
     },
     isWaiting: () => waiting,
+    /** In the pause after an answer: a link that just appeared under the pointer does nothing yet. */
+    isPaused: () => now() < closedUntil,
   }
 }
 
@@ -118,7 +120,7 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
     setView(viewAfterKeep(view, result))
   }
 
-  return <DeleteConfirmContent view={view} onConfirm={() => void confirm()} onKeep={() => void keep()} titleRef={titleRef} />
+  return <DeleteConfirmContent view={view} onConfirm={() => void confirm()} onKeep={() => void keep()} isPaused={gate.isPaused} titleRef={titleRef} />
 }
 
 /** What the page shows after an answer to Delete. `unsure`: whether it was unsure before this press. */
@@ -155,12 +157,15 @@ export interface DeleteConfirmContentProps {
   view: DeleteConfirmView
   onConfirm: () => void
   onKeep: () => void
+  isPaused?: () => boolean
   titleRef?: Ref<HTMLHeadingElement>
 }
 
 /** Pure presentation of every state. */
-export function DeleteConfirmContent({ view, onConfirm, onKeep, titleRef }: DeleteConfirmContentProps) {
-  const { title, body } = content(view, onConfirm, onKeep)
+export function DeleteConfirmContent({ view, onConfirm, onKeep, isPaused, titleRef }: DeleteConfirmContentProps) {
+  const { title, body } = content(view, onConfirm, onKeep, (e) => {
+    if (isPaused?.()) e.preventDefault()
+  })
   return (
     <AuthShellFrame title={title} hideTrust titleRef={titleRef}>
       <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid={`account-delete-${view.kind}`}>
@@ -203,7 +208,15 @@ const REFUSED_TITLE = 'This link cannot stop a deletion'
 
 const linkClass = 'text-amber-deep font-medium hover:underline'
 
-function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => void): { title: string; body: ReactNode } {
+/** A link that comes in the place of a button is only as wide as its text. */
+const outcomeLinkClass = `${linkClass} self-start`
+
+function content(
+  view: DeleteConfirmView,
+  onConfirm: () => void,
+  onKeep: () => void,
+  onLink: (e: MouseEvent) => void,
+): { title: string; body: ReactNode } {
   switch (view.kind) {
     case 'ready':
     case 'working':
@@ -287,7 +300,7 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
               Cancel the subscription on the billing page of the account you want to delete. Then open the link in our
               email again. The same link keeps working until the time in that email.
             </p>
-            <a href="/settings/billing" className={linkClass} data-testid="account-delete-billing">
+            <a href="/settings/billing" className={outcomeLinkClass} onClick={onLink} data-testid="account-delete-billing">
               Go to billing
             </a>
           </>
@@ -313,7 +326,12 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
               </>
             )}
             <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
-            {view.keep !== 'invalid' && <p>If {NEW_LINK}</p>}
+            {view.keep !== 'invalid' && (
+              <p>
+                If you confirmed before and still want to delete your account, you do not have to do anything, unless we
+                emailed you that the deletion was stopped. If nobody confirmed and {NEW_LINK}
+              </p>
+            )}
           </>
         ),
       }
@@ -341,7 +359,7 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
               Did you not ask for the deletion yourself? Then someone else can get into your account and may be able to
               read your email. Change your email password and your Beebeeb password.
             </p>
-            <a href="/" className={linkClass}>
+            <a href="/" className={outcomeLinkClass} onClick={onLink}>
               Open Beebeeb
             </a>
           </>
@@ -421,13 +439,16 @@ function KeepAccount({ state, unsure, disabled, onKeep }: KeepAccountProps) {
         </p>
       )}
       {state === 'invalid' ? (
-        <p>
-          Did you get no email that the deletion was stopped, and is there no newer email? Write to{' '}
-          <a href="mailto:support@beebeeb.io" className={linkClass}>
-            support@beebeeb.io
-          </a>
-          .
-        </p>
+        <>
+          <p>If nobody confirmed the deletion, nothing is scheduled and you do not have to do anything.</p>
+          <p>
+            Was it confirmed, did you get no email that it was stopped, and is there no newer email? Write to{' '}
+            <a href="mailto:support@beebeeb.io" className={linkClass}>
+              support@beebeeb.io
+            </a>
+            .
+          </p>
+        </>
       ) : (
         <BBButton
           type="button"

@@ -205,7 +205,8 @@ describe('every state says what is true', () => {
     expect(html).toContain('until an hour before it is deleted')
     expect(html).toContain('Keep my account')
     expect(html).toContain('open the link in the newest one')
-    expect(html).toContain('If you still want to delete your account, open the Beebeeb app')
+    expect(html).toContain('you do not have to do anything, unless we emailed you that the deletion was stopped')
+    expect(html).toContain('If nobody confirmed and you still want to delete your account, open the Beebeeb app')
   })
 
   const SCREENS = [
