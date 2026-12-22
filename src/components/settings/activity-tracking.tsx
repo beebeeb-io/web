@@ -69,7 +69,7 @@ export function ActivityTrackingSettings() {
             </div>
             <div className="px-5 py-4">
               <p className="text-[13px] text-ink-2 leading-relaxed mb-4">
-                We will stop collecting sign-in and activity data immediately. All data already collected will be deleted within 30 days.
+                We stop recording your sign-ins and file actions now, and delete what was recorded within 30 days. While tracking is off, we can't warn about unusual downloads. The sync list and a few other records stay; they are listed under the setting.
               </p>
               <div className="flex items-center gap-2 p-3 rounded-md bg-paper-2 border border-line mb-5">
                 <Icon name="shield" size={13} className="text-ink-3 shrink-0" />
@@ -118,7 +118,7 @@ export function ActivityTrackingSettings() {
               <div className="flex items-center gap-2.5">
                 <BBToggle aria-label="Activity tracking" on={trackingOptedIn} onChange={handleTrackingToggle} disabled={trackingSaving} />
                 <span className="text-[12.5px] text-ink-3">
-                  {trackingOptedIn ? 'Enabled — sign-ins and activity are being logged' : 'Disabled — no activity data is collected'}
+                  {trackingOptedIn ? 'On — sign-ins and file actions are recorded' : 'Off — sign-ins and file actions are not recorded (exceptions below)'}
                 </span>
               </div>
 
@@ -127,7 +127,7 @@ export function ActivityTrackingSettings() {
                   <Icon name="shield" size={13} className="text-amber-deep shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <p className="text-[12px] text-ink-2 leading-relaxed">
-                      We will log sign-ins (anonymized IP, device, country) and file activity (uploads, shares, deletes). You can disable this at any time.
+                      We now record your sign-ins (shortened IP address and device) and file actions (uploads, shares, deletes). You can turn this off at any time.
                     </p>
                     <button
                       className="text-[11px] text-amber-deep hover:underline mt-1"
@@ -139,11 +139,21 @@ export function ActivityTrackingSettings() {
                 </div>
               )}
 
-              <p className="text-[11px] text-ink-4 leading-relaxed">
-                When enabled: we log which devices signed in, and high-level file actions (not file contents — we cannot read them).
-                Disabling deletes all collected data within 30 days.
-
-              </p>
+              <div className="text-[11.5px] text-ink-3 leading-relaxed flex flex-col gap-1.5">
+                <p>When on, we record sign-ins and what was done with your files, not what is in them. We cannot read them.</p>
+                <p>
+                  With tracking off, we don't record sign-ins or file actions, apart from what is listed below. What was
+                  recorded before is deleted within 30 days. We also can't warn about unusual downloads.
+                </p>
+                <p>Still kept with tracking off:</p>
+                <ul className="list-disc pl-4">
+                  <li>The sync list that keeps your devices equal: what was done to which file. After 30 days it loses its time and device.</li>
+                  <li>A team's own log.</li>
+                  <li>The proof that you asked for a deletion or an export.</li>
+                  <li>Abuse reports.</li>
+                  <li>One "last used" time per passkey, token, link and webhook.</li>
+                </ul>
+              </div>
             </>
           )}
         </div>

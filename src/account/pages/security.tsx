@@ -374,7 +374,7 @@ function SignInsRow() {
   }, [])
 
   return (
-    <Row label="Recent sign-ins" hint="Your last 10 sign-ins, kept only when activity tracking is on.">
+    <Row label="Recent sign-ins" hint="Your last 10 sign-ins, recorded only when activity tracking is on.">
       <div className="max-w-[640px] w-full">
         {state === 'loading' ? (
           <Spinner />
@@ -384,7 +384,7 @@ function SignInsRow() {
           <div className="flex items-start gap-2.5 p-3 rounded-md bg-paper-2 border border-line">
             <Icon name="eye-off" size={13} className="text-ink-3 shrink-0 mt-0.5" />
             <p className="text-[12.5px] text-ink-2 leading-relaxed">
-              Activity tracking is off, so we keep no sign-in history. You can turn it on in{' '}
+              Activity tracking is off, so we don't record your sign-in history. You can turn it on in{' '}
               <a href={`${DRIVE_URL}/settings/privacy`} className="text-amber-deep hover:underline">Drive's privacy settings</a>.
             </p>
           </div>
