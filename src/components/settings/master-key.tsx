@@ -42,10 +42,11 @@ export function MasterKeySection() {
   const [words, setWords] = useState<string[]>([])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  // True from "Show master key" until the confirmation is closed: a password check that answers later shows nothing.
-  const asked = useRef(false)
-  useEffect(() => () => { asked.current = false }, [])
+  // The number of the open confirmation, 0 when none is open.
+  const [confirming, setConfirming] = useState(0)
+  // Raised on every "Show master key", close and unmount: a password check that answers later than that shows nothing.
+  const asked = useRef(0)
+  useEffect(() => () => { asked.current += 1 }, [])
   const section = useRef<HTMLDivElement>(null)
   const lastView = useRef<View>('loading')
   const userId = user?.user_id ?? ''
@@ -106,7 +107,7 @@ export function MasterKeySection() {
   }, [view])
 
   async function reveal() {
-    setConfirming(false)
+    setConfirming(0)
     setBusy(true)
     try {
       const revealed = await withKey((key) => keyEntryReveal(userId, key))
@@ -156,13 +157,14 @@ export function MasterKeySection() {
       hint="Your master key (12 words) is the only way to recover your account if you lose your password."
     >
       <StepUpAuth
-        open={confirming}
+        open={confirming !== 0}
         onConfirmed={() => {
-          if (asked.current) void reveal()
+          if (confirming === asked.current) void reveal()
         }}
         onClose={() => {
-          asked.current = false
-          setConfirming(false)
+          asked.current += 1
+          setConfirming(0)
+          section.current?.querySelector<HTMLElement>('[data-testid="master-key-show"]')?.focus()
         }}
         description="Enter your password to show your master key."
         submitLabel="Show master key"
@@ -183,8 +185,8 @@ export function MasterKeySection() {
             <p className="text-[12px] text-ink-3">Keep a copy outside Beebeeb too, on paper or in a password manager.</p>
             <div>
               <BBButton size="sm" onClick={() => {
-                  asked.current = true
-                  setConfirming(true)
+                  asked.current += 1
+                  setConfirming(asked.current)
                 }}
                 disabled={busy} data-testid="master-key-show">
                 {busy ? 'Opening...' : 'Show master key'}

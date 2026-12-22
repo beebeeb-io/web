@@ -6,6 +6,8 @@
 
 export const PHRASE_FILENAME = 'beebeeb-recovery-phrase.txt'
 export const CLIPBOARD_CLEAR_MS = 60_000
+/** How long after the copy a refused wipe is still retried. */
+const CLIPBOARD_RETRY_MS = 5 * 60_000
 
 /** "01  word" per line, one line per word. */
 export function phraseToText(words: string[]): string {
@@ -36,23 +38,24 @@ export async function copyPhraseWithAutoClear(
   schedule: Scheduler = (fn, ms) => setTimeout(fn, ms),
 ): Promise<void> {
   await clipboard.writeText(phrase)
-  schedule(() => { clipboard.writeText('').catch(() => clearOnNextUse(clipboard)) }, CLIPBOARD_CLEAR_MS)
+  const retryUntil = Date.now() + CLIPBOARD_RETRY_MS
+  schedule(() => { clipboard.writeText('').catch(() => clearOnNextUse(clipboard, retryUntil)) }, CLIPBOARD_CLEAR_MS)
 }
 
-function clearOnNextUse(clipboard: ClipboardLike): void {
+function clearOnNextUse(clipboard: ClipboardLike, until: number): void {
   if (typeof window === 'undefined') return
   const retry = (e: Event) => {
     // Not on a shortcut: the person may be copying something else right now.
     if (e instanceof KeyboardEvent && (e.ctrlKey || e.metaKey)) return
-    clipboard.writeText('').then(() => {
-      window.removeEventListener('click', retry, true)
-      window.removeEventListener('keydown', retry, true)
-      window.removeEventListener('focus', retry)
-    }, () => {})
+    clipboard.writeText('').then(stop, () => {})
+  }
+  const stop = () => {
+    window.removeEventListener('click', retry, true)
+    window.removeEventListener('keydown', retry, true)
   }
   window.addEventListener('click', retry, true)
   window.addEventListener('keydown', retry, true)
-  window.addEventListener('focus', retry)
+  setTimeout(stop, until - Date.now())
 }
 
 export function downloadPhraseTxt(words: string[]): void {

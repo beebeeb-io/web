@@ -106,6 +106,8 @@ export function StepUpAuth({
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       if (event.key === 'Enter') {
+        // Only from the password field: on a button, Enter does what the button says.
+        if (!(event.target instanceof HTMLInputElement)) return
         event.preventDefault()
         if (mode === 'password') void handleSubmit()
       } else if (event.key === 'Escape') {
