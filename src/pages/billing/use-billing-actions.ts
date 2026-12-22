@@ -16,6 +16,7 @@ import {
   switchBillingCycle,
   cancelSubscription,
   reactivateSubscription,
+  getPaymentStatus,
   pauseSubscription,
   resumeSubscription,
   setPreference,
@@ -37,6 +38,7 @@ import {
   makePreState,
   setPendingCheckout,
   clearPendingCheckout,
+  getPendingCheckout,
   resolveResumeAction,
   isAbandonedReactivation,
 } from '../../lib/pending-checkout'
@@ -214,18 +216,69 @@ function openUpgrade(plan: string) {
     }
   }
 
+  /**
+   * True when an earlier reactivation payment can still be paid, or is paid but not processed yet:
+   * this call then handled the click, and no second payment may be started.
+   */
+  async function resumeOpenReactivation(): Promise<boolean> {
+    const pending = getPendingCheckout()
+    if (!pending?.paymentId || !isAbandonedReactivation(pending, sub)) return false
+    let status: string
+    try {
+      status = (await getPaymentStatus(pending.paymentId)).status
+    } catch (err) {
+      // The server does not know this payment for this account, so there is nothing to wait for.
+      if (err instanceof ApiError && err.status === 404) return false
+      throw err
+    }
+    if (status === 'canceled' || status === 'failed' || status === 'expired') return false
+    if (status === 'open' && pending.url) {
+      window.location.href = pending.url
+      return true
+    }
+    showToast({
+      icon: 'clock',
+      title: 'Your earlier payment is still being checked',
+      description: 'We have not started a new one, so you do not pay twice. Try again in a few minutes.',
+    })
+    await loadData()
+    return true
+  }
+
   async function handleReactivate() {
     setReactivateLoading(true)
     try {
+      if (await resumeOpenReactivation()) return
       const result = await reactivateSubscription()
       if (result.requires_payment) {
+        // The paid period is still running, so the saved payment method is what fails. This payment
+        // would charge a full new period from today and drop the time already paid for. Replacing
+        // the payment method charges nothing, and Reactivate then continues at the period end.
+        const periodEnd = sub?.current_period_end
+        if (periodEnd && Date.parse(periodEnd) > Date.now() && (sub?.mollie_amount_cents ?? 0) > 0) {
+          showToast({
+            icon: 'x',
+            title: 'Your saved payment method no longer works',
+            description: `Add a card under Payment method on this page, which charges nothing. Then choose Reactivate again. You have paid until ${formatDate(periodEnd)}.`,
+            danger: true,
+          })
+          return
+        }
         // task 0957 (spec §3.3 item 1, "on EVERY path"): reactivate's fresh-
         // payment fallback redirected to a hosted checkout with NO persisted
         // intent at all — the ONE plan/cycle-affecting checkout redirect in
         // this file that skipped it. Same pattern as every other checkout
         // call site: snapshot pre-state + target before leaving the page.
         // The row's plan, not `effectivePlan`: that reads 'free' once the paid period has elapsed.
-        setPendingCheckout('plan', sub?.plan ?? effectivePlan, sub?.billing_cycle ?? 'monthly', makePreState(sub), result.payment_id)
+        // No mandate method: this is a new payment, not a charge on the old mandate.
+        setPendingCheckout(
+          'plan',
+          sub?.plan ?? effectivePlan,
+          sub?.billing_cycle ?? 'monthly',
+          { ...makePreState(sub), mandateMethod: null },
+          result.payment_id,
+          result.url,
+        )
         window.location.href = result.url
         return
       }

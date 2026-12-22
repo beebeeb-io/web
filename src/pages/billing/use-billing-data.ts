@@ -57,6 +57,7 @@ import {
   type PendingCheckout,
   clearPendingCheckout,
   getPendingCheckout,
+  isReactivation,
 } from '../../lib/pending-checkout'
 import {
   reflectsUpgrade as reflectsUpgradeCore,
@@ -216,12 +217,17 @@ export function useBillingData() {
   // The intent's mandate method drives SEPA-aware copy from the very first frame
   // (before any subscription refetch lands). directdebit = settles over days.
   const intentMandate = intentRef.current?.pre.mandateMethod ?? null
+  // Pinned like the intent: the return card still needs it after the intent is resolved.
+  const [returnIsReactivation] = useState(() => intentRef.current !== null && isReactivation(intentRef.current))
   // Checkout watchdog — detects abandoned checkouts
   const [pendingCheckout, setPendingCheckoutState] = useState<PendingCheckout | null>(null)
 
   useEffect(() => {
     if (showUpgraded || searchParams.get('cancelled') === 'true') {
-      clearPendingCheckout()
+      // Mollie returns here whether or not the person paid. A reactivation keeps its record until
+      // the plan is active: it is what stops a second payment while this one can still be paid.
+      const pending = getPendingCheckout()
+      if (!pending || !isReactivation(pending)) clearPendingCheckout()
       setPendingCheckoutState(null)
     } else {
       const pending = getPendingCheckout()
@@ -302,6 +308,7 @@ export function useBillingData() {
       // The upgrade is confirmed — the intent has done its job. Clear it so a
       // later reload / back-forward does not re-arm against a now-stale record.
       clearPendingCheckout()
+      setPendingCheckoutState(null)
       intentRef.current = null
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
@@ -318,6 +325,7 @@ export function useBillingData() {
     let attempt = 0
     const poll = async () => {
       if (cancelled) return
+      let paymentEnded = false
       try {
         // Reconcile-on-load = source of truth (task 0957, spec §3.3 item 2).
         // On the FIRST check only (mount / Mollie return — not every poll
@@ -331,8 +339,13 @@ export function useBillingData() {
         // intent with no `paymentId`, a server that doesn't have this route
         // yet (404), or any other failure degrades silently to the unchanged
         // subscription-poll path below — never blocks confirmation.
-        if (attempt === 0 && intent?.paymentId) {
-          try { await getPaymentStatus(intent.paymentId) } catch { /* degrade to poll-only */ }
+        // A reactivation asks on every check: only the payment can say it was cancelled or refused.
+        const reactivating = intent !== null && isReactivation(intent)
+        if (intent?.paymentId && (attempt === 0 || reactivating)) {
+          try {
+            const { status } = await getPaymentStatus(intent.paymentId)
+            paymentEnded = reactivating && (status === 'canceled' || status === 'failed' || status === 'expired')
+          } catch { /* degrade to poll-only */ }
         }
         if (cancelled) return
         const latest = await getSubscription()
@@ -345,6 +358,10 @@ export function useBillingData() {
         // Transient fetch failure — keep polling until the deadline.
       }
       if (cancelled) return
+      if (paymentEnded) {
+        if (showUpgraded) setUpgradeConfirm('failed')
+        return
+      }
       // Only the upgraded-return banner has a 30s "give up" deadline. A silent
       // reconcile (intent but no ?upgraded) just runs one immediate check and
       // a short poll, never forcing an `unconfirmed` banner.
@@ -702,7 +719,8 @@ export function useBillingData() {
   // For checkout-return banners, prefer the intent's captured mandate_method
   // (known on the first frame, before `sub` refetches) and fall back to the live
   // subscription (task 0946, F4). A SEPA charge is "settling", never "failed".
-  const checkoutIsSepa = intentMandate === 'directdebit' || isSepaMandate
+  // A reactivation is a new hosted payment, never a charge on the old mandate.
+  const checkoutIsSepa = !returnIsReactivation && (intentMandate === 'directdebit' || isSepaMandate)
 
   // Task 1605 — cancelling-panel copy (never-paid trial vs. paid cancel) and
   // the active-trial 25 GB cap. Pure helpers in ../lib/trial-limits-copy.ts.
@@ -911,6 +929,7 @@ export function useBillingData() {
     intentRef,
     intentReadRef,
     intentMandate,
+    returnIsReactivation,
     pendingCheckout,
     setPendingCheckoutState,
     resetMessageConsumedRef,

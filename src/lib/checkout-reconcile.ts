@@ -86,7 +86,7 @@ export function reflectsUpgradeNoIntent(s: Subscription): boolean {
 }
 
 /** What `upgradeConfirm` (billing.tsx's own banner state) may hold. */
-export type UpgradeConfirmState = 'finalizing' | 'complete' | 'unconfirmed'
+export type UpgradeConfirmState = 'finalizing' | 'complete' | 'unconfirmed' | 'failed'
 
 export interface ReconcileSignalOutcome {
   /** Clear the persisted pending-checkout intent AND the watchdog UI state

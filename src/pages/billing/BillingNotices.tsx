@@ -18,6 +18,7 @@ import { PLAN_META } from '../../lib/plan-constants'
 import {
   clearPendingCheckout,
   isAbandonedReactivation,
+  isReactivation,
 } from '../../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../../lib/trial-checkout'
 import { lapsedBannerCopy, lapsedHeading } from '../../lib/account-state'
@@ -60,6 +61,8 @@ export function BillingNotices() {
     convertLoading,
     showUpgraded,
     intentMandate,
+    returnIsReactivation,
+    reactivateLoading,
     pendingCheckout,
     setPendingCheckoutState,
     dismissUpgraded,
@@ -80,6 +83,7 @@ export function BillingNotices() {
     setConfirmNote,
     confirmOverdueIntent,
     handleResumeCheckout,
+    handleReactivate,
     handleConvertTrial,
     payNowState,
     payNowReturn,
@@ -149,7 +153,7 @@ export function BillingNotices() {
               </svg>
               <div className="flex-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
-                  {intentMandate === 'directdebit' ? 'Upgrade on its way' : 'Finalizing your upgrade'}
+                  {returnIsReactivation ? 'Reactivating your plan' : intentMandate === 'directdebit' ? 'Upgrade on its way' : 'Finalizing your upgrade'}
                 </div>
                 <h2 className="text-xl font-bold text-ink leading-snug mb-1">
                   {intentMandate === 'directdebit' ? 'Your SEPA debit is settling' : 'Confirming your payment'}
@@ -174,15 +178,21 @@ export function BillingNotices() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
-                    Upgrade complete
+                    {returnIsReactivation ? 'Plan reactivated' : 'Upgrade complete'}
                   </div>
                   <h2 className="text-xl font-bold text-ink leading-snug mb-1">
-                    Welcome to {meta.label}
+                    {returnIsReactivation ? <>Your {meta.label} plan is active again</> : <>Welcome to {meta.label}</>}
                   </h2>
                   <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
-                    Your vault just got bigger. You now have{' '}
-                    <span className="font-semibold text-ink">{formatStorageSI(totalStorageBytes)}</span>{' '}
-                    of encrypted storage — stored in the EU.
+                    {returnIsReactivation ? (
+                      sub?.current_period_end && <>It renews on {formatDate(sub.current_period_end)}.</>
+                    ) : (
+                      <>
+                        Your vault just got bigger. You now have{' '}
+                        <span className="font-semibold text-ink">{formatStorageSI(totalStorageBytes)}</span>{' '}
+                        of encrypted storage — stored in the EU.
+                      </>
+                    )}
                   </p>
                   <BBButton
                     variant="amber"
@@ -212,6 +222,34 @@ export function BillingNotices() {
           </div>
         )}
 
+        {showUpgraded && upgradeConfirm === 'failed' && (
+          <div role="alert" className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1">
+                <h2 className="text-lg font-bold text-ink leading-snug mb-1">The payment was not completed</h2>
+                <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
+                  Your plan is not reactivated.
+                  {sub?.current_period_end && (
+                    remainingDays(sub.current_period_end) > 0
+                      ? <> It is still set to end on {formatDate(sub.current_period_end)}.</>
+                      : <> It ended on {formatDate(sub.current_period_end)}.</>
+                  )}
+                </p>
+                <BBButton size="sm" variant="amber" disabled={reactivateLoading} onClick={() => void handleReactivate()}>
+                  {reactivateLoading ? 'Reactivating...' : 'Try again'}
+                </BBButton>
+              </div>
+              <button
+                onClick={dismissUpgraded}
+                className="text-ink-3 hover:text-ink transition-colors mt-0.5 shrink-0"
+                aria-label="Dismiss"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {showUpgraded && upgradeConfirm === 'unconfirmed' && (
           <div className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
             <div className="flex items-start justify-between gap-4">
@@ -232,6 +270,8 @@ export function BillingNotices() {
                 <p className="text-[13.5px] text-ink-2 leading-relaxed">
                   {checkoutIsSepa
                     ? 'Your payment was charged to your SEPA mandate. SEPA debits settle in a few days — your upgrade activates automatically once it clears. You can safely leave this page; this updates on its own.'
+                    : returnIsReactivation
+                    ? 'If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, close this message and choose Continue.'
                     : 'Your payment is still settling with our processor — this can take a moment. This page updates automatically the instant it confirms, so there is nothing else you need to do.'}
                 </p>
               </div>
@@ -276,7 +316,7 @@ export function BillingNotices() {
                 ) : pendingCheckout.kind === 'trial' ? (
                   <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
                 ) : isAbandonedReactivation(pendingCheckout, sub) ? (
-                  <>You started reactivating your plan but didn't complete checkout.</>
+                  <>The payment to reactivate your plan is not complete yet.</>
                 ) : pendingCheckout.plan !== effectivePlan ? (
                   <>You started upgrading to <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't complete checkout.</>
                 ) : (
@@ -294,7 +334,11 @@ export function BillingNotices() {
                 </BBButton>
               )}
               <button
-                onClick={() => { clearPendingCheckout(); setPendingCheckoutState(null) }}
+                onClick={() => {
+                  // Hiding a reactivation keeps its record, or Reactivate could start a second payment.
+                  if (!isReactivation(pendingCheckout)) clearPendingCheckout()
+                  setPendingCheckoutState(null)
+                }}
                 className="text-ink-3 hover:text-ink transition-colors shrink-0"
                 aria-label="Dismiss"
               >

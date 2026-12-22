@@ -65,6 +65,9 @@ export interface PendingCheckout {
   ts: number
   // task 0957 — the provider checkout id, when known. See the module doc.
   paymentId?: string
+  // The hosted checkout page. Stored for a reactivation, so Continue reopens this payment
+  // instead of starting a second one.
+  url?: string
 }
 
 export function makePreState(sub: Subscription | null | undefined): CheckoutPreState {
@@ -85,11 +88,12 @@ export function setPendingCheckout(
   cycle: string,
   pre: CheckoutPreState,
   paymentId?: string,
+  url?: string,
 ) {
   try {
     localStorage.setItem(
       PENDING_CHECKOUT_KEY,
-      JSON.stringify({ kind, plan, cycle, pre, ts: Date.now(), paymentId } satisfies PendingCheckout),
+      JSON.stringify({ kind, plan, cycle, pre, ts: Date.now(), paymentId, url } satisfies PendingCheckout),
     )
   } catch { /* storage unavailable — watchdog/reconcile simply won't fire */ }
 }
@@ -153,11 +157,20 @@ export function resolveResumeAction(
   return { kind: 'switch-cycle', cycle: pending.cycle === 'yearly' ? 'yearly' : 'monthly' }
 }
 
-/** True when the saved checkout is the payment `POST /billing/reactivate` asked for, still unpaid. */
-export function isAbandonedReactivation(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
+/** True when the saved checkout is the payment `POST /billing/reactivate` asked for: the same plan and cycle, bought while cancelling. */
+export function isReactivation(pending: PendingCheckout): boolean {
   return (
     pending.kind === 'plan' &&
     pending.pre.status === 'cancelling' &&
+    pending.plan === pending.pre.plan &&
+    pending.cycle === (pending.pre.cycle ?? 'monthly')
+  )
+}
+
+/** A reactivation (see above) that the subscription does not reflect yet. */
+export function isAbandonedReactivation(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
+  return (
+    isReactivation(pending) &&
     sub?.status === 'cancelling' &&
     pending.plan === sub.plan &&
     pending.cycle === (sub.billing_cycle ?? 'monthly')
@@ -187,6 +200,7 @@ export function getPendingCheckout(): PendingCheckout | null {
       pre: data.pre ?? makePreState(null),
       ts: data.ts,
       paymentId: typeof data.paymentId === 'string' ? data.paymentId : undefined,
+      url: typeof data.url === 'string' ? data.url : undefined,
     }
   } catch { return null }
 }

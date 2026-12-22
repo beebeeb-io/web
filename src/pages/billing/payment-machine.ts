@@ -22,8 +22,8 @@ export type CancelFlowState = 'idle' | 'pause' | 'confirm'
 /** Which cycle-switch confirmation card is open, if any. */
 export type CycleSwitchTarget = 'monthly' | 'yearly'
 
-/** What the post-checkout redirect banner may claim. */
-export type CheckoutReturnState = 'finalizing' | 'complete' | 'unconfirmed'
+/** What the post-checkout redirect banner may claim. 'failed' = a reactivation payment that ended unpaid. */
+export type CheckoutReturnState = 'finalizing' | 'complete' | 'unconfirmed' | 'failed'
 
 export interface BillingFlowState {
   readonly cancelFlow: CancelFlowState
