@@ -80,7 +80,7 @@ export async function memberUploadFiles(
   parentId: string | null,
   files: File[],
   onProgress: (name: string, p: UploadProgress) => void,
-): Promise<{ added: number; failed: number }> {
+): Promise<{ added: number; failed: string[] }> {
   if (!memberPermissions(ctx.level).canUpload) {
     throw new Error("This link can't add files.")
   }
@@ -94,7 +94,8 @@ export async function memberUploadFiles(
   }
 
   let added = 0
-  let failed = 0
+  /** Names of the files that did not make it. */
+  const failed: string[] = []
   for (const file of files) {
     try {
       // L13 (SF-0001, T5.1): the member's create is an F id minted by core;
@@ -118,7 +119,7 @@ export async function memberUploadFiles(
       )
       added += 1
     } catch {
-      failed += 1
+      failed.push(file.name)
     }
   }
   return { added, failed }

@@ -204,10 +204,12 @@ export function SettingsImport() {
     }
 
     setImportPhase('done')
+    const failed = localFailed.length
     showToast({
-      icon: 'check',
-      title: 'Import complete',
-      description: `${rawQueue.length} files imported${localFailed.length > 0 ? ` · ${localFailed.length} failed` : ''}`,
+      icon: failed > 0 ? 'x' : 'check',
+      title: failed > 0 ? 'Import finished with errors' : 'Import complete',
+      description: `${rawQueue.length - failed} files imported${failed > 0 ? ` · ${failed} failed` : ''}`,
+      danger: failed > 0,
     })
   }
 
@@ -544,18 +546,27 @@ export function SettingsImport() {
 
         {/* Import complete summary */}
         {importPhase === 'done' && (
-          <div className="rounded-xl border border-green/30 bg-green/5 px-5 py-4 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-green/10 flex items-center justify-center shrink-0">
-              <Icon name="check" size={16} className="text-green" />
+          <div className={`rounded-xl border px-5 py-4 flex items-center gap-3 ${failedPaths.length > 0 ? 'border-red/30 bg-red/5' : 'border-green/30 bg-green/5'}`}>
+            <div className={`w-8 h-8 rounded-full ${failedPaths.length > 0 ? 'bg-red/10' : 'bg-green/10'} flex items-center justify-center shrink-0`}>
+              <Icon name={failedPaths.length > 0 ? 'x' : 'check'} size={16} className={failedPaths.length > 0 ? 'text-red' : 'text-green'} />
             </div>
-            <div className="flex-1">
-              <div className="text-[13px] font-semibold text-ink">Import complete</div>
+            <div className="flex-1 min-w-0">
+              <div className="text-[13px] font-semibold text-ink">
+                {failedPaths.length > 0 ? 'Import finished with errors' : 'Import complete'}
+              </div>
               <div className="text-[12px] text-ink-3">
                 {importQueue.filter(f => f.status === 'done').length} files imported
                 {failedPaths.length > 0 && ` · ${failedPaths.length} failed`}
                 {skippedDocs > 0 && ` · ${skippedDocs} Google Doc${skippedDocs !== 1 ? 's' : ''} skipped`}
                 {` · ${fmtBytes(doneBytes)} transferred`}
               </div>
+              {failedPaths.length > 0 && (
+                <ul className="mt-2 max-h-40 overflow-y-auto text-[11.5px] text-red" aria-label="Files that failed">
+                  {importQueue.filter(f => f.status === 'failed').map(f => (
+                    <li key={f.path} className="break-words">{f.name}{f.error ? ` · ${f.error}` : ''}</li>
+                  ))}
+                </ul>
+              )}
             </div>
             <BBButton size="sm" variant="ghost" onClick={() => { setImportPhase('idle'); setActiveProvider(null) }}>
               Done

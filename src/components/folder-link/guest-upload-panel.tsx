@@ -5,7 +5,7 @@
  * so a rejection is never silent. The name prompt is asked once per browser per
  * folder; skipping is remembered for the session.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '../icons'
 import { useBrowseFiles, useBrowseFolders, type FolderFile } from '../upload-zone'
@@ -17,6 +17,7 @@ import {
   type GuestUploadTask,
 } from '../../lib/guest-upload'
 import { readActorName, readActorNameCiphertext, storeActorName, storeActorNameSkipped } from '../../lib/guest-actor-name'
+import { useLeaveWarning } from '../../hooks/use-leave-warning'
 import { ActorNamePrompt } from './actor-name-prompt'
 
 /** The panel does not exist for a view-only link. */
@@ -84,9 +85,11 @@ export function GuestUploadPanel(props: {
   dropped?: { seq: number; tasks: GuestUploadTask[] } | null
 }) {
   const visible = panelVisible(props.level)
-  const [rows, setRows] = useState<Map<string, GuestUploadState>>(new Map())
+  // Per task, not per name: one batch can hold two files with the same name.
+  const [rows, setRows] = useState<Map<GuestUploadTask, GuestUploadState>>(new Map())
   const [busy, setBusy] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
+  /** The batch that waits for the guest's name; empty once it is being sent. */
   const pending = useRef<GuestUploadTask[]>([])
   // The stored name is read from localStorage asynchronously; a drop that
   // arrives before the read resolves must not be mistaken for a first visit
@@ -96,6 +99,10 @@ export function GuestUploadPanel(props: {
   const encryptedNameRef = useRef<string | null>(null)
   const askedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  // Read by `start`, which a drop can reach before `busy` has rendered.
+  const busyRef = useRef(false)
+
+  useLeaveWarning(busy)
 
   useEffect(() => {
     if (!visible) return
@@ -116,16 +123,15 @@ export function GuestUploadPanel(props: {
     }
   }, [visible, props.folderId, props.folderKey])
 
-  const keyFor = (task: GuestUploadTask) => task.relativePath ?? task.file.name
-
   const run = useCallback(
-    async (tasks: GuestUploadTask[], actorNameEncrypted: string | null) => {
+    async (actorNameEncrypted: string | null) => {
+      const tasks = pending.current
       if (tasks.length === 0) return
+      pending.current = []
+      busyRef.current = true
       setBusy(true)
       setError(null)
-      const initial = new Map<string, GuestUploadState>()
-      for (const task of tasks) initial.set(keyFor(task), { name: 'queued' })
-      setRows(initial)
+      setRows(new Map())
       try {
         const result = await uploadGuestFiles({
           token: props.token,
@@ -137,18 +143,14 @@ export function GuestUploadPanel(props: {
           siblingNames: props.siblingNames,
           actorNameEncrypted,
           onEvent: (event) => {
-            const key = event.relativePath ?? event.name
-            setRows((current) => {
-              const next = new Map(current)
-              next.set(key, event.state)
-              return next
-            })
+            setRows((current) => new Map(current).set(event.task, event.state))
           },
         })
         if (result.added > 0) props.onUploaded()
       } catch {
         setError('The upload did not finish.')
       } finally {
+        busyRef.current = false
         setBusy(false)
       }
     },
@@ -166,7 +168,16 @@ export function GuestUploadPanel(props: {
   const start = useCallback(
     (tasks: GuestUploadTask[]) => {
       if (!visible || tasks.length === 0) return
-      props.setQueue(tasks)
+      if (busyRef.current) {
+        // A second batch would replace the rows of this one and hide what failed.
+        setError('These files were not added. Wait for the current upload, then drop them again.')
+        return
+      }
+      const waiting = pending.current.length > 0
+      pending.current = [...pending.current, ...tasks]
+      props.setQueue(pending.current)
+      // The first drop is still waiting for the name; these files go along with it.
+      if (waiting) return
       void (async () => {
         await nameRead.current
         const next = decideBatch({
@@ -177,11 +188,10 @@ export function GuestUploadPanel(props: {
         })
         if (next.kind === 'ask') {
           // No request is made before the guest answers.
-          pending.current = tasks
           setPromptOpen(true)
           return
         }
-        await run(tasks, next.actorNameEncrypted)
+        await run(next.actorNameEncrypted)
       })()
     },
     [visible, props, run],
@@ -202,7 +212,6 @@ export function GuestUploadPanel(props: {
   const folderBrowse = useBrowseFolders((entries) => start(tasksFromFolderFiles(entries)))
 
   const queue = props.queue
-  const rowKeys = useMemo(() => queue.map(keyFor), [queue])
   if (!visible) return null
 
   return (
@@ -211,12 +220,20 @@ export function GuestUploadPanel(props: {
         open={promptOpen}
         onSubmit={(name) => {
           setPromptOpen(false)
-          askedRef.current = true
-          storedNameRef.current = name
-          void storeActorName(props.folderId, props.folderKey, name).then((encrypted) => {
-            encryptedNameRef.current = encrypted
-            void run(pending.current, encrypted)
-          })
+          setError(null)
+          void storeActorName(props.folderId, props.folderKey, name).then(
+            (encrypted) => {
+              askedRef.current = true
+              storedNameRef.current = name
+              encryptedNameRef.current = encrypted
+              void run(encrypted)
+            },
+            () => {
+              // The files keep waiting: the guest can try again or skip.
+              setError('Your name could not be saved. Try again or skip.')
+              setPromptOpen(true)
+            },
+          )
         }}
         onSkip={() => {
           setPromptOpen(false)
@@ -224,7 +241,7 @@ export function GuestUploadPanel(props: {
           storedNameRef.current = ''
           encryptedNameRef.current = null
           storeActorNameSkipped(props.folderId)
-          void run(pending.current, null)
+          void run(null)
         }}
       />
 
@@ -264,14 +281,14 @@ export function GuestUploadPanel(props: {
         </p>
       ) : null}
 
-      {rowKeys.length > 0 ? (
+      {queue.length > 0 ? (
         <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-paper" aria-label="Uploads">
           {queue.map((task, index) => {
-            const state = rows.get(rowKeys[index]) ?? { name: 'queued' as const }
+            const state = rows.get(task) ?? { name: 'queued' as const }
             const rejected = state.name === 'rejected'
             return (
               <li
-                key={`${rowKeys[index]}-${index}`}
+                key={index}
                 className="relative flex items-center justify-between gap-3 px-3 py-2 text-[13px] md:px-4"
                 data-state={state.name}
               >

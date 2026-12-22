@@ -276,13 +276,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
           description: userFriendlyError(err),
           danger: true,
         })
-        setUploads((prev) =>
-          prev.map((u) =>
-            u.id === uploadId
-              ? { ...u, stage: 'Queued' as const, progress: 0 }
-              : u,
-          ),
-        )
+        // Nothing is running any more, so no "Queued" card: what can still be
+        // resumed goes back on the paused banner.
+        setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+        const kept = await findByFingerprint(fingerprint).catch(() => null)
+        if (kept) setPausedUploads((prev) => (prev.some((u) => u.fileId === kept.fileId) ? prev : [...prev, kept]))
       }
     }
   }
@@ -556,16 +554,16 @@ export function useDriveUploads(params: DriveUploadsParams) {
       return
     }
 
-    // Replace mode uses the existing file's ID for versioning; a create
-    // proposes the id core minted for it (L13), never a JS-made one.
-    const identity = replaceFileId ? null : await mintUploadIdentity(getMasterKey(), 'owner')
-    const fileId = replaceFileId ?? identity!.idText
-    const fileKey = identity?.fileKey ?? (await getFileKey(fileId))
-
     const abortController = new AbortController()
     uploadAbortRef.current.set(uploadId, abortController)
 
     try {
+      // Replace mode uses the existing file's ID for versioning; a create
+      // proposes the id core minted for it (L13), never a JS-made one. Inside
+      // the try: a failure here must show as failed, not stay "Queued".
+      const identity = replaceFileId ? null : await mintUploadIdentity(getMasterKey(), 'owner')
+      const fileId = replaceFileId ?? identity!.idText
+      const fileKey = identity?.fileKey ?? (await getFileKey(fileId))
       if (replaceFileId) {
         // SF-0002 review: the row may be read-only from its CONTENT alone; a
         // version gate needs chunk 0 checked, not only a mark set on open.

@@ -470,7 +470,7 @@ export function useDriveActions(params: DriveActionsParams) {
     setBulkZipProgress({ done: 0, total })
 
     try {
-      const { errorCount } = await downloadAsZip(
+      const { errorCount, fileCount } = await downloadAsZip(
         selectedItems,
         (f) => getFileKeyForFile(f, { plaintextChunk: true }),
         {
@@ -486,6 +486,9 @@ export function useDriveActions(params: DriveActionsParams) {
           description: `${errorCount} file${errorCount !== 1 ? 's' : ''} failed — see _errors.txt inside the zip.`,
           danger: true,
         })
+      } else if (fileCount === 0) {
+        // Only empty folders: no archive was made.
+        showToast({ icon: 'download', title: 'Nothing to download', description: 'Select at least one file to download.' })
       } else {
         showToast({ icon: 'download', title: 'ZIP downloaded', description: `${total} item${total !== 1 ? 's' : ''} packaged successfully.` })
       }

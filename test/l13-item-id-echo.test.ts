@@ -215,7 +215,7 @@ describe('A7: a create whose init answers a different id aborts at every upload 
       [new File(['z'], 'z.txt')],
       () => {},
     )
-    expect(result).toEqual({ added: 0, failed: 1 })
+    expect(result).toMatchObject({ added: 0, failed: [expect.any(String)] })
     expectNothingWritten()
   })
 })

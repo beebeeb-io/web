@@ -243,7 +243,9 @@ export async function uploadGuestFiles(args: {
   tasks: GuestUploadTask[]
   siblingNames: Map<string, string>
   actorNameEncrypted: string | null
-  onEvent: (task: {
+  onEvent: (event: {
+    /** The task as it was passed in: two files can share a name. */
+    task: GuestUploadTask
     relativePath: string | null
     name: string
     state: GuestUploadState
@@ -281,6 +283,7 @@ export async function uploadGuestFiles(args: {
   for (const task of args.tasks) {
     if (args.signal?.aborted) {
       args.onEvent({
+        task,
         relativePath: task.relativePath,
         name: task.file.name,
         state: { name: 'rejected', reason: 'network', message: rejectMessage('network') },
@@ -294,7 +297,7 @@ export async function uploadGuestFiles(args: {
     const dirPath = slash >= 0 ? relative.slice(0, slash) : ''
     const desired = slash >= 0 ? relative.slice(slash + 1) : relative
     const report = (state: GuestUploadState) =>
-      args.onEvent({ relativePath: task.relativePath, name: desired, state })
+      args.onEvent({ task, relativePath: task.relativePath, name: desired, state })
 
     try {
       const parent = await ensureDirectory(dirPath)
