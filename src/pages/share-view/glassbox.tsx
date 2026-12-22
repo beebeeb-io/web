@@ -248,7 +248,7 @@ export function ServerViewPanel({
           {/* Footer */}
           <div className="px-3.5 py-2.5 bg-paper-2 border-t border-line text-[11px] text-ink-3 leading-relaxed">
             The difference is <span className="font-mono text-[10.5px] text-ink-2">AES-256-GCM</span> decryption,
-            running entirely in your browser. Beebeeb never holds the key.
+            running entirely in your browser. Beebeeb cannot read the key.
           </div>
         </div>
       )}

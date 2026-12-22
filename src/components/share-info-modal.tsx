@@ -139,16 +139,6 @@ export function ShareInfoModal({
     }
   }, [onRevoked, showToast])
 
-  // NOTE (0709): this modal deliberately does NOT offer "Copy link". The share's
-  // decryption key (K_c) is generated at creation and stored NOWHERE — so the
-  // only correct link is the one the owner copied at creation time. The previous
-  // code rebuilt `#key=` from the FILE KEY, which is the wrong key for the
-  // double-encrypted shares we create today (the recipient unwraps wrapped_file_key
-  // with K_c, not the file key) — every such link failed to decrypt while a toast
-  // claimed "Includes the decryption key." That confidently-wrong UI is removed.
-  // Re-copyable links return with the server-synced owner-wrapped K_c (0709 A+);
-  // until then this surface states the situation honestly.
-
   if (!isOpen) return null
 
   return (
@@ -270,16 +260,19 @@ export function ShareInfoModal({
 
         {/* Footer */}
         <div className="px-5 py-3 bg-paper-2 border-t border-line flex items-center justify-between gap-3">
-          <p className="text-[11px] text-ink-4 leading-snug">
-            The decryption key lives only in the link you copied when you created
-            the share — never on our servers, and not here.
-          </p>
+          {/* Only true for a link we can copy again; the others say so in their row. */}
+          {shares.some((share) => canRebuildShareLink(share, isUnlocked)) && (
+            <p className="text-[11px] text-ink-4 leading-snug">
+              We cannot read the key. We keep only a copy locked with your master
+              key, so you can copy the link again.
+            </p>
+          )}
           {onCreateNew && (
             <BBButton
               variant="amber"
               size="sm"
               onClick={() => { onCreateNew(); onClose() }}
-              className="gap-1.5 shrink-0"
+              className="gap-1.5 shrink-0 ml-auto"
             >
               <Icon name="plus" size={12} />
               Create new share

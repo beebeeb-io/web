@@ -110,9 +110,7 @@ export function TrustDetailsPanel({
 
   const details: Array<{ label: string; value: string; mono?: boolean }> = [
     { label: 'Algorithm', value: cipher, mono: true },
-    { label: 'Key source', value: 'Derived from file ID' },
     { label: 'Encrypted at', value: formatTimestamp(file.createdAt) },
-    { label: 'Encrypted by', value: 'This browser' },
     { label: 'Stored in', value: country ?? region },
     { label: 'File size', value: formatBytes(file.sizeBytes), mono: true },
   ]
@@ -183,10 +181,7 @@ export function TrustDetailsPanel({
               {/* Honest copy */}
               <div className="px-xl py-lg border-b border-line">
                 <p className="text-[13px] text-ink-2 leading-snug">
-                  Key never left your device.
-                </p>
-                <p className="text-[13px] text-ink-2 leading-snug mt-1.5">
-                  We store ciphertext. We can&rsquo;t read it.
+                  Encrypted before upload. We cannot read it.
                 </p>
               </div>
             </>

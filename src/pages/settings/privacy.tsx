@@ -388,7 +388,7 @@ function DeleteAccountCard() {
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1 min-w-0">
           <p className="text-[13px] text-ink-2 leading-relaxed">
-            Permanently destroys your encryption keys and all data. This cannot be undone — we do not have your encryption keys and cannot recover anything.
+            Permanently deletes your account and all your data. It can't be restored by you or by Beebeeb.
           </p>
           <p className="text-[11px] text-ink-4 mt-2">GDPR Article 17 — right to erasure.</p>
         </div>

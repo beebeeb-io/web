@@ -88,7 +88,7 @@ function ConfirmDeleteDialog({ open, count, onConfirm, onCancel }: ConfirmDelete
           <div className="flex items-start gap-2.5 px-3 py-2.5 mb-lg rounded-md border border-red-border bg-red-bg">
             <Icon name="shield" size={12} className="text-red mt-0.5 shrink-0" />
             <p className="text-[12px] text-ink-2 leading-relaxed">
-              This will permanently delete {count} file{count !== 1 ? 's' : ''}. Your vault key{count !== 1 ? 's' : ''} for {count !== 1 ? 'these files' : 'this file'} will be destroyed. This cannot be undone.
+              This will permanently delete {count} file{count !== 1 ? 's' : ''}. {count !== 1 ? 'They' : 'It'} can't be restored by you or by Beebeeb.
             </p>
           </div>
           <div className="flex gap-2 justify-end">
@@ -357,7 +357,7 @@ export function Trash() {
       showToast({
         icon: 'trash',
         title: `Permanently deleted ${erased.size} file${erased.size !== 1 ? 's' : ''}`,
-        description: 'Vault keys destroyed. Data is unrecoverable.',
+        description: `${erased.size !== 1 ? 'They' : 'It'} can't be restored by you or by Beebeeb.`,
       })
     } catch (err) {
       const message =
@@ -499,7 +499,7 @@ export function Trash() {
           <div className="flex-1">
             <div className="text-sm font-semibold text-ink">Trash</div>
             <div className="text-[11px] text-ink-3">
-              Items auto-shredded 30 days after deletion -- your vault key is destroyed last
+              Items are permanently deleted after 30 days in Trash
             </div>
           </div>
           <div className="flex gap-2">
