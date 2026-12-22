@@ -153,6 +153,24 @@ export class ClientMetaKey {
 }
 
 /**
+ * One call at a time. `masterKey` is the 32-byte account key; `nowMs` is `Date.now()`.
+ */
+export class KeyEntryFlow {
+    free(): void;
+    [Symbol.dispose](): void;
+    abandon(): void;
+    constructor();
+    resume(status: number | null | undefined, body_text: string): any;
+    reveal(master_key: Uint8Array): any;
+    status(master_key: Uint8Array, now_ms: number): any;
+    /**
+     * `draft`: the bytes of `WasmSignupCeremony.keyEntryDraft`.
+     */
+    storeDraft(master_key: Uint8Array, draft: Uint8Array, now_ms: number): any;
+    storeWords(master_key: Uint8Array, words: string, email: string, api_base: string, user_id: string, now_ms: number): any;
+}
+
+/**
  * `new PhraseRecovery(policyStatus, policyBody, email, phrase)`; `start()` then
  * `onStartResponse`, `evaluate`, `breachRequest` / `onBreachResponse`, `setPassword` (a request),
  * `onRegisterResponse` (a request), `onFinalizeResponse` (`{kind: "signed_in", sessionToken,
@@ -1109,6 +1127,12 @@ export class WasmSignupCeremony {
      */
     finishRegistration(server_message: Uint8Array): any;
     /**
+     * The new account's key entry, sealed, for `KeyEntryFlow.storeDraft`. Given once, after
+     * `accountCreated`; `undefined` before that and on every later call. It holds no readable
+     * word. `nowMs` is `Date.now()`.
+     */
+    keyEntryDraft(email: string, api_base: string, user_id: string, now_ms: number): Uint8Array | undefined;
+    /**
      * `min_length` = `policy.password.min_length`; `email_verification_required`
      * = the document lists a required `verify_email_code`; `verify_word_count`
      * = `policy.recovery_phrase.verify_word_count`; `breach_check_required` =
@@ -1462,6 +1486,11 @@ export function backupStopWords(reason: string, device: string, folder: string):
 export function buildShareLink(app_url: string, token: string, key: string, route?: string | null): string;
 
 /**
+ * The request for the public plan catalog: `{method, path, body, needsSession}`.
+ */
+export function catalogRequest(): any;
+
+/**
  * Check one server-provided name (a single component, never a path).
  *
  * `portable` selects the strict cross-platform rule set (what a pulled tree or
@@ -1634,6 +1663,11 @@ export function decrypt_note(file_key: Uint8Array, note_encrypted: string): stri
  * file key (thumbnails stored before the switch).
  */
 export function decrypt_thumbnail(file_key: Uint8Array, frame: Uint8Array): Uint8Array;
+
+/**
+ * The built-in catalog, as JSON.
+ */
+export function defaultCatalog(): string;
 
 /**
  * Stretch a folder-link passphrase (Argon2id over the canonical NFC form,
@@ -1982,6 +2016,11 @@ export function newOwnerItemId(master_key: Uint8Array): WasmNewItemId;
 export function normalizeEmail(raw: string): string;
 
 /**
+ * Merge a catalog with the store's products (see the uniffi `offers_merge`). Returns Offers JSON.
+ */
+export function offersMerge(catalog_json: string, source: string, app: string, store_products_json: string): string;
+
+/**
  * Finish OPAQUE client login. Returns `{ message: Uint8Array, session_key: Uint8Array, export_key: Uint8Array }`.
  *
  * Normal login accepts only the current KSF version (1). A server-supplied
@@ -2095,6 +2134,11 @@ export function pacedUntilMs(start_ms: number, wire_bytes: number, kbps: number)
  * buckets exactly.
  */
 export function pairsAllowed(discovery: any, direction: string, pairs: any): boolean;
+
+/**
+ * The catalog JSON from the answer to `catalogRequest`.
+ */
+export function parseCatalog(status: number, body: string): string;
 
 /**
  * Decode a discovery body (`GET /api/v1/transfer/capabilities`). Returns
@@ -2658,6 +2702,7 @@ export interface InitOutput {
     readonly __wbg_authsignin_free: (a: number, b: number) => void;
     readonly __wbg_authstepup_free: (a: number, b: number) => void;
     readonly __wbg_clientmetakey_free: (a: number, b: number) => void;
+    readonly __wbg_keyentryflow_free: (a: number, b: number) => void;
     readonly __wbg_phraserecovery_free: (a: number, b: number) => void;
     readonly __wbg_sharecreatelink_free: (a: number, b: number) => void;
     readonly __wbg_sharecreaterequest_free: (a: number, b: number) => void;
@@ -2748,6 +2793,7 @@ export interface InitOutput {
     readonly backupStopV2: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly backupStopWords: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly buildShareLink: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly catalogRequest: (a: number) => void;
     readonly checkPathComponent: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly checkStorageBody: (a: number, b: number, c: number) => void;
     readonly checkStorageGet: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -2772,6 +2818,7 @@ export interface InitOutput {
     readonly decrypt_names: (a: number, b: number, c: number, d: number) => void;
     readonly decrypt_note: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly decrypt_thumbnail: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly defaultCatalog: (a: number) => void;
     readonly deriveFolderLinkPassphraseStretch: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly deriveSharedFolderIndexKey: (a: number, b: number, c: number, d: number) => void;
     readonly derive_file_key: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -2814,11 +2861,19 @@ export interface InitOutput {
     readonly isForeignItemId: (a: number, b: number, c: number) => void;
     readonly is_previewable: (a: number, b: number) => number;
     readonly is_previewable_by_extension: (a: number, b: number) => number;
+    readonly keyentryflow_abandon: (a: number) => void;
+    readonly keyentryflow_new: () => number;
+    readonly keyentryflow_resume: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_reveal: (a: number, b: number, c: number, d: number) => void;
+    readonly keyentryflow_status: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_storeDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly keyentryflow_storeWords: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly maxInFlightBytes: (a: number, b: number, c: number) => void;
     readonly mintGuestItemId: (a: number) => void;
     readonly newForeignItemId: (a: number, b: number, c: number) => void;
     readonly newOwnerItemId: (a: number, b: number, c: number) => void;
     readonly normalizeEmail: (a: number, b: number, c: number) => void;
+    readonly offersMerge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly opaque_login_finish: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly opaque_login_start: (a: number, b: number, c: number) => void;
     readonly opaque_registration_finish: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -2831,6 +2886,7 @@ export interface InitOutput {
     readonly ownerFileKeyForName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly pacedUntilMs: (a: number, b: number, c: number, d: number) => void;
     readonly pairsAllowed: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly parseCatalog: (a: number, b: number, c: number, d: number) => void;
     readonly parseDirectDiscovery: (a: number, b: number, c: number) => void;
     readonly parseRetryAfter: (a: number, b: number) => number;
     readonly parseShareLink: (a: number, b: number, c: number) => void;
@@ -3058,6 +3114,7 @@ export interface InitOutput {
     readonly wasmsignupceremony_emailTicketInvalidated: (a: number) => void;
     readonly wasmsignupceremony_emailVerified: (a: number) => void;
     readonly wasmsignupceremony_finishRegistration: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsignupceremony_keyEntryDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsignupceremony_new: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly wasmsignupceremony_pendingSteps: (a: number, b: number) => void;
     readonly wasmsignupceremony_phrase: (a: number, b: number) => void;
