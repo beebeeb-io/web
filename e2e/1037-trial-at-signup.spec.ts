@@ -130,6 +130,7 @@ async function installMocks(page: Page, partial: Partial<Mock>): Promise<Mock> {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return m.loggedIn ? json(route, AUTH_USER) : json(route, { error: 'unauthorized' }, 401)
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       m.calls.subscription += 1
       return json(route, m.sub(m.calls.subscription))
@@ -269,7 +270,7 @@ test.describe('1037 — trial with a payment mandate at signup', () => {
     await page.getByLabel('Street and house number').fill('Hoofdstraat 1')
     await page.getByLabel('Postal code').fill('6602 AB')
     await page.getByLabel('City').fill('Wijchen')
-    await expect(page.getByTestId('vat-gross')).toContainText('EUR 39.91', { timeout: 10_000 })
+    await expect(page.getByTestId('vat-gross')).toContainText('€39.91', { timeout: 10_000 })
     await expect(page.getByTestId('vat-preview-note')).toContainText(/after your 14-day trial/)
     await page.screenshot({ path: `${SHOTS}/1037-gate3-billing-details.png`, fullPage: true })
 

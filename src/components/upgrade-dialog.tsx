@@ -10,6 +10,7 @@ import { isSamePlanActiveError, samePlanConflictMessage } from '../lib/checkout-
 import { useDriveData } from '../lib/drive-data-context'
 import { handleBillingResetTestMode } from '../lib/billing-reset'
 import { BillingInfoStep } from './billing/BillingInfoStep'
+import { formatEuros } from '../lib/billing/money'
 import { dueTodayVatCaption } from '../lib/checkout-summary-copy'
 
 type BillingCycle = 'monthly' | 'yearly'
@@ -264,7 +265,7 @@ export function UpgradeDialog({
                 <span className="text-[13px] font-medium">Monthly</span>
               </div>
               <div className="font-mono text-[11px] text-ink-3 pl-[22px]">
-                EUR {monthlyTotal.toFixed(2)} / mo
+                {formatEuros(monthlyTotal)} / mo
               </div>
             </button>
             <button
@@ -289,11 +290,11 @@ export function UpgradeDialog({
                   Yearly
                 </span>
                 <BBChip variant="amber" className="ml-auto">
-                  Save EUR {yearlySavings.toFixed(2)}
+                  Save {formatEuros(yearlySavings)}
                 </BBChip>
               </div>
               <div className="font-mono text-[11px] text-ink-3 pl-[22px]">
-                EUR {yearlyTotal.toFixed(2)} / yr · EUR {monthlyEquiv.toFixed(2)} / mo equiv.
+                {formatEuros(yearlyTotal)} / yr · {formatEuros(monthlyEquiv)} / mo equiv.
               </div>
             </button>
           </div>
@@ -310,7 +311,7 @@ export function UpgradeDialog({
             <div className="flex items-baseline mb-0.5">
               <span className="text-[13px] opacity-70">Due today</span>
               <span className="font-mono text-base font-semibold text-amber ml-auto">
-                EUR {cycle === 'yearly' ? yearlyTotal.toFixed(2) : monthlyTotal.toFixed(2)}
+                {formatEuros(cycle === 'yearly' ? yearlyTotal : monthlyTotal)}
               </span>
             </div>
             <div className="text-[11px] opacity-60">

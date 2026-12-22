@@ -99,6 +99,7 @@ function installMocks(page: Page, sub: unknown, doc: unknown = null) {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })

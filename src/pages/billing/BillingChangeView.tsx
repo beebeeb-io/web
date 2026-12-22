@@ -52,6 +52,8 @@ export function BillingChangeView() {
     handleUpgradeOrTrial,
     handleUpdatePaymentMethod,
     handleStartTrial,
+    billedByApple,
+    purchase,
   } = useBillingModel()
   return (
     <>
@@ -91,7 +93,7 @@ export function BillingChangeView() {
                 starts with checkout.
               </p>
             )}
-            {planIntentTrialEligible ? (
+            {purchase !== 'open' ? null : planIntentTrialEligible ? (
               <BBButton
                 variant="amber"
                 size="md"
@@ -144,7 +146,8 @@ export function BillingChangeView() {
                 : 'Move to a different tier. Upgrades apply immediately; downgrades apply at your next renewal.'}
             </div>
           </div>
-          <div className="p-5">
+          {/* The last row holds the buttons: none while the web may not sell to this account. */}
+          <div className={purchase === 'open' ? 'p-5' : 'p-5 [&_tfoot]:hidden'}>
             <PlanComparisonTable
               // Task 1842: a no-card trial holds no plan, so no column is "Current", nothing is a
               // downgrade, and the upgrade rate limit (a subscription rule) does not apply.
@@ -168,7 +171,7 @@ export function BillingChangeView() {
             + mandate-reference fidelity as the summary view's payment-method
             card, instead of a misleading "Card" fallback — same field checks
             (type === 'directdebit' OR the mandate fields present) as above. */}
-        {effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
+        {!billedByApple && effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
           <PaymentMethodPanel
             variant="detailed"
             method={paymentMethod}

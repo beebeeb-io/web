@@ -100,7 +100,7 @@ export function trialCancelledSwitchNote(): string {
 /**
  * Case (a) — the honest "what happens next" line for a cycle switch during a
  * mandated trial. `newPriceLabel` is the already-formatted new price (e.g.
- * "EUR 54.95/yr"); `trialEndLabel` is the already-formatted trial end date.
+ * "€54.95"); `trialEndLabel` is the already-formatted trial end date.
  */
 export function mandatedTrialCycleSwitchNote(
   target: BillingCycle,

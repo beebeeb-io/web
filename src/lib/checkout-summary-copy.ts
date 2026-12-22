@@ -15,7 +15,9 @@
  * `vat_engine.rs` even cites a prior prod incident (0937) from treating
  * this same catalog price as net-excl-VAT and double-charging.
  */
+import { formatEuros } from './billing/money'
+
 export function dueTodayVatCaption(cycle: 'monthly' | 'yearly', amount: number): string {
   const unit = cycle === 'yearly' ? 'year' : 'month'
-  return `EUR ${amount.toFixed(2)} / ${unit} incl. VAT · cancel anytime`
+  return `${formatEuros(amount)} / ${unit} incl. VAT · cancel anytime`
 }

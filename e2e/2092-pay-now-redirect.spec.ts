@@ -160,6 +160,7 @@ function installMocks(page: Page, opts: MockOptions) {
       const r = opts.onPaymentStatus?.(id) ?? { status: 200, body: { payment_id: id, status: 'paid', converged: true, cached: false, checked: true } }
       return json(route, r.body, r.status)
     }
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, opts.sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })

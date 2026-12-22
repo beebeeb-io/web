@@ -13,7 +13,8 @@
 import { BBButton, Icon } from '@beebeeb/shared'
 import { cardTrialCancelCopy } from '../../lib/no-card-trial'
 import { TrialEndedCard, TrialStartCard, TrialUnavailableNote } from '../../components/no-card-trial'
-import { formatStorageSI } from '../../lib/format'
+import { PurchaseGateNotice } from '../../components/billing/purchase-gate-notice'
+import { formatSize } from '../../lib/format'
 import { PLAN_META } from '../../lib/plan-constants'
 import {
   clearPendingCheckout,
@@ -87,9 +88,16 @@ export function BillingNotices() {
     payOverdueReturn,
     setPayNowReturn,
     setPayOverdueReturn,
+    canResumeCheckout,
+    billedByApple,
+    purchase,
+    purchaseChecking,
+    recheckPurchase,
   } = useBillingModel()
   return (
     <>
+        {/* Why the purchase buttons on this page are gone. */}
+        <PurchaseGateNotice gate={purchase} checking={purchaseChecking} onRetry={recheckPurchase} />
         <div role="status" aria-live="polite">
         {payOverdueReturn && (
           <div
@@ -186,7 +194,7 @@ export function BillingNotices() {
                     ) : (
                       <>
                         Your vault just got bigger. You now have{' '}
-                        <span className="font-semibold text-ink">{formatStorageSI(totalStorageBytes)}</span>{' '}
+                        <span className="font-semibold text-ink">{formatSize(totalStorageBytes)}</span>{' '}
                         of encrypted storage — stored in the EU.
                       </>
                     )}
@@ -232,14 +240,16 @@ export function BillingNotices() {
                       : <> It ended on {formatDate(sub.current_period_end)}.</>
                   )}
                 </p>
-                <BBButton
-                  size="sm"
-                  variant="amber"
-                  disabled={resumeCheckoutLoading}
-                  onClick={() => intentRef.current && void handleResumeCheckout(intentRef.current)}
-                >
-                  {resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
-                </BBButton>
+                {intentRef.current && canResumeCheckout(intentRef.current) && (
+                  <BBButton
+                    size="sm"
+                    variant="amber"
+                    disabled={resumeCheckoutLoading}
+                    onClick={() => intentRef.current && void handleResumeCheckout(intentRef.current)}
+                  >
+                    {resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
+                  </BBButton>
+                )}
               </div>
               <button
                 onClick={dismissUpgraded}
@@ -321,7 +331,7 @@ export function BillingNotices() {
                   <>You started switching to <span className="font-semibold text-ink">{pendingCheckout.cycle}</span> billing but didn't complete checkout.</>
                 )}
               </span>
-              {(pendingCheckout.kind === 'plan' || pendingCheckout.kind === 'trial') && (
+              {(pendingCheckout.kind === 'plan' || pendingCheckout.kind === 'trial') && canResumeCheckout(pendingCheckout) && (
                 <BBButton
                   size="sm"
                   variant="amber"
@@ -346,7 +356,7 @@ export function BillingNotices() {
             below once billing_state reaches 'read_only' (more specific, more
             honest copy + the pay-overdue CTA), so this one only shows for the
             earlier grace window (day 0 through wk3). */}
-        {sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
+        {!billedByApple && sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
           <div className="flex items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
             <Icon name="x" size={14} className="text-red shrink-0" />
             {confirmOverdueIntent ? (
@@ -649,15 +659,17 @@ export function BillingNotices() {
                   drops to a 5 GB quota (uploads pause above that; existing files
                   stay put). Your files stay encrypted either way.
                 </p>
-                <BBButton
-                  variant="amber"
-                  size="md"
-                  onClick={() => void handleConvertTrial()}
-                  disabled={convertLoading}
-                >
-                  {convertLoading ? 'Redirecting...' : 'Add payment method'}
-                  {!convertLoading && <Icon name="chevron-right" size={13} className="ml-1.5" />}
-                </BBButton>
+                {purchase === 'open' && (
+                  <BBButton
+                    variant="amber"
+                    size="md"
+                    onClick={() => void handleConvertTrial()}
+                    disabled={convertLoading}
+                  >
+                    {convertLoading ? 'Redirecting...' : 'Add payment method'}
+                    {!convertLoading && <Icon name="chevron-right" size={13} className="ml-1.5" />}
+                  </BBButton>
+                )}
               </div>
             </div>
           </div>

@@ -1,5 +1,5 @@
 // Plan metadata and date/price helpers shared by the billing views.
-import { formatStorageSI } from '../../lib/format'
+import { formatSize } from '../../lib/format'
 import { PLAN_META, PLAN_RANK } from '../../lib/plan-constants'
 import type { Plan } from '../../lib/api'
 
@@ -86,7 +86,7 @@ export function upgradeCardFromFallback(planId: (typeof fallbackUpgradePlanIds)[
     label: meta.label,
     priceMonthly: meta.priceMonthly,
     priceYearly: meta.priceYearly,
-    storageLabel: formatStorageSI(meta.storageGB * 1_000_000_000),
+    storageLabel: formatSize(meta.storageGB * 1_000_000_000),
     features: meta.features,
     sortOrder: planRank[planId] ?? fallbackSortOrder,
   }
@@ -100,7 +100,7 @@ export function upgradeCardFromPlanMeta(planId: string): UpgradePlanCard | null 
     label: meta.label,
     priceMonthly: meta.priceMonthly,
     priceYearly: meta.priceYearly,
-    storageLabel: formatStorageSI(meta.storageGB * 1_000_000_000),
+    storageLabel: formatSize(meta.storageGB * 1_000_000_000),
     features: meta.features,
     sortOrder: planRank[planId] ?? 0,
   }

@@ -24,6 +24,7 @@ import {
   createCheckoutSession,
   ApiError,
 } from '../../lib/api'
+import { purchaseGateLine } from '../../lib/can-buy'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
@@ -82,6 +83,8 @@ export function useBillingActions(data: BillingData) {
     hasUsedTrial,
     targetCycleTotalLabel,
     trialDateLabel,
+    billedByApple,
+    purchase,
   } = data
 
   const {
@@ -95,7 +98,21 @@ export function useBillingActions(data: BillingData) {
     handlePayNow,
   } = usePayNowFlow(data)
 
-function openUpgrade(plan: string) {
+  /** False, with the plain line, when the web may not sell to this account right now. */
+  function mayBuy(): boolean {
+    const line = purchaseGateLine(purchase)
+    if (line === null) return true
+    showToast({ icon: 'info', title: 'Not possible right now', description: line })
+    return false
+  }
+
+  /** Whether "Continue" on an unfinished checkout can work: a reactivation is no first purchase. */
+  function canResumeCheckout(pending: PendingCheckout): boolean {
+    return isReactivation(pending) && sub?.status === 'cancelling' ? !billedByApple : purchase === 'open'
+  }
+
+  function openUpgrade(plan: string) {
+    if (!mayBuy()) return
     setUpgradePlan(plan)
     setUpgradeOpen(true)
   }
@@ -302,6 +319,8 @@ function openUpgrade(plan: string) {
   const {
     handlePreviewStorageAddon,
     handleConfirmStorageAddon,
+    handleKeepStorage,
+    keepingStorage,
     handleStorageAddonInstantPay,
   } = useStorageAddons(data)
 
@@ -401,6 +420,7 @@ function openUpgrade(plan: string) {
    *   in-place cycle switch; `handleSwitchBillingCycle` is correct as-is.
    */
   async function handleResumeCheckout(pending: PendingCheckout) {
+    if (!canResumeCheckout(pending) && !mayBuy()) return
     // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
     // Once the cancelled plan has ended it is bought again below.
     if (isReactivation(pending) && sub?.status === 'cancelling') {
@@ -492,6 +512,7 @@ function openUpgrade(plan: string) {
    * `setTrialUsed` stays for the chooser's `trial_already_used` bounce.
    */
   function handleStartTrial(plan: string, billingCycle: 'monthly' | 'yearly' = 'monthly') {
+    if (!mayBuy()) return
     navigate(choosePlanPath({ plan, cycle: billingCycle }, { fromBilling: true }))
   }
 
@@ -503,6 +524,7 @@ function openUpgrade(plan: string) {
    * already-converted trial → billing management (this page, refreshed).
    */
   async function handleConvertTrial() {
+    if (!mayBuy()) return
     setConvertLoading(true)
     try {
       const res = await convertTrial()
@@ -600,11 +622,14 @@ function openUpgrade(plan: string) {
     setConfirmOverdueIntent,
     handlePreviewStorageAddon,
     handleConfirmStorageAddon,
+    handleKeepStorage,
+    keepingStorage,
     handleStorageAddonInstantPay,
     handleExportTransactions,
     handleSaveInvoicePrefs,
     handleSwitchBillingCycle,
     handleResumeCheckout,
+    canResumeCheckout,
     handleStartTrial,
     handleConvertTrial,
     payNowState,

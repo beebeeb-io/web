@@ -130,6 +130,7 @@ function installMocks(
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
     // ── billing ──
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       const n = counters.subscriptionGets
       counters.subscriptionGets += 1

@@ -7,7 +7,8 @@ import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { downgradePlan } from '../lib/api'
 import { PLAN_META } from '../lib/plan-constants'
-import { formatStorageSI } from '../lib/format'
+import { formatEuros } from '../lib/billing/money'
+import { formatSize } from '../lib/format'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface DowngradeDialogProps {
@@ -107,13 +108,13 @@ export function DowngradeDialog({
             <ul className="space-y-1.5 text-[12.5px] text-ink-2">
               <li className="flex gap-2">
                 <Icon name="cloud" size={12} className="text-ink-3 mt-0.5 shrink-0" />
-                <span>{targetMeta.label} (<span className="font-mono">{formatStorageSI(targetQuotaBytes)}</span>) at <span className="font-mono">EUR {targetMeta.priceMonthly.toFixed(2)}</span>/mo</span>
+                <span>{targetMeta.label} (<span className="font-mono">{formatSize(targetQuotaBytes)}</span>) at <span className="font-mono">{formatEuros(targetMeta.priceMonthly)}</span>/mo</span>
               </li>
               {targetMeta.storageGB < currentMeta.storageGB && (
                 <li className="flex gap-2">
                   {/* arrow-up rotated 180deg used as arrow-down — arrow-down is not in the icon set */}
                   <Icon name="arrow-up" size={12} className="text-ink-3 mt-0.5 shrink-0 rotate-180" />
-                  <span>Storage reduced from {formatStorageSI(currentMeta.storageGB * 1_000_000_000)} to {formatStorageSI(targetQuotaBytes)}</span>
+                  <span>Storage reduced from {formatSize(currentMeta.storageGB * 1_000_000_000)} to {formatSize(targetQuotaBytes)}</span>
                 </li>
               )}
             </ul>
@@ -128,12 +129,12 @@ export function DowngradeDialog({
                 {/* alert-triangle is not in the icon set — using info as the closest warning indicator */}
                 <Icon name="info" size={14} className="text-red shrink-0" />
                 <span className="text-[13px] font-semibold text-ink">
-                  Free up {formatStorageSI(bytesToFreeUp)} to switch to {targetMeta.label}
+                  Free up {formatSize(bytesToFreeUp)} to switch to {targetMeta.label}
                 </span>
               </div>
               <p className="text-[12.5px] text-ink-2 ml-[22px] leading-relaxed">
-                You're using {formatStorageSI(currentUsageBytes)}, but {targetMeta.label} allows{' '}
-                {formatStorageSI(targetQuotaBytes)}. We won't delete anything to make this switch fit —
+                You're using {formatSize(currentUsageBytes)}, but {targetMeta.label} allows{' '}
+                {formatSize(targetQuotaBytes)}. We won't delete anything to make this switch fit —
                 delete or move files, then try again.
               </p>
             </div>

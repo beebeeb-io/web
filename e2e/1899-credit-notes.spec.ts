@@ -133,6 +133,7 @@ function installMocks(page: Page, creditNotes: unknown[], pdfAuth: { header?: st
       })
     }
     if (url.includes('/billing/credit-notes')) return json(route, { credit_notes: creditNotes })
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, ACTIVE_SUB)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: INVOICES })
@@ -176,7 +177,7 @@ test.describe('1899 credit notes on the billing page', () => {
     await expect(list).toBeVisible({ timeout: 15_000 })
     await expect(list).toContainText('CN-2026-000002')
     await expect(list).toContainText('INV-2026-000001')
-    await expect(list).toContainText('-EUR 19.51')
+    await expect(list).toContainText('-€19.51')
     await expect(list).toContainText('12 Oct 2026')
 
     mkdirSync(EVIDENCE, { recursive: true })

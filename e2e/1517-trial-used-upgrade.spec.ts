@@ -135,6 +135,7 @@ function installMocks(page: Page, opts: MockOpts) {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, opts.sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })

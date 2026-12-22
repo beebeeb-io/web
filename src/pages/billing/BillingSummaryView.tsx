@@ -10,7 +10,7 @@
 
 import { ALLOWANCE_LINE, currentPlanName } from '../../lib/current-plan-display'
 import { Icon } from '@beebeeb/shared'
-import { formatStorageSI } from '../../lib/format'
+import { formatSize } from '../../lib/format'
 import { PlanCard } from './PlanCard'
 import { PaymentMethodPanel } from './PaymentMethodPanel'
 import { InvoiceList } from '../../components/billing/InvoiceList'
@@ -64,6 +64,7 @@ export function BillingSummaryView() {
     handleUpdatePaymentMethod,
     handleExportTransactions,
     payNowState,
+    billedByApple,
   } = useBillingModel()
   return (
     <>
@@ -92,11 +93,13 @@ export function BillingSummaryView() {
               allowanceLine={ALLOWANCE_LINE}
               uploadsBlockedNow={cancelCopy?.uploadsBlockedNow === true}
               canCancel={
+                !billedByApple &&
                 effectivePlan !== 'free' &&
                 sub?.status !== 'cancelling' &&
                 sub?.status !== 'paused' &&
                 sub?.status !== 'trialing'
               }
+              managedElsewhere={billedByApple}
               usage={{
                 usedBytes,
                 totalStorageBytes,
@@ -126,7 +129,7 @@ export function BillingSummaryView() {
                 trialCapped,
                 explainer:
                   trialCapped && !noCardTrial && sub?.trial_storage_cap_bytes != null
-                    ? trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatStorageSI)
+                    ? trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatSize)
                     : null,
                 heldUntil: heldUntil !== null,
                 label: payNowButtonLabel(meta.label),
@@ -155,7 +158,7 @@ export function BillingSummaryView() {
             {/* Payment Method card (#7) — restyled. Binds ONLY to real
                 PaymentMethod fields (type/brand/last4/iban_last4/is_default);
                 same data + same Update/Add handler as the detailed view. */}
-            {effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
+            {!billedByApple && effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
               <PaymentMethodPanel
                 variant="summary"
                 method={paymentMethod}

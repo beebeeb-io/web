@@ -52,31 +52,31 @@ describe('flow-4 finding 4 / task 1604 — trial cycle-switch copy', () => {
     })
 
     test('note: nothing charged today, names the new price, the trial-end date, and the cadence', () => {
-      const yearly = mandatedTrialCycleSwitchNote('yearly', 'EUR 54.95', TRIAL_END)
-      expect(yearly).toBe('Nothing is charged today. Your first charge of EUR 54.95 is on 9 Oct 2026, then every year.')
+      const yearly = mandatedTrialCycleSwitchNote('yearly', '€54.95', TRIAL_END)
+      expect(yearly).toBe('Nothing is charged today. Your first charge of €54.95 is on 9 Oct 2026, then every year.')
 
-      const monthly = mandatedTrialCycleSwitchNote('monthly', 'EUR 5.49', TRIAL_END)
-      expect(monthly).toBe('Nothing is charged today. Your first charge of EUR 5.49 is on 9 Oct 2026, then every month.')
+      const monthly = mandatedTrialCycleSwitchNote('monthly', '€5.49', TRIAL_END)
+      expect(monthly).toBe('Nothing is charged today. Your first charge of €5.49 is on 9 Oct 2026, then every month.')
     })
 
     test('note never uses the no-card "add a payment method" copy — a mandate already exists', () => {
-      const note = mandatedTrialCycleSwitchNote('yearly', 'EUR 54.95', TRIAL_END)
+      const note = mandatedTrialCycleSwitchNote('yearly', '€54.95', TRIAL_END)
       expect(note).not.toContain('add a payment method')
       expect(note).not.toContain('If you add')
     })
 
     test('toast confirms the (unchanged) first-charge date, not a new charge', () => {
-      expect(mandatedTrialCycleSwitchToast('EUR 54.95', TRIAL_END)).toBe(
-        'Nothing was charged. Your first charge of EUR 54.95 is still on 9 Oct 2026.',
+      expect(mandatedTrialCycleSwitchToast('€54.95', TRIAL_END)).toBe(
+        'Nothing was charged. Your first charge of €54.95 is still on 9 Oct 2026.',
       )
     })
 
     test('dispatcher routes a mandated trial to the mandated-trial note/toast', () => {
-      expect(trialCycleSwitchNoteFor(mandatedTrial(), 'yearly', TRIAL_END, 'EUR 54.95')).toBe(
-        mandatedTrialCycleSwitchNote('yearly', 'EUR 54.95', TRIAL_END),
+      expect(trialCycleSwitchNoteFor(mandatedTrial(), 'yearly', TRIAL_END, '€54.95')).toBe(
+        mandatedTrialCycleSwitchNote('yearly', '€54.95', TRIAL_END),
       )
-      expect(trialCycleSwitchToastFor(mandatedTrial(), 'yearly', TRIAL_END, 'EUR 54.95')).toBe(
-        mandatedTrialCycleSwitchToast('EUR 54.95', TRIAL_END),
+      expect(trialCycleSwitchToastFor(mandatedTrial(), 'yearly', TRIAL_END, '€54.95')).toBe(
+        mandatedTrialCycleSwitchToast('€54.95', TRIAL_END),
       )
     })
   })
@@ -101,17 +101,17 @@ describe('flow-4 finding 4 / task 1604 — trial cycle-switch copy', () => {
     })
 
     test('dispatcher routes a no-card trial (explicit false) to the legacy note/toast', () => {
-      expect(trialCycleSwitchNoteFor(noCardTrial(), 'yearly', TRIAL_END, 'EUR 54.95')).toBe(
+      expect(trialCycleSwitchNoteFor(noCardTrial(), 'yearly', TRIAL_END, '€54.95')).toBe(
         trialCycleSwitchNote('yearly', TRIAL_END),
       )
-      expect(trialCycleSwitchToastFor(noCardTrial(), 'monthly', TRIAL_END, 'EUR 5.49')).toBe(
+      expect(trialCycleSwitchToastFor(noCardTrial(), 'monthly', TRIAL_END, '€5.49')).toBe(
         trialCycleSwitchToast('monthly', TRIAL_END),
       )
     })
 
     test('dispatcher treats a MISSING trial_auto_converts (older server) as no-card too, never mandated', () => {
       expect(isMandatedTrial(legacyTrialNoField())).toBe(false)
-      expect(trialCycleSwitchNoteFor(legacyTrialNoField(), 'yearly', TRIAL_END, 'EUR 54.95')).toBe(
+      expect(trialCycleSwitchNoteFor(legacyTrialNoField(), 'yearly', TRIAL_END, '€54.95')).toBe(
         trialCycleSwitchNote('yearly', TRIAL_END),
       )
     })
@@ -154,15 +154,15 @@ describe('flow-4 finding 4 / task 1604 — trial cycle-switch copy', () => {
 
     test('dispatcher routes a cancelled trial to the cancelled-trial note/toast regardless of mandated/no-card shape', () => {
       const cancelled = cancelledTrial()
-      expect(trialCycleSwitchNoteFor(cancelled, 'yearly', TRIAL_END, 'EUR 54.95')).toBe(trialCancelledSwitchNote())
-      expect(trialCycleSwitchToastFor(cancelled, 'yearly', TRIAL_END, 'EUR 54.95')).toBe(trialCancelledSwitchNote())
+      expect(trialCycleSwitchNoteFor(cancelled, 'yearly', TRIAL_END, '€54.95')).toBe(trialCancelledSwitchNote())
+      expect(trialCycleSwitchToastFor(cancelled, 'yearly', TRIAL_END, '€54.95')).toBe(trialCancelledSwitchNote())
       // Even if trial_auto_converts happens to still be true on the stale row.
       expect(
         trialCycleSwitchNoteFor(
           { ...cancelled, trial_auto_converts: true },
           'monthly',
           TRIAL_END,
-          'EUR 5.49',
+          '€5.49',
         ),
       ).toBe(trialCancelledSwitchNote())
     })

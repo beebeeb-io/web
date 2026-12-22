@@ -39,6 +39,7 @@ export function BillingPage() {
     setDowngradeTarget,
     effectivePlan,
     usedBytes,
+    purchase,
   } = model
 
   if (loading) {
@@ -138,7 +139,7 @@ export function BillingPage() {
             planName={upgradePlanDetails.label}
             pricePerSeat={upgradePlanDetails.priceMonthly}
             priceYearlySeat={upgradePlanDetails.priceYearly}
-            open={upgradeOpen}
+            open={upgradeOpen && purchase === 'open'}
             onClose={() => setUpgradeOpen(false)}
             // Task 1707 — the dialog needs to know when its target plan+cycle IS
             // the user's active subscription (stale plan-intent revisit, racing

@@ -14,6 +14,7 @@ import {
   isCancelledTrial,
   trialCycleSwitchNoteFor,
 } from '../../lib/cycle-switch-copy'
+import { formatEuros } from '../../lib/billing/money'
 import {
   formatDate,
 } from './upgrade-plans'
@@ -22,6 +23,7 @@ import { useBillingModel } from './model-context'
 export function AnnualSwitchPrompt() {
   const {
     noCardTrial,
+    billedByApple,
     sub,
     cycleSwitchConfirm,
     setCycleSwitchConfirm,
@@ -32,7 +34,10 @@ export function AnnualSwitchPrompt() {
     targetCycleTotalLabel,
     trialDateLabel,
     handleSwitchBillingCycle,
+    waitingStorage,
   } = useBillingModel()
+  // A lowering that waits is in place on the same date.
+  const switchedExtraTB = waitingStorage?.pendingTB ?? sub?.extra_storage_tb ?? 0
   return (
     <>
           {/* Annual savings prompt — shown to monthly paid subscribers. Moved ABOVE
@@ -41,7 +46,7 @@ export function AnnualSwitchPrompt() {
               Task 1604 (c): a trial cancelled before its first charge has no
               cycle left to switch — the prompt (and its switch UI) is not
               offered at all for that row. */}
-          {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !isCancelledTrial(sub) && !noCardTrial && (
+          {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !isCancelledTrial(sub) && !noCardTrial && !billedByApple && (
             <div className="border border-amber/30 bg-amber-bg/30 rounded-xl p-5">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
                 Save on your plan
@@ -49,13 +54,13 @@ export function AnnualSwitchPrompt() {
               <p className="text-sm text-ink-2 mb-3">
                 Switch to annual billing and save{' '}
                 <span className="font-semibold text-ink">
-                  EUR {((currentPriceMonthly * 12 - currentPriceYearly) || 0).toFixed(2)}
+                  {formatEuros(currentPriceMonthly * 12 - currentPriceYearly)}
                 </span>{' '}
                 per year.
               </p>
               <div className="flex items-center gap-4 text-xs font-mono text-ink-3 mb-3">
-                <span>Monthly: EUR {currentPriceMonthly.toFixed(2)}/mo</span>
-                <span>Annual: EUR {(currentPriceYearly / 12).toFixed(2)}/mo</span>
+                <span>Monthly: {formatEuros(currentPriceMonthly)}/mo</span>
+                <span>Annual: {formatEuros(currentPriceYearly / 12)}/mo</span>
               </div>
               {cycleSwitchConfirm === 'yearly' ? (
                 <div className="rounded-lg bg-paper border border-line px-4 py-3.5 space-y-3">
@@ -64,11 +69,11 @@ export function AnnualSwitchPrompt() {
                     <div className="flex items-baseline justify-between text-xs">
                       <span className="text-ink-2">New price</span>
                       <span className="font-mono font-semibold text-ink">
-                        EUR {currentPriceYearly.toFixed(2)} / year
+                        {formatEuros(currentPriceYearly)} / year
                       </span>
                     </div>
                     <div className="text-[11px] text-ink-3">
-                      That is EUR {(currentPriceYearly / 12).toFixed(2)}/mo instead of EUR {currentPriceMonthly.toFixed(2)}/mo.
+                      That is {formatEuros(currentPriceYearly / 12)}/mo instead of {formatEuros(currentPriceMonthly)}/mo.
                     </div>
                   </div>
                   {isTrialing(sub?.status) ? (
@@ -87,9 +92,9 @@ export function AnnualSwitchPrompt() {
                       Your current monthly period stays active until then — no double charge.
                     </p>
                   )}
-                  {(sub?.extra_storage_tb ?? 0) > 0 && (
+                  {switchedExtraTB > 0 && (
                     <p className="text-xs text-ink-3">
-                      Your storage add-on ({sub!.extra_storage_tb} TB) will also switch to annual billing on the same date.
+                      Your storage add-on ({switchedExtraTB} TB) will also switch to annual billing on the same date.
                     </p>
                   )}
                   <div className="flex gap-2">
@@ -124,6 +129,7 @@ export function AnnualSwitchPrompt() {
 export function MonthlySwitchPrompt() {
   const {
     noCardTrial,
+    billedByApple,
     sub,
     cycleSwitchConfirm,
     setCycleSwitchConfirm,
@@ -138,7 +144,7 @@ export function MonthlySwitchPrompt() {
   return (
     <>
           {/* Monthly switch prompt — shown to yearly paid subscribers */}
-          {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && sub.status !== 'cancelling' && !noCardTrial && (
+          {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && sub.status !== 'cancelling' && !noCardTrial && !billedByApple && (
             <div className="border border-line rounded-xl p-5 bg-paper">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-4 mb-1">
                 Billing cycle
@@ -146,12 +152,12 @@ export function MonthlySwitchPrompt() {
               <p className="text-sm text-ink-2 mb-3">
                 Currently on annual billing at{' '}
                 <span className="font-semibold text-ink font-mono">
-                  EUR {currentPriceYearly.toFixed(2)}/yr
+                  {formatEuros(currentPriceYearly)}/yr
                 </span>
                 .{' '}
                 You can switch to monthly billing at{' '}
                 <span className="font-semibold text-ink font-mono">
-                  EUR {currentPriceMonthly.toFixed(2)}/mo
+                  {formatEuros(currentPriceMonthly)}/mo
                 </span>
                 .
               </p>
@@ -162,11 +168,11 @@ export function MonthlySwitchPrompt() {
                     <div className="flex items-baseline justify-between text-xs">
                       <span className="text-ink-2">New price</span>
                       <span className="font-mono font-semibold text-ink">
-                        EUR {currentPriceMonthly.toFixed(2)} / month
+                        {formatEuros(currentPriceMonthly)} / month
                       </span>
                     </div>
                     <div className="text-[11px] text-ink-3">
-                      Annual cost: EUR {(currentPriceMonthly * 12).toFixed(2)}/yr instead of EUR {currentPriceYearly.toFixed(2)}/yr.
+                      Annual cost: {formatEuros(currentPriceMonthly * 12)}/yr instead of {formatEuros(currentPriceYearly)}/yr.
                     </div>
                   </div>
                   {isTrialing(sub.status) ? (
