@@ -204,7 +204,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
     await expect(overlay.getByText(fileName, { exact: false }).first()).toBeVisible({ timeout: 10_000 })
     // The trust line only renders once loadAndDecrypt actually succeeded —
     // proof the preview rendered real decrypted content, not an error card.
-    await expect(overlay.getByText(/decrypted locally/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(overlay.getByText(/decrypted on this device/i).first()).toBeVisible({ timeout: 15_000 })
 
     await page.keyboard.press('Escape')
     await overlay.waitFor({ state: 'hidden', timeout: 10_000 })

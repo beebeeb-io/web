@@ -56,7 +56,7 @@ export function EmptyDrive({ userName, onUpload, onCreateFolder, isRoot = true, 
         </h1>
         <p className="text-[14px] text-ink-3 leading-relaxed mb-[22px]">
           Drop files here or click Upload to get started — everything is encrypted before it
-          leaves your device. Keys live only on your devices.
+          leaves your device. We never hold your keys in a form we can use.
         </p>
 
         {/* Action buttons */}

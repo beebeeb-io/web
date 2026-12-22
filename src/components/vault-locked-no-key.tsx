@@ -492,7 +492,8 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           If you've lost your master key
         </div>
         <p className="text-[12.5px] text-ink-3 leading-relaxed mb-2">
-          Without your master key, the files can never be opened again — by
+          Without your master key, your previous password or another device that
+          can still open your vault, the files can never be opened again, by
           anyone. You can still close things out properly: stop the billing,
           erase the files, or delete the account. Each asks for its
           confirmation first.

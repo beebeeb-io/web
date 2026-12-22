@@ -36,7 +36,7 @@ const marketed = new Set<string>(MARKETED_PLAN_SLUGS)
 const fallbackPlans = PRICING_PAGE_PLANS.filter((p) => marketed.has(p.id))
 
 const trustPoints: [string, string, string][] = [
-  ['shield', 'All plans E2E encrypted', 'AES-256-GCM · keys never leave your device'],
+  ['shield', 'All plans E2E encrypted', 'AES-256-GCM · we never hold your keys in a form we can use'],
   ['cloud', 'EU-only infrastructure', 'Stored in the EU, under EU jurisdiction'],
   ['users', '30-day refund', 'No questions, no retention calls'],
   ['key', 'Open-source client apps', 'Audit the code · GitHub'],

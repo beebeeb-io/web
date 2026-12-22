@@ -102,7 +102,7 @@ export function PreviewChrome({
               decrypted && (
                 <span
                   className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-deep"
-                  title="Decrypted locally — key never left this device"
+                  title="Decrypted on this device"
                 />
               )
             )}
@@ -114,7 +114,7 @@ export function PreviewChrome({
               key={filename}
               className="decrypt-fade-in hidden font-mono text-[10.5px] text-ink-3 mt-0.5 ml-[27px] items-center gap-1.5 sm:flex"
             >
-              <span>Decrypted locally · key never left this device</span>
+              <span>Decrypted on this device</span>
             </div>
           )}
         </div>

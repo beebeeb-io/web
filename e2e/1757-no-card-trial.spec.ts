@@ -339,9 +339,9 @@ test('ENDED, over the allowance — read-only above it with the deletion date; t
   // Emptying the trash trims below the allowance; the sweep clears the deadline.
   await page.goto('/trash')
   await page.getByRole('button', { name: 'Empty Trash' }).click()
-  await page.getByRole('button', { name: 'Delete permanently' }).click()
+  await page.getByRole('dialog', { name: 'Empty Trash?' }).getByRole('button', { name: 'Delete permanently' }).click()
   await page.getByPlaceholder('Your password').fill(PASSWORD)
-  await page.getByRole('button', { name: 'Delete permanently' }).last().click()
+  await page.getByRole('dialog', { name: 'Confirm permanent delete' }).getByRole('button', { name: 'Delete permanently' }).click()
   await expect(page.getByText(/trash is empty/i)).toBeVisible({ timeout: 60_000 })
   await runLifecycleSweep(async () => (await onboardingDoc(page)).account.state === 'allowance')
   expect(newestRow(email, 'storage_grace_deadline'), 'trimming clears the deadline').toBe('')
