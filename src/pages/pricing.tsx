@@ -37,7 +37,7 @@ const fallbackPlans = PRICING_PAGE_PLANS.filter((p) => marketed.has(p.id))
 
 const trustPoints: [string, string, string][] = [
   ['shield', 'All plans E2E encrypted', 'AES-256-GCM · keys never leave your device'],
-  ['cloud', 'EU infrastructure', 'Stored in the EU, under EU jurisdiction'],
+  ['cloud', 'EU-only infrastructure', 'Stored in the EU, under EU jurisdiction'],
   ['users', '30-day refund', 'No questions, no retention calls'],
   ['key', 'Open-source client apps', 'Audit the code · GitHub'],
 ]
@@ -74,7 +74,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'What makes Beebeeb different from other encrypted storage?',
-    a: 'We are European by design, not by accident. Open-source clients you can audit. No VC-funded growth hacks — we charge a fair price and keep your data private. We are operated by Initlabs B.V. in the Netherlands, registered at the Dutch KvK.',
+    a: 'We are EU-only by design, not by accident. Open-source clients you can audit. No VC-funded growth hacks — we charge a fair price and keep your data private. We are operated by Initlabs B.V. in the Netherlands, registered at the Dutch KvK.',
   },
   {
     q: 'Can I self-host?',
