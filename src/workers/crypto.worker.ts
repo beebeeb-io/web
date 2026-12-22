@@ -109,8 +109,45 @@ export type CeremonyOps = {
   }
   registrationFailed: { args: []; result: null }
   accountCreated: { args: []; result: Uint8Array }
+  /** The new account's key entry, sealed. Given once, after `accountCreated`. */
+  keyEntryDraft: { args: [email: string, apiBase: string, userId: string]; result: Uint8Array | null }
   step: { args: []; result: { step: string; spec_step_id: string } }
   abandon: { args: []; result: null }
+}
+
+// ── Key entry (core `KeyEntryFlow`: the 12 words in the account's Pass vault) ──
+export type KeyEntryStatus = 'stored' | 'not_stored' | 'hidden'
+
+export type KeyEntryCall =
+  | { op: 'status' }
+  | { op: 'storeDraft'; draft: Uint8Array }
+  | { op: 'storeWords'; words: string; email: string; apiBase: string; userId: string }
+  | { op: 'reveal' }
+
+/** What a finished call answers: `status`, or after `reveal` the `words` (null: nothing to show). */
+export interface KeyEntryDone {
+  done: true
+  status?: KeyEntryStatus
+  words?: string[] | null
+}
+
+interface KeyEntryRequest {
+  method: string
+  path: string
+  body: unknown
+}
+
+/** The main thread's HTTP client. `null` when no answer came. */
+export type KeyEntrySend = (request: KeyEntryRequest) => Promise<{ status: number; body: string } | null>
+
+function startKeyEntry(flow: WasmTypes.KeyEntryFlow, masterKey: Uint8Array, call: KeyEntryCall) {
+  switch (call.op) {
+    case 'status': return flow.status(masterKey, Date.now())
+    case 'storeDraft': return flow.storeDraft(masterKey, call.draft, Date.now())
+    case 'storeWords':
+      return flow.storeWords(masterKey, call.words, call.email, call.apiBase, call.userId, Date.now())
+    case 'reveal': return flow.reveal(masterKey)
+  }
 }
 
 /** An encrypted shard page as core produces / consumes it. */
@@ -977,6 +1014,10 @@ const cryptoWorker = {
         case 'finishRegistration': return c.finishRegistration(a[0] as Uint8Array)
         case 'registrationFailed': c.registrationFailed(); return null
         case 'accountCreated': return c.accountCreated()
+        case 'keyEntryDraft': {
+          const [email, apiBase, userId] = a as [string, string, string]
+          return c.keyEntryDraft(email, apiBase, userId, Date.now()) ?? null
+        }
         case 'step': return c.step()
         case 'abandon': c.abandon(); return null
         default: {
@@ -1008,6 +1049,27 @@ const cryptoWorker = {
   /** How many ceremonies are live (parallels liveEncryptorCount). */
   liveCeremonyCount(): number {
     return liveCeremonies.size
+  },
+
+  /**
+   * One key entry call, from start to end. Only sealed data goes out through `send`; the words leave
+   * this worker in the answer to `reveal` and nowhere else. Throws core's error code, a string.
+   */
+  async keyEntry(masterKey: Uint8Array, call: KeyEntryCall, send: KeyEntrySend): Promise<KeyEntryDone> {
+    const wasm = await ensureWasm()
+    const flow = new wasm.KeyEntryFlow()
+    try {
+      let step = startKeyEntry(flow, masterKey, call) as KeyEntryDone | { done: false; request: KeyEntryRequest }
+      while (!step.done) {
+        const reply = await send(step.request)
+        step = flow.resume(reply?.status, reply?.body ?? '')
+      }
+      return step
+    } finally {
+      masterKey.fill(0)
+      flow.free()
+      ;(send as unknown as Comlink.Remote<KeyEntrySend>)[Comlink.releaseProxy]()
+    }
   },
 
   /** A breach check bound to ONE password. Returns the handle and the 5-char prefix to send. */

@@ -9,6 +9,7 @@ import { sanitizeRedirect } from './lib/safe-redirect'
 import { readPlanIntent, guestRouteFallback } from './lib/plan-intent'
 import { planGateRedirect } from './lib/account-state'
 import { flushDeferredWelcomeFile } from './lib/welcome-file-upload'
+import { flushKeyEntryDraft } from './lib/key-entry'
 import { WsProvider } from './lib/ws-context'
 import { SyncProvider } from './lib/sync-context'
 import { OnboardingProvider } from './lib/onboarding-context'
@@ -272,14 +273,17 @@ function PlanGate({ children }: { children: ReactNode }) {
   // GET per session for everyone else.
   const userId = user?.user_id
   useEffect(() => {
-    if (!subscriptionSettled || accountState !== 'ok' || !userId) return
+    if (!subscriptionSettled || !userId) return
     let masterKey: Uint8Array
     try {
       masterKey = getMasterKey(userId)
     } catch {
       return
     }
-    void flushDeferredWelcomeFile(userId, masterKey)
+    // The sealed key entry of a new account the server did not take yet: tried again at every start
+    // and after every plan refresh, with or without a plan. No draft in this browser: no request.
+    void flushKeyEntryDraft(userId, masterKey)
+    if (accountState === 'ok') void flushDeferredWelcomeFile(userId, masterKey)
   }, [subscriptionSettled, accountState, userId, getMasterKey])
   if (subscriptionSettled) decidedFor.current = userId ?? null
   if (!subscriptionSettled && userId && decidedFor.current === userId) {

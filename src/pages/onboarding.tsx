@@ -8,6 +8,7 @@ import { BBLogo } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { SignupEmailCodeStep } from '../components/signup-email-code-step'
 import {
+  API_URL,
   ApiError,
   clearLegacyBearer,
   opaqueRegisterStart,
@@ -24,13 +25,13 @@ import { RecoveryPhraseExport } from '../components/recovery-phrase-export'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import {
+  createSignupCeremony,
   generateRecoveryPhrase,
-  opaqueRegistrationStart,
-  opaqueRegistrationFinish,
-  deriveX25519Public,
-  computeRecoveryCheck,
   toBase64,
+  zeroize,
+  type CeremonyProxy,
 } from '../lib/crypto'
+import { storeKeyEntryDraft } from '../lib/key-entry'
 import { userFriendlyError } from '../lib/user-friendly-error'
 import { markWelcomeFilePending, uploadWelcomeFile } from '../lib/welcome-file-upload'
 import { welcomeFileAtSignup } from '../lib/welcome-file'
@@ -273,24 +274,32 @@ export function Onboarding() {
     // finish call (never reset after) so the catch block below can tell
     // which of the two calls actually threw.
     let ticketInvalidCouldMeanFinishSucceeded = false
+    // Core's sign-up ceremony with the words shown above: registration, then the sealed key entry.
+    let ceremony: CeremonyProxy | null = null
 
     try {
       // 1. OPAQUE registration (2-round-trip)
       setProcessingStatus('Setting up account encryption...')
-      const regStart = await opaqueRegistrationStart(password)
+      ceremony = await createSignupCeremony({
+        minLength: MIN_PASSWORD_LENGTH,
+        emailVerificationRequired: false,
+        verifyWordCount: 3,
+        breachCheckRequired: false,
+        breachFailOpen: true,
+      })
+      await ceremony.adoptPhrase(phrase)
+      await ceremony.setPassword(password, confirmPassword, null)
       const serverResp = await opaqueRegisterStart(
         email,
-        toBase64(regStart.message),
+        toBase64(await ceremony.startRegistration()),
         pilotKey,
         ticket ?? undefined,
       )
       const serverMsg = Uint8Array.from(atob(serverResp.server_message), c => c.charCodeAt(0))
-      const regUpload = await opaqueRegistrationFinish(regStart.state, password, serverMsg)
 
-      // 2. Derive X25519 public key and recovery check from mnemonic master key
+      // 2. The OPAQUE upload, the X25519 public key and the recovery check
       setProcessingStatus('Generating encryption keys...')
-      const x25519Pub = await deriveX25519Public(masterKeyBytes)
-      const recoveryCheck = await computeRecoveryCheck(masterKeyBytes)
+      const fin = await ceremony.finishRegistration(serverMsg)
 
       // 3. Finish registration on server (includes public key + recovery check)
       setProcessingStatus('Registering with server...')
@@ -302,9 +311,9 @@ export function Onboarding() {
       ticketInvalidCouldMeanFinishSucceeded = true
       const registerResult = await opaqueRegisterFinish(
         email,
-        toBase64(regUpload),
-        toBase64(x25519Pub),
-        toBase64(recoveryCheck),
+        toBase64(fin.upload),
+        toBase64(fin.x25519_public),
+        toBase64(fin.recovery_check),
         referralSource,
         referralSharerId,
         referralCode,
@@ -344,6 +353,13 @@ export function Onboarding() {
       // this same tab/browser.
       setProcessingStatus('Securing your vault...')
       await setMasterKey(masterKeyBytes, password, registerResult.user_id)
+      try {
+        zeroize(await ceremony.accountCreated()) // the same key as masterKeyBytes
+        const draft = await ceremony.keyEntryDraft(email, API_URL, registerResult.user_id)
+        storeKeyEntryDraft(registerResult.user_id, masterKeyBytes, draft)
+      } catch {
+        /* sign-up never fails on it; Settings can still take the words later */
+      }
 
       // 5. Upload a welcome file so new users land on a non-empty drive.
       // Task 1037: a new account without a plan (`needs_plan`, quota 0) can't
@@ -428,8 +444,10 @@ export function Onboarding() {
       }
       setError(userFriendlyError(err))
       setStep('password')
+    } finally {
+      void ceremony?.dispose()
     }
-  }, [masterKeyBytes, email, pilotKey, shownTermsVersion, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
+  }, [masterKeyBytes, phrase, email, pilotKey, shownTermsVersion, ticket, password, confirmPassword, cryptoReady, cryptoError, setMasterKey, refreshUser, navigate])
 
   if (!email) return null
 

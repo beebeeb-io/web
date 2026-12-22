@@ -54,6 +54,7 @@ import {
 } from './session-persist'
 import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
 import { clearThumbnailCache } from './thumbnail'
+import { clearKeyEntryDrafts } from './key-entry'
 import { cacheKeyPersistent, cacheKeySessionOnly } from './key-cache'
 import { ApiError, confirmAction, getFolderKeys, getSentInvites, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent, verifyRecoveryCheck } from './api'
 import type { DriveFile } from './api'
@@ -940,6 +941,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     // and a server-forced sign-out must not be a way to empty it.
     forgetSharedFolderSession()
     clearCachedKey()
+    clearKeyEntryDrafts()
     await Promise.all([clearOfflineCaches(), clearThumbnailCache(), clearVault()])
     setVaultExists(false)
     setKeyPresent(false)

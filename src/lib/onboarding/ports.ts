@@ -104,6 +104,8 @@ export interface AccountCreatedInfo {
   masterKey: Uint8Array
   /** Needed once to wrap the key for the device vault; the handler must drop it. */
   password: string
+  /** The 12 words, sealed for the account's Pass vault (`lib/key-entry.ts`). Null when core gave none. */
+  keyEntryDraft: Uint8Array | null
 }
 
 export interface OnboardingPorts {

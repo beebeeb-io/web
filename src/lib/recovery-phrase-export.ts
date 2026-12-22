@@ -12,6 +12,13 @@ export function phraseToText(words: string[]): string {
   return words.map((w, i) => `${String(i + 1).padStart(2, '0')}  ${w}`).join('\n')
 }
 
+/** Spread pasted text over `count` word fields: lowercase, whitespace-split, at most `count`. Null when it is not a multi-word paste. */
+export function spreadPastedPhrase(text: string, count: number): string[] | null {
+  const parts = text.trim().toLowerCase().split(/\s+/).filter(Boolean)
+  if (parts.length < 2) return null
+  return Array.from({ length: count }, (_, i) => parts[i] ?? '')
+}
+
 export interface ClipboardLike {
   writeText(text: string): Promise<void>
 }

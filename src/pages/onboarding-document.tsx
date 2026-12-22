@@ -14,6 +14,7 @@ import { getSubscription, setEmail } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { useDriveData } from '../lib/drive-data-context'
 import { useKeys } from '../lib/key-context'
+import { storeKeyEntryDraft } from '../lib/key-entry'
 import { clearLegacyBearer } from '@beebeeb/shared'
 import { parsePlanIntent, postSignupDestination, readPlanIntent, savePlanIntent } from '../lib/plan-intent'
 import { unsupportedSchemaScreen } from '../lib/onboarding/plan'
@@ -93,12 +94,13 @@ export function SignupFromDocument() {
       ceremony: coreCeremonyPorts,
       fetchBreachBody,
       referral: readReferral,
-      async onAccountCreated({ userId, email, masterKey, password }) {
+      async onAccountCreated({ userId, email, masterKey, password, keyEntryDraft }) {
         // Same post-creation sequence as the legacy onboarding page (steps 4 to 6),
         // kept identical on purpose so flipping the flag changes the form, not the vault.
         setEmail(email)
         clearLegacyBearer()
         await setMasterKey(masterKey, password, userId)
+        storeKeyEntryDraft(userId, masterKey, keyEntryDraft)
         try {
           const sub = await getSubscription().catch(() => null)
           if (welcomeFileAtSignup(resolveAccountState(sub)) === 'defer') {

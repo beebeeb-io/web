@@ -82,8 +82,8 @@ export function ForgotPhrase({
                 We can&apos;t recover this for you.
               </h1>
               <p className="text-[13.5px] text-ink-2 leading-relaxed">
-                Your master key is the only key to the vault. We never
-                stored a copy. Not a backup, not a reset link, not a support
+                Your master key is the only key to the vault, and we can&apos;t
+                read it. There is no reset link and no support
                 override. That&apos;s the tradeoff you chose when you signed
                 up for zero-knowledge encryption — and it&apos;s what keeps
                 everyone else out.

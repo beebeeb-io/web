@@ -17,6 +17,7 @@
  *      recovers forward (sign in with the password the person just chose).
  */
 
+import { API_URL } from '../api-session'
 import type { CeremonyProxy } from '../crypto'
 import { ActionError, type OnboardingPorts } from './ports'
 import type { OnboardingDocument } from './types'
@@ -41,7 +42,12 @@ export type CreateAccountOutcome =
 export interface CreateAccountDeps {
   ceremony: Pick<
     CeremonyProxy,
-    'startRegistration' | 'finishRegistration' | 'accountCreated' | 'registrationFailed' | 'emailTicketInvalidated'
+    | 'startRegistration'
+    | 'finishRegistration'
+    | 'accountCreated'
+    | 'keyEntryDraft'
+    | 'registrationFailed'
+    | 'emailTicketInvalidated'
   >
   ports: Pick<OnboardingPorts, 'actions' | 'referral' | 'onAccountCreated'>
   session: CreateAccountSession
@@ -104,7 +110,13 @@ export async function runCreateAccount(deps: CreateAccountDeps): Promise<CreateA
   try {
     status('Securing your vault')
     const masterKey = await ceremony.accountCreated()
-    await ports.onAccountCreated({ userId, email: s.email, masterKey, password })
+    let keyEntryDraft: Uint8Array | null = null
+    try {
+      keyEntryDraft = await ceremony.keyEntryDraft(s.email, API_URL, userId)
+    } catch {
+      /* sign-up never fails on it; Settings can still take the words later */
+    }
+    await ports.onAccountCreated({ userId, email: s.email, masterKey, password, keyEntryDraft })
     return { kind: 'created' }
   } catch {
     return { kind: 'account_exists_setup_failed' }

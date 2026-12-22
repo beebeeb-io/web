@@ -15,7 +15,8 @@ import {
   UnsupportedSchema,
   UpdateRequired,
 } from './blocking-screens'
-import { RecoveryPhraseExport } from '../recovery-phrase-export'
+import { MasterKeyWords, RecoveryPhraseExport } from '../recovery-phrase-export'
+import { spreadPastedPhrase } from '../../lib/recovery-phrase-export'
 import { PasskeyOffer, SIGNUP_STEP_LABELS, passkeyOfferSupported } from './passkey-offer'
 import { markFirstFilesPending } from './first-files'
 import { ErrorLine, OnboardingFrame, RegionFooter, Spinner } from './frame'
@@ -583,12 +584,7 @@ export function adoptPhraseMessage(code: string | undefined): string {
     : 'Something went wrong on this device. Try again.'
 }
 
-/** Spread pasted text over `count` word fields: lowercase, whitespace-split, at most `count`. Null when it is not a multi-word paste. */
-export function spreadPastedPhrase(text: string, count: number): string[] | null {
-  const parts = text.trim().toLowerCase().split(/\s+/).filter(Boolean)
-  if (parts.length < 2) return null
-  return Array.from({ length: count }, (_, i) => parts[i] ?? '')
-}
+export { spreadPastedPhrase }
 
 /** Hand the typed words to core. Resolves to an error message, or null on success. */
 export async function adoptTypedPhrase(
@@ -762,15 +758,8 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     >
       <div data-phase="show">
         {words.length > 0 && (
-          <div className="bg-paper-2 border border-line rounded-lg p-4 mb-4 select-text" data-testid="phrase-words">
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-2.5">
-              {words.map((w, i) => (
-                <div key={i} className="flex items-baseline gap-2 pb-1.5 border-b border-dashed border-line">
-                  <span className="font-mono text-[11px] text-ink-4 w-5 select-none">{String(i + 1).padStart(2, '0')}</span>
-                  <span className="font-mono text-sm font-medium text-ink" data-testid={`phrase-word-${i + 1}`}>{w}</span>
-                </div>
-              ))}
-            </div>
+          <div className="mb-4">
+            <MasterKeyWords words={words} />
           </div>
         )}
         {words.length > 0 && (

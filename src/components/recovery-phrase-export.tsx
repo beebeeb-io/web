@@ -16,8 +16,24 @@ function downloadMasterKeyTxt(words: string[]): void {
   URL.revokeObjectURL(url)
 }
 
+/** The 12 words in their numbered grid. */
+export function MasterKeyWords({ words }: { words: string[] }) {
+  return (
+    <div className="bg-paper-2 border border-line rounded-lg p-4 select-text" data-testid="phrase-words">
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-2.5">
+        {words.map((w, i) => (
+          <div key={i} className="flex items-baseline gap-2 pb-1.5 border-b border-dashed border-line">
+            <span className="font-mono text-[11px] text-ink-4 w-5 select-none">{String(i + 1).padStart(2, '0')}</span>
+            <span className="font-mono text-sm font-medium text-ink" data-testid={`phrase-word-${i + 1}`}>{w}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /**
- * Copy / Download .txt / Master key PDF for a freshly generated master key. The one implementation behind BOTH signup surfaces (legacy
+ * Copy / Download .txt / Master key PDF. The one implementation behind Settings, Security and BOTH signup surfaces (legacy
  * pages/onboarding.tsx and the document-driven phrase step), task 1815:
  * the document-driven step shipped without these and nobody noticed because
  * the two copies had diverged. Amber marks only the primary action.

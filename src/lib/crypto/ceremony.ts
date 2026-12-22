@@ -163,6 +163,10 @@ export class CeremonyProxy {
   async registrationFailed(): Promise<void> { await this.#call('registrationFailed') }
   /** The server accepted register-finish. The caller owns (and must wipe) the returned 32-byte master key. */
   async accountCreated(): Promise<Uint8Array> { return this.#call('accountCreated') }
+  /** After `accountCreated`, once: the 12 words sealed for the account's Pass vault. Core forgets them here. */
+  async keyEntryDraft(email: string, apiBase: string, userId: string): Promise<Uint8Array | null> {
+    return this.#call('keyEntryDraft', email, apiBase, userId)
+  }
 
   /** Wipe the password, master key words and key and start over. Call on back, cancel and error exits. */
   async abandon(): Promise<void> { await this.#call('abandon') }
