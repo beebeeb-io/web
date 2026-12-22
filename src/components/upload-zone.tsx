@@ -245,7 +245,7 @@ export function UploadZone({ onFiles, onFolderFiles, children }: UploadZoneProps
                 transform: dragging ? 'translateY(0)' : 'translateY(4px)',
               }}
             >
-              AES-256-GCM · chunked client-side · EU-only transit
+              AES-256-GCM · chunked client-side · stored in Europe
             </div>
 
             {/* Lock indicator */}
