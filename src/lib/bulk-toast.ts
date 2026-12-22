@@ -6,7 +6,6 @@ import { userFriendlyError } from './user-friendly-error'
 
 type ToastInput = Omit<Toast, 'id'>
 
-
 function failureReason(failure: BulkFailure<unknown>): string {
   if (failure.reason) return failure.reason
   const name = (failure.error as { name?: string } | null | undefined)?.name
@@ -20,20 +19,25 @@ export function bulkToast<T>(
     icon: ToastInput['icon']
     /** Everything worked. */
     all: { title: string; description?: string }
-    /** Title when nothing worked. */
+    /** Title when nothing worked and nothing is still going on. */
     none: string
     /** What was done, for "3 of 5 moved" and "Not moved: ...". */
     did: string
     nameOf: (item: T) => string | null | undefined
     /** Added after the failures. */
     note?: string
+    /** How many were asked for, when some are still going on. */
+    total?: number
   },
 ): ToastInput {
   const { done, failed } = outcome
   if (failed.length === 0) return { icon: copy.icon, ...copy.all }
   const reasons = [...new Set(failed.map(failureReason))].slice(0, 2)
-  const title = done.length === 0 ? copy.none : `${done.length} of ${done.length + failed.length} ${copy.did}`
-  const which = done.length === 0 ? [] : [`Not ${copy.did}: ${listNames(failed.map((f) => copy.nameOf(f.item)))}.`]
+  const settled = done.length + failed.length
+  const total = copy.total ?? settled
+  const nothing = done.length === 0 && total === settled
+  const title = nothing ? copy.none : `${done.length} of ${total} ${copy.did}`
+  const which = nothing ? [] : [`Not ${copy.did}: ${listNames(failed.map((f) => copy.nameOf(f.item)))}.`]
   return {
     icon: 'x',
     title,

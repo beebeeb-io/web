@@ -9,7 +9,7 @@ const respond = (status: number, body: unknown) =>
 
 test('the lists of a plain answer', async () => {
   respond(200, { deleted: ['a'], skipped_not_trashed: ['b'], missing: ['c'] })
-  expect(await bulkPermanentDelete(['a', 'b', 'c'], 't')).toEqual({ deleted: ['a'], skipped_not_trashed: ['b'], missing: ['c'], kept: [] })
+  expect(await bulkPermanentDelete(['a', 'b', 'c'], 't')).toEqual({ deleted: ['a'], skipped_not_trashed: ['b'], missing: ['c'], kept: [], cycles: [] })
 })
 
 test('a kept folder comes with the rest of the lists', async () => {
@@ -18,7 +18,7 @@ test('a kept folder comes with the rest of the lists', async () => {
     refused: [{ id: 'f' }], cycles: ['g'], deleted: ['a'], skipped_not_trashed: [], missing: [],
   })
   expect(await bulkPermanentDelete(['a', 'f', 'g'], 't')).toEqual({
-    deleted: ['a'], skipped_not_trashed: [], missing: [], kept: ['f', 'g'], keptReason: '1 folder was kept.',
+    deleted: ['a'], skipped_not_trashed: [], missing: [], kept: ['f'], cycles: ['g'],
   })
 })
 

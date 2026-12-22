@@ -50,6 +50,13 @@ describe('the message', () => {
       .toMatchObject({ title: 'Move failed', description: 'Not found.', danger: true })
   })
 
+  test('what is still going on counts in the total', () => {
+    const failed = [{ item: 'c', reason: 'Not found.' }]
+    expect(bulkToast({ done: ['a', 'b'], failed }, { ...copy, total: 5 })).toMatchObject({ title: '2 of 5 moved' })
+    expect(bulkToast({ done: [], failed }, { ...copy, total: 2, note: 'Rest.' }))
+      .toMatchObject({ title: '0 of 2 moved', description: 'Not moved: c.txt. Not found. Rest.' })
+  })
+
   test('a move whose keys were not published is never a plain success', () => {
     const toast = moveToast({ done: ['a', 'b'], failed: [], unpublished: true }, { all: { title: 'Files moved' }, nameOf })
     expect(toast).toMatchObject({ title: 'Files moved', danger: true })

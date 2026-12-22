@@ -231,7 +231,13 @@ export async function moveOwnerItems(args: {
   // L12 (2275): moving out of a shared root adopts every F item it takes along
   // FIRST, and a failed adoption refuses the move entirely (before any update).
   if (args.masterKey) await adoptBeforeLeavingRoot(args)
-  const { done, failed } = await runEach(args.ids, (id) => updateFile(id, { parent_id: args.destinationId }))
+  const { done, failed } = await runEach(args.ids, async (id) => {
+    try {
+      await updateFile(id, { parent_id: args.destinationId })
+    } catch (err) {
+      if (!(await movedAfterAll(id, args.destinationId, err))) throw err
+    }
+  })
   // L15: a deferred publish belongs to a site, and an item the owner just moved
   // on this client is not that site any more. Drop it here, for every move
   // caller, before any publish decision below.
@@ -254,6 +260,13 @@ export async function moveOwnerItems(args: {
     })
     return { done, failed, unpublished: true }
   }
+}
+
+/** A move without a clear answer (no connection, 5xx) may have landed: the row says where it is. */
+async function movedAfterAll(id: string, destinationId: string | null, err: unknown): Promise<boolean> {
+  if (!(err instanceof ApiError) || (err.status !== 0 && err.status < 500)) return false
+  const row = await getFile(id).catch(() => null)
+  return row !== null && row.id === id && (row.parent_id ?? null) === destinationId
 }
 
 /** The source root an item is leaving, when the move crosses a root boundary. */

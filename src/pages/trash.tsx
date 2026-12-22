@@ -351,7 +351,12 @@ export function Trash() {
         const answer = await bulkPermanentDelete(chunk, token)
         for (const id of [...answer.deleted, ...answer.missing]) gone.add(id)
         for (const item of answer.skipped_not_trashed) failed.push({ item, reason: 'No longer in the trash.' })
-        for (const item of answer.kept) failed.push({ item, reason: answer.keptReason })
+        for (const item of answer.kept) {
+          failed.push({ item, reason: 'It still holds items that are not in the trash. Restore it to see what is inside.' })
+        }
+        for (const item of answer.cycles) {
+          failed.push({ item, reason: 'It sits in a loop of folders. Move it into another folder first.' })
+        }
         setDeleteProgress({ current: gone.size, total: ids.length })
       }
     } catch (error) {
@@ -414,6 +419,7 @@ export function Trash() {
       none: 'Restore failed',
       did: 'restored',
       nameOf,
+      total: done.length + background.length + failed.length,
       note: background.length > 0 ? `${restoreToast(0, background.length).title}.` : undefined,
     }))
     if (failed.length > 0) fetchTrash()
