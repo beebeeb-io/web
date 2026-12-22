@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `/account/delete/confirm`: the page the account deletion email links to. It confirms the deletion on a press,
+  shows until when the account can be kept, and keeps it with the same link.
+
 ### Removed
 - `design/hifi/`: a stale snapshot of UI mockups committed with the initial import (46 files). Its mockup
   copy claimed that this code had been externally audited (naming a security firm and a date). That was

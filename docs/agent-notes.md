@@ -55,7 +55,7 @@ Hi-fi designs are in the workspace `../../design/hifi/`: hifi-auth.jsx, hifi-onb
 - `/cli-auth` — device approval for `bb login` + the desktop app (public)
 - `/set-password/:token`, `/recover-with-phrase` — reset / recovery-phrase recovery
 - `/return-to-app` — native apps' Mollie checkout return (public, no API call)
-- `/erase-request/cancel`, `/erase-request/verify` — vault-free token-link pages · `*` — 404
+- `/erase-request/cancel`, `/erase-request/verify`, `/account/delete/confirm` — vault-free token-link pages · `*` — 404
 
 Task-specific page behaviour (device approval 1734, reset-ends-at-2FA 1803, after-password-change vault 1810, erase request 1918, version delete 1809, coupon links 1814, exit survey 1920, inactive-account sign-out 1948, no-card trial 1757, checkout return 1743): docs/runbook/web-task-history.md
 

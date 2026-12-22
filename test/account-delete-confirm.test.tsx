@@ -1,0 +1,238 @@
+/**
+ * `/account/delete/confirm#t=<token>`: the page the account deletion email links to.
+ *
+ *  1. both calls post the token in the body, once, without credentials, and map every answer;
+ *  2. opening the page sends nothing and shows one button; the token never reaches the markup;
+ *  3. every state says what is true (nothing deleted yet, the dates, how to keep the account);
+ *  4. the page is public and vault-free: no guard, locked vault or redirect sits in front of it.
+ */
+import { describe, expect, test } from 'bun:test'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
+import { cancelDeleteByLink, confirmDeleteByLink } from '../src/lib/account-delete-link'
+import { formatDay } from '../src/lib/coupon'
+import { formatDue } from '../src/lib/erase-request'
+import { isVaultFreePath } from '../src/lib/vault-free-paths'
+import {
+  AccountDeleteConfirmPage,
+  DeleteConfirmContent,
+  deleteConfirmAnnouncement,
+  type DeleteConfirmView,
+} from '../src/pages/account-delete-confirm'
+
+const SRC = path.resolve(import.meta.dir, '../src')
+const TOKEN = 'Qm9vbS1ib29tLWJvb20tYm9vbS1ib29tLWJvb20tYm9v'
+const SHRED = '2027-01-21T14:05:00Z'
+const CANCEL = '2027-01-21T13:05:00Z'
+const SCHEDULED = { scheduled: true, shred_after: SHRED, cancel_until: CANCEL }
+
+function recorder(status: number, body: unknown) {
+  const calls: Array<{ url: string; init: RequestInit }> = []
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
+  }) as unknown as typeof fetch
+  return { calls, deps: { fetchImpl, apiUrl: 'https://api.example', online: true } }
+}
+
+const down = {
+  fetchImpl: (async () => {
+    throw new TypeError('failed')
+  }) as unknown as typeof fetch,
+  apiUrl: 'x',
+  online: true,
+}
+
+function decode(html: string): string {
+  return html.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&')
+}
+
+function render(view: DeleteConfirmView): string {
+  return decode(renderToStaticMarkup(<DeleteConfirmContent view={view} onConfirm={() => {}} onKeep={() => {}} />))
+}
+
+const buttons = (html: string) => html.match(/<button/g)?.length ?? 0
+
+describe('the two calls of the link', () => {
+  test.each([
+    ['delete-confirm', confirmDeleteByLink, SCHEDULED],
+    ['delete-cancel', cancelDeleteByLink, { cancelled: true, not_restored: [] }],
+  ] as const)('%s: one POST, the token in the body only, no cookies, no referrer', async (action, call, body) => {
+    const { calls, deps } = recorder(200, body)
+    await call(TOKEN, deps)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe(`https://api.example/api/v1/auth/account/${action}`)
+    expect(calls[0].init.method).toBe('POST')
+    expect(calls[0].init.credentials).toBe('omit')
+    expect(calls[0].init.referrerPolicy).toBe('no-referrer')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: TOKEN })
+  })
+
+  test('confirm maps every answer', async () => {
+    const answer = async (status: number, body: unknown) => confirmDeleteByLink(TOKEN, recorder(status, body).deps)
+    expect(await answer(200, SCHEDULED)).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
+    expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
+    expect(await answer(500, { error: 'internal' })).toEqual({ kind: 'problem', problem: 'no-answer' })
+    expect(await answer(502, '<html>')).toEqual({ kind: 'problem', problem: 'no-answer' })
+    expect(await confirmDeleteByLink(TOKEN, down)).toEqual({ kind: 'problem', problem: 'no-answer' })
+  })
+
+  test('a 200 without dates or a 404 that is not about the link claims nothing', async () => {
+    expect(await confirmDeleteByLink(TOKEN, recorder(200, {}).deps)).toEqual({ kind: 'problem', problem: 'no-answer' })
+    expect(await confirmDeleteByLink(TOKEN, recorder(404, {}).deps)).toEqual({ kind: 'problem', problem: 'no-answer' })
+  })
+
+  test('cancel maps every answer', async () => {
+    const answer = async (status: number, body: unknown) => cancelDeleteByLink(TOKEN, recorder(status, body).deps)
+    expect(await answer(200, { cancelled: true, not_restored: [] })).toEqual({ kind: 'kept' })
+    expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
+    expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
+    expect(await answer(500, {})).toEqual({ kind: 'problem', problem: 'no-answer' })
+  })
+
+  test('offline sends nothing', async () => {
+    const { calls, deps } = recorder(200, SCHEDULED)
+    expect(await confirmDeleteByLink(TOKEN, { ...deps, online: false })).toEqual({ kind: 'problem', problem: 'offline' })
+    expect(await cancelDeleteByLink(TOKEN, { ...deps, online: false })).toEqual({ kind: 'problem', problem: 'offline' })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('opening the page', () => {
+  const open = (url: string) =>
+    decode(
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[url]}>
+          <AccountDeleteConfirmPage />
+        </MemoryRouter>,
+      ),
+    )
+
+  test('with a token: what will happen and one button; the token is not in the markup', () => {
+    const html = open(`/account/delete/confirm#t=${TOKEN}`)
+    expect(html).toContain('Delete your Beebeeb account?')
+    expect(html).toContain('nothing changes unless you confirm here')
+    expect(html).toContain('data-testid="account-delete-confirm"')
+    expect(buttons(html)).toBe(1)
+    expect(html).not.toContain(TOKEN)
+  })
+
+  test.each(['', '#t=', '#t=short', `?t=${TOKEN}`])('without a usable token in the fragment (%p): no button at all', (tail) => {
+    const html = open(`/account/delete/confirm${tail}`)
+    expect(html).toContain('data-testid="account-delete-no-token"')
+    expect(html).toContain('To get a new link')
+    expect(buttons(html)).toBe(0)
+  })
+
+  test('the calls sit in the press handlers only, and the token is never stored', () => {
+    const src = readFileSync(path.join(SRC, 'pages/account-delete-confirm.tsx'), 'utf8')
+    const effects = [...src.matchAll(/useEffect\(\(\) => \{([\s\S]*?)\}, \[/g)].map((m) => m[1])
+    expect(effects.length).toBeGreaterThan(0)
+    for (const body of effects) expect(body).not.toMatch(/ByLink|confirm\(|keep\(/)
+    expect(src.match(/confirmDeleteByLink\(/g)).toHaveLength(1)
+    expect(src).toContain('navigate(location.pathname, { replace: true })')
+    for (const file of ['pages/account-delete-confirm.tsx', 'lib/account-delete-link.ts']) {
+      expect(readFileSync(path.join(SRC, file), 'utf8')).not.toMatch(/localStorage|sessionStorage|indexedDB|console\.|reportError/)
+    }
+  })
+})
+
+describe('every state says what is true', () => {
+  test('working: the button cannot be pressed again', () => {
+    expect(render({ kind: 'working' })).toMatch(/<button[^>]*disabled/)
+  })
+
+  test('scheduled: nothing deleted yet, both dates, and Keep my account', () => {
+    const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep: 'idle' })
+    expect(html).toContain('Deletion scheduled')
+    expect(html).toContain('Nothing is deleted yet.')
+    expect(html).toContain('keeps working as usual on every device')
+    expect(html).toContain(formatDay(SHRED))
+    expect(html).toContain(formatDue(CANCEL))
+    expect(html).toContain('Keep my account')
+  })
+
+  test('subscription: nothing changed, the same link later, and the billing page', () => {
+    const html = render({ kind: 'subscription' })
+    expect(html).toContain('Nothing changed')
+    expect(html).toContain('The same link keeps working')
+    expect(html).toContain('href="/settings/billing"')
+    expect(buttons(html)).toBe(0)
+  })
+
+  test('invalid: why, how to keep the account, and how to ask again', () => {
+    const html = render({ kind: 'invalid', keep: 'idle' })
+    expect(html).toContain('older than 24 hours')
+    expect(html).toContain('Keep my account')
+    expect(html).toContain('To get a new link')
+  })
+
+  test('a failed keep says why; only a refused link takes the button away', () => {
+    expect(render({ kind: 'invalid', keep: 'invalid' })).toContain('There is no deletion this link can stop')
+    expect(buttons(render({ kind: 'invalid', keep: 'invalid' }))).toBe(0)
+    for (const keep of ['offline', 'rate-limited', 'no-answer'] as const) {
+      const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep })
+      expect(html).toContain('data-testid="account-delete-keep-error"')
+      expect(buttons(html)).toBe(1)
+    }
+  })
+
+  test('problems: "nothing changed" only when that is sure, always with Try again', () => {
+    for (const problem of ['offline', 'rate-limited'] as const) {
+      const html = render({ kind: 'problem', problem })
+      expect(html).toContain('Nothing changed')
+      expect(html).toContain('Try again')
+    }
+    const unknown = render({ kind: 'problem', problem: 'no-answer' })
+    expect(unknown).toContain("we can't tell whether your confirmation arrived")
+    expect(unknown).not.toContain('Nothing changed')
+    expect(unknown).toContain('Try again')
+  })
+
+  test('kept: the account stays, and the result is announced', () => {
+    expect(render({ kind: 'kept' })).toContain('Your account stays as it was')
+    expect(deleteConfirmAnnouncement({ kind: 'kept' })).toBe('Deletion cancelled. Your account stays.')
+  })
+})
+
+/** Every file under src/ the entry reaches through relative imports. */
+function importClosure(entry: string): string[] {
+  const seen = new Set<string>()
+  const queue = [entry]
+  while (queue.length) {
+    const file = queue.shift()!
+    if (seen.has(file)) continue
+    seen.add(file)
+    for (const m of readFileSync(file, 'utf8').matchAll(/(?:from\s+|import\s*\(\s*|import\s+)['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const base = path.resolve(path.dirname(file), m[1])
+      const next = [`${base}.ts`, `${base}.tsx`, path.join(base, 'index.ts')].find((f) => existsSync(f))
+      if (next) queue.push(next)
+    }
+  }
+  return [...seen].map((f) => path.relative(SRC, f))
+}
+
+describe('the page is public and vault-free', () => {
+  test('on the exact path, routed outside the sign-in and vault providers', () => {
+    expect(isVaultFreePath('/account/delete/confirm')).toBe(true)
+    expect(isVaultFreePath('/account/delete/confirm/')).toBe(true)
+    expect(isVaultFreePath('/account/delete')).toBe(false)
+    expect(isVaultFreePath('/account/delete/confirm/extra')).toBe(false)
+    const app = readFileSync(path.join(SRC, 'app.tsx'), 'utf8')
+    const vaultFree = app.slice(app.indexOf('function VaultFreePages'), app.indexOf('export function App'))
+    expect(vaultFree).toContain('<Route path="/account/delete/confirm" element={<AccountDeleteConfirmPage />} />')
+    expect(app).toContain('/^\\/account\\/delete\\/confirm(\\/|$)/')
+  })
+
+  test('its imports never reach the credentialed client or the crypto stack', () => {
+    const closure = importClosure(path.join(SRC, 'pages/account-delete-confirm.tsx'))
+    expect(closure).toContain('lib/account-delete-link.ts')
+    for (const banned of ['lib/api.ts', 'components/auth-shell.tsx', 'lib/key-context.tsx', 'lib/crypto.ts']) {
+      expect(closure).not.toContain(banned)
+    }
+  })
+})
