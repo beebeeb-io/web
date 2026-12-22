@@ -41,7 +41,9 @@ import {
   getPendingCheckout,
   resolveResumeAction,
   isAbandonedReactivation,
+  wasReactivationApplied,
 } from '../../lib/pending-checkout'
+import { isNeverPaidCancelledTrial } from '../../lib/trial-limits-copy'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
 import {
@@ -232,6 +234,11 @@ function openUpgrade(plan: string) {
       throw err
     }
     if (status === 'canceled' || status === 'failed' || status === 'expired') return false
+    if (status === 'paid' && wasReactivationApplied(pending, sub)) {
+      clearPendingCheckout()
+      setPendingCheckoutState(null)
+      return false
+    }
     if (status === 'open' && pending.url) {
       window.location.href = pending.url
       return true
@@ -256,10 +263,13 @@ function openUpgrade(plan: string) {
         // the payment method charges nothing, and Reactivate then continues at the period end.
         const periodEnd = sub?.current_period_end
         if (periodEnd && Date.parse(periodEnd) > Date.now() && (sub?.mollie_amount_cents ?? 0) > 0) {
+          const periodNote = isNeverPaidCancelledTrial(sub)
+            ? `Your trial runs until ${formatDate(periodEnd)}; the first payment is taken then.`
+            : `You have paid until ${formatDate(periodEnd)}.`
           showToast({
             icon: 'x',
             title: 'Your saved payment method no longer works',
-            description: `Add a card under Payment method on this page, which charges nothing. Then choose Reactivate again. You have paid until ${formatDate(periodEnd)}.`,
+            description: `Add a card under Payment method on this page, which charges nothing. Then choose Reactivate again. ${periodNote}`,
             danger: true,
           })
           return
@@ -290,12 +300,17 @@ function openUpgrade(plan: string) {
       refreshPlanDetails()
       await loadData()
     } catch (err) {
+      // 404: no cancelled plan is running any more, because it ended or was reactivated elsewhere.
+      const changed = err instanceof ApiError && err.status === 404
       showToast({
         icon: 'x',
         title: 'Could not reactivate plan',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: changed
+          ? 'Your plan has changed since this page was loaded. The page now shows its current state.'
+          : err instanceof Error ? err.message : 'Please try again.',
         danger: true,
       })
+      if (changed) await loadData()
     } finally {
       setReactivateLoading(false)
     }
@@ -445,9 +460,28 @@ function openUpgrade(plan: string) {
     // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
     if (isAbandonedReactivation(pending, sub)) {
       setResumeCheckoutLoading(true)
-      await handleReactivate()
-      setResumeCheckoutLoading(false)
-      return
+      if (sub?.status === 'cancelling') {
+        await handleReactivate()
+        setResumeCheckoutLoading(false)
+        return
+      }
+      // The paid period is over, so there is nothing left to reactivate. Buy the plan again below,
+      // but only once the earlier payment can no longer be paid.
+      let handled = true
+      try {
+        handled = await resumeOpenReactivation()
+      } catch (err) {
+        showToast({
+          icon: 'x',
+          title: 'Could not resume checkout',
+          description: err instanceof Error ? err.message : 'Please try again.',
+          danger: true,
+        })
+      }
+      if (handled) {
+        setResumeCheckoutLoading(false)
+        return
+      }
     }
     const action = resolveResumeAction(pending, effectivePlan)
     if (action.kind === 'trial') {

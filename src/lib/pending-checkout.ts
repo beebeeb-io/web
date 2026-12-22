@@ -167,13 +167,29 @@ export function isReactivation(pending: PendingCheckout): boolean {
   )
 }
 
-/** A reactivation (see above) that the subscription does not reflect yet. */
+/**
+ * A reactivation (see above) that the subscription does not reflect yet. Once the paid period is
+ * over the server moves the row from 'cancelling' to 'cancelled' on plan 'free'; the payment can
+ * still be paid then, so it counts until a subscription is active again.
+ */
 export function isAbandonedReactivation(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
+  if (!isReactivation(pending)) return false
+  if (sub?.status === 'cancelling') {
+    return pending.plan === sub.plan && pending.cycle === (sub.billing_cycle ?? 'monthly')
+  }
+  return sub?.status !== 'active' && sub?.status !== 'trialing'
+}
+
+/**
+ * True when a paid reactivation was applied and the plan was cancelled again afterwards (from
+ * another device, say): the period now ends later than before that payment. Ask only for a payment
+ * the server reports as paid.
+ */
+export function wasReactivationApplied(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
   return (
     isReactivation(pending) &&
     sub?.status === 'cancelling' &&
-    pending.plan === sub.plan &&
-    pending.cycle === (sub.billing_cycle ?? 'monthly')
+    new Date(sub.current_period_end ?? 0) > new Date(pending.pre.periodEnd ?? 0)
   )
 }
 

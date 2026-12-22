@@ -61,6 +61,7 @@ export function BillingNotices() {
     convertLoading,
     showUpgraded,
     intentMandate,
+    intentRef,
     returnIsReactivation,
     reactivateLoading,
     pendingCheckout,
@@ -235,8 +236,13 @@ export function BillingNotices() {
                       : <> It ended on {formatDate(sub.current_period_end)}.</>
                   )}
                 </p>
-                <BBButton size="sm" variant="amber" disabled={reactivateLoading} onClick={() => void handleReactivate()}>
-                  {reactivateLoading ? 'Reactivating...' : 'Try again'}
+                <BBButton
+                  size="sm"
+                  variant="amber"
+                  disabled={reactivateLoading || resumeCheckoutLoading}
+                  onClick={() => void (intentRef.current ? handleResumeCheckout(intentRef.current) : handleReactivate())}
+                >
+                  {reactivateLoading || resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
                 </BBButton>
               </div>
               <button
