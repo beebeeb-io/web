@@ -82,7 +82,7 @@ export function OnboardingGuide({ onPickFile, onOpenShare, lastUploadedFileId }:
         <div className="flex items-start gap-3.5 px-5 py-4">
           {/* Icon */}
           <div className="mt-0.5 shrink-0 w-8 h-8 rounded-lg bg-amber flex items-center justify-center">
-            <Icon name={content.icon} size={15} className="text-ink" />
+            <Icon name={content.icon} size={15} className="text-on-amber" />
           </div>
 
           {/* Text */}

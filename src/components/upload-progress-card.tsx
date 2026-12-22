@@ -130,7 +130,7 @@ export function UploadCard({ upload, onCancel, onRetry }: UploadCardProps) {
       {/* Phase icon */}
       <div className="mt-[1px] shrink-0">
         {isError ? (
-          <Icon name="x" size={13} className="text-red" />
+          <Icon name="x" size={13} className="text-red-text" />
         ) : (
           <Icon name="lock" size={13} className="text-amber-deep" />
         )}
@@ -175,7 +175,7 @@ export function UploadCard({ upload, onCancel, onRetry }: UploadCardProps) {
         {/* Error: inline message + retry/cancel */}
         {isError && (
           <div className="flex flex-wrap items-center gap-2 mt-1">
-            <span className="text-[11px] text-red leading-tight">
+            <span className="text-[11px] text-red-text leading-tight">
               {upload.errorMessage ?? 'Upload failed.'}
             </span>
             <button

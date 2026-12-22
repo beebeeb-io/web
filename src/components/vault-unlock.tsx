@@ -213,7 +213,7 @@ export function VaultUnlock() {
           </div>
         </div>
 
-        {error && <p className="text-xs text-red mb-3">{error}</p>}
+        {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
         <BBButton
           type="submit"
@@ -235,7 +235,7 @@ export function VaultUnlock() {
 
             <button
               type="button"
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-deep focus-visible:ring-offset-2 disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer disabled:opacity-50"
               onClick={handlePasskeyUnlock}
               disabled={passkeyLoading}
             >

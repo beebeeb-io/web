@@ -543,7 +543,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
               )}
             </p>
           )}
-          {cancelState === 'error' && <p className="text-[12px] text-red">{cancelError}</p>}
+          {cancelState === 'error' && <p className="text-[12px] text-red-text">{cancelError}</p>}
         </div>
 
         {/* Exit 2 — erase all files: a server-side request (task 1918) */}
@@ -605,7 +605,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
               </BBButton>
             </>
           )}
-          {accountState === 'error' && <p className="text-[12px] text-red mt-2">{accountError}</p>}
+          {accountState === 'error' && <p className="text-[12px] text-red-text mt-2">{accountError}</p>}
         </div>
       </div>
 

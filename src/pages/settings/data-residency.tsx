@@ -64,7 +64,7 @@ function ChoiceRow({ choice, selected, busy, hint, onSelect }: ChoiceRowProps) {
           selected ? 'border-amber-deep bg-amber' : 'border-line-2'
         }`}
       >
-        {selected && <span className="w-1.5 h-1.5 rounded-full bg-ink" />}
+        {selected && <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />}
       </span>
 
       <div className="flex-1 min-w-0">

@@ -287,7 +287,7 @@ export function SetPassword() {
           />
         </div>
 
-        {error && <p className="text-xs text-red mt-3">{error}</p>}
+        {error && <p className="text-xs text-red-text mt-3">{error}</p>}
 
         <BBButton
           type="submit"

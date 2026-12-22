@@ -265,7 +265,7 @@ export function NotificationInbox({
                         <Icon
                           name={item.icon}
                           size={11}
-                          className={item.danger ? 'text-red' : 'text-ink-2'}
+                          className={item.danger ? 'text-red-text' : 'text-ink-2'}
                         />
                       </div>
 
@@ -275,7 +275,7 @@ export function NotificationInbox({
                         </div>
                         <div
                           className={`text-[10.5px] mt-0.5 leading-snug ${
-                            item.danger ? 'text-red' : 'text-ink-3'
+                            item.danger ? 'text-red-text' : 'text-ink-3'
                           }`}
                         >
                           {item.description}

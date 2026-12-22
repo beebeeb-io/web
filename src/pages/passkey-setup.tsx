@@ -181,11 +181,11 @@ export function PasskeySetup() {
         </BBButton>
 
         {error && (
-          <p className="text-xs text-red mt-3">{error}</p>
+          <p className="text-xs text-red-text mt-3">{error}</p>
         )}
 
         {success && (
-          <p className="text-xs text-green mt-3">{success}</p>
+          <p className="text-xs text-green-text mt-3">{success}</p>
         )}
 
         <div className="text-center mt-3.5">

@@ -629,7 +629,7 @@ export function Shared() {
                 <BBButton
                   size="sm"
                   variant="ghost"
-                  className="text-red hover:text-red border-red/20 hover:border-red/40 text-[11px] gap-1"
+                  className="text-red-text hover:text-red-text border-red/20 hover:border-red/40 text-[11px] gap-1"
                   onClick={() => void handleRevokeAllShareLinks()}
                   disabled={revokingAll}
                 >
@@ -887,7 +887,7 @@ export function Shared() {
                     className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold"
                     style={{
                       backgroundColor: 'var(--color-amber)',
-                      color: 'var(--color-ink)',
+                      color: 'var(--color-on-amber)',
                     }}
                   >
                     {badgeCount}

@@ -847,12 +847,12 @@ export function OfficeEditor({
         />
       )}
       {saveError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="office-save-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="office-save-error">
           {saveError}
         </div>
       )}
       {imageInsertError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="office-insert-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="office-insert-error">
           {imageInsertError}
         </div>
       )}

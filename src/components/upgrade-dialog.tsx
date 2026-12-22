@@ -259,7 +259,7 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'monthly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className="text-[13px] font-medium">Monthly</span>
@@ -283,7 +283,7 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'yearly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className={`text-[13px] ${cycle === 'yearly' ? 'font-semibold' : 'font-medium'}`}>
@@ -320,7 +320,7 @@ export function UpgradeDialog({
           </div>
 
           {error && (
-            <div className="text-sm text-red mb-3 text-center">{error}</div>
+            <div className="text-sm text-red-text mb-3 text-center">{error}</div>
           )}
 
           <BBButton

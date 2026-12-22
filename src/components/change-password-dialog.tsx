@@ -43,7 +43,7 @@ function evaluateStrength(pw: string): PasswordStrength {
   if (/[0-9]/.test(pw) && /[^a-zA-Z0-9]/.test(pw)) score++
 
   const labels = ['Weak', 'Fair', 'Good', 'Strong']
-  const colors = ['var(--color-red)', 'oklch(0.65 0.14 55)', 'oklch(0.55 0.12 155)', 'oklch(0.45 0.12 155)']
+  const colors = ['var(--color-red-text)', 'var(--color-amber-deep)', 'var(--color-green-text)', 'var(--color-green-text)']
   const idx = Math.min(score, 3)
   return { score: score + 1, label: labels[idx], color: colors[idx] }
 }
@@ -287,7 +287,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
 
           {/* Error */}
           {error && (
-            <div className="mb-md px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red">
+            <div className="mb-md px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red-text">
               {error}
             </div>
           )}

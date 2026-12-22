@@ -158,7 +158,7 @@ export function DropboxCallback() {
             {status === 'success' && (
               <>
                 <div className="w-12 h-12 rounded-full bg-green/10 flex items-center justify-center">
-                  <Icon name="check" size={22} className="text-green" />
+                  <Icon name="check" size={22} className="text-green-text" />
                 </div>
                 <div className="text-[13.5px] font-medium text-ink">Dropbox connected!</div>
                 <div className="text-[12px] text-ink-3">Taking you back…</div>
@@ -168,7 +168,7 @@ export function DropboxCallback() {
             {status === 'error' && (
               <>
                 <div className="w-12 h-12 rounded-full bg-red/10 flex items-center justify-center">
-                  <Icon name="x" size={22} className="text-red" />
+                  <Icon name="x" size={22} className="text-red-text" />
                 </div>
                 <div className="text-[13.5px] font-medium text-ink">Connection failed</div>
                 <div className="text-[12px] text-ink-3 max-w-[280px]">{errorMsg}</div>

@@ -154,7 +154,7 @@ function ToastItem({
           <Icon
             name={toast.icon}
             size={11}
-            className={toast.danger ? 'text-red' : 'text-ink-2'}
+            className={toast.danger ? 'text-red-text' : 'text-ink-2'}
           />
         </div>
 

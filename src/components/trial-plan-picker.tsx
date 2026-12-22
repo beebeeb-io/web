@@ -25,7 +25,7 @@ function Radio({ active }: { active: boolean }) {
         active ? 'border-amber-deep bg-amber' : 'border-line-2 bg-paper'
       }`}
     >
-      {active && <span className="w-1.5 h-1.5 rounded-full bg-ink" />}
+      {active && <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />}
     </span>
   )
 }

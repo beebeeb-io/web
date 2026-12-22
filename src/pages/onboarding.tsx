@@ -196,9 +196,9 @@ export function Onboarding() {
     password.length > 0 && confirmPassword.length > 0 && password === confirmPassword
   const passwordsMismatch = confirmPassword.length > 0 && password !== confirmPassword
   const messageToneClass: Record<PasswordFeedback['messageTone'], string> = {
-    red: 'text-red',
+    red: 'text-red-text',
     'ink-3': 'text-ink-3',
-    green: 'text-green',
+    green: 'text-green-text',
   }
 
   // Generate mnemonic on mount — but only once the email is actually
@@ -470,7 +470,7 @@ export function Onboarding() {
             <p className="text-sm font-medium text-ink mb-1">Creating your account</p>
             <p className="text-xs text-ink-3">{processingStatus}</p>
             {error && (
-              <p className="text-xs text-red mt-3">{error}</p>
+              <p className="text-xs text-red-text mt-3">{error}</p>
             )}
           </div>
         ) : (
@@ -641,7 +641,7 @@ export function Onboarding() {
                   <div className="mb-3.5 min-h-[16px]">
                     {passwordsMismatch && (
                       <p
-                        className="text-xs text-red"
+                        className="text-xs text-red-text"
                         data-testid="confirm-mismatch"
                       >
                         Doesn&apos;t match yet.
@@ -649,7 +649,7 @@ export function Onboarding() {
                     )}
                     {passwordsMatch && strength.meetsMinimum && (
                       <p
-                        className="text-xs text-green"
+                        className="text-xs text-green-text"
                         data-testid="confirm-match"
                       >
                         Match.
@@ -658,7 +658,7 @@ export function Onboarding() {
                   </div>
 
                   {error && (
-                    <p className="text-xs text-red mb-3">{error}</p>
+                    <p className="text-xs text-red-text mb-3">{error}</p>
                   )}
 
                   <div className="flex items-center gap-3">

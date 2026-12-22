@@ -149,7 +149,7 @@ export function SharedFolderScreen({
       </div>
 
       {errorMessage && (
-        <div className="px-5 py-2 text-[12px] text-red border-b border-line" role="alert">
+        <div className="px-5 py-2 text-[12px] text-red-text border-b border-line" role="alert">
           {errorMessage}
         </div>
       )}

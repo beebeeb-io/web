@@ -502,7 +502,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
                 <Icon name={item.icon} size={13} className="shrink-0" />
                 <span className="flex-1">{item.label}</span>
                 {item.label === 'Recent' && recentUploadCount > 0 && (
-                  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-semibold text-paper">
+                  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-semibold text-on-amber">
                     {recentUploadCount > 99 ? '99+' : recentUploadCount}
                   </span>
                 )}

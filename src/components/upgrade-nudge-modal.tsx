@@ -337,7 +337,7 @@ export function UpgradeNudgeModal({
 
           {/* Error */}
           {checkoutError && (
-            <p className="px-5 pb-3 text-[12px] text-red">{checkoutError}</p>
+            <p className="px-5 pb-3 text-[12px] text-red-text">{checkoutError}</p>
           )}
 
           {/* Actions */}
@@ -411,28 +411,28 @@ export function StorageFullBanner({ currentPlan, onUpgrade, subscription = null 
       className="px-5 py-2.5 border-b border-amber/40 bg-amber flex items-center gap-3"
       role="alert"
     >
-      <Icon name="upload" size={13} className="text-ink shrink-0" />
-      <span className="text-[13px] font-medium text-ink flex-1">
+      <Icon name="upload" size={13} className="text-on-amber shrink-0" />
+      <span className="text-[13px] font-medium text-on-amber flex-1">
         Storage full — uploads are paused.
       </span>
       {canAddAddon ? (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Add storage
         </button>
       ) : nextInfo ? (
         <button
           onClick={onUpgrade}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Upgrade to {nextInfo.label}
         </button>
       ) : (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           View plans
         </button>

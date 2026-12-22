@@ -152,7 +152,7 @@ function VersionsTab({
                       type="button"
                       onClick={() => del.request(v.id)}
                       aria-label={`Delete version ${v.version_number}`}
-                      className="ml-auto text-[10.5px] text-red hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep rounded-sm"
+                      className="ml-auto text-[10.5px] text-red-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep rounded-sm"
                     >
                       Delete
                     </button>
@@ -295,7 +295,7 @@ function EncryptedNoteSection({
           onChange={(e) => setText(e.target.value)}
           onBlur={() => { void handleBlur() }}
           placeholder="Add a note..."
-          className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4 outline-none focus:border-amber focus:ring-2 focus:ring-amber/20 transition-colors"
+          className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4"
           style={{ lineHeight: 1.5 }}
         />
         {/* Saved confirmation */}
@@ -311,12 +311,12 @@ function EncryptedNoteSection({
         {saving ? 'Saving...' : 'Encrypted · synced across devices'}
       </div>
       {refused && (
-        <div role="alert" className="mt-1.5 text-[10px] text-red">
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text">
           {UNVERIFIED_NOTE_OWNER_COPY}
         </div>
       )}
       {writeRefusal && (
-        <div role="alert" className="mt-1.5 text-[10px] text-red" data-testid="note-write-refused">
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text" data-testid="note-write-refused">
           {writeRefusal}
         </div>
       )}
@@ -817,7 +817,7 @@ export function FileDetailsPanel({
           <BBButton size="sm" variant="ghost" className="gap-1.5" onClick={onMove}>
             <Icon name="folder" size={11} /> Move
           </BBButton>
-          <BBButton size="sm" variant="ghost" className="gap-1.5 ml-auto text-red" onClick={onTrash}>
+          <BBButton size="sm" variant="ghost" className="gap-1.5 ml-auto text-red-text" onClick={onTrash}>
             <Icon name="trash" size={11} /> Trash
           </BBButton>
         </div>

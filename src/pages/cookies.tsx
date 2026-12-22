@@ -47,7 +47,7 @@ const CATEGORY_DESCRIPTION: Record<CookieRow['category'], string> = {
 }
 
 const CATEGORY_COLOR: Record<CookieRow['category'], string> = {
-  essential: 'bg-green/10 text-green border-green/20',
+  essential: 'bg-green/10 text-green-text border-green/20',
   functional: 'bg-amber-bg text-amber-deep border-amber-deep/20',
 }
 
@@ -91,7 +91,7 @@ function ConsentPanel() {
         </BBButton>
       </div>
       {saved && (
-        <p className="text-[11.5px] text-green mt-2 flex items-center gap-1.5">
+        <p className="text-[11.5px] text-green-text mt-2 flex items-center gap-1.5">
           <Icon name="check" size={11} />
           Preference saved
         </p>

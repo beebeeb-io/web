@@ -89,7 +89,7 @@ test.describe('account_deleted login copy (task 1404)', () => {
     await page.getByPlaceholder('Your password').fill(TEST_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-    const errorBox = page.locator('p.text-red, p.text-xs.text-red').first()
+    const errorBox = page.locator('p.text-red-text').first()
     await expect(errorBox).toBeVisible({ timeout: 10_000 })
 
     // Verification evidence (task 1404) — the login form showing the exact

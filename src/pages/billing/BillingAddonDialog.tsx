@@ -93,7 +93,7 @@ export function BillingAddonDialog() {
 
               {!addonPreview.is_upgrade && addonPreview.credit_cents > 0 && (
                 <div className="rounded-lg bg-green/5 border border-green/20 px-4 py-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-green mb-1">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-green-text mb-1">
                     Credit applied
                   </div>
                   <div className="font-mono text-xl font-bold text-ink">

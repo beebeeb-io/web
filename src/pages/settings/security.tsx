@@ -34,7 +34,7 @@ function RecoveryPhraseSection() {
     >
       <div className="flex flex-col gap-3 max-w-[460px]">
         <div className="flex items-center gap-2">
-          <Icon name="check" size={14} className="text-green" />
+          <Icon name="check" size={14} className="text-green-text" />
           <span className="text-[14px] text-ink">Master key saved during account setup</span>
         </div>
         <p className="text-[12px] text-ink-3 mt-1">
@@ -142,7 +142,7 @@ function RecentSignInsSection() {
                       {s.success ? (
                         <BBChip variant="green">Success</BBChip>
                       ) : (
-                        <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red">
+                        <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red-text">
                           Failed
                         </span>
                       )}
@@ -213,7 +213,7 @@ function VaultTimeoutSection() {
       <select
         value={ttl}
         onChange={handleChange}
-        className="rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink font-sans focus:outline-none focus:ring-2 focus:ring-amber/30 focus:border-amber cursor-pointer"
+        className="rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink font-sans cursor-pointer"
       >
         {TTL_OPTIONS.map(opt => (
           <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -493,7 +493,7 @@ export function TotpSection() {
               className="max-w-[200px] font-mono"
               maxLength={6}
             />
-            {error && <div className="text-xs text-red">{error}</div>}
+            {error && <div className="text-xs text-red-text">{error}</div>}
           </div>
           <div className="flex gap-2">
             <BBButton size="sm" onClick={handleVerify} disabled={code.length < 6}>
@@ -586,7 +586,7 @@ export function TotpSection() {
                 className="max-w-[200px] font-mono"
                 maxLength={6}
               />
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
                 <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={disableCode.length < 6}>
                   Turn off 2FA
@@ -610,7 +610,7 @@ export function TotpSection() {
                 className="max-w-[200px] font-mono"
                 maxLength={6}
               />
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
@@ -742,7 +742,7 @@ function DevicesSessionsSection() {
               variant="ghost"
               onClick={() => void handleRevokeAll()}
               disabled={revokingAll}
-              className="text-ink-3 hover:text-red"
+              className="text-ink-3 hover:text-red-text"
             >
               {revokingAll ? (
                 <>

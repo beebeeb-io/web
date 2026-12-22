@@ -64,7 +64,7 @@ export function ForgotPhrase({
           <BBChip>
             <span
               className="flex items-center gap-1.5"
-              style={{ color: 'var(--color-red)' }}
+              style={{ color: 'var(--color-red-text)' }}
             >
               Account recovery
             </span>
@@ -74,7 +74,7 @@ export function ForgotPhrase({
         {/* Hero */}
         <div className="px-7 pt-7 pb-5 bg-paper-2">
           <div className="flex gap-3.5 items-start">
-            <div className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-red-bg border border-red-border text-red">
+            <div className="w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-red-bg border border-red-border text-red-text">
               <Icon name="key" size={20} />
             </div>
             <div className="flex-1">
@@ -103,7 +103,7 @@ export function ForgotPhrase({
               key={i}
               className="flex gap-3 py-3 border-b border-line"
             >
-              <div className="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center bg-green-bg border border-green-border text-green">
+              <div className="w-7 h-7 shrink-0 rounded-lg flex items-center justify-center bg-green-bg border border-green-border text-green-text">
                 <Icon name={opt.icon} size={13} />
               </div>
               <div className="flex-1">
@@ -131,8 +131,8 @@ export function ForgotPhrase({
           {/* Dead-end: Start over */}
           <div className="mt-[18px] p-3.5 rounded-md bg-red-bg border border-red-border">
             <div className="flex items-center gap-2 mb-1.5">
-              <Icon name="trash" size={13} className="text-red" />
-              <span className="text-[13px] font-semibold text-red">
+              <Icon name="trash" size={13} className="text-red-text" />
+              <span className="text-[13px] font-semibold text-red-text">
                 Start over
               </span>
             </div>

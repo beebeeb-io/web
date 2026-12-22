@@ -163,7 +163,7 @@ function TwoStepRow() {
           )}
           <div className="flex flex-col gap-2">
             {codeInput}
-            {error && <div className="text-xs text-red">{error}</div>}
+            {error && <div className="text-xs text-red-text">{error}</div>}
           </div>
           <div className="flex gap-2">
             <BBButton size="sm" variant="amber" onClick={handleEnable} disabled={code.length < 6 || busy}>
@@ -241,7 +241,7 @@ function TwoStepRow() {
             <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
               <p className="text-[12.5px] text-ink-2">Type the current code from your authenticator app to turn two-step sign-in off.</p>
               {codeInput}
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
                 <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={code.length < 6 || busy}>
                   Turn off two-step
@@ -256,7 +256,7 @@ function TwoStepRow() {
                 Type the current code from your app to set it up again. This replaces your key and backup codes.
               </p>
               {codeInput}
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
@@ -404,7 +404,7 @@ function SignInsRow() {
                 {s.success ? (
                   <BBChip variant="green">Signed in</BBChip>
                 ) : (
-                  <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red">Failed</span>
+                  <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red-text">Failed</span>
                 )}
               </li>
             ))}

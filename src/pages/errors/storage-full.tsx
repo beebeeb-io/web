@@ -89,7 +89,7 @@ export function StorageFull({
                 ? 'var(--color-red)'
                 : 'var(--color-amber-deep)'
               const iconColor = f.isTrash
-                ? 'var(--color-red)'
+                ? 'var(--color-red-text)'
                 : 'var(--color-amber-deep)'
 
               return (

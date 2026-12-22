@@ -199,13 +199,13 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
             </p>
           )}
           {view.cancel === 'invalid' && (
-            <p role="alert" className="text-red" data-testid="erase-verify-cancel-error">
+            <p role="alert" className="text-red-text" data-testid="erase-verify-cancel-error">
               This page could not cancel it: the request was already cancelled or the move has started. Sign in to see
               where things stand.
             </p>
           )}
           {(view.cancel === 'unavailable' || view.cancel === 'rate-limited') && (
-            <p role="alert" className="text-red" data-testid="erase-verify-cancel-error">
+            <p role="alert" className="text-red-text" data-testid="erase-verify-cancel-error">
               {view.cancel === 'rate-limited'
                 ? 'Too many tries from this network just now, so the cancel was not processed. Wait a minute, then try again.'
                 : "We could not reach Beebeeb, so we can't tell whether it was cancelled. Try again, or use the link in the email."}

@@ -102,7 +102,7 @@ function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, bas
       )}
       <AnimatedProgress percent={usedPercent} />
       {usedPercent > 90 && (
-        <div className="text-[11px] text-red mt-1.5">
+        <div className="text-[11px] text-red-text mt-1.5">
           {noCardTrial
             ? 'Your trial is almost full. Choose a plan to store more.'
             : canAddStorage

@@ -109,7 +109,7 @@ function NewTokenBox({ result, onDismiss }: { result: CreateTokenResponse; onDis
   return (
     <div className="rounded-xl border border-amber/40 bg-amber-bg overflow-hidden">
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-amber/20">
-        <Icon name="check" size={13} className="text-green shrink-0" />
+        <Icon name="check" size={13} className="text-green-text shrink-0" />
         <span className="text-[13px] font-semibold text-ink">Token created — copy it now</span>
         <span className="ml-auto text-[11px] text-amber-deep font-medium">
           This is shown once and cannot be retrieved again.

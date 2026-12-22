@@ -367,7 +367,7 @@ export function Activity() {
           {isLive && (
             <div className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-green/30 bg-green/10">
               <span className="w-1.5 h-1.5 rounded-full bg-green animate-pulse shrink-0" />
-              <span className="text-[10.5px] font-medium text-green">Live</span>
+              <span className="text-[10.5px] font-medium text-green-text">Live</span>
             </div>
           )}
         </div>

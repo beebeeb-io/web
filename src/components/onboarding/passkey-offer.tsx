@@ -106,7 +106,7 @@ export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps)
           </p>
         </div>
         {error && (
-          <p role="alert" className="text-xs text-red mb-3" data-testid="passkey-offer-error">
+          <p role="alert" className="text-xs text-red-text mb-3" data-testid="passkey-offer-error">
             {error}
           </p>
         )}

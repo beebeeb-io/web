@@ -124,7 +124,7 @@ export function TwoFactorPrompt({
               autoFocus
             />
           </div>
-          {error && <p className="text-xs text-red mb-3">{error}</p>}
+          {error && <p className="text-xs text-red-text mb-3">{error}</p>}
           <BBButton
             type="submit"
             variant="amber"
@@ -185,7 +185,7 @@ export function TwoFactorPrompt({
         </div>
       </div>
 
-      {error && <p className="text-xs text-red mb-3 text-center">{error}</p>}
+      {error && <p className="text-xs text-red-text mb-3 text-center">{error}</p>}
 
       {submitting && (
         <p className="text-xs text-ink-3 text-center mb-3">Verifying...</p>

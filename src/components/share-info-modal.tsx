@@ -248,7 +248,7 @@ export function ShareInfoModal({
                     variant="ghost"
                     onClick={() => void handleRevoke(share)}
                     disabled={revokingId === share.id}
-                    className="text-red hover:text-red shrink-0"
+                    className="text-red-text hover:text-red-text shrink-0"
                   >
                     {revokingId === share.id ? 'Revoking…' : 'Revoke'}
                   </BBButton>

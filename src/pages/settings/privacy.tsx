@@ -92,7 +92,7 @@ function Card({
       <div className="px-5 py-3.5 border-b border-line bg-paper-2">
         <h3
           className={`text-[11px] font-semibold uppercase tracking-widest ${
-            danger ? 'text-red' : 'text-ink-4'
+            danger ? 'text-red-text' : 'text-ink-4'
           }`}
         >
           {title}
@@ -166,7 +166,7 @@ function DataExportCard() {
           </div>
         ) : status === 'ready' && exportStatus ? (
           <div className="flex items-center gap-3 px-4 py-3 rounded-md bg-green/5 border border-green/20">
-            <Icon name="check" size={14} className="text-green shrink-0" />
+            <Icon name="check" size={14} className="text-green-text shrink-0" />
             <div className="flex-1 min-w-0">
               <div className="text-[13px] font-medium text-ink">Export ready</div>
               <div className="text-[11px] text-ink-3 font-mono mt-0.5">
@@ -189,7 +189,7 @@ function DataExportCard() {
           </div>
         ) : status === 'failed' ? (
           <div className="flex items-center gap-2.5 px-4 py-3 rounded-md bg-red/5 border border-red/20">
-            <Icon name="x" size={13} className="text-red shrink-0" />
+            <Icon name="x" size={13} className="text-red-text shrink-0" />
             <span className="text-[13px] text-ink-2">Export failed — please try again.</span>
           </div>
         ) : null}
@@ -394,7 +394,7 @@ function DeleteAccountCard() {
         </div>
         <Link
           to="/settings/delete-account"
-          className="shrink-0 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-red hover:underline whitespace-nowrap"
+          className="shrink-0 inline-flex items-center gap-1.5 text-[12.5px] font-medium text-red-text hover:underline whitespace-nowrap"
         >
           Delete account
           <Icon name="chevron-right" size={11} />

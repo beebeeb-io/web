@@ -135,7 +135,7 @@ export function Sessions() {
               </div>
             ) : (
               <div className="pt-1">
-                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red">
+                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red-text">
                   End all other sessions
                 </BBButton>
               </div>

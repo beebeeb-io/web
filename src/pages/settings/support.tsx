@@ -145,7 +145,7 @@ export function SettingsSupport() {
             </label>
 
             {formError && (
-              <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+              <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                 {formError}
               </div>
             )}

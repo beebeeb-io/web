@@ -126,7 +126,7 @@ export function DowngradeDialog({
             <div className="rounded-md border border-red/30 bg-red/5 p-3.5">
               <div className="flex items-center gap-2 mb-2">
                 {/* alert-triangle is not in the icon set — using info as the closest warning indicator */}
-                <Icon name="info" size={14} className="text-red shrink-0" />
+                <Icon name="info" size={14} className="text-red-text shrink-0" />
                 <span className="text-[13px] font-semibold text-ink">
                   Free up {formatStorageSI(bytesToFreeUp)} to switch to {targetMeta.label}
                 </span>
@@ -151,7 +151,7 @@ export function DowngradeDialog({
           )}
 
           {error && (
-            <div className="text-sm text-red text-center">{error}</div>
+            <div className="text-sm text-red-text text-center">{error}</div>
           )}
 
           {isOverQuota ? (

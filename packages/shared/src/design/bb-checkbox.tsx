@@ -39,9 +39,9 @@ export function BBCheckbox({
         }`}
       >
         {indeterminate && !checked && (
-          <span className="block w-2 h-0.5 bg-white rounded-full" />
+          <span className="block w-2 h-0.5 bg-on-amber rounded-full" />
         )}
-        {checked && <Icon name="check" size={12} className="text-white" strokeWidth={2.5} />}
+        {checked && <Icon name="check" size={12} className="text-on-amber" strokeWidth={2.5} />}
       </button>
       {label && (
         <span className="text-xs text-ink-2 leading-relaxed select-none">

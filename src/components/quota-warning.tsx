@@ -60,12 +60,12 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
       <Icon
         name="shield"
         size={16}
-        className={`shrink-0 ${isFull ? 'text-red' : 'text-amber-deep'}`}
+        className={`shrink-0 ${isFull ? 'text-red-text' : 'text-amber-deep'}`}
       />
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3">
-          <span className={`font-medium ${isFull ? 'text-red' : 'text-ink'}`}>
+          <span className={`font-medium ${isFull ? 'text-red-text' : 'text-ink'}`}>
             {isFull
               ? `Storage full. Upgrade your plan to continue uploading.`
               : isCritical
@@ -89,8 +89,8 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
         to="/billing"
         className={`shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
           isFull
-            ? 'bg-red text-paper hover:bg-red/90'
-            : 'bg-amber text-ink hover:bg-amber/90'
+            ? 'bg-red-fill text-on-red hover:brightness-95'
+            : 'bg-amber text-on-amber hover:bg-amber/90'
         }`}
       >
         {planSlug && planCanAddStorage(planSlug) ? 'Add storage' : 'Upgrade'}

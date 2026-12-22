@@ -41,7 +41,7 @@ export function UploadError({
               className="w-1.5 h-1.5 rounded-full"
               style={{ background: 'var(--color-red)' }}
             />
-            <span style={{ color: 'var(--color-red)' }}>
+            <span className="text-red-text">
               {failedCount} failed
             </span>
             {pausedCount > 0 && (
@@ -54,11 +54,11 @@ export function UploadError({
       <div className="px-5 py-3.5">
         {/* Warning banner */}
         <div className="flex items-start gap-2.5 p-3 mb-3.5 rounded-md bg-red-bg border border-red-border">
-          <div className="w-[22px] h-[22px] rounded-full shrink-0 flex items-center justify-center bg-red/10 text-red">
+          <div className="w-[22px] h-[22px] rounded-full shrink-0 flex items-center justify-center bg-red/10 text-red-text">
             <Icon name="more" size={11} />
           </div>
           <div className="flex-1 min-w-0">
-            <div className="text-[13px] font-semibold text-red">
+            <div className="text-[13px] font-semibold text-red-text">
               {region ? `Connection to ${region} dropped` : 'Connection dropped'}
             </div>
             <div className="text-xs text-ink-2 mt-0.5 leading-relaxed">
@@ -73,10 +73,10 @@ export function UploadError({
           {files.map((f, i) => {
             const stageColor =
               f.tone === 'ok'
-                ? 'var(--color-green)'
+                ? 'var(--color-green-text)'
                 : f.tone === 'warn'
                   ? 'var(--color-ink-3)'
-                  : 'var(--color-red)'
+                  : 'var(--color-red-text)'
             const barBg =
               f.tone === 'err'
                 ? 'var(--color-red)'
