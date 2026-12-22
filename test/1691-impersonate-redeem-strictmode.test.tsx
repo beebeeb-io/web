@@ -24,6 +24,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import React from 'react'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
+import { preserveGlobals } from './helpers/scoped-global'
+
+// The fake DOM below must not outlive this file: its document has no
+// documentElement, which a later file importing codemirror reads at load.
+preserveGlobals('window', 'document', 'sessionStorage', 'navigator')
 
 function makeDom() {
   const created: Array<Record<string, unknown>> = []
@@ -102,7 +107,13 @@ function installDom() {
 
 let cleanup: (() => void) | null = null
 beforeEach(() => { cleanup = null })
-afterEach(() => { cleanup?.(); cleanup = null })
+afterEach(async () => {
+  cleanup?.()
+  cleanup = null
+  // Let React finish the unmount while this file's DOM globals still exist
+  // (react-dom reads `window.event` from a macrotask).
+  await new Promise((r) => setTimeout(r, 20))
+})
 
 /**
  * Task 2094: every wait in this file is on OBSERVED state (a recorded mock

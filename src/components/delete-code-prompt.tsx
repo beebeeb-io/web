@@ -36,7 +36,8 @@ export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: Delet
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose()
-          if (event.key === 'Enter' && ready) {
+          // Enter submits from the code field only: on a button it does what the button says.
+          if (event.key === 'Enter' && ready && event.target instanceof HTMLInputElement) {
             event.preventDefault()
             onSubmit(code.trim())
           }
