@@ -64,6 +64,8 @@ export interface BulkDownloadPorts {
 export interface BulkDownloadResult {
   /** Number of files that failed to decrypt / download. */
   errorCount: number
+  /** Number of files the selection held, failed ones included. */
+  fileCount: number
   /** True if the estimated total size exceeded the warning threshold. */
   sizeWarning: boolean
 }
@@ -390,7 +392,7 @@ export async function packageZip(
   } = options
 
   if (sources.length === 0 && initialErrors.length === 0) {
-    return { errorCount: 0, sizeWarning: false }
+    return { errorCount: 0, fileCount: 0, sizeWarning: false }
   }
 
   // Every entry name below goes through core's archive rule.
@@ -609,7 +611,7 @@ export async function packageZip(
 
   await sink.close()
 
-  return { errorCount: errors.length, sizeWarning }
+  return { errorCount: errors.length, fileCount: sources.length, sizeWarning }
 }
 
 /** The owner drive's sources: the vault's own list and decrypt routes. */

@@ -17,9 +17,11 @@ export interface MemberActionsProps {
   onDelete: () => void
   /** When false the edit actions render disabled (nothing selected yet). */
   hasSelection?: boolean
+  /** One batch at a time: a second would hide what happened to the first. */
+  uploading?: boolean
 }
 
-export function MemberActions({ level, onUpload, onRename, onDelete, hasSelection = false }: MemberActionsProps) {
+export function MemberActions({ level, onUpload, onRename, onDelete, hasSelection = false, uploading = false }: MemberActionsProps) {
   const perms = memberPermissions(level)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
@@ -30,7 +32,13 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
     <div className="flex items-center gap-2" data-testid="member-actions">
       {perms.canUpload && (
         <>
-          <BBButton size="sm" variant="ghost" onClick={() => fileInput.current?.click()} data-testid="member-upload">
+          <BBButton
+            size="sm"
+            variant="ghost"
+            onClick={() => fileInput.current?.click()}
+            disabled={uploading}
+            data-testid="member-upload"
+          >
             <Icon name="upload" size={13} />
             Upload
           </BBButton>
@@ -39,6 +47,7 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
               size="sm"
               variant="ghost"
               onClick={() => folderInput.current?.click()}
+              disabled={uploading}
               data-testid="member-upload-folder"
             >
               <Icon name="folder" size={13} />
@@ -53,6 +62,8 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
             data-testid="member-upload-input"
             onChange={(e) => {
               const picked = Array.from(e.target.files ?? [])
+              // Emptied, so the same file can be picked again after a failure.
+              e.target.value = ''
               if (picked.length > 0) onUpload(picked)
             }}
           />
@@ -66,7 +77,8 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
               {...{ webkitdirectory: '', directory: '' }}
               onChange={(e) => {
                 const picked = Array.from(e.target.files ?? [])
-              if (picked.length > 0) onUpload(picked)
+                e.target.value = ''
+                if (picked.length > 0) onUpload(picked)
               }}
             />
           )}

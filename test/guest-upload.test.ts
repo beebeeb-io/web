@@ -278,6 +278,29 @@ describe('uploadGuestFiles', () => {
     expect(String(metadata.id)).toMatch(UUID_V8)
   })
 
+  test('two files with the same name each report under their own task', async () => {
+    const tasks = [
+      { file: fileOf('note.txt', 10), relativePath: null },
+      { file: fileOf('note.txt', 10), relativePath: null },
+    ]
+    const added = new Set<unknown>()
+    await uploadGuestFiles({
+      token: 'tok',
+      rootId: ROOT,
+      folderKey: FOLDER_KEY,
+      proof: null,
+      parentId: null,
+      tasks,
+      siblingNames: new Map(),
+      actorNameEncrypted: null,
+      onEvent: (event) => {
+        if (event.state.name === 'added') added.add(event.task)
+      },
+    })
+    expect(added).toEqual(new Set(tasks))
+    expect(added.size).toBe(2)
+  })
+
   test('maps server rejections to reasons', async () => {
     const cases: Array<[number, string | undefined, string]> = [
       [409, 'cap_exceeded', 'cap'],

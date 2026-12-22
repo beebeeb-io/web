@@ -176,6 +176,12 @@ describe('bulk download ports', () => {
     expect(entryNames(sink.bytes())).toEqual(['_errors.txt'])
   })
 
+  test('an empty folder packs nothing and says so', async () => {
+    const sink = recordingSink()
+    const result = await downloadAsZipWith({ ...portsFor(), listChildren: async () => [] }, [root], { sink: sink.sink })
+    expect(result).toMatchObject({ errorCount: 0, fileCount: 0 })
+  })
+
   test('expandDownloadEntries walks the tree once and keeps zip prefixes', async () => {
     const entries = await expandDownloadEntries([root], portsFor())
     expect(entries.map((entry) => `${entry.prefix}${names[entry.file.id]}`)).toEqual([

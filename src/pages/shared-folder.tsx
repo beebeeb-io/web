@@ -145,6 +145,7 @@ export function SharedFolderScreen({
             onRename={onRename}
             onDelete={onDelete}
             hasSelection={selectedId !== null}
+            uploading={progress.length > 0}
           />
         </div>
       </div>
