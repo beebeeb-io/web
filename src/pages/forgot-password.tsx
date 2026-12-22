@@ -26,26 +26,13 @@ interface OptionCardProps {
   title: string
   description: string
   cta: string
-  ctaVariant?: 'amber' | 'default' | 'ghost'
+  ctaVariant?: 'amber' | 'default'
   onClick?: () => void
-  disabled?: boolean
-  badge?: string
 }
 
-function OptionCard({ icon, title, description, cta, ctaVariant = 'default', onClick, disabled, badge }: OptionCardProps) {
+function OptionCard({ icon, title, description, cta, ctaVariant = 'default', onClick }: OptionCardProps) {
   return (
-    <div
-      className={`relative rounded-lg border p-4 transition-colors ${
-        disabled
-          ? 'border-line bg-paper-2 opacity-60'
-          : 'border-line bg-paper hover:border-line-2'
-      }`}
-    >
-      {badge && (
-        <span className="absolute top-3 right-3 px-1.5 py-0.5 bg-paper-3 border border-line rounded text-[10px] font-medium text-ink-3 uppercase tracking-wide">
-          {badge}
-        </span>
-      )}
+    <div className="relative rounded-lg border p-4 transition-colors border-line bg-paper hover:border-line-2">
       <div className="flex items-start gap-3 mb-3">
         <div className="w-8 h-8 rounded-md bg-paper-2 border border-line flex items-center justify-center shrink-0">
           <Icon name={icon} size={15} className="text-ink-2" />
@@ -57,12 +44,9 @@ function OptionCard({ icon, title, description, cta, ctaVariant = 'default', onC
       </div>
       <button
         onClick={onClick}
-        disabled={disabled}
         className={`w-full text-[12.5px] font-medium py-1.5 px-3 rounded-md border transition-colors ${
           ctaVariant === 'amber'
             ? 'bg-amber text-[oklch(0.22_0.01_70)] border-transparent hover:brightness-95'
-            : ctaVariant === 'ghost'
-            ? 'bg-transparent border-line text-ink-3 cursor-default'
             : 'bg-paper-2 border-line text-ink-2 hover:bg-paper-3'
         }`}
       >
@@ -226,8 +210,8 @@ export function ForgotPassword() {
         <OptionCard
           icon="key"
           title="I have my master key"
-          description="The 12-word phrase shown during account setup. Use it to set a new password."
-          cta="Recover with phrase →"
+          description="The 12 words from account setup. Use them to set a new password."
+          cta="Recover with master key →"
           ctaVariant="amber"
           onClick={() => navigate('/recover-with-phrase')}
         />
@@ -265,19 +249,6 @@ export function ForgotPassword() {
             <p className="text-[12px] text-red mt-1.5 leading-relaxed">{emailError}</p>
           )}
         </div>
-
-        <OptionCard
-          icon="cloud"
-          title="I have another device logged in"
-          description="Approve access from a device where you're already signed in — no phrase needed."
-          cta="Coming soon"
-          ctaVariant="ghost"
-          disabled
-          badge="Soon"
-        />
-        <p className="text-[11.5px] text-ink-3 leading-relaxed -mt-1.5 px-1">
-          For now, use your master key on the other device to export your files, then re-register.
-        </p>
 
         <OptionCard
           icon="x"

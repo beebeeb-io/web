@@ -1,5 +1,5 @@
 /**
- * /recover-with-phrase — password recovery using the 12-word BIP39 phrase.
+ * /recover-with-phrase — password recovery using the 12-word master key.
  *
  * Flow:
  *  Step 1 (phrase):  enter email + master key → derive master key →
@@ -155,7 +155,7 @@ export function RecoverWithPhrase() {
     const validationError = validatePhrase(phrase)
     if (validationError) { setPhraseError(validationError); return }
 
-    setPhraseSubmitting('Deriving keys from phrase…')
+    setPhraseSubmitting('Checking your master key…')
     try {
       await initCrypto()
 
@@ -405,7 +405,7 @@ export function RecoverWithPhrase() {
   // ── Step 1: phrase entry ─────────────────────────────────────────────
   return (
     <AuthShell
-      title="Recover with phrase"
+      title="Recover with master key"
       subtitle="Enter your email and the master key (12 words) from your account setup."
       step={1}
       totalSteps={2}
@@ -454,7 +454,7 @@ export function RecoverWithPhrase() {
         >
           {phraseSubmitting
             ? <><span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin mr-1.5" />{phraseSubmitting}</>
-            : 'Verify phrase →'}
+            : 'Verify master key →'}
         </BBButton>
       </form>
 

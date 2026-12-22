@@ -253,8 +253,8 @@ export function SetPassword() {
       <div className="flex items-start gap-2.5 p-3 mb-4 bg-amber-bg border border-amber/20 rounded-md">
         <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
         <p className="text-xs text-ink-2 leading-relaxed">
-          Set a new password. Your vault stays locked until you re-enter your
-          master key or vault key.
+          Set a new password. Your vault stays locked until you enter your
+          master key.
         </p>
       </div>
 
