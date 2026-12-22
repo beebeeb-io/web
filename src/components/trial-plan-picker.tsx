@@ -60,7 +60,7 @@ export function CycleToggle({
             {c === 'monthly' ? 'Monthly' : 'Yearly'}
             {c === 'yearly' && (
               <span className="inline-flex items-center px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
-                -20%
+                2 months free
               </span>
             )}
           </button>

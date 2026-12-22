@@ -56,7 +56,7 @@ const PLANS: { [K in 'free' | 'starter' | 'basic' | 'pro' | 'business']: PlanMet
     priceYearly: 19.90,
     storageGB: 100,
     tagline: '100 GB of truly private storage',
-    features: ['100 GB encrypted storage', '30-day version history', '14-day free trial'],
+    features: ['100 GB encrypted storage', 'Beebeeb Pass, synced', '30-day version history', '14-day free trial'],
   },
   basic: {
     label: 'Basic',
@@ -64,7 +64,7 @@ const PLANS: { [K in 'free' | 'starter' | 'basic' | 'pro' | 'business']: PlanMet
     priceYearly: 39.90,
     storageGB: 200,
     tagline: '200 GB of truly private storage',
-    features: ['200 GB encrypted storage', '30-day version history', '14-day free trial'],
+    features: ['200 GB encrypted storage', 'Beebeeb Pass, synced', '30-day version history', '14-day free trial'],
   },
   pro: {
     label: 'Pro',
@@ -72,7 +72,7 @@ const PLANS: { [K in 'free' | 'starter' | 'basic' | 'pro' | 'business']: PlanMet
     priceYearly: 109.90,
     storageGB: 1000,
     tagline: '1 TB base, expandable to 99 TB',
-    features: ['Everything in Basic', '1 TB encrypted storage', 'Add storage at €10.99/TB', '30-day version history', 'Advanced sharing controls', '14-day free trial'],
+    features: ['Everything in Basic', '1 TB encrypted storage', 'Add storage at €10.99/TB', 'Beebeeb Pass, synced', '30-day version history', 'Advanced sharing controls', '14-day free trial'],
   },
   // Teams (internal slug `business`) is the MARKETED 4th tier, shown as a
   // COMING SOON card (Guus 2026-06-30): visible in the lineup but NOT
@@ -91,6 +91,7 @@ const PLANS: { [K in 'free' | 'starter' | 'basic' | 'pro' | 'business']: PlanMet
       'Everything in Pro',
       '5 TB encrypted storage',
       '2 users included',
+      'Beebeeb Pass, synced',
       'Add storage at €10.99/TB',
       'Add seats at €4.99/user',
     ],
@@ -183,15 +184,15 @@ export const PLAN_LABELS: Record<string, string> = Object.fromEntries(
 )
 
 /**
- * Pre-formatted monthly price strings for display (e.g. "EUR 10.99").
+ * Pre-formatted monthly price strings for display (e.g. "€10.99").
  * Business shows "Coming soon" instead of a price.
  */
 export const PLAN_PRICE_LABELS: Record<string, string> = Object.fromEntries(
   CANONICAL_PLAN_SLUGS.map((slug) => {
     const meta = PLANS[slug]
     if (meta.comingSoon) return [slug, 'Coming soon']
-    if (meta.priceMonthly === 0) return [slug, 'EUR 0']
-    return [slug, `EUR ${meta.priceMonthly % 1 === 0 ? meta.priceMonthly.toFixed(0) : meta.priceMonthly.toFixed(2)}`]
+    if (meta.priceMonthly === 0) return [slug, '€0']
+    return [slug, `€${meta.priceMonthly % 1 === 0 ? meta.priceMonthly.toFixed(0) : meta.priceMonthly.toFixed(2)}`]
   }),
 )
 
@@ -239,6 +240,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
       { label: 'Recovery via trusted contact' },
       { label: 'Stored in the EU' },
       { label: '30-day version history' },
+      { label: 'Beebeeb Pass, synced' },
       { label: 'Email support' },
     ],
   },
@@ -259,6 +261,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
       { label: 'Recovery via trusted contact' },
       { label: 'Stored in the EU' },
       { label: '30-day version history' },
+      { label: 'Beebeeb Pass, synced' },
       { label: 'Priority email support' },
     ],
   },
@@ -285,7 +288,8 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
       { label: '30-day version history', strong: true },
       { label: 'Desktop sync · CLI access' },
       { label: 'Shared folders' },
-      { label: 'Priority support · 24h response' },
+      { label: 'Beebeeb Pass, synced' },
+      { label: 'Priority support' },
     ],
   },
   // Teams (slug `business`) — visible 4th tier but COMING SOON: shown with a
@@ -312,6 +316,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
       { label: `Add storage at €${STORAGE_ADDON_EUR_PER_TB}/TB` },
       { label: `Add seats at €${USER_ADDON_EUR_PER_SEAT}/user` },
       { label: 'Shared folders · team management' },
+      { label: 'Beebeeb Pass, synced' },
     ],
   },
 ]

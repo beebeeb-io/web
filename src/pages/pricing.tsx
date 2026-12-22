@@ -38,7 +38,6 @@ const fallbackPlans = PRICING_PAGE_PLANS.filter((p) => marketed.has(p.id))
 const trustPoints: [string, string, string][] = [
   ['shield', 'All plans E2E encrypted', 'AES-256-GCM · keys never leave your device'],
   ['cloud', 'EU-only infrastructure', 'Stored in the EU, under EU jurisdiction'],
-  ['users', '30-day refund', 'No questions, no retention calls'],
   ['key', 'Open-source client apps', 'Audit the code · GitHub'],
 ]
 
@@ -54,7 +53,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Can I switch plans or cancel at any time?',
-    a: 'Yes. Upgrades take effect immediately with pro-rated billing. Downgrades apply at the end of your current period. Cancel anytime from Settings — no retention calls, no dark patterns. We will issue a refund within 30 days of any new billing cycle, no questions asked.',
+    a: 'Yes. Upgrades take effect immediately with pro-rated billing. Downgrades apply at the end of your current period. Cancel anytime from Settings — no retention calls, no dark patterns.',
   },
   {
     q: 'What happens to my files if I downgrade?',
@@ -70,7 +69,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Is there a free trial?',
-    a: 'Yes. Starter, Basic and Pro all come with a 14-day free trial — no charge until day 15, and you can cancel any time before then. There is no permanently free tier: we do not mine your data to subsidise one, so a fair price is the only thing keeping the lights on.',
+    a: 'Yes. Starter, Basic and Pro have a 14-day free trial, in one of two ways. Without a card: 10 GB, and nothing is ever charged. If you do not subscribe, your files become read-only and are later deleted. With a card or iDEAL: up to 25 GB, and you are charged on day 15 unless you cancel first. Extra storage is available once your paid plan has started. There is no permanently free tier: we do not mine your data to subsidise one.',
   },
   {
     q: 'What makes Beebeeb different from other encrypted storage?',
@@ -291,7 +290,7 @@ function FaqEntry({
       </button>
       <div
         className={`overflow-hidden transition-all duration-200 ${
-          open ? 'max-h-[300px] pb-4' : 'max-h-0'
+          open ? 'max-h-[600px] pb-4' : 'max-h-0'
         }`}
       >
         <p className="text-[12.5px] text-ink-2 leading-relaxed pr-8">
@@ -608,7 +607,7 @@ export function Pricing() {
               >
                 Yearly
                 <span className="inline-flex items-center px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
-                  -20%
+                  2 months free
                 </span>
               </button>
             </div>
@@ -678,11 +677,11 @@ export function Pricing() {
           </div>
 
           {/* Trust strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 px-9 py-[18px] border-t border-line bg-paper">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 px-9 py-[18px] border-t border-line bg-paper">
             {trustPoints.map(([ico, title, sub], i) => (
               <div key={i} className="flex gap-2.5 items-start">
                 <div className="w-6 h-6 shrink-0 rounded-md bg-amber-bg text-amber-deep flex items-center justify-center">
-                  <Icon name={ico as 'shield' | 'cloud' | 'users' | 'key'} size={12} />
+                  <Icon name={ico as 'shield' | 'cloud' | 'key'} size={12} />
                 </div>
                 <div>
                   <div className="text-[12.5px] font-semibold">{title}</div>
@@ -741,7 +740,8 @@ export function Pricing() {
         {/* Bottom CTA */}
         <div className="text-center pb-4">
           <p className="text-[11.5px] text-ink-4">
-            14-day free trial on Starter, Basic and Pro — no charge until day 15, cancel anytime.
+            14-day free trial on Starter, Basic and Pro: without a card (10 GB, nothing is ever charged),
+            or with a card or iDEAL (up to 25 GB, charged on day 15 unless you cancel).
             Operated by Initlabs B.V., Wijchen, Netherlands.
           </p>
         </div>

@@ -16,7 +16,7 @@
 
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { formatStorageSI } from '../lib/format'
+import { formatSize } from '../lib/format'
 
 interface StorageUsageBarProps {
   usedBytes: number
@@ -74,7 +74,7 @@ export function StorageUsageBar({
         </div>
         <div className="flex justify-between items-center text-[11px]">
           <span className={`font-mono tabular-nums ${isWarning ? 'text-red' : isAmber ? 'text-amber-deep' : ''}`}>
-            {formatStorageSI(usedBytes)} / {formatStorageSI(quotaBytes)}
+            {formatSize(usedBytes)} / {formatSize(quotaBytes)}
           </span>
           <Link to="/settings/billing" className="font-medium text-amber-deep hover:underline">
             Manage
@@ -97,10 +97,10 @@ export function StorageUsageBar({
     <div className="w-full">
       <div className="flex items-baseline justify-between mb-2">
         <span className={`text-sm font-semibold ${textColorClass(pct)}`}>
-          {formatStorageSI(usedBytes)}
+          {formatSize(usedBytes)}
         </span>
         <span className="text-[12px] text-ink-3">
-          of {formatStorageSI(quotaBytes)}
+          of {formatSize(quotaBytes)}
           {planName && <span className="ml-2 font-mono text-[11px] text-ink-4">({planName})</span>}
         </span>
       </div>
@@ -122,7 +122,7 @@ export function StorageUsageBar({
           {Math.round(pct)}% used
         </span>
         <span className="text-ink-4 font-mono tabular-nums">
-          {formatStorageSI(Math.max(0, quotaBytes - usedBytes))} free
+          {formatSize(Math.max(0, quotaBytes - usedBytes))} free
         </span>
       </div>
 
@@ -130,7 +130,7 @@ export function StorageUsageBar({
       {isWarning && (
         <div className="mt-3 flex items-center gap-2.5 px-3 py-2 rounded-md bg-red/10 border border-red/20">
           <span className="text-[11px] text-red leading-snug flex-1">
-            Running low on storage — {formatStorageSI(Math.max(0, quotaBytes - usedBytes))} remaining.
+            Running low on storage — {formatSize(Math.max(0, quotaBytes - usedBytes))} remaining.
           </span>
           <Link
             to="/settings/billing"

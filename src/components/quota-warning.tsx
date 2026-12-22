@@ -2,7 +2,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
-import { formatStorageSI } from '../lib/format'
+import { formatSize } from '../lib/format'
 import { planCanAddStorage } from '../lib/plan-pricing'
 
 const DISMISS_KEY = 'bb_quota_warning_dismissed_at'
@@ -69,8 +69,8 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
             {isFull
               ? `Storage full. Upgrade your plan to continue uploading.`
               : isCritical
-                ? `Almost full -- ${formatStorageSI(usedBytes)} of ${formatStorageSI(limitBytes)} used. New uploads will be blocked when full.`
-                : `You've used ${formatStorageSI(usedBytes)} of ${formatStorageSI(limitBytes)}`}
+                ? `Almost full -- ${formatSize(usedBytes)} of ${formatSize(limitBytes)} used. New uploads will be blocked when full.`
+                : `You've used ${formatSize(usedBytes)} of ${formatSize(limitBytes)}`}
           </span>
         </div>
 
