@@ -40,7 +40,6 @@ import {
   resolveResumeAction,
   isReactivation,
 } from '../../lib/pending-checkout'
-import { isNeverPaidCancelledTrial } from '../../lib/trial-limits-copy'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
 import {
@@ -220,22 +219,6 @@ function openUpgrade(plan: string) {
     try {
       const result = await reactivateSubscription()
       if (result.requires_payment) {
-        // The paid period is still running, so the saved payment method is what fails. This payment
-        // would charge a full new period from today and drop the time already paid for. Replacing
-        // the payment method charges nothing, and Reactivate then continues at the period end.
-        const periodEnd = sub?.current_period_end
-        if (periodEnd && Date.parse(periodEnd) > Date.now() && (sub?.mollie_amount_cents ?? 0) > 0) {
-          const periodNote = isNeverPaidCancelledTrial(sub)
-            ? `Your trial runs until ${formatDate(periodEnd)}; the first payment is taken then.`
-            : `You have paid until ${formatDate(periodEnd)}.`
-          showToast({
-            icon: 'x',
-            title: 'Your saved payment method no longer works',
-            description: `Add a card under Payment method on this page, which charges nothing. Then choose Reactivate again. ${periodNote}`,
-            danger: true,
-          })
-          return
-        }
         // task 0957 (spec §3.3 item 1, "on EVERY path"): reactivate's fresh-
         // payment fallback redirected to a hosted checkout with NO persisted
         // intent at all — the ONE plan/cycle-affecting checkout redirect in

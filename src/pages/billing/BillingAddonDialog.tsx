@@ -22,6 +22,7 @@ export function BillingAddonDialog() {
     handleConfirmStorageAddon,
     handleStorageAddonInstantPay,
   } = useBillingModel()
+  const yearly = addonPreview?.billing_cycle === 'yearly' || addonPreview?.billing_cycle === 'annual'
   return (
     <>
       {/* Storage addon confirmation modal */}
@@ -56,7 +57,7 @@ export function BillingAddonDialog() {
 
             {/* Body */}
             <div className="px-5 py-5 space-y-4">
-              {/* Prorated charge / credit. SEPA mandates (task 0941) settle off-session,
+              {/* Prorated charge. SEPA mandates (task 0941) settle off-session,
                   so we drop the "IMMEDIATE CHARGE" framing — the charge is to the SEPA
                   mandate and activates in a few days (the pay-now path below activates
                   instantly). creditcard / null keep the immediate-charge copy. */}
@@ -91,24 +92,16 @@ export function BillingAddonDialog() {
                 )
               )}
 
-              {!addonPreview.is_upgrade && addonPreview.credit_cents > 0 && (
-                <div className="rounded-lg bg-green/5 border border-green/20 px-4 py-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-green mb-1">
-                    Credit applied
-                  </div>
-                  <div className="font-mono text-xl font-bold text-ink">
-                    EUR {(addonPreview.credit_cents / 100).toFixed(2)}
-                  </div>
-                  <div className="text-[12px] text-ink-3 mt-1">
-                    This credit will be applied to your next invoice.
-                  </div>
-                </div>
+              {!addonPreview.is_upgrade && (
+                <p className="text-[13px] text-ink-2">
+                  Your extra storage stops right away. The rest of this period isn't refunded.
+                </p>
               )}
 
               {/* Breakdown */}
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
-                  New monthly breakdown
+                  {yearly ? 'New yearly breakdown' : 'New monthly breakdown'}
                 </div>
                 <div className="rounded-lg bg-paper-2 border border-line px-4 py-3 space-y-1.5">
                   <div className="flex items-baseline justify-between">
@@ -127,7 +120,9 @@ export function BillingAddonDialog() {
                   </div>
                   <div className="border-t border-line pt-1.5 mt-1.5">
                     <div className="flex items-baseline justify-between">
-                      <span className="text-[13px] font-semibold text-ink">Monthly total</span>
+                      <span className="text-[13px] font-semibold text-ink">
+                        {yearly ? 'Yearly total' : 'Monthly total'}
+                      </span>
                       <span className="font-mono text-[15px] font-bold text-ink">
                         EUR {(addonPreview.new_monthly_total_cents / 100).toFixed(2)}
                       </span>

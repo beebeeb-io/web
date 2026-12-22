@@ -73,7 +73,8 @@ export async function getStorageAddons(): Promise<StorageAddonState | null> {
 /** Preview response for storage add-on changes */
 export interface StorageAddonPreview {
   immediate_charge_cents: number
-  credit_cents: number
+  /** The cycle the three amounts below are for; an older server leaves it out and means monthly. */
+  billing_cycle?: string
   new_monthly_total_cents: number
   base_plan_cents: number
   extra_storage_cents: number
