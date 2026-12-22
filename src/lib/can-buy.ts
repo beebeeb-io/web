@@ -5,6 +5,8 @@
  * paying web customer too, and their upgrade, storage or reactivation is not a first purchase:
  * those pass `holdsPlan`. An account Apple bills gets no web purchase at all.
  */
+import type { Subscription } from '@beebeeb/shared'
+import { resolveAccountState } from './account-state'
 import type { AccountPlan } from './api-account-plan'
 
 export type PurchaseAccess =
@@ -26,6 +28,23 @@ export function purchaseAccess(plan: AccountPlan | null | undefined): PurchaseAc
   if (plan?.can_buy === true) return { kind: 'can_buy' }
   if (plan?.billing_source === 'web') return { kind: 'web' }
   return { kind: 'unknown' }
+}
+
+type HeldPlanFields = Pick<Subscription, 'plan' | 'status' | 'account_state' | 'trial_auto_converts'>
+
+/**
+ * Whether the account already holds a running plan paid here, so buying is a change to it. A trial
+ * without a payment method counts as held only when the server says the web bills it.
+ */
+export function holdsWebPlan(
+  sub: HeldPlanFields | null | undefined,
+  access: PurchaseAccess,
+  noCardTrial = false,
+): boolean {
+  if (!sub || noCardTrial || (sub.plan ?? 'free') === 'free') return false
+  if (sub.status === 'cancelled' || resolveAccountState(sub) !== 'ok') return false
+  const trialWithoutMandate = sub.status === 'trialing' && sub.trial_auto_converts !== true
+  return !trialWithoutMandate || access.kind === 'web'
 }
 
 /**

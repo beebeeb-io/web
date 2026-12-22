@@ -23,7 +23,12 @@ import {
   billingResetNavigationState,
   type BillingResetNavigationState,
 } from '../lib/billing-reset'
-import { formatBytes } from '../lib/format'
+import { useCanBuy } from '../hooks/use-can-buy'
+import { formatEuros } from '../lib/billing/money'
+import { holdsWebPlan, purchaseGate } from '../lib/can-buy'
+import { formatSize } from '../lib/format'
+import { noCardTrialStatus } from '../lib/no-card-trial'
+import { PurchaseGateNotice } from './billing/purchase-gate-notice'
 import { planCanAddStorage } from '../lib/plan-pricing'
 import { isCurrentPlanCycle, isSamePlanActiveError, samePlanConflictMessage } from '../lib/checkout-same-plan'
 import {
@@ -197,7 +202,14 @@ export function UpgradeNudgeModal({
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
-  const { refreshPlanDetails } = useDriveData()
+  const { refreshPlanDetails, accountDocument } = useDriveData()
+  // A first purchase needs the server's yes; a change to a plan paid here does not.
+  const { access, checking, recheck } = useCanBuy()
+  const gate = purchaseGate(
+    access,
+    holdsWebPlan(subscription, access, noCardTrialStatus(accountDocument) !== null),
+  )
+  const refused = gate !== 'open' && gate !== 'checking'
 
   // Task 1707 — the chain target only when the upgrade can actually happen:
   // if the live subscription snapshot already IS the chain target on the
@@ -217,7 +229,7 @@ export function UpgradeNudgeModal({
   }, [onClose])
 
   const handleUpgrade = useCallback(async () => {
-    if (!nextSlug) return
+    if (!nextSlug || gate !== 'open') return
     setLoading(true)
     setCheckoutError(null)
     try {
@@ -233,7 +245,7 @@ export function UpgradeNudgeModal({
         navigate(failure.navigateTo, failure.navigateState ? { state: failure.navigateState } : undefined)
       }
     }
-  }, [nextSlug, navigate, subscription, refreshPlanDetails])
+  }, [nextSlug, gate, navigate, subscription, refreshPlanDetails])
 
   const handleAddStorage = useCallback(() => {
     dismiss()
@@ -249,6 +261,9 @@ export function UpgradeNudgeModal({
   // even if there is no next plan tier.
   if (!nextInfo && !canAddAddonStorage) return null
 
+  const title = refused
+    ? pctUsed >= 100 ? 'Your storage is full' : 'Your storage is almost full'
+    : nextInfo ? `Upgrade to ${nextInfo.label}` : 'Add more storage'
   const mult = nextInfo ? multiplierLabel(currentInfo.storageGB, nextInfo.storageGB) : ''
 
   return (
@@ -265,7 +280,7 @@ export function UpgradeNudgeModal({
         className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
         role="dialog"
         aria-modal="true"
-        aria-label={nextInfo ? `Upgrade to ${nextInfo.label}` : 'Add more storage'}
+        aria-label={title}
       >
         <div className="pointer-events-auto w-full max-w-[460px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
 
@@ -276,11 +291,11 @@ export function UpgradeNudgeModal({
                 You've used{' '}
                 <span className="font-semibold text-ink">{pctUsed}%</span>
                 {' '}of your{' '}
-                <span className="font-semibold text-ink">{formatBytes(quotaBytes)}</span>
+                <span className="font-semibold text-ink">{formatSize(quotaBytes)}</span>
                 {' '}{currentInfo.label} storage
               </p>
               <h2 className="text-[17px] font-bold text-ink">
-                {nextInfo ? `Upgrade to ${nextInfo.label}` : 'Add more storage'}
+                {title}
               </h2>
             </div>
             <button
@@ -293,7 +308,18 @@ export function UpgradeNudgeModal({
           </div>
 
           {/* Plan callout — show next plan tier or add-storage option */}
-          {nextInfo ? (
+          {refused ? (
+            <div className="mx-5 mb-4">
+              <PurchaseGateNotice
+                gate={gate}
+                checking={checking}
+                onRetry={() => {
+                  recheck()
+                  refreshPlanDetails()
+                }}
+              />
+            </div>
+          ) : nextInfo ? (
             <div className="mx-5 mb-4 rounded-lg bg-amber-bg border border-amber/30 px-4 py-3.5">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -312,14 +338,14 @@ export function UpgradeNudgeModal({
                 </div>
                 <div className="text-right shrink-0">
                   <div className="font-mono text-[18px] font-bold text-ink leading-none">
-                    {nextInfo.priceMonthly === 0 ? 'Free' : `€${nextInfo.priceMonthly.toFixed(2)}`}
+                    {nextInfo.priceMonthly === 0 ? 'Free' : formatEuros(nextInfo.priceMonthly)}
                     {nextInfo.priceMonthly > 0 && (
                       <span className="text-[12px] font-normal text-ink-3">/mo</span>
                     )}
                   </div>
                   {nextInfo.priceYearly > 0 && (
                     <div className="font-mono text-[10.5px] text-ink-4 mt-1">
-                      €{nextInfo.priceYearly.toFixed(2)}/yr billed annually
+                      {formatEuros(nextInfo.priceYearly)}/yr billed annually
                     </div>
                   )}
                 </div>
@@ -344,13 +370,13 @@ export function UpgradeNudgeModal({
 
           {/* Actions */}
           <div className="flex items-center gap-2.5 px-5 pb-5">
-            {nextInfo ? (
+            {refused ? null : nextInfo ? (
               <BBButton
                 variant="amber"
                 size="lg"
                 className="flex-1 justify-center"
                 onClick={() => void handleUpgrade()}
-                disabled={loading}
+                disabled={loading || gate !== 'open'}
               >
                 {loading ? (
                   <>
@@ -372,7 +398,7 @@ export function UpgradeNudgeModal({
               </BBButton>
             ) : null}
             <BBButton variant="ghost" size="lg" onClick={handleViewPlans} disabled={loading}>
-              {canAddAddonStorage && !nextInfo ? 'View plans' : 'View all plans'}
+              {refused ? 'Plan and billing' : canAddAddonStorage && !nextInfo ? 'View plans' : 'View all plans'}
             </BBButton>
           </div>
         </div>

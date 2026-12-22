@@ -25,6 +25,10 @@ import { PRICING_PAGE_PLANS, MARKETED_PLAN_SLUGS, type PricingPlanDef } from '..
 import { ensureWasm, deriveAddonAwarePriceDisplay } from '../lib/plan-pricing'
 import { choosePlanPath, isTrialPlanSlug } from '../lib/trial-checkout'
 import { resolveAccountState } from '../lib/account-state'
+import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
+import { useCanBuy } from '../hooks/use-can-buy'
+import { holdsWebPlan, purchaseGate, type PurchaseGate } from '../lib/can-buy'
+import { noCardTrialStatus } from '../lib/no-card-trial'
 
 type BillingCycle = 'monthly' | 'yearly'
 
@@ -146,6 +150,7 @@ function PlanCard({
   onSelect,
   promoSchedule,
   isCurrentPlan = false,
+  gate,
 }: {
   plan: PlanDef
   cycle: BillingCycle
@@ -158,7 +163,13 @@ function PlanCard({
    * instead of letting the server bounce the click. Flips back to a normal CTA
    * when the cycle toggle moves off the user's current cycle. */
   isCurrentPlan?: boolean
+  /** Whether this account may buy here. A visitor is 'open': their button goes to sign-up. */
+  gate: PurchaseGate
 }) {
+  // A label ("Current plan", "Notify me") is no purchase and always shows.
+  const sells = !plan.comingSoon && !isCurrentPlan
+  const checking = sells && gate === 'checking'
+
   const displayPrice =
     cycle === 'yearly' && plan.priceYearly > 0
       ? formatEur(plan.priceYearly)
@@ -248,15 +259,17 @@ function PlanCard({
       </div>
 
       <div className="mt-auto pt-2">
-        <BBButton
-          variant={plan.ctaVariant}
-          size="lg"
-          className="w-full justify-center"
-          onClick={() => !plan.comingSoon && !isCurrentPlan && onSelect(plan.id)}
-          disabled={plan.comingSoon || isCurrentPlan}
-        >
-          {isCurrentPlan ? 'Current plan' : plan.cta}
-        </BBButton>
+        {(!sells || gate === 'open' || checking) && (
+          <BBButton
+            variant={plan.ctaVariant}
+            size="lg"
+            className="w-full justify-center"
+            onClick={() => sells && gate === 'open' && onSelect(plan.id)}
+            disabled={!sells || checking}
+          >
+            {isCurrentPlan ? 'Current plan' : checking ? 'Checking...' : plan.cta}
+          </BBButton>
+        )}
       </div>
     </div>
   )
@@ -307,7 +320,7 @@ export function Pricing() {
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   const navigate = useNavigate()
   const { showToast } = useToast()
-  const { refreshPlanDetails } = useDriveData()
+  const { refreshPlanDetails, planDetails, accountDocument } = useDriveData()
   // Task 1471 — derive from the auth context's cookie-session truth, not the
   // legacy `bb_session` localStorage slot (`auth-context.tsx`'s boot effect
   // clears it right after the httpOnly-cookie migration, so `!!getToken()`
@@ -346,10 +359,33 @@ export function Pricing() {
   // Free default `makePreState(null)` already treated as "no better
   // information" by the reconcile path, rather than losing the intent.
   const [subscription, setSubscription] = useState<Subscription | null>(null)
+  const [subscriptionSettled, setSubscriptionSettled] = useState(false)
+  const loadSubscription = useCallback(() => {
+    getSubscription().then(setSubscription).catch(() => {}).finally(() => setSubscriptionSettled(true))
+  }, [])
   useEffect(() => {
-    if (!isLoggedIn) return
-    getSubscription().then(setSubscription).catch(() => {})
-  }, [isLoggedIn])
+    if (isLoggedIn) loadSubscription()
+  }, [isLoggedIn, loadSubscription])
+
+  // Whether this account may buy here: a first purchase only when the server says so, a change to
+  // a plan paid here always. A visitor has no account to check; their button goes to sign-up.
+  const { access, checking: accessChecking, recheck } = useCanBuy()
+  const heldSubscription = subscription ?? planDetails.subscription
+  const accountGate = purchaseGate(
+    access,
+    holdsWebPlan(heldSubscription, access, noCardTrialStatus(accountDocument) !== null),
+  )
+  const subscriptionDecides = accountGate === 'has_plan' || accountGate === 'unknown'
+  const gate: PurchaseGate = !isLoggedIn
+    ? 'open'
+    : subscriptionDecides && !heldSubscription && !subscriptionSettled
+      ? 'checking'
+      : accountGate
+  function recheckPurchase() {
+    recheck()
+    loadSubscription()
+    refreshPlanDetails()
+  }
 
   const plans = useMemo(() => {
     if (!apiPlans) return fallbackPlans
@@ -469,6 +505,7 @@ export function Pricing() {
       navigate(`/signup?plan=${planId}&cycle=${cycle}`)
       return
     }
+    if (gate !== 'open') return
     // Gate on the PER-PLAN quote, not just "some code is applied" — a promo
     // code can be plan-restricted (see applyPromo above), and /promo/validate
     // deliberately can't tell us why a code didn't quote for a given plan
@@ -484,15 +521,15 @@ export function Pricing() {
     if (
       !promoCodeForThisPlan &&
       isTrialPlanSlug(planId) &&
-      (subscription?.status === 'cancelled' || (subscription?.plan ?? 'free') === 'free' || resolveAccountState(subscription) !== 'ok') &&
-      subscription?.status !== 'trialing' &&
-      subscription?.has_used_trial !== true
+      (heldSubscription?.status === 'cancelled' || (heldSubscription?.plan ?? 'free') === 'free' || resolveAccountState(heldSubscription) !== 'ok') &&
+      heldSubscription?.status !== 'trialing' &&
+      heldSubscription?.has_used_trial !== true
     ) {
       navigate(choosePlanPath({ plan: planId, cycle }, { fromBilling: true }))
       return
     }
     try {
-      const result = await startPlanCheckout(planId, cycle, promoCodeForThisPlan, subscription)
+      const result = await startPlanCheckout(planId, cycle, promoCodeForThisPlan, heldSubscription)
       if ('trial' in result) {
         showToast({
           icon: 'check',
@@ -661,7 +698,10 @@ export function Pricing() {
           {/* Plans grid — 4 marketed tiers (Starter · Basic · Pro · Teams),
               centered as a group (not stretched). Teams renders as a coming-soon
               card with no checkout CTA. */}
-          <div className="flex justify-center p-7 bg-paper-2">
+          <div className="flex flex-col items-center gap-4 p-7 bg-paper-2">
+            {gate !== 'checking' && (
+              <PurchaseGateNotice gate={gate} checking={accessChecking} onRetry={recheckPurchase} />
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 w-full max-w-[1120px]">
               {plans.map((p) => (
                 <PlanCard
@@ -670,7 +710,8 @@ export function Pricing() {
                   cycle={cycle}
                   onSelect={handleSelect}
                   promoSchedule={promoQuotes[p.id]?.description_schedule}
-                  isCurrentPlan={isCurrentPlanCycle(subscription, p.id, cycle)}
+                  isCurrentPlan={isCurrentPlanCycle(heldSubscription, p.id, cycle)}
+                  gate={gate}
                 />
               ))}
             </div>

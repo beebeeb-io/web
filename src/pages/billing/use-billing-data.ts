@@ -42,7 +42,7 @@ import { useStartNoCardTrial } from '../../hooks/use-start-no-card-trial'
 import { noCardTrialStatus, trialEndedStatus, trialOfferView } from '../../lib/no-card-trial'
 import { useWsEvent } from '../../lib/ws-context'
 import { type BillingResetNavigationState } from '../../lib/billing-reset'
-import { purchaseGate } from '../../lib/can-buy'
+import { holdsWebPlan, purchaseGate } from '../../lib/can-buy'
 import { formatMoneyCents } from '../../lib/billing/money'
 import {
   storageChange,
@@ -816,12 +816,9 @@ export function useBillingData() {
   const wouldReduceBelowUsage = sliderTB < currentExtraTB && (baseTB + sliderTB) * 1_000_000_000_000 < usedBytes
 
   // Who may buy here. A paying web customer changes a plan they hold; everybody else makes a first
-  // purchase. A trial without a mandate counts as held only when the server says the web bills it.
+  // purchase.
   const billedByApple = purchaseAccess.kind === 'apple'
-  const trialWithoutMandate = sub?.status === 'trialing' && sub.trial_auto_converts !== true
-  const holdsPlan =
-    effectivePlan !== 'free' && !noCardTrial && (!trialWithoutMandate || purchaseAccess.kind === 'web')
-  const purchase = purchaseGate(purchaseAccess, holdsPlan)
+  const purchase = purchaseGate(purchaseAccess, holdsWebPlan(sub, purchaseAccess, noCardTrial !== null))
   function recheckPurchase() {
     recheckPurchaseAccess()
     // "You already have a plan": what this page shows is behind, so read it all again.
