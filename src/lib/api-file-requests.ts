@@ -124,6 +124,8 @@ export async function getFileRequestPublic(token: string): Promise<FileRequestPu
     throw new ApiError(
       (body.message ?? body.error ?? res.statusText) as string,
       res.status,
+      undefined,
+      body,
     )
   }
   return res.json() as Promise<FileRequestPublic>
@@ -154,6 +156,8 @@ export async function uploadToFileRequest(
     throw new ApiError(
       (body.message ?? body.error ?? res.statusText) as string,
       res.status,
+      undefined,
+      body,
     )
   }
   return res.json() as Promise<{ file_id: string; files_received: number; total_bytes_received: number; message: string }>

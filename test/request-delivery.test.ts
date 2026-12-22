@@ -9,6 +9,7 @@ import {
   arrivedSince,
   deliverFiles,
   DELIVERY_TEXT,
+  MAX_FILE_BYTES,
   type DeliveryPorts,
   type DeliveryState,
   type DeliveryTask,
@@ -23,7 +24,7 @@ function task(id: string, size: number, before?: RequestCounts): DeliveryTask {
 function server(answers: Array<'ok' | 'lost-after' | 'lost-before' | ApiError> = []) {
   const counts: RequestCounts = { files_received: 0, total_bytes_received: 0 }
   const sent: number[] = []
-  const state = { reachable: true, onSend: () => {} }
+  const state = { reachable: true, closed: false, onSend: () => {}, waited: [] as number[] }
   const ports: DeliveryPorts = {
     prepare: async (file) => {
       const form = new FormData()
@@ -45,9 +46,10 @@ function server(answers: Array<'ok' | 'lost-after' | 'lost-before' | ApiError> =
     },
     counts: async () => {
       if (!state.reachable) throw new TypeError('Failed to fetch')
+      if (state.closed) throw new ApiError('Not found', 404)
       return { ...counts }
     },
-    wait: async () => {},
+    wait: async (ms) => { state.waited.push(ms) },
   }
   return { counts, sent, state, ports }
 }
@@ -72,7 +74,7 @@ describe('deliverFiles', () => {
     const s = server()
     const { outcome } = await run([task('a', 1), task('b', 2)], s.ports)
     expect(outcome).toEqual({
-      delivered: 2, failed: 0, unsure: 0, counts: { files_received: 2, total_bytes_received: 3 },
+      delivered: 2, failed: 0, retryable: 0, unsure: 0, counts: { files_received: 2, total_bytes_received: 3 },
     })
   })
 
@@ -86,8 +88,87 @@ describe('deliverFiles', () => {
   test('the file did not arrive: failed, and the next one is still sent', async () => {
     const s = server(['lost-before', 'ok'])
     const { outcome, last } = await run([task('a', 7), task('b', 8)], s.ports)
-    expect(outcome).toMatchObject({ delivered: 1, failed: 1 })
-    expect(last.get('a')).toEqual({ status: 'error', error: DELIVERY_TEXT.network })
+    expect(outcome).toMatchObject({ delivered: 1, failed: 1, retryable: 1 })
+    // Kept, and moved past the file that was delivered after it.
+    expect(last.get('a')).toEqual({
+      status: 'error', error: DELIVERY_TEXT.network, before: { files_received: 1, total_bytes_received: 8 },
+    })
+  })
+
+  test('a file that lands after it was judged missing is found by the next run, not sent again', async () => {
+    const s = server(['lost-before', 'ok'])
+    const first = await run([task('a', 7), task('b', 8)], s.ports)
+    s.counts.files_received += 1
+    s.counts.total_bytes_received += 7
+
+    const a = first.last.get('a')
+    if (a?.status !== 'error') throw new Error('a must have failed first')
+    const second = await run([task('a', 7, a.before)], s.ports)
+    expect(second.last.get('a')).toEqual({ status: 'done' })
+    expect(s.sent).toEqual([7, 8])
+  })
+
+  test('a file that lands later in the same run is found in that run', async () => {
+    const s = server(['lost-before', 'ok'])
+    s.state.onSend = () => {
+      if (s.sent.length !== 2) return
+      s.counts.files_received += 1
+      s.counts.total_bytes_received += 7
+    }
+    const { outcome } = await run([task('a', 7), task('b', 8)], s.ports)
+    expect(outcome).toMatchObject({ delivered: 2, failed: 0 })
+    expect(s.sent).toEqual([7, 8])
+  })
+
+  test('two open files of one size and one arrival: neither is called delivered', async () => {
+    const s = server()
+    s.counts.files_received = 1
+    s.counts.total_bytes_received = 7
+    const before = { files_received: 0, total_bytes_received: 0 }
+    const { outcome } = await run([task('a', 7, before), task('b', 7, before)], s.ports)
+    expect(outcome).toMatchObject({ delivered: 0, unsure: 2 })
+    expect(s.sent).toEqual([])
+  })
+
+  test('closed after a lost answer: the question cannot be answered any more', async () => {
+    const s = server(['lost-after'])
+    s.state.onSend = () => { s.state.closed = true }
+    const { outcome, last } = await run([task('a', 7), task('b', 8)], s.ports)
+    expect(outcome).toMatchObject({ failed: 1, retryable: 0, unsure: 1 })
+    expect(last.get('a')).toEqual({ status: 'unsure', error: DELIVERY_TEXT.unsure })
+    expect(last.get('b')).toEqual({ status: 'error', error: DELIVERY_TEXT.closed })
+  })
+
+  test('closed during the upload itself: said so, and the run stops', async () => {
+    const s = server([new ApiError('full, closed, or expired', 400)])
+    s.state.onSend = () => { s.state.closed = true }
+    const { last } = await run([task('a', 7), task('b', 8)], s.ports)
+    expect(last.get('a')).toEqual({ status: 'error', error: DELIVERY_TEXT.closed })
+    expect(last.get('b')).toEqual({ status: 'error', error: DELIVERY_TEXT.closed })
+    expect(s.sent).toEqual([7])
+  })
+
+  test('a short rate limit is waited out with the same file; a long one stops the run', async () => {
+    const short = server([new ApiError('slow down', 429, undefined, { retry_after: 20 })])
+    const first = await run([task('a', 7), task('b', 8)], short.ports)
+    expect(first.outcome).toMatchObject({ delivered: 2, failed: 0 })
+    expect(short.state.waited).toEqual([20_000])
+    expect(short.sent).toEqual([7, 7, 8])
+
+    const long = server([new ApiError('slow down', 429, undefined, { retry_after: 600 })])
+    const second = await run([task('a', 7), task('b', 8)], long.ports)
+    expect(second.last.get('b')).toEqual({ status: 'error', error: DELIVERY_TEXT.rate })
+    expect(long.state.waited).toEqual([])
+  })
+
+  test('a file over the upload limit is never encrypted or sent', async () => {
+    const s = server()
+    const huge = task('huge', 1)
+    Object.defineProperty(huge.file, 'size', { value: MAX_FILE_BYTES + 1 })
+    const { outcome, last } = await run([huge], s.ports)
+    expect(last.get('huge')).toEqual({ status: 'error', error: DELIVERY_TEXT.tooLarge })
+    expect(outcome.retryable).toBe(0)
+    expect(s.sent).toEqual([])
   })
 
   test('offline after a lost answer: the rest waits, and the next run finds the file instead of sending it twice', async () => {

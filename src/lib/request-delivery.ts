@@ -8,6 +8,7 @@
  * compared with what they were before that file was sent.
  */
 import { ApiError } from './api'
+import { secondsFrom } from './server-busy-retry'
 
 /** The public counters of a file request. */
 export interface RequestCounts {
@@ -30,7 +31,7 @@ export interface DeliveryTask {
 export type DeliveryState =
   | { status: 'encrypting' | 'uploading'; progress: number }
   | { status: 'done' }
-  /** `before` is set while it is still open whether the file arrived. */
+  /** `before` is set while the file can still turn out to have arrived. */
   | { status: 'error'; error: string; before?: RequestCounts }
   /** Cannot be told from the counters; never sent again by itself. */
   | { status: 'unsure'; error: string }
@@ -46,6 +47,8 @@ export interface DeliveryPorts {
 export interface DeliveryOutcome {
   delivered: number
   failed: number
+  /** The failed files that trying again can help. */
+  retryable: number
   unsure: number
   /** The latest counters, or null when they could not be read at all. */
   counts: RequestCounts | null
@@ -67,6 +70,22 @@ export const DELIVERY_TEXT = {
   unsure: "We couldn't confirm this file arrived. Ask the recipient before you send it again.",
   other: "This file wasn't sent. Try again.",
 } as const
+
+const RETRYABLE: ReadonlySet<string> = new Set([
+  DELIVERY_TEXT.rate,
+  DELIVERY_TEXT.refused,
+  DELIVERY_TEXT.server,
+  DELIVERY_TEXT.network,
+  DELIVERY_TEXT.notSent,
+  DELIVERY_TEXT.other,
+])
+
+/** The server takes 500 MiB per upload; the difference is room for what encryption and the form add. */
+export const MAX_FILE_BYTES = 500 * 1024 * 1024 - 256 * 1024
+
+/** The longest rate limit that is waited out during a run, and how often in a row. */
+const RATE_WAIT_MAX_SECONDS = 60
+const RATE_WAITS_MAX = 5
 
 /** Waits between a lost answer and each look at the counters. */
 export const SETTLE_WAITS_MS: readonly number[] = [1000, 3000]
@@ -116,6 +135,20 @@ function prepareReason(err: unknown): string {
   return name === 'NotReadableError' || name === 'NotFoundError' ? DELIVERY_TEXT.unreadable : DELIVERY_TEXT.other
 }
 
+/** Runs a request again once the server's rate limit has passed; a long limit is thrown like any refusal. */
+async function patiently<T>(send: () => Promise<T>, wait: DeliveryPorts['wait']): Promise<T> {
+  for (let waits = 0; ; waits++) {
+    try {
+      return await send()
+    } catch (err) {
+      if (!(err instanceof ApiError) || err.status !== 429 || waits >= RATE_WAITS_MAX) throw err
+      const seconds = secondsFrom(err.details?.retry_after) ?? RATE_WAIT_MAX_SECONDS
+      if (seconds > RATE_WAIT_MAX_SECONDS) throw err
+      await wait(Math.max(1, seconds) * 1000)
+    }
+  }
+}
+
 export async function deliverFiles(args: {
   tasks: DeliveryTask[]
   limits: RequestLimits
@@ -123,48 +156,84 @@ export async function deliverFiles(args: {
   onState: (id: string, state: DeliveryState) => void
 }): Promise<DeliveryOutcome> {
   const { limits, ports } = args
-  const outcome: DeliveryOutcome = { delivered: 0, failed: 0, unsure: 0, counts: null }
+  const readCounts = () => patiently(ports.counts, ports.wait)
 
+  /** How each file ended; the last word counts. */
+  const settled = new Map<string, DeliveryState>()
   const settle = (id: string, state: DeliveryState) => {
-    if (state.status === 'done') outcome.delivered++
-    else if (state.status === 'error') outcome.failed++
-    else if (state.status === 'unsure') outcome.unsure++
+    settled.set(id, state)
     args.onState(id, state)
   }
 
-  let known: RequestCounts
-  try {
-    known = await ports.counts()
-  } catch (err) {
-    const error = unreachableReason(err)
-    for (const task of args.tasks) {
-      settle(task.id, task.before
-        ? { status: 'error', error: DELIVERY_TEXT.unconfirmed, before: task.before }
-        : { status: 'error', error })
+  /** Files whose answer never came. One can still land after it was judged missing, so it stays open. */
+  const open = new Map<string, { size: number; before: RequestCounts }>()
+  for (const { id, file, before } of args.tasks) if (before) open.set(id, { size: file.size, before })
+
+  let known: RequestCounts | null = null
+  /** Set once nothing more can get through; the rest is not tried. */
+  let halted: string | null = null
+
+  /** Take in new counters, and see which open files they show. */
+  const look = (now: RequestCounts) => {
+    known = now
+    const seen = [...open].map(([id, q]) => ({ id, size: q.size, verdict: arrivedSince(q.before, now, q.size) }))
+    for (const { id, size, verdict } of seen) {
+      if (verdict === 'missing') {
+        // What came in so far is not this file; only what comes next can be.
+        open.set(id, { size, before: now })
+        continue
+      }
+      // Two open files of one size cannot be told apart.
+      const alone = !seen.some((o) => o.id !== id && o.size === size && o.verdict !== 'missing')
+      open.delete(id)
+      settle(id, verdict === 'arrived' && alone
+        ? { status: 'done' }
+        : { status: 'unsure', error: DELIVERY_TEXT.unsure })
+    }
+  }
+
+  const finish = (): DeliveryOutcome => {
+    for (const [id, { before }] of open) {
+      const state = settled.get(id)
+      // A closed request never shows its counters again, so the question cannot be answered later.
+      if (halted === DELIVERY_TEXT.closed) settle(id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
+      else if (state?.status === 'error') settle(id, { ...state, before })
+    }
+    const outcome: DeliveryOutcome = { delivered: 0, failed: 0, retryable: 0, unsure: 0, counts: known }
+    for (const state of settled.values()) {
+      if (state.status === 'done') outcome.delivered++
+      else if (state.status === 'unsure') outcome.unsure++
+      else if (state.status === 'error') {
+        outcome.failed++
+        if (RETRYABLE.has(state.error)) outcome.retryable++
+      }
     }
     return outcome
   }
 
   // Open questions of an earlier run come first: sending anything else moves the counters.
-  const toSend: DeliveryTask[] = []
-  for (const task of args.tasks) {
-    const verdict = task.before ? arrivedSince(task.before, known, task.file.size) : 'missing'
-    if (verdict === 'arrived') settle(task.id, { status: 'done' })
-    else if (verdict === 'unsure') settle(task.id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
-    else toSend.push(task)
+  try {
+    look(await readCounts())
+  } catch (err) {
+    halted = unreachableReason(err)
+    for (const { id } of args.tasks) {
+      settle(id, { status: 'error', error: open.has(id) ? DELIVERY_TEXT.unconfirmed : halted })
+    }
+    return finish()
   }
-
-  /** Set once nothing more can get through; the rest is not tried. */
-  let halted: string | null = null
 
   // One at a time: bounds memory, respects the public rate limit, and keeps the
   // counters readable after a lost answer.
-  for (const { id, file } of toSend) {
+  for (const { id, file } of args.tasks) {
+    // Answered by a look at the counters.
+    if (settled.has(id)) continue
     if (halted) {
       settle(id, { status: 'error', error: halted })
       continue
     }
-    const blocked = file.size === 0 ? DELIVERY_TEXT.empty : limitReason(known, limits, file.size)
+    const blocked = file.size === 0 ? DELIVERY_TEXT.empty
+      : file.size > MAX_FILE_BYTES ? DELIVERY_TEXT.tooLarge
+      : limitReason(known!, limits, file.size)
     if (blocked) {
       settle(id, { status: 'error', error: blocked })
       continue
@@ -183,16 +252,34 @@ export async function deliverFiles(args: {
 
     args.onState(id, { status: 'uploading', progress: 75 })
     try {
-      known = await ports.send(form)
+      const now = await patiently(() => ports.send(form), ports.wait)
+      open.delete(id)
       settle(id, { status: 'done' })
+      // This file is in the new counters; what else is new may be an open one.
+      for (const [other, q] of open) {
+        open.set(other, {
+          size: q.size,
+          before: {
+            files_received: q.before.files_received + 1,
+            total_bytes_received: q.before.total_bytes_received + file.size,
+          },
+        })
+      }
+      look(now)
       continue
     } catch (err) {
       if (isRefusal(err)) {
         // A plain refusal: nothing was stored.
         let error = refusalReason(err.status)
         if (err.status === 400) {
-          known = await ports.counts().catch(() => known)
-          error = limitReason(known, limits, file.size) ?? error
+          try {
+            look(await readCounts())
+            error = limitReason(known!, limits, file.size) ?? error
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 404) halted = error = DELIVERY_TEXT.closed
+          }
+          // An earlier attempt at this file turned out to have arrived.
+          if (settled.has(id)) continue
         } else if (err.status !== 413) {
           halted = error
         }
@@ -201,34 +288,28 @@ export async function deliverFiles(args: {
       }
 
       // No clear answer: the file may have arrived all the same.
-      const before = known
-      let after: RequestCounts | null = null
+      open.set(id, { size: file.size, before: known! })
       let readError: unknown = null
-      let verdict: ReturnType<typeof arrivedSince> = 'missing'
       for (const ms of SETTLE_WAITS_MS) {
         await ports.wait(ms)
         try {
-          after = await ports.counts()
-          verdict = arrivedSince(before, after, file.size)
+          look(await readCounts())
           readError = null
-          if (verdict !== 'missing') break
+          if (!open.has(id)) break
         } catch (e) {
           readError = e
         }
       }
+      if (!open.has(id)) continue
       // The last look decides; without it the question stays open and the run stops.
-      if (!after || readError) {
-        settle(id, { status: 'error', error: DELIVERY_TEXT.unconfirmed, before })
+      if (readError) {
+        settle(id, { status: 'error', error: DELIVERY_TEXT.unconfirmed })
         halted = unreachableReason(readError)
-        continue
+      } else {
+        settle(id, { status: 'error', error: err instanceof ApiError ? DELIVERY_TEXT.server : DELIVERY_TEXT.network })
       }
-      known = after
-      if (verdict === 'arrived') settle(id, { status: 'done' })
-      else if (verdict === 'unsure') settle(id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
-      else settle(id, { status: 'error', error: err instanceof ApiError && err.status >= 500 ? DELIVERY_TEXT.server : DELIVERY_TEXT.network })
     }
   }
 
-  outcome.counts = known
-  return outcome
+  return finish()
 }

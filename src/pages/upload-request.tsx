@@ -121,6 +121,8 @@ export function UploadRequestPage() {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dropRef = useRef<HTMLDivElement>(null)
   const nextId = useRef(0)
+  /** Files were dropped during a run and not taken. */
+  const refusedDrop = useRef(false)
   const isWorking = phase === 'working'
   const deliveredCount = items.filter((it) => it.status === 'done').length
   // Failed files go again; one that arrived, or may have, never does by itself.
@@ -131,6 +133,16 @@ export function UploadRequestPage() {
   // The request public key lives in the URL fragment. Read it once on mount —
   // before anything else, so a broken link fails loudly and never proceeds.
   const rPub = useMemo(() => readRequestPublicKey(), [])
+  const openedHash = useRef(window.location.hash)
+
+  // Pasting the corrected link changes only the fragment, which loads nothing by
+  // itself. Never during a run: `handleUpload` looks again before the next one.
+  useEffect(() => {
+    if (isWorking) return
+    const reload = () => window.location.reload()
+    window.addEventListener('hashchange', reload)
+    return () => window.removeEventListener('hashchange', reload)
+  }, [isWorking])
 
   useEffect(() => {
     if (!token) {
@@ -170,7 +182,12 @@ export function UploadRequestPage() {
   const addFiles = useCallback(
     (incoming: FileList | File[]) => {
       const list = Array.from(incoming)
-      if (list.length === 0 || isWorking) return
+      if (list.length === 0) return
+      if (isWorking) {
+        refusedDrop.current = true
+        setAddNotice('These files were not added. Wait for the current upload, then drop them again.')
+        return
+      }
       const added = list.slice(0, room)
       setAddNotice(
         added.length < list.length
@@ -263,7 +280,12 @@ export function UploadRequestPage() {
 
   async function handleUpload() {
     if (!token || !requestInfo || isWorking || sendable.length === 0) return
+    if (window.location.hash !== openedHash.current) {
+      window.location.reload()
+      return
+    }
 
+    refusedDrop.current = false
     setPhase('working')
     setErrorMsg(null)
     setAddNotice(null)
@@ -295,15 +317,18 @@ export function UploadRequestPage() {
     // Nothing is added or removed during a run, so this covers the whole list.
     const openBefore = items.some((it) => it.status === 'unsure')
     if (outcome.failed === 0 && outcome.unsure === 0 && !openBefore) {
-      setPhase('done')
+      // Files dropped meanwhile can still be added: stay on the list, with the notice.
+      const canTakeMore = counts !== null && counts.files_received < requestInfo.max_files
+      setPhase(refusedDrop.current && canTakeMore ? 'idle' : 'done')
       return
     }
     setPhase('idle')
     const delivered = deliveredCount + outcome.delivered
     setErrorMsg(
-      delivered === 0
+      // Only when trying again is the right answer for every file.
+      outcome.retryable === items.length
         ? 'Upload failed. Please try again.'
-        : `${delivered} of ${items.length} files delivered. Check the others in the list.`,
+        : `${delivered} of ${items.length} file${items.length === 1 ? '' : 's'} delivered. Check the list.`,
     )
   }
 
@@ -521,7 +546,7 @@ export function UploadRequestPage() {
                 </ul>
               )}
 
-              {(errorMsg ?? addNotice) && phase === 'idle' && (
+              {(errorMsg ?? addNotice) && (
                 <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
                   {errorMsg ? <p>{errorMsg}</p> : null}
                   {addNotice ? <p>{addNotice}</p> : null}
