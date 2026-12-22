@@ -39,6 +39,8 @@ import {
   toBase64,
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
+import { deliverFiles, type DeliveryState, type RequestCounts } from '../lib/request-delivery'
+import { useLeaveWarning } from '../hooks/use-leave-warning'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -66,13 +68,14 @@ function readRequestPublicKey(): Uint8Array | null {
   }
 }
 
-type FileStatus = 'queued' | 'encrypting' | 'uploading' | 'done' | 'error'
-
 interface UploadItem {
+  id: string
   file: File
-  status: FileStatus
+  status: 'queued' | DeliveryState['status']
   progress: number
   error?: string
+  /** Set while it is open whether an earlier attempt arrived. */
+  before?: RequestCounts
 }
 
 type Phase =
@@ -83,6 +86,29 @@ type Phase =
   | 'working' // encrypting + uploading
   | 'done' // success
 
+// ─── Page frame ───────────────────────────────────────────────────────────
+
+/** Module level on purpose: made inside the page, every state change would remount its content and drop its listeners. */
+function Shell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-paper relative overflow-hidden">
+      <div
+        className="absolute inset-0 opacity-[0.04]"
+        style={{
+          backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100' viewBox='0 0 56 100'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66Z' fill='none' stroke='%23000' stroke-width='1'/%3E%3C/svg%3E")`,
+          backgroundSize: '56px 100px',
+        }}
+      />
+      <div className="relative w-full max-w-[28rem] mx-4">
+        <div className="mb-8 flex justify-center">
+          <BBLogo size={16} />
+        </div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
 // ─── Page ────────────────────────────────────────────────────────────────
 
 export function UploadRequestPage() {
@@ -91,9 +117,16 @@ export function UploadRequestPage() {
   const [phase, setPhase] = useState<Phase>('loading')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [items, setItems] = useState<UploadItem[]>([])
-  const [deliveredCount, setDeliveredCount] = useState(0)
+  const [addNotice, setAddNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dropRef = useRef<HTMLDivElement>(null)
+  const nextId = useRef(0)
+  const isWorking = phase === 'working'
+  const deliveredCount = items.filter((it) => it.status === 'done').length
+  // Failed files go again; one that arrived, or may have, never does by itself.
+  const sendable = items.filter((it) => it.status === 'queued' || it.status === 'error')
+
+  useLeaveWarning(isWorking)
 
   // The request public key lives in the URL fragment. Read it once on mount —
   // before anything else, so a broken link fails loudly and never proceeds.
@@ -132,17 +165,25 @@ export function UploadRequestPage() {
     return Math.max(0, requestInfo.max_files - requestInfo.files_received)
   }, [requestInfo])
 
+  const room = Math.max(0, remainingFiles - sendable.length)
+
   const addFiles = useCallback(
     (incoming: FileList | File[]) => {
       const list = Array.from(incoming)
-      if (list.length === 0) return
-      setItems((prev) => {
-        const room = Math.max(0, remainingFiles - prev.length)
-        const next = list.slice(0, room).map<UploadItem>((file) => ({ file, status: 'queued', progress: 0 }))
-        return [...prev, ...next]
-      })
+      if (list.length === 0 || isWorking) return
+      const added = list.slice(0, room)
+      setAddNotice(
+        added.length < list.length
+          ? `${added.length} of ${list.length} files added. This request can't take more files.`
+          : null,
+      )
+      if (added.length === 0) return
+      setItems((prev) => [
+        ...prev,
+        ...added.map<UploadItem>((file) => ({ id: String(nextId.current++), file, status: 'queued', progress: 0 })),
+      ])
     },
-    [remainingFiles],
+    [room, isWorking],
   )
 
   // Drag-and-drop
@@ -162,14 +203,10 @@ export function UploadRequestPage() {
     }
   }, [addFiles])
 
-  /** Encrypt + seal + upload a single file. Returns nothing; updates item state. */
-  const uploadOne = useCallback(
-    async (index: number, file: File): Promise<void> => {
-      if (!token || !rPub) return
-      const update = (patch: Partial<UploadItem>) =>
-        setItems((prev) => prev.map((it, i) => (i === index ? { ...it, ...patch } : it)))
-
-      update({ status: 'encrypting', progress: 0 })
+  /** Encrypt + seal a single file into the body of its upload. */
+  const prepareUpload = useCallback(
+    async (file: File, onProgress: (fraction: number) => void): Promise<FormData> => {
+      if (!rPub) throw new Error('This link is incomplete.')
 
       // 1. Fresh random content key C for this file.
       const contentKey = crypto.getRandomValues(new Uint8Array(32))
@@ -199,13 +236,13 @@ export function UploadRequestPage() {
           blob.set(enc.nonce, 0)
           blob.set(enc.ciphertext, enc.nonce.length)
           form.append(`chunk_${i}`, new Blob([blob as BlobPart], { type: 'application/octet-stream' }))
-          update({ status: 'encrypting', progress: Math.round(((i + 1) / plan.chunk_count) * 60) })
+          onProgress((i + 1) / plan.chunk_count)
         }
 
         // 4. Seal C to the request public key (fresh ephemeral keypair in core).
         const { ePub, wrappedKey } = await sealToRequest(rPub, contentKey)
 
-        // 5. Build metadata + POST.
+        // 5. Build metadata; the caller POSTs the form.
         form.append(
           'metadata',
           JSON.stringify({
@@ -215,76 +252,69 @@ export function UploadRequestPage() {
             wrapped_key: toBase64(wrappedKey),
           }),
         )
-
-        update({ status: 'uploading', progress: 75 })
-        await uploadToFileRequest(token, form)
-        update({ status: 'done', progress: 100 })
+        return form
       } finally {
         // 6. Discard the content key.
         contentKey.fill(0)
       }
     },
-    [token, rPub],
+    [rPub],
   )
 
-  const handleUpload = useCallback(async () => {
-    const queued = items
-      .map((it, i) => ({ it, i }))
-      .filter(({ it }) => it.status === 'queued' || it.status === 'error')
-    if (queued.length === 0) return
+  async function handleUpload() {
+    if (!token || !requestInfo || isWorking || sendable.length === 0) return
 
     setPhase('working')
     setErrorMsg(null)
-    let delivered = deliveredCount
+    setAddNotice(null)
 
-    // Sequential: bounds memory and respects the per-IP public rate limit.
-    for (const { it, i } of queued) {
-      try {
-        await uploadOne(i, it.file)
-        delivered++
-        setDeliveredCount(delivered)
-      } catch (e) {
+    const outcome = await deliverFiles({
+      tasks: sendable.map(({ id, file, before }) => ({ id, file, before })),
+      limits: requestInfo,
+      ports: {
+        prepare: prepareUpload,
+        send: (form) => uploadToFileRequest(token, form),
+        counts: () => getFileRequestPublic(token),
+        wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+      onState: (id, state) =>
         setItems((prev) =>
-          prev.map((p, idx) =>
-            idx === i
-              ? { ...p, status: 'error', error: e instanceof Error ? e.message : 'Upload failed' }
-              : p,
-          ),
-        )
-      }
+          prev.map((it) => (it.id === id ? { id, file: it.file, progress: 0, ...state } : it)),
+        ),
+    })
+
+    const counts = outcome.counts
+    if (counts) {
+      setRequestInfo({
+        ...requestInfo,
+        files_received: counts.files_received,
+        total_bytes_received: counts.total_bytes_received,
+      })
     }
 
-    const anyError = items.some((it, i) => queued.find((q) => q.i === i) && it.status === 'error')
-    if (delivered > 0 && !anyError) {
+    // Nothing is added or removed during a run, so this covers the whole list.
+    const openBefore = items.some((it) => it.status === 'unsure')
+    if (outcome.failed === 0 && outcome.unsure === 0 && !openBefore) {
       setPhase('done')
-    } else {
-      setPhase('idle')
-      if (delivered === 0) setErrorMsg('Upload failed. Please try again.')
+      return
     }
-  }, [items, uploadOne, deliveredCount])
+    setPhase('idle')
+    const delivered = deliveredCount + outcome.delivered
+    setErrorMsg(
+      delivered === 0
+        ? 'Upload failed. Please try again.'
+        : `${delivered} of ${items.length} files delivered. Check the others in the list.`,
+    )
+  }
 
-  // ─── Honeycomb background ────────────────────────────────────────────────
-  const honeycombBg = (
-    <div
-      className="absolute inset-0 opacity-[0.04]"
-      style={{
-        backgroundImage: `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='100' viewBox='0 0 56 100'%3E%3Cpath d='M28 66L0 50L0 16L28 0L56 16L56 50L28 66Z' fill='none' stroke='%23000' stroke-width='1'/%3E%3C/svg%3E")`,
-        backgroundSize: '56px 100px',
-      }}
-    />
-  )
-
-  const Shell = ({ children }: { children: React.ReactNode }) => (
-    <div className="min-h-screen flex items-center justify-center bg-paper relative overflow-hidden">
-      {honeycombBg}
-      <div className="relative w-full max-w-[28rem] mx-4">
-        <div className="mb-8 flex justify-center">
-          <BBLogo size={16} />
-        </div>
-        {children}
-      </div>
-    </div>
-  )
+  function removeItem(id: string) {
+    const rest = items.filter((it) => it.id !== id)
+    setItems(rest)
+    setErrorMsg(null)
+    setAddNotice(null)
+    // Only delivered files left: there is nothing more to do here.
+    if (rest.length > 0 && rest.every((it) => it.status === 'done')) setPhase('done')
+  }
 
   // ─── Loading ─────────────────────────────────────────────────────────────
   if (phase === 'loading') {
@@ -367,9 +397,9 @@ export function UploadRequestPage() {
   }
 
   // ─── Upload form (idle / working) ──────────────────────────────────────────
-  const isWorking = phase === 'working'
   const hasFiles = items.length > 0
-  const canAddMore = !isWorking && items.length < remainingFiles
+  const canAddMore = !isWorking && room > 0
+  const isRetry = sendable.length > 0 && sendable.every((it) => it.status === 'error')
 
   return (
     <Shell>
@@ -395,7 +425,7 @@ export function UploadRequestPage() {
         </div>
 
         <div className="px-8 py-6">
-          {isFull ? (
+          {isFull && !hasFiles ? (
             <div className="rounded-lg bg-paper-2 border border-line px-4 py-6 text-center">
               <p className="text-[13px] font-medium text-ink">This request is full</p>
               <p className="text-[11px] text-ink-3 mt-1">
@@ -445,9 +475,9 @@ export function UploadRequestPage() {
               {/* Selected files */}
               {hasFiles && (
                 <ul className="mt-4 space-y-2">
-                  {items.map((it, i) => (
+                  {items.map((it) => (
                     <li
-                      key={`${it.file.name}-${i}`}
+                      key={it.id}
                       className="flex items-center gap-3 rounded-lg border border-line bg-paper-2 px-3 py-2"
                     >
                       <div className="w-8 h-8 shrink-0 rounded-lg bg-amber/10 flex items-center justify-center">
@@ -464,7 +494,7 @@ export function UploadRequestPage() {
                           {it.status === 'encrypting' && ' · encrypting…'}
                           {it.status === 'uploading' && ' · sending…'}
                           {it.status === 'done' && ' · delivered'}
-                          {it.status === 'error' && (
+                          {(it.status === 'error' || it.status === 'unsure') && (
                             <span className="text-red"> · {it.error ?? 'failed'}</span>
                           )}
                         </div>
@@ -480,7 +510,7 @@ export function UploadRequestPage() {
                       {!isWorking && it.status !== 'done' && (
                         <button
                           type="button"
-                          onClick={() => setItems((prev) => prev.filter((_, idx) => idx !== i))}
+                          onClick={() => removeItem(it.id)}
                           className="text-[11px] text-ink-4 hover:text-red transition-colors cursor-pointer"
                         >
                           Remove
@@ -491,16 +521,17 @@ export function UploadRequestPage() {
                 </ul>
               )}
 
-              {errorMsg && phase === 'idle' && (
-                <div className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
-                  {errorMsg}
+              {(errorMsg ?? addNotice) && phase === 'idle' && (
+                <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                  {errorMsg ? <p>{errorMsg}</p> : null}
+                  {addNotice ? <p>{addNotice}</p> : null}
                 </div>
               )}
 
               {/* Submit */}
               <div className="mt-5">
                 <BBButton
-                  disabled={!hasFiles || isWorking}
+                  disabled={sendable.length === 0 || isWorking}
                   onClick={handleUpload}
                   className="w-full"
                 >
@@ -509,7 +540,7 @@ export function UploadRequestPage() {
                       <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
                       Encrypting & sending…
                     </span>
-                  ) : items.length > 1 ? `Send ${items.length} files securely` : 'Send file securely'}
+                  ) : isRetry ? 'Try again' : sendable.length > 1 ? `Send ${sendable.length} files securely` : 'Send file securely'}
                 </BBButton>
               </div>
             </>
