@@ -312,7 +312,7 @@ export function BillingInfoStep({
                       active ? 'border-amber-deep bg-amber' : 'border-line-2'
                     }`}
                   >
-                    {active && <span className="w-1.5 h-1.5 rounded-full bg-ink" />}
+                    {active && <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />}
                   </span>
                   <span className="text-[13px] font-medium">{opt.label}</span>
                 </div>
@@ -353,7 +353,7 @@ export function BillingInfoStep({
             ))}
           </optgroup>
         </select>
-        {fieldErrors.country && <p className="text-xs mt-1.5 text-red">{fieldErrors.country}</p>}
+        {fieldErrors.country && <p className="text-xs mt-1.5 text-red-text">{fieldErrors.country}</p>}
       </div>
 
       {/* Address */}
@@ -417,15 +417,15 @@ export function BillingInfoStep({
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                 </svg>
               ) : vies.kind === 'valid' ? (
-                <Icon name="check" size={15} className="text-green" />
+                <Icon name="check" size={15} className="text-green-text" />
               ) : vies.kind === 'invalid' ? (
-                <Icon name="x" size={15} className="text-red" />
+                <Icon name="x" size={15} className="text-red-text" />
               ) : null
             }
           />
           {/* VIES feedback */}
           {vies.kind === 'valid' && (
-            <div className="flex items-start gap-2 text-[12px] text-green" data-testid="vies-valid">
+            <div className="flex items-start gap-2 text-[12px] text-green-text" data-testid="vies-valid">
               <Icon name="check" size={14} className="shrink-0 mt-0.5" />
               <span>
                 VAT number verified. Reverse charge applies — you will not be charged VAT (0%).
@@ -433,7 +433,7 @@ export function BillingInfoStep({
             </div>
           )}
           {vies.kind === 'invalid' && (
-            <div className="flex items-start gap-2 text-[12px] text-red" data-testid="vies-invalid">
+            <div className="flex items-start gap-2 text-[12px] text-red-text" data-testid="vies-invalid">
               <Icon name="x" size={14} className="shrink-0 mt-0.5" />
               <span>
                 This VAT number is not valid. Check it, or leave it blank to be charged local VAT.
@@ -468,7 +468,7 @@ export function BillingInfoStep({
                   </option>
                 ))}
               </select>
-              {fieldErrors.regType && <p className="text-xs mt-1.5 text-red">{fieldErrors.regType}</p>}
+              {fieldErrors.regType && <p className="text-xs mt-1.5 text-red-text">{fieldErrors.regType}</p>}
             </div>
             <BBInput
               label="Registration number"
@@ -505,7 +505,7 @@ export function BillingInfoStep({
           </span>
         </div>
         {preview?.treatment === 'reverse_charge' && (
-          <div className="text-[11px] text-green pt-0.5">
+          <div className="text-[11px] text-green-text pt-0.5">
             Reverse charge — VAT accounted for by you (Art. 196).
           </div>
         )}
@@ -521,7 +521,7 @@ export function BillingInfoStep({
         )}
       </div>
 
-      {error && <div className="text-sm text-red text-center">{error}</div>}
+      {error && <div className="text-sm text-red-text text-center">{error}</div>}
 
       {/* Actions */}
       <div className="flex items-center gap-2.5">

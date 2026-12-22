@@ -159,7 +159,7 @@ export function SharedContextMenu({
               item.disabled
                 ? 'text-ink-4 cursor-default'
                 : item.danger
-                  ? 'text-red hover:bg-red/5'
+                  ? 'text-red-text hover:bg-red/5'
                   : 'text-ink hover:bg-paper-2'
             }`}
             onClick={() => {
@@ -175,7 +175,7 @@ export function SharedContextMenu({
                 item.disabled
                   ? 'text-ink-4'
                   : item.danger
-                    ? 'text-red'
+                    ? 'text-red-text'
                     : 'text-ink-3'
               }
             />

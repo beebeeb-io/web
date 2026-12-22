@@ -18,7 +18,7 @@ export function ImpersonationBanner() {
     <div
       role="alert"
       aria-live="polite"
-      className="w-full px-md py-2 flex items-center justify-center gap-sm text-xs font-semibold bg-red text-white"
+      className="w-full px-md py-2 flex items-center justify-center gap-sm text-xs font-semibold bg-red-fill text-on-red"
     >
       <Icon name="eye" size={14} />
       <span className="uppercase tracking-wide text-[10px] font-bold">Support view</span>

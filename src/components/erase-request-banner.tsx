@@ -76,7 +76,7 @@ export function EraseRequestBannerView({
       className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b border-red/30 bg-red/5 text-[12.5px] text-ink"
       data-testid="erase-banner"
     >
-      <Icon name="trash" size={12} className="text-red shrink-0" />
+      <Icon name="trash" size={12} className="text-red-text shrink-0" />
       {text && <span className="flex-1 min-w-[16rem] text-ink-2">{text}</span>}
       {card && card.kind !== 'moving' && (
         <BBButton type="button" variant="default" size="sm" onClick={onCancel} disabled={busy} data-testid="erase-banner-cancel">
@@ -94,7 +94,7 @@ export function EraseRequestBannerView({
         {note}
       </p>
       {error && (
-        <p ref={errorRef} tabIndex={-1} role="alert" className="basis-full text-red outline-none" data-testid="erase-banner-error">
+        <p ref={errorRef} tabIndex={-1} role="alert" className="basis-full text-red-text outline-none" data-testid="erase-banner-error">
           {error}
         </p>
       )}

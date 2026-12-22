@@ -140,14 +140,14 @@ export function ImpersonateRedeem() {
           )}
           {phase.kind === 'success' && (
             <div className="flex flex-col items-center text-center gap-3 py-2">
-              <Icon name="check" size={20} className="text-green" />
+              <Icon name="check" size={20} className="text-green-text" />
               <h2 className="text-lg font-semibold text-ink">Signed in</h2>
               <p className="text-[13px] text-ink-3 leading-relaxed">Redirecting to the drive…</p>
             </div>
           )}
           {phase.kind === 'error' && (
             <div className="flex flex-col items-center text-center gap-3 py-2">
-              <Icon name="x" size={20} className="text-red" />
+              <Icon name="x" size={20} className="text-red-text" />
               <h2 className="text-lg font-semibold text-ink">Link unavailable</h2>
               <p className="text-[13px] text-ink-3 leading-relaxed max-w-[26rem]">
                 This impersonation link has expired or already been used. Ask the admin to

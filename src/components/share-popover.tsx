@@ -208,7 +208,7 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
                 <BBButton
                   size="sm"
                   variant="ghost"
-                  className="text-red hover:text-red text-[11px] px-2 py-0.5"
+                  className="text-red-text hover:text-red-text text-[11px] px-2 py-0.5"
                   onClick={() => void handleRevoke(share)}
                   disabled={revokingId === share.id}
                 >

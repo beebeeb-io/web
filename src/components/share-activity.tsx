@@ -109,7 +109,7 @@ export function ShareActivity({ open, inviteId, onClose }: ShareActivityProps) {
 
           {error && (
             <div className="flex items-center justify-center py-xl">
-              <p className="text-[12px] text-red">{error}</p>
+              <p className="text-[12px] text-red-text">{error}</p>
             </div>
           )}
 

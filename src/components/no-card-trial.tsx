@@ -121,7 +121,7 @@ export function TrialStartCard({
         onCycleChange={setCycle}
       />
       {error && (
-        <p role="alert" className="text-xs text-red leading-relaxed" data-testid="trial-start-error">
+        <p role="alert" className="text-xs text-red-text leading-relaxed" data-testid="trial-start-error">
           {error}
         </p>
       )}
@@ -299,7 +299,7 @@ export function TrialEndedCard({
         data-testid="trial-ended-banner"
         className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 bg-red/10 border-b border-red/30 text-[12.5px]"
       >
-        <Icon name="lock" size={13} className="text-red shrink-0" />
+        <Icon name="lock" size={13} className="text-red-text shrink-0" />
         <span className="flex-1 min-w-[16rem] text-ink leading-relaxed">
           <span data-testid="trial-ended-body">{status.body}</span>{' '}
           <span className="text-ink-2" data-testid="trial-ended-trim">{status.trimGuidance}</span>
@@ -312,9 +312,9 @@ export function TrialEndedCard({
   return (
     <div className="rounded-xl border border-red/30 bg-red/5 px-6 py-5" data-testid="billing-trial-ended">
       <div className="flex items-start gap-3">
-        <Icon name="lock" size={16} className="text-red shrink-0 mt-0.5" />
+        <Icon name="lock" size={16} className="text-red-text shrink-0 mt-0.5" />
         <div className="flex-1">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-red mb-1">{status.allowanceBytes === null ? 'Read-only' : 'Read-only above your allowance'}</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-red-text mb-1">{status.allowanceBytes === null ? 'Read-only' : 'Read-only above your allowance'}</div>
           <h2 className="text-lg font-bold text-ink leading-snug mb-1.5">{status.headline}</h2>
           <p className="text-[13.5px] text-ink-2 leading-relaxed mb-1" data-testid="trial-ended-body">
             {status.body}

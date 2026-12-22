@@ -60,7 +60,7 @@ function OptionCard({ icon, title, description, cta, ctaVariant = 'default', onC
         disabled={disabled}
         className={`w-full text-[12.5px] font-medium py-1.5 px-3 rounded-md border transition-colors ${
           ctaVariant === 'amber'
-            ? 'bg-amber text-[oklch(0.22_0.01_70)] border-transparent hover:brightness-95'
+            ? 'bg-amber text-on-amber border-transparent hover:brightness-95'
             : ctaVariant === 'ghost'
             ? 'bg-transparent border-line text-ink-3 cursor-default'
             : 'bg-paper-2 border-line text-ink-2 hover:bg-paper-3'
@@ -262,7 +262,7 @@ export function ForgotPassword() {
             </BBButton>
           </form>
           {emailError && (
-            <p className="text-[12px] text-red mt-1.5 leading-relaxed">{emailError}</p>
+            <p className="text-[12px] text-red-text mt-1.5 leading-relaxed">{emailError}</p>
           )}
         </div>
 

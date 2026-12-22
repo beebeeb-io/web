@@ -270,7 +270,7 @@ test.describe('1745 onboarding renderer', () => {
     )
     await expect(page.getByText('allowance is exceeded')).toHaveCount(0)
     await expect(page.locator('[data-capability="share"]')).toContainText('Up to 5 active links')
-    await expect(page.locator('[data-capability="download"] svg.text-green')).toHaveCount(0)
+    await expect(page.locator('[data-capability="download"] svg.text-green-text')).toHaveCount(0)
     await shot(page, join(EVIDENCE, '10-trialing-no-card.png'), true)
     await shot(page, join(EVIDENCE, 'r2-trialing-no-card.png'), true)
   })

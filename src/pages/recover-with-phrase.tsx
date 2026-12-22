@@ -375,7 +375,7 @@ export function RecoverWithPhrase() {
             />
           </div>
 
-          {passwordError && <p className="text-xs text-red mt-3">{passwordError}</p>}
+          {passwordError && <p className="text-xs text-red-text mt-3">{passwordError}</p>}
 
           <BBButton
             type="submit"
@@ -435,7 +435,7 @@ export function RecoverWithPhrase() {
               placeholder="word1 word2 word3 … word12"
               value={phraseInput}
               onChange={(e) => { setPhraseInput(e.target.value); setPhraseError('') }}
-              className="w-full font-mono text-[13px] text-ink bg-paper border border-line rounded-md px-3 py-2 outline-none resize-none placeholder:text-ink-4 focus:border-line-2 transition-colors leading-relaxed"
+              className="w-full font-mono text-[13px] text-ink bg-paper border border-line rounded-md px-3 py-2 resize-none placeholder:text-ink-4 leading-relaxed"
             />
             <p className="text-[11px] text-ink-4 mt-1">
               Paste or type all {WORD_COUNT} words, separated by spaces. Case-insensitive.
@@ -443,7 +443,7 @@ export function RecoverWithPhrase() {
           </div>
         </div>
 
-        {phraseError && <p className="text-xs text-red mt-3">{phraseError}</p>}
+        {phraseError && <p className="text-xs text-red-text mt-3">{phraseError}</p>}
 
         <BBButton
           type="submit"

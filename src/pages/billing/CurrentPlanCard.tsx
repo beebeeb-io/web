@@ -320,7 +320,7 @@ export function CurrentPlanCard() {
                       </p>
                     )}
                     {!heldUntil && payNowState.phase === 'error' && (
-                      <p className="text-xs text-red leading-relaxed" data-testid="pay-now-error">
+                      <p className="text-xs text-red-text leading-relaxed" data-testid="pay-now-error">
                         {payNowState.message}
                       </p>
                     )}
@@ -649,7 +649,7 @@ export function CurrentPlanCard() {
                       Keep {planMeta[effectivePlan]?.label ?? 'plan'}
                     </BBButton>
                     <button
-                      className="text-[12px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                      className="text-[12px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                       onClick={() => void handleCancelSubscription()}
                       disabled={cancelLoading}
                     >
@@ -660,7 +660,7 @@ export function CurrentPlanCard() {
               ) : (
                 <div className="mt-3">
                   <button
-                    className="text-[11.5px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                    className="text-[11.5px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                     onClick={() => void startCancelFlow()}
                   >
 Cancel plan

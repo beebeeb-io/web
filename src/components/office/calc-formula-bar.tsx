@@ -67,7 +67,7 @@ export function CalcFormulaBar({ bridge, onNavigated }: CalcFormulaBarProps) {
         aria-label="Go to cell or range"
         title="Type a cell or range (e.g. B5 or A1:A3) and press Enter to go there"
         data-testid="calc-ref-box"
-        className={`h-[23px] w-[92px] shrink-0 rounded-md border bg-paper px-2 text-center text-ink outline-none focus:border-amber ${
+        className={`h-[23px] w-[92px] shrink-0 rounded-md border bg-paper px-2 text-center text-ink ${
           status === 'error' ? 'border-red-border' : 'border-line'
         }`}
       />

@@ -210,7 +210,7 @@ function PlanCard({
           </div>
         )}
         {promoSchedule && (
-          <div className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-green">
+          <div className="mt-1.5 flex items-start gap-1 text-[11px] font-medium text-green-text">
             <Icon name="check" size={11} className="mt-[2.5px] shrink-0" />
             <span>{promoSchedule}</span>
           </div>
@@ -240,7 +240,7 @@ function PlanCard({
               className={
                 f.strong
                   ? 'text-amber-deep mt-[3px] shrink-0'
-                  : 'text-green mt-[3px] shrink-0'
+                  : 'text-green-text mt-[3px] shrink-0'
               }
             />
             <span data-testid="plan-feature" className={f.strong ? 'font-medium' : ''}>{f.label}</span>
@@ -650,7 +650,7 @@ export function Pricing() {
                     }
                   />
                   {promoAppliedCode && !promoInvalid && (
-                    <p className="text-[11px] text-green mt-1.5">
+                    <p className="text-[11px] text-green-text mt-1.5">
                       "{promoAppliedCode}" applied — see the discounted plans below.
                     </p>
                   )}

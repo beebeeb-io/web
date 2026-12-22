@@ -558,7 +558,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       {toolbarSlotEl && createPortal(toolbar, toolbarSlotEl)}
 
       {saveError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="editor-save-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="editor-save-error">
           {saveError}
         </div>
       )}

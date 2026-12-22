@@ -162,7 +162,7 @@ function FolderPicker({
 
 function StatusPill({ status }: { status: RequestStatus }) {
   const map: Record<RequestStatus, { label: string; cls: string }> = {
-    open: { label: 'Open', cls: 'bg-green/10 text-green' },
+    open: { label: 'Open', cls: 'bg-green/10 text-green-text' },
     closed: { label: 'Closed', cls: 'bg-paper-3 text-ink-3' },
     expired: { label: 'Expired', cls: 'bg-paper-3 text-ink-3' },
   }
@@ -448,7 +448,7 @@ export function FileRequestPage() {
               </div>
 
               {createError && (
-                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                   {createError}
                 </div>
               )}
@@ -541,7 +541,7 @@ export function FileRequestPage() {
                           <button
                             type="button"
                             onClick={() => setConfirmCloseId(r.id)}
-                            className="text-[12px] text-ink-3 hover:text-red transition-colors cursor-pointer"
+                            className="text-[12px] text-ink-3 hover:text-red-text transition-colors cursor-pointer"
                           >
                             Close
                           </button>
@@ -571,7 +571,7 @@ export function FileRequestPage() {
                               type="button"
                               onClick={() => handleClose(r.id)}
                               disabled={closingId === r.id}
-                              className="text-[12px] font-medium text-red hover:underline cursor-pointer"
+                              className="text-[12px] font-medium text-red-text hover:underline cursor-pointer"
                             >
                               {closingId === r.id ? 'Closing…' : 'Close request'}
                             </button>

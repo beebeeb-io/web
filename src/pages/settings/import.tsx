@@ -484,7 +484,7 @@ export function SettingsImport() {
                 <Icon name={importPhase === 'paused' ? 'upload' : 'clock'} size={12} />
                 {importPhase === 'paused' ? 'Resume' : 'Pause'}
               </BBButton>
-              <BBButton size="sm" variant="ghost" className="text-red/70 hover:text-red" onClick={handleCancel}>
+              <BBButton size="sm" variant="ghost" className="text-red-text hover:text-red-text" onClick={handleCancel}>
                 <Icon name="x" size={12} className="mr-1" />
                 Cancel
               </BBButton>
@@ -517,7 +517,7 @@ export function SettingsImport() {
                   <span className={`text-[11px] font-medium px-2 py-0.5 rounded ${
                     currentFile.status === 'downloading' ? 'bg-blue-50 text-blue-600' :
                     currentFile.status === 'encrypting' ? 'bg-amber-bg text-amber-deep' :
-                    currentFile.status === 'uploading' ? 'bg-green/10 text-green' :
+                    currentFile.status === 'uploading' ? 'bg-green/10 text-green-text' :
                     'text-ink-4'
                   }`}>
                     {currentFile.status.charAt(0).toUpperCase() + currentFile.status.slice(1)}
@@ -527,14 +527,14 @@ export function SettingsImport() {
 
               {importQueue.filter(f => f.status === 'done').slice(-3).reverse().map(f => (
                 <div key={f.path} className="flex items-center gap-2 text-[11.5px] text-ink-3">
-                  <Icon name="check" size={11} className="text-green shrink-0" />
+                  <Icon name="check" size={11} className="text-green-text shrink-0" />
                   <span className="truncate">{f.name}</span>
                   <span className="ml-auto font-mono shrink-0">{fmtBytes(f.size)}</span>
                 </div>
               ))}
 
               {failedPaths.length > 0 && (
-                <div className="text-[11.5px] text-red">
+                <div className="text-[11.5px] text-red-text">
                   {failedPaths.length} file{failedPaths.length !== 1 ? 's' : ''} failed
                 </div>
               )}
@@ -546,7 +546,7 @@ export function SettingsImport() {
         {importPhase === 'done' && (
           <div className="rounded-xl border border-green/30 bg-green/5 px-5 py-4 flex items-center gap-3">
             <div className="w-8 h-8 rounded-full bg-green/10 flex items-center justify-center shrink-0">
-              <Icon name="check" size={16} className="text-green" />
+              <Icon name="check" size={16} className="text-green-text" />
             </div>
             <div className="flex-1">
               <div className="text-[13px] font-semibold text-ink">Import complete</div>

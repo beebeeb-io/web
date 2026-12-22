@@ -113,7 +113,7 @@ export function StreamErrorCard({
 }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      <Icon name="shield" size={32} className="text-red" />
+      <Icon name="shield" size={32} className="text-red-text" />
       <p className="max-w-[380px] text-sm font-medium text-ink">{copy}</p>
       {retryable && (
         <BBButton variant="default" size="sm" onClick={onRetry}>
@@ -141,7 +141,7 @@ export function PreviewErrorCard({
 }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
-      <Icon name={shareSourced ? 'lock' : 'shield'} size={32} className="text-red" />
+      <Icon name={shareSourced ? 'lock' : 'shield'} size={32} className="text-red-text" />
       <p className="text-sm font-medium text-ink">{message}</p>
       {shareSourced && onDelete && (
         <p className="max-w-[320px] text-xs text-ink-3">

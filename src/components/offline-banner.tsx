@@ -101,7 +101,7 @@ export function OfflineBanner() {
       text: 'Reconnecting to Beebeeb...',
     },
     reconnected: {
-      className: 'bg-green/10 text-green',
+      className: 'bg-green/10 text-green-text',
       icon: 'check',
       text: 'Back online',
     },

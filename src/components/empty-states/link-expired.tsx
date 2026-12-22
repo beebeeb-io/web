@@ -54,7 +54,7 @@ export function LinkExpired({
             {/* Sender card */}
             {senderName && (
               <div className="flex items-center gap-3 p-3 mb-4 bg-paper border border-line rounded-md text-left">
-                <div className="w-8 h-8 rounded-full bg-amber text-ink font-bold text-xs flex items-center justify-center shrink-0">
+                <div className="w-8 h-8 rounded-full bg-amber text-on-amber font-bold text-xs flex items-center justify-center shrink-0">
                   {senderInitials ?? senderName.slice(0, 2).toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">

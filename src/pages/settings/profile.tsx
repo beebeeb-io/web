@@ -281,7 +281,7 @@ export function SettingsProfile() {
 
       {/* ── Danger zone ──────────────────────────────────────────────────── */}
       <div className="mt-4 mb-1 border-t border-line pt-4">
-        <h2 className="text-[11px] font-semibold uppercase tracking-widest text-red px-7 py-3">
+        <h2 className="text-[11px] font-semibold uppercase tracking-widest text-red-text px-7 py-3">
           Danger zone
         </h2>
       </div>

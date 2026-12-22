@@ -91,7 +91,7 @@ export function FolderActivityList({
   }
   if (error) {
     return (
-      <p role="alert" className="px-1 py-3 text-xs text-red">
+      <p role="alert" className="px-1 py-3 text-xs text-red-text">
         {error}
       </p>
     )

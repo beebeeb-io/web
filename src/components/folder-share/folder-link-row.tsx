@@ -173,7 +173,7 @@ export function FolderLinkRow({
         <button
           type="button"
           onClick={() => onRevoke(link)}
-          className="rounded-md px-2 py-1 text-xs font-medium text-red"
+          className="rounded-md px-2 py-1 text-xs font-medium text-red-text"
         >
           {revokeLabel(confirmingRevoke === true)}
         </button>

@@ -527,7 +527,7 @@ export function Search() {
               <select
                 value={sortOrder}
                 onChange={(e) => setSortOrder(e.target.value as SortOrder)}
-                className="appearance-none bg-transparent text-[12.5px] text-ink-2 outline-none cursor-pointer pr-3"
+                className="appearance-none bg-transparent text-[12.5px] text-ink-2 cursor-pointer pr-3"
                 aria-label="Sort results"
               >
                 {SORT_OPTIONS.map((opt) => (

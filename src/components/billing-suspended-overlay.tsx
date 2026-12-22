@@ -37,7 +37,7 @@ export function BillingSuspendedOverlay() {
 
         <div className="mx-auto mb-lg flex items-center justify-center rounded-xl"
           style={{ width: 56, height: 56, background: 'var(--color-paper-2)', border: '1px solid var(--color-line)' }}>
-          <Icon name="shield" size={24} className="text-red" />
+          <Icon name="shield" size={24} className="text-red-text" />
         </div>
 
         <h1 className="text-xl font-bold text-ink mb-sm">Your account is suspended</h1>

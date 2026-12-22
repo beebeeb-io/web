@@ -118,7 +118,7 @@ test.describe('Authentication', () => {
     // The error <p> appears inside the red alert box on the login page.
     // It MUST NOT say "Session expired" — that's the bug — and it should
     // instead surface the API's actual error (or the login page's fallback).
-    const errorBox = page.locator('p.text-red, p.text-xs.text-red').first()
+    const errorBox = page.locator('p.text-red-text').first()
     await expect(errorBox).toBeVisible({ timeout: 10_000 })
 
     const errorText = (await errorBox.textContent())?.toLowerCase().trim() ?? ''

@@ -124,7 +124,7 @@ export function RestoreFromEraseView(props: RestoreFromEraseViewProps) {
         {status}
       </p>
       {props.error && (
-        <p ref={props.errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red mt-2 outline-none" data-testid="erase-restore-error">
+        <p ref={props.errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red-text mt-2 outline-none" data-testid="erase-restore-error">
           {props.error}
         </p>
       )}

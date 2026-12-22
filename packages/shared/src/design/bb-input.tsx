@@ -56,7 +56,7 @@ export function BBInput({
       {displayHint && (
         <p
           className={`text-xs mt-1.5 leading-relaxed ${
-            error ? 'text-red' : 'text-ink-3'
+            error ? 'text-red-text' : 'text-ink-3'
           }`}
         >
           {displayHint}

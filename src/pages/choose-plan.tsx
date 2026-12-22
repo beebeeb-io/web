@@ -528,7 +528,7 @@ export function ChoosePlan() {
         </Link>
         <Link
           to="/settings/delete-account"
-          className="hover:text-red transition-colors"
+          className="hover:text-red-text transition-colors"
           data-testid="choose-plan-delete-account"
         >
           Delete account
@@ -580,7 +580,7 @@ export function ChoosePlan() {
               data-testid="choose-plan-failed"
             >
               <div className="flex items-start gap-2.5">
-                <Icon name="x" size={14} className="text-red shrink-0 mt-[2px]" />
+                <Icon name="x" size={14} className="text-red-text shrink-0 mt-[2px]" />
                 <p className="text-[13px] text-ink-2 leading-relaxed">{trialReturnFailedCopy(reconcile.status)}</p>
               </div>
               <BBButton variant="amber" size="lg" className="w-full justify-center mt-3.5" onClick={tryAgain}>
@@ -770,7 +770,7 @@ export function ChoosePlan() {
                 {trialTermsLine(trialOffer)}
               </p>
               {noCardError && (
-                <p role="alert" className="text-xs text-red leading-relaxed" data-testid="trial-start-error">
+                <p role="alert" className="text-xs text-red-text leading-relaxed" data-testid="trial-start-error">
                   {noCardError}
                 </p>
               )}
@@ -871,7 +871,7 @@ export function ChoosePlan() {
           // Task 1702 — the trial/mandate terms read "Card or iDEAL needed to
           // start", which is untrue for a €0 plan. One honest line instead.
           <div className="flex items-start gap-2" data-testid="zero-price-terms">
-            <Icon name="check" size={13} className="text-green shrink-0 mt-[2px]" />
+            <Icon name="check" size={13} className="text-green-text shrink-0 mt-[2px]" />
             <p className="text-[11.5px] text-ink-2 leading-relaxed">
               {selected.name} costs €0 right now — it activates immediately, with no payment method and no
               trial period.

@@ -62,7 +62,7 @@ export function BillingPage() {
       <SettingsShell activeSection="billing">
         <SettingsHeader title="Plan & billing" />
         <div className="py-16 text-center">
-          <div className="text-sm text-red mb-2">{error}</div>
+          <div className="text-sm text-red-text mb-2">{error}</div>
           <BBButton size="sm" variant="ghost" onClick={() => void loadData()}>Retry</BBButton>
         </div>
       </SettingsShell>

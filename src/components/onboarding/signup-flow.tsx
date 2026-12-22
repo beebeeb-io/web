@@ -404,7 +404,7 @@ const METER_CLASS = ['bg-red', 'bg-ink-4', 'bg-amber', 'bg-green']
 function hintText(e: PasswordEvaluation): { text: string; tone: string } {
   switch (e.hint) {
     case 'need_more_characters':
-      return { text: `Needs at least ${e.min_length} characters, ${e.missing_characters} more.`, tone: 'text-red' }
+      return { text: `Needs at least ${e.min_length} characters, ${e.missing_characters} more.`, tone: 'text-red-text' }
     case 'mix_case_and_add_number_or_symbol':
       return { text: 'Mix upper and lowercase, and add a number or symbol.', tone: 'text-ink-3' }
     case 'mix_case':
@@ -413,7 +413,7 @@ function hintText(e: PasswordEvaluation): { text: string; tone: string } {
       return { text: 'Add a number or symbol.', tone: 'text-ink-3' }
     default:
       return e.strength === 'strong'
-        ? { text: 'Strong.', tone: 'text-green' }
+        ? { text: 'Strong.', tone: 'text-green-text' }
         : { text: 'Good.', tone: 'text-ink-3' }
   }
 }
@@ -550,8 +550,8 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
           required
         />
         <div className="mb-3.5 min-h-[16px] mt-1.5">
-          {mismatch && <p className="text-xs text-red" data-testid="confirm-mismatch">Does not match yet.</p>}
-          {matches && <p className="text-xs text-green" data-testid="confirm-match">Match.</p>}
+          {mismatch && <p className="text-xs text-red-text" data-testid="confirm-mismatch">Does not match yet.</p>}
+          {matches && <p className="text-xs text-green-text" data-testid="confirm-match">Match.</p>}
         </div>
         {error && <ErrorLine>{error}</ErrorLine>}
         <div className="flex items-center gap-3">
@@ -829,7 +829,7 @@ export function AccountCreatedSetupFailed({ position, total }: { position?: numb
       <a
         href="/login"
         data-testid="account-created-sign-in"
-        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-[oklch(0.22_0.01_70)] hover:brightness-95"
+        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-on-amber hover:brightness-95"
       >
         Sign in
         <Icon name="chevron-right" size={16} className="ml-1.5" />

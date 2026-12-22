@@ -48,7 +48,7 @@ export function EmptyDrive({ userName, onUpload, onCreateFolder, isRoot = true, 
               '0 8px 24px -6px oklch(0.82 0.17 84 / 0.5), inset 0 1px 0 rgba(255,255,255,0.4)',
           }}
         >
-          <Icon name="lock" size={26} className="text-ink" />
+          <Icon name="lock" size={26} className="text-on-amber" />
         </div>
 
         <h1 className="text-xl font-semibold text-ink mb-2">

@@ -154,7 +154,7 @@ export function PlanCard(props: PlanCardProps) {
             </BBButton>
             {props.canCancel && (
               <button
-                className="text-[13px] text-ink-3 hover:text-red transition-colors disabled:opacity-50"
+                className="text-[13px] text-ink-3 hover:text-red-text transition-colors disabled:opacity-50"
                 onClick={props.onCancel}
               >
                 Cancel
@@ -265,7 +265,7 @@ function PlanCardPayNowRows({ payNow }: { payNow: PlanCardPayNow }) {
         </div>
       )}
       {payNow.trialCapped && !payNow.heldUntil && payNow.phase === 'error' && (
-        <div data-testid="pay-now-error" className="px-5 py-2 border-t border-line bg-paper-2 text-xs text-red">
+        <div data-testid="pay-now-error" className="px-5 py-2 border-t border-line bg-paper-2 text-xs text-red-text">
           {payNow.message}
         </div>
       )}

@@ -177,7 +177,7 @@ export function PreviewChrome({
                 aria-label="Edit"
                 aria-keyshortcuts="Meta+E"
                 data-testid="preview-edit-button"
-                className="flex h-7 items-center gap-1.5 rounded-md bg-amber px-2.5 text-[12px] font-medium text-[oklch(0.22_0.01_70)] transition-colors hover:brightness-95"
+                className="flex h-7 items-center gap-1.5 rounded-md bg-amber px-2.5 text-[12px] font-medium text-on-amber transition-colors hover:brightness-95"
               >
                 <Icon name="edit" size={12} />
                 Edit

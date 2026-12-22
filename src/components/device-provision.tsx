@@ -231,7 +231,7 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
         </p>
 
         {error && (
-          <p className="text-xs text-red mb-3">{error}</p>
+          <p className="text-xs text-red-text mb-3">{error}</p>
         )}
 
         <BBButton

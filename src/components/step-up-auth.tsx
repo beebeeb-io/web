@@ -205,7 +205,7 @@ export function StepUpAuth({
                 </p>
               </div>
               {error && (
-                <p className="text-[12px] text-red mb-md" role="alert">
+                <p className="text-[12px] text-red-text mb-md" role="alert">
                   {error}
                 </p>
               )}

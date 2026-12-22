@@ -208,7 +208,7 @@ export function ContextMenu({
                 disabled
                   ? 'text-ink-4 cursor-not-allowed'
                   : item.danger
-                    ? 'text-red hover:bg-red/5 focus-visible:bg-red/5'
+                    ? 'text-red-text hover:bg-red/5 focus-visible:bg-red/5'
                     : 'text-ink hover:bg-paper-2'
               }`}
               onClick={() => {
@@ -220,7 +220,7 @@ export function ContextMenu({
               <Icon
                 name={item.icon}
                 size={13}
-                className={disabled ? 'text-ink-4' : item.danger ? 'text-red' : 'text-ink-3'}
+                className={disabled ? 'text-ink-4' : item.danger ? 'text-red-text' : 'text-ink-3'}
               />
               <span className="flex-1">{item.label}</span>
               {item.shortcut && (

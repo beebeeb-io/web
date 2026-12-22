@@ -45,7 +45,7 @@ export function DeleteBackupsDialog({
         className="relative w-[520px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
       >
         <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line">
-          <Icon name="info" size={16} className="text-red shrink-0" />
+          <Icon name="info" size={16} className="text-red-text shrink-0" />
           <h3 className="text-base font-bold">Delete your device backups?</h3>
           <button
             onClick={onCancel}
@@ -80,11 +80,11 @@ export function DeleteBackupsDialog({
           <div className="rounded-md border border-red/30 bg-red/5 p-3.5">
             <ul className="space-y-1.5 text-[12.5px] text-ink-2">
               <li className="flex gap-2">
-                <Icon name="trash" size={12} className="text-red mt-0.5 shrink-0" />
+                <Icon name="trash" size={12} className="text-red-text mt-0.5 shrink-0" />
                 <span>Everything inside moves to Trash, including backups you can’t re-create.</span>
               </li>
               <li className="flex gap-2">
-                <Icon name="info" size={12} className="text-red mt-0.5 shrink-0" />
+                <Icon name="info" size={12} className="text-red-text mt-0.5 shrink-0" />
                 <span>Your devices may lose their backup history and re-upload from scratch.</span>
               </li>
             </ul>

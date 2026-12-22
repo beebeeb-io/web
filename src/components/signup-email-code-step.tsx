@@ -214,7 +214,7 @@ export function SignupEmailCodeStep({
       </div>
 
       {error && (
-        <p className="text-xs text-red mb-3 text-center" data-testid="signup-code-error">
+        <p className="text-xs text-red-text mb-3 text-center" data-testid="signup-code-error">
           {error}
         </p>
       )}
@@ -222,7 +222,7 @@ export function SignupEmailCodeStep({
       {submitting && <p className="text-xs text-ink-3 text-center mb-3">Verifying...</p>}
 
       {resendNotice && !error && (
-        <p className="text-xs text-green text-center mb-3">{resendNotice}</p>
+        <p className="text-xs text-green-text text-center mb-3">{resendNotice}</p>
       )}
 
       <BBButton

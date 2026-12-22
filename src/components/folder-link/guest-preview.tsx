@@ -115,7 +115,7 @@ export function GuestPreview(props: {
               type="button"
               onClick={download}
               disabled={busy}
-              className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+              className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-on-amber disabled:opacity-50"
             >
               Download
             </button>
@@ -154,7 +154,7 @@ export function GuestPreview(props: {
             type="button"
             onClick={download}
             disabled={busy}
-            className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+            className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-on-amber disabled:opacity-50"
           >
             Download
           </button>

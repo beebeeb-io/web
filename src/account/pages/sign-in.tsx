@@ -200,8 +200,8 @@ export function SignIn() {
 
         {error && (
           <div role="alert" className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-            <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-            <p className="text-xs text-red leading-relaxed">{error}</p>
+            <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+            <p className="text-xs text-red-text leading-relaxed">{error}</p>
           </div>
         )}
 
@@ -255,7 +255,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
       }
     >
       <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
-        <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
+        <Icon name="check" size={14} className="text-green-text shrink-0 mt-px" />
         <p className="text-xs text-ink-2 leading-relaxed">
           {isStation
             ? 'If this tab stays open, you can close it, or open Station here.'

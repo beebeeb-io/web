@@ -185,12 +185,12 @@ export function FolderLinkView(props: {
             id="folder-link-passphrase"
             type="password"
             autoComplete="current-password"
-            className="mt-1 min-h-11 w-full rounded-md border border-line bg-paper px-3 text-[14px] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber"
+            className="mt-1 min-h-11 w-full rounded-md border border-line bg-paper px-3 text-[14px]"
             value={props.passphrase}
             onChange={(event) => props.onPassphraseChange(event.target.value)}
           />
           {props.passphraseError ? (
-            <p role="alert" className="mt-2 text-[13px] text-red">{props.passphraseError}</p>
+            <p role="alert" className="mt-2 text-[13px] text-red-text">{props.passphraseError}</p>
           ) : null}
           <BBButton
             type="submit"

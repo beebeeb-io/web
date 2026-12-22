@@ -75,7 +75,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
 
       {card === null && props.loadError && (
         <div>
-          <p role="alert" className="text-[12px] text-red mb-2">{props.loadError}</p>
+          <p role="alert" className="text-[12px] text-red-text mb-2">{props.loadError}</p>
           <BBButton type="button" variant="default" size="sm" onClick={props.onRetryLoad}>
             Try again
           </BBButton>
@@ -114,7 +114,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
               className="font-mono font-semibold"
               data-testid="erase-count-input"
             />
-            <p className="text-[11px] text-ink-4 mt-1">
+            <p className="text-[11px] text-ink-3 mt-1">
               Type <span className="font-mono">{card.liveItems}</span> to confirm
             </p>
           </div>
@@ -216,7 +216,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
         {props.note}
       </p>
       {props.error && (
-        <p ref={errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red mt-2 outline-none" data-testid="erase-error">
+        <p ref={errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red-text mt-2 outline-none" data-testid="erase-error">
           {props.error}
         </p>
       )}
@@ -224,7 +224,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
       {/* A failed refresh is shown next to the last known state, never hidden behind it. */}
       {card !== null && props.loadError && (
         <div className="mt-2" data-testid="erase-refresh-error">
-          <p role="alert" className="text-[12px] text-red mb-2">
+          <p role="alert" className="text-[12px] text-red-text mb-2">
             We could not refresh this, so what you see may be out of date.
           </p>
           <BBButton type="button" variant="default" size="sm" onClick={props.onRetryLoad}>

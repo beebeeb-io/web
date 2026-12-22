@@ -379,7 +379,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
     await page.getByPlaceholder('Your password').fill(PASSWORD_CHANGED)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-    const errorBox = page.locator('p.text-red, p.text-xs.text-red').first()
+    const errorBox = page.locator('p.text-red-text').first()
     await expect(errorBox).toBeVisible({ timeout: 10_000 })
     await expect(page).toHaveURL(/\/login/)
 
