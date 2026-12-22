@@ -208,7 +208,7 @@ export function SignIn() {
         <BBButton type="submit" variant="amber" size="lg" className="w-full mt-3" disabled={submitting}>
           {submitting ? (
             <span className="flex items-center gap-2">
-              <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+              <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
               Signing in...
             </span>
           ) : (

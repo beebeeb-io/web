@@ -365,7 +365,7 @@ export function OnboardingTour() {
           zIndex: 61,
           outline: 'none',
         }}
-        className="bg-ink text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/20"
+        className="bg-ink [--color-amber-deep:var(--color-paper)] text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/20"
       >
         {/* Arrow */}
         <Arrow side={arrowSide} />

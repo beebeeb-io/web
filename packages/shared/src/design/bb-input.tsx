@@ -39,7 +39,7 @@ export function BBInput({
       <div
         className={`flex items-center gap-2 border rounded-md bg-paper px-3 py-2 transition-all ${
           error
-            ? 'border-red'
+            ? 'border-red focus-within:ring-2 focus-within:ring-red/30 focus-within:border-red'
             : 'border-line focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep'
         }`}
       >

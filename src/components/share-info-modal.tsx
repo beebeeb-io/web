@@ -235,8 +235,8 @@ export function ShareInfoModal({
                       Copy link
                     </BBButton>
                   ) : (
-                    <p className="text-[11px] text-ink-4 leading-snug flex items-start gap-1.5 flex-1 min-w-0">
-                      <Icon name="lock" size={11} className="text-ink-4 shrink-0 mt-px" />
+                    <p className="text-[11px] text-ink-3 leading-snug flex items-start gap-1.5 flex-1 min-w-0">
+                      <Icon name="lock" size={11} className="text-ink-3 shrink-0 mt-px" />
                       <span>
                         The key for this link isn&apos;t stored here. Use the full link from
                         when you created it, or create a new link.
@@ -262,7 +262,7 @@ export function ShareInfoModal({
         <div className="px-5 py-3 bg-paper-2 border-t border-line flex items-center justify-between gap-3">
           {/* Only true for a link we can copy again; the others say so in their row. */}
           {shares.some((share) => canRebuildShareLink(share, isUnlocked)) && (
-            <p className="text-[11px] text-ink-4 leading-snug">
+            <p className="text-[11px] text-ink-3 leading-snug">
               We cannot read the key. We keep only a copy locked with your master
               key, so you can copy the link again.
             </p>
