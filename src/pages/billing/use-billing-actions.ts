@@ -37,11 +37,9 @@ import {
   makePreState,
   setPendingCheckout,
   clearPendingCheckout,
-  getPendingCheckout,
   resolveResumeAction,
-  isAbandonedReactivation,
+  isReactivation,
 } from '../../lib/pending-checkout'
-import { findOpenReactivation } from '../../lib/open-reactivation'
 import { isNeverPaidCancelledTrial } from '../../lib/trial-limits-copy'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
@@ -217,33 +215,9 @@ function openUpgrade(plan: string) {
     }
   }
 
-  /**
-   * True when an earlier reactivation payment can still be paid, or is paid but not processed yet:
-   * this call then handled the click, and no second payment may be started.
-   */
-  async function resumeOpenReactivation(): Promise<boolean> {
-    const open = await findOpenReactivation(sub)
-    if (!open) {
-      if (!getPendingCheckout()) setPendingCheckoutState(null)
-      return false
-    }
-    if (open.url) {
-      window.location.href = open.url
-      return true
-    }
-    showToast({
-      icon: 'clock',
-      title: 'Your earlier payment is still being checked',
-      description: 'We have not started a new one, so you do not pay twice. Try again in a few minutes.',
-    })
-    await loadData()
-    return true
-  }
-
   async function handleReactivate() {
     setReactivateLoading(true)
     try {
-      if (await resumeOpenReactivation()) return
       const result = await reactivateSubscription()
       if (result.requires_payment) {
         // The paid period is still running, so the saved payment method is what fails. This payment
@@ -275,7 +249,6 @@ function openUpgrade(plan: string) {
           sub?.billing_cycle ?? 'monthly',
           { ...makePreState(sub), mandateMethod: null },
           result.payment_id,
-          result.url,
         )
         window.location.href = result.url
         return
@@ -446,30 +419,12 @@ function openUpgrade(plan: string) {
    */
   async function handleResumeCheckout(pending: PendingCheckout) {
     // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
-    if (isAbandonedReactivation(pending, sub)) {
+    // Once the cancelled plan has ended it is bought again below.
+    if (isReactivation(pending) && sub?.status === 'cancelling') {
       setResumeCheckoutLoading(true)
-      if (sub?.status === 'cancelling') {
-        await handleReactivate()
-        setResumeCheckoutLoading(false)
-        return
-      }
-      // The paid period is over, so there is nothing left to reactivate. Buy the plan again below,
-      // but only once the earlier payment can no longer be paid.
-      let handled = true
-      try {
-        handled = await resumeOpenReactivation()
-      } catch (err) {
-        showToast({
-          icon: 'x',
-          title: 'Could not resume checkout',
-          description: err instanceof Error ? err.message : 'Please try again.',
-          danger: true,
-        })
-      }
-      if (handled) {
-        setResumeCheckoutLoading(false)
-        return
-      }
+      await handleReactivate()
+      setResumeCheckoutLoading(false)
+      return
     }
     const action = resolveResumeAction(pending, effectivePlan)
     if (action.kind === 'trial') {

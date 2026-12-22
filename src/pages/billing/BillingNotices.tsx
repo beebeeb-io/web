@@ -17,7 +17,6 @@ import { formatStorageSI } from '../../lib/format'
 import { PLAN_META } from '../../lib/plan-constants'
 import {
   clearPendingCheckout,
-  isAbandonedReactivation,
   isReactivation,
 } from '../../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../../lib/trial-checkout'
@@ -63,7 +62,6 @@ export function BillingNotices() {
     intentMandate,
     intentRef,
     returnIsReactivation,
-    reactivateLoading,
     pendingCheckout,
     setPendingCheckoutState,
     dismissUpgraded,
@@ -84,7 +82,6 @@ export function BillingNotices() {
     setConfirmNote,
     confirmOverdueIntent,
     handleResumeCheckout,
-    handleReactivate,
     handleConvertTrial,
     payNowState,
     payNowReturn,
@@ -239,10 +236,10 @@ export function BillingNotices() {
                 <BBButton
                   size="sm"
                   variant="amber"
-                  disabled={reactivateLoading || resumeCheckoutLoading}
-                  onClick={() => void (intentRef.current ? handleResumeCheckout(intentRef.current) : handleReactivate())}
+                  disabled={resumeCheckoutLoading}
+                  onClick={() => intentRef.current && void handleResumeCheckout(intentRef.current)}
                 >
-                  {reactivateLoading || resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
+                  {resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
                 </BBButton>
               </div>
               <button
@@ -277,7 +274,7 @@ export function BillingNotices() {
                   {checkoutIsSepa
                     ? 'Your payment was charged to your SEPA mandate. SEPA debits settle in a few days — your upgrade activates automatically once it clears. You can safely leave this page; this updates on its own.'
                     : returnIsReactivation
-                    ? 'If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, close this message and choose Continue.'
+                    ? 'If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, you can start again from this page.'
                     : 'Your payment is still settling with our processor — this can take a moment. This page updates automatically the instant it confirms, so there is nothing else you need to do.'}
                 </p>
               </div>
@@ -321,7 +318,7 @@ export function BillingNotices() {
                   <>You started adding storage but didn't complete checkout.</>
                 ) : pendingCheckout.kind === 'trial' ? (
                   <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
-                ) : isAbandonedReactivation(pendingCheckout, sub) ? (
+                ) : isReactivation(pendingCheckout) ? (
                   <>The payment to reactivate your plan is not complete yet.</>
                 ) : pendingCheckout.plan !== effectivePlan ? (
                   <>You started upgrading to <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't complete checkout.</>
@@ -340,11 +337,7 @@ export function BillingNotices() {
                 </BBButton>
               )}
               <button
-                onClick={() => {
-                  // Hiding a reactivation keeps its record, or Reactivate could start a second payment.
-                  if (!isReactivation(pendingCheckout)) clearPendingCheckout()
-                  setPendingCheckoutState(null)
-                }}
+                onClick={() => { clearPendingCheckout(); setPendingCheckoutState(null) }}
                 className="text-ink-3 hover:text-ink transition-colors shrink-0"
                 aria-label="Dismiss"
               >

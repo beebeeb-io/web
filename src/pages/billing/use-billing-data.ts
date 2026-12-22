@@ -58,7 +58,6 @@ import {
   clearPendingCheckout,
   getPendingCheckout,
   isReactivation,
-  wasReactivationApplied,
 } from '../../lib/pending-checkout'
 import {
   reflectsUpgrade as reflectsUpgradeCore,
@@ -225,10 +224,7 @@ export function useBillingData() {
 
   useEffect(() => {
     if (showUpgraded || searchParams.get('cancelled') === 'true') {
-      // Mollie returns here whether or not the person paid. A reactivation keeps its record until
-      // the plan is active: it is what stops a second payment while this one can still be paid.
-      const pending = getPendingCheckout()
-      if (!pending || !isReactivation(pending)) clearPendingCheckout()
+      clearPendingCheckout()
       setPendingCheckoutState(null)
     } else {
       const pending = getPendingCheckout()
@@ -327,7 +323,6 @@ export function useBillingData() {
     const poll = async () => {
       if (cancelled) return
       let paymentEnded = false
-      let paymentPaid = false
       try {
         // Reconcile-on-load = source of truth (task 0957, spec §3.3 item 2).
         // On the FIRST check only (mount / Mollie return — not every poll
@@ -347,7 +342,6 @@ export function useBillingData() {
           try {
             const { status } = await getPaymentStatus(intent.paymentId)
             paymentEnded = reactivating && (status === 'canceled' || status === 'failed' || status === 'expired')
-            paymentPaid = status === 'paid'
           } catch { /* degrade to poll-only */ }
         }
         if (cancelled) return
@@ -355,14 +349,6 @@ export function useBillingData() {
         if (cancelled) return
         if (confirmed(latest)) {
           confirmComplete(latest)
-          return
-        }
-        if (intent && paymentPaid && wasReactivationApplied(intent, latest)) {
-          // Paid, applied, and cancelled again since: the record is finished and nothing is unpaid.
-          clearPendingCheckout()
-          setPendingCheckoutState(null)
-          intentRef.current = null
-          if (showUpgraded) dismissUpgraded()
           return
         }
       } catch {

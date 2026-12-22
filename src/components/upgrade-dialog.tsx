@@ -6,7 +6,6 @@ import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { createCheckoutSession } from '../lib/api'
-import { userFriendlyError } from '../lib/user-friendly-error'
 import { isSamePlanActiveError, samePlanConflictMessage } from '../lib/checkout-same-plan'
 import { useDriveData } from '../lib/drive-data-context'
 import { handleBillingResetTestMode } from '../lib/billing-reset'
@@ -198,9 +197,9 @@ export function UpgradeDialog({
         handleClose()
         return
       }
-      // Re-throw so BillingInfoStep surfaces the error inline and keeps its
+      // Re-throw so BillingInfoStep words the error inline and keeps its
       // submitting state from sticking.
-      throw new Error(userFriendlyError(checkoutErr))
+      throw checkoutErr
     }
   }, [planId, cycle, handleClose, showToast, onBeforeRedirect, refreshPlanDetails, onSuccess, onStaleSnapshot])
 

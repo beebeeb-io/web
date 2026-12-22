@@ -65,9 +65,6 @@ export interface PendingCheckout {
   ts: number
   // task 0957 — the provider checkout id, when known. See the module doc.
   paymentId?: string
-  // The hosted checkout page. Stored for a reactivation, so Continue reopens this payment
-  // instead of starting a second one.
-  url?: string
 }
 
 export function makePreState(sub: Subscription | null | undefined): CheckoutPreState {
@@ -88,16 +85,11 @@ export function setPendingCheckout(
   cycle: string,
   pre: CheckoutPreState,
   paymentId?: string,
-  url?: string,
 ) {
-  // A checkout that reopens a reactivation payment keeps that payment's record: with a new
-  // pre-state it would no longer be recognised, and the next click would start a second payment.
-  const stored = getPendingCheckout()
-  if (paymentId && stored?.paymentId === paymentId && isReactivation(stored)) return
   try {
     localStorage.setItem(
       PENDING_CHECKOUT_KEY,
-      JSON.stringify({ kind, plan, cycle, pre, ts: Date.now(), paymentId, url } satisfies PendingCheckout),
+      JSON.stringify({ kind, plan, cycle, pre, ts: Date.now(), paymentId } satisfies PendingCheckout),
     )
   } catch { /* storage unavailable — watchdog/reconcile simply won't fire */ }
 }
@@ -161,39 +153,13 @@ export function resolveResumeAction(
   return { kind: 'switch-cycle', cycle: pending.cycle === 'yearly' ? 'yearly' : 'monthly' }
 }
 
-/** True when the saved checkout is the payment `POST /billing/reactivate` asked for: the same plan and cycle, bought while cancelling. */
+/** True when the saved checkout buys the cancelled plan again: the same plan and cycle, while cancelling. */
 export function isReactivation(pending: PendingCheckout): boolean {
   return (
     pending.kind === 'plan' &&
     pending.pre.status === 'cancelling' &&
     pending.plan === pending.pre.plan &&
     pending.cycle === (pending.pre.cycle ?? 'monthly')
-  )
-}
-
-/**
- * A reactivation (see above) that the subscription does not reflect yet. Once the paid period is
- * over the server moves the row from 'cancelling' to 'cancelled' on plan 'free'; the payment can
- * still be paid then, so it counts until a subscription is active again.
- */
-export function isAbandonedReactivation(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
-  if (!isReactivation(pending)) return false
-  if (sub?.status === 'cancelling') {
-    return pending.plan === sub.plan && pending.cycle === (sub.billing_cycle ?? 'monthly')
-  }
-  return sub?.status !== 'active' && sub?.status !== 'trialing'
-}
-
-/**
- * True when a paid reactivation was applied and the plan was cancelled again afterwards (from
- * another device, say): the period now ends later than before that payment. Ask only for a payment
- * the server reports as paid.
- */
-export function wasReactivationApplied(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
-  return (
-    isReactivation(pending) &&
-    sub?.status === 'cancelling' &&
-    new Date(sub.current_period_end ?? 0) > new Date(pending.pre.periodEnd ?? 0)
   )
 }
 
@@ -220,7 +186,6 @@ export function getPendingCheckout(): PendingCheckout | null {
       pre: data.pre ?? makePreState(null),
       ts: data.ts,
       paymentId: typeof data.paymentId === 'string' ? data.paymentId : undefined,
-      url: typeof data.url === 'string' ? data.url : undefined,
     }
   } catch { return null }
 }

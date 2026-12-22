@@ -12,7 +12,7 @@
 
 import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { BBButton } from '@beebeeb/shared'
+import { ApiError, BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import type { Subscription } from '@beebeeb/shared'
 import { createCheckoutSession } from '../lib/api'
@@ -167,8 +167,10 @@ export async function resolveUpgradeCheckoutFailure(
     options.refreshPlanDetails()
     return { navigateTo: null, localError: samePlanConflictMessage(err) }
   }
-  // Pre-1707 behaviour kept verbatim (task 1518's contract test asserts the
-  // non-Error fallback): only the same-plan 409 gets the new treatment.
+  // Every other 409 stays on the modal too, or the server's sentence would never be read.
+  if (err instanceof ApiError && err.status === 409) {
+    return { navigateTo: null, localError: err.message }
+  }
   return {
     navigateTo: '/billing',
     localError: err instanceof Error ? err.message : 'Could not start checkout',

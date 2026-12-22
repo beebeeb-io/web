@@ -3,9 +3,6 @@
 import { API_URL } from './api'
 import type { PaymentMethod } from './api'
 import { request, ApiError, getToken } from '@beebeeb/shared'
-import { getSubscription } from './api-payments'
-import { findOpenReactivation } from './open-reactivation'
-import { getPendingCheckout, isReactivation } from './pending-checkout'
 
 // ─── Billing profile + VAT (task 0919) ───────────────
 // D2 billing data collected before the Mollie redirect. The server runs VIES on
@@ -453,15 +450,6 @@ export async function createCheckoutSession(params: {
   /** Task 8 — an applied promo code. Omit/undefined for the unchanged no-discount checkout. */
   promo_code?: string
 }): Promise<CheckoutResult> {
-  // An earlier reactivation payment for this plan and cycle may still settle. Reopen it, or wait
-  // for it, instead of starting a second payment for the same thing.
-  const stored = getPendingCheckout()
-  if (stored && isReactivation(stored) && stored.plan === params.plan && stored.cycle === params.billing_cycle) {
-    const open = await findOpenReactivation(await getSubscription())
-    if (open?.url) return { url: open.url, payment_id: open.paymentId }
-    // Under 80 characters: `userFriendlyError` replaces longer messages with a generic one.
-    if (open) throw new Error('Your earlier payment is still being checked. Try again in a few minutes.')
-  }
   // The server derives the amount from plan + billing_cycle (server-authoritative
   // money); the client never sends a price. All plans are single-user, so there is
   // no seats field — the previous `seats: 1` was a no-op the server ignored.

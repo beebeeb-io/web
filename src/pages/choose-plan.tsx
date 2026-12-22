@@ -350,7 +350,7 @@ export function ChoosePlan() {
           showToast({
             icon: 'x',
             title: 'Could not activate the plan',
-            description: err instanceof Error ? err.message : 'Please try again.',
+            description: userFriendlyError(err),
             danger: true,
           })
         })
@@ -432,8 +432,8 @@ export function ChoosePlan() {
         // BillingInfoStep just saved it; surface inline and let them re-submit.
         throw new Error('Add your billing details to start the trial.')
       }
-      // Re-throw so BillingInfoStep shows it inline and resets its button.
-      throw new Error(userFriendlyError(err))
+      // Re-throw so BillingInfoStep words it inline and resets its button.
+      throw err
     }
   }, [plan, cycle, method, cardTrial?.checkoutEndpoint, sub, showToast, navigate, refreshPlanDetails, finishZeroActivation])
 
@@ -454,7 +454,7 @@ export function ChoosePlan() {
       if (classifyTrialCheckoutError(err) === 'billing_profile') {
         throw new Error('Add your billing details to subscribe.')
       }
-      throw new Error(userFriendlyError(err))
+      throw err
     }
   }, [plan, cycle, sub, finishZeroActivation])
 
@@ -468,7 +468,7 @@ export function ChoosePlan() {
           showToast({
             icon: 'x',
             title: 'Could not activate the plan',
-            description: err instanceof Error ? err.message : 'Please try again.',
+            description: userFriendlyError(err),
             danger: true,
           })
         })

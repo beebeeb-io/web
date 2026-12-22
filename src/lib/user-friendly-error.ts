@@ -263,15 +263,6 @@ export function userFriendlyError(err: unknown): string {
       // exact amount and target tier.
       return looksUserFriendly(err.message) ? err.message : 'Free up storage before switching to this plan.'
     }
-    if (err.code === 'billing_reset_test_mode') {
-      // Task 1518 (server PR #94) — a subscription created while Mollie was
-      // in test mode gets reset server-side; the account falls back to the
-      // free plan and has to subscribe again. The server's own message is
-      // already the exact right copy, it's just 86 chars — over
-      // SHORT_MESSAGE_MAX (80) — so it needs its own branch here instead of
-      // falling through `looksUserFriendly` into the generic fallback.
-      return err.message
-    }
     if (err.code === 'already_subscribed') {
       // Task 1707 — the same-plan re-purchase guard: the server refused a
       // checkout for the exact plan+cycle the user already has active. The
@@ -280,15 +271,8 @@ export function userFriendlyError(err: unknown): string {
       // specifics never degrade into a generic conflict line.
       return err.message || 'You already have an active subscription on this plan. Manage it in Billing.'
     }
-    // Billing changes the server refuses because a store bills the plan, or a storage payment is
-    // still settling. Its sentence says which, at any length.
-    if (
-      err.code === 'managed_by_apple' ||
-      err.code === 'managed_by_store' ||
-      err.code === 'storage_addon_pending'
-    ) {
-      return err.message
-    }
+    // Any other coded 409 is the server saying why it refused, in its own sentence: at any length.
+    if (status === 409 && err.code && err.message) return err.message
     if (status === 401) return 'Your session expired. Sign in again.'
     if (status === 403) return "You don't have permission to do that."
     if (status === 404) return 'Not found.'
