@@ -13,6 +13,8 @@ import { isPreviewable } from '../lib/preview'
 import { openFileNote, writeFileNote, UNVERIFIED_NOTE_OWNER_COPY } from '../lib/file-note'
 import { ownerWriteRefusal, type WriteTarget } from '../lib/owner-write-guard'
 import { UnverifiedFileMetadataError } from '../lib/crypto'
+import { loadItemAccess, type FileAccessEntry } from '../lib/item-access'
+import { useWsEvent } from '../lib/ws-context'
 
 // ─── Versions tab (inline, inside the detail panel) ─────────────────────────
 
@@ -344,12 +346,6 @@ export interface FileDetailsMeta {
   writeTarget: WriteTarget
 }
 
-export interface FileAccessEntry {
-  name: string
-  role: string
-  initials: string
-}
-
 export interface FileActivityEntry {
   label: string
   when: string
@@ -360,7 +356,6 @@ interface FileDetailsPanelProps {
   open: boolean
   onClose: () => void
   file: FileDetailsMeta | null
-  access?: FileAccessEntry[]
   activity?: FileActivityEntry[]
   onDownload?: () => void
   onShare?: () => void
@@ -421,7 +416,6 @@ export function FileDetailsPanel({
   open,
   onClose,
   file,
-  access = [],
   activity = [],
   onDownload,
   onShare,
@@ -436,6 +430,23 @@ export function FileDetailsPanel({
   const panelRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState<'info' | 'versions'>('info')
   const { getFileKey, isUnlocked } = useKeys()
+
+  // ─── Who has access ───────────────────────────────
+  // Null while loading or when the answer is not known: the panel then says
+  // nothing about access, never "Only you".
+  const [access, setAccess] = useState<{ fileId: string; entries: FileAccessEntry[] } | null>(null)
+  const [accessRead, setAccessRead] = useState(0)
+  const fileId = file?.id
+  useEffect(() => {
+    setAccess(null)
+    if (!open || !fileId) return
+    let cancelled = false
+    void loadItemAccess(fileId).then((entries) => {
+      if (!cancelled && entries) setAccess({ fileId, entries })
+    })
+    return () => { cancelled = true }
+  }, [open, fileId, accessRead])
+  useWsEvent(['share.created', 'share.revoked'], () => setAccessRead((n) => n + 1))
 
   // ─── Thumbnail loading ────────────────────────────
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null)
@@ -478,6 +489,7 @@ export function FileDetailsPanel({
 
   if (!open || !file) return null
 
+  const accessList = access?.fileId === file.id ? access.entries : null
   const ext = file.extension.toUpperCase()
   const color = extColor(file.extension)
 
@@ -661,21 +673,21 @@ export function FileDetailsPanel({
           ) : (
             /* ── Info tab (default) ───────────────────────────────────────── */
             <>
-              {/* Who has access */}
-              <div className="px-xl py-lg border-b border-line">
+              {/* Who has access: only when we know it */}
+              {accessList && <div className="px-xl py-lg border-b border-line">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 mb-2.5">
                   Who has access
                 </div>
-                {access.length > 0 ? (
+                {accessList.length > 0 ? (
                   <>
                     <div className="flex flex-col gap-2">
-                      {access.map((p, i) => (
+                      {[{ name: 'You', role: 'Owner' } as FileAccessEntry, ...accessList].map((p, i) => (
                         <div key={i} className="flex items-center gap-2.5">
                           <div
                             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-white text-[9.5px] font-semibold"
                             style={{ background: accessColors[i % accessColors.length] }}
                           >
-                            {p.initials}
+                            {p.icon ? <Icon name={p.icon} size={11} /> : p.name.slice(0, 1).toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="text-[11.5px] font-medium text-ink truncate">{p.name}</div>
@@ -700,7 +712,7 @@ export function FileDetailsPanel({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[11.5px] font-medium text-ink">Only you</div>
-                      <div className="text-[10px] text-ink-3">Private — not shared</div>
+                      <div className="text-[10px] text-ink-3">Not shared</div>
                     </div>
                     <BBButton
                       size="sm"
@@ -712,7 +724,7 @@ export function FileDetailsPanel({
                     </BBButton>
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* Details grid */}
               <div className="px-xl py-lg border-b border-line">
