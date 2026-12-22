@@ -17,6 +17,8 @@ import { formatDue } from '../src/lib/erase-request'
 import { isVaultFreePath } from '../src/lib/vault-free-paths'
 import {
   AccountDeleteConfirmPage,
+  PAUSE_AFTER_ANSWER_MS,
+  createPressGate,
   DeleteConfirmContent,
   deleteConfirmAnnouncement,
   viewAfterConfirm,
@@ -69,6 +71,7 @@ describe('the two calls of the link', () => {
     expect(calls[0].init.method).toBe('POST')
     expect(calls[0].init.credentials).toBe('omit')
     expect(calls[0].init.referrerPolicy).toBe('no-referrer')
+    expect(calls[0].init.signal).toBeInstanceOf(AbortSignal)
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: TOKEN })
   })
 
@@ -128,7 +131,8 @@ describe('opening the page', () => {
   test.each(['', '#t=', '#t=short', `?t=${TOKEN}`])('without a usable token in the fragment (%p): no button at all', (tail) => {
     const html = open(`/account/delete/confirm${tail}`)
     expect(html).toContain('data-testid="account-delete-no-token"')
-    expect(html).toContain('To get a new link')
+    expect(html).toContain('Open the link in our email again')
+    expect(html).toContain('you still want to delete your account')
     expect(buttons(html)).toBe(0)
   })
 
@@ -142,6 +146,30 @@ describe('opening the page', () => {
     for (const file of ['pages/account-delete-confirm.tsx', 'lib/account-delete-link.ts']) {
       expect(readFileSync(path.join(SRC, file), 'utf8')).not.toMatch(/localStorage|sessionStorage|indexedDB|console\.|reportError/)
     }
+  })
+})
+
+describe('a double press', () => {
+  test('sends one call: nothing goes out while it runs or in the pause after its answer', () => {
+    let time = 0
+    const gate = createPressGate(() => time)
+    expect(gate.press()).toBe(true)
+    time = 60_000
+    expect(gate.press()).toBe(false)
+    gate.answered()
+    expect(gate.isWaiting()).toBe(false)
+    expect(gate.press()).toBe(false)
+    time += PAUSE_AFTER_ANSWER_MS - 1
+    expect(gate.press()).toBe(false)
+    time += 1
+    expect(gate.press()).toBe(true)
+  })
+
+  test('both buttons go through the same gate', () => {
+    const src = readFileSync(path.join(SRC, 'pages/account-delete-confirm.tsx'), 'utf8')
+    expect(src.match(/createPressGate\(\)/g)).toHaveLength(1)
+    expect(src.match(/!gate\.press\(\)\) return/g)).toHaveLength(2)
+    expect(src.match(/gate\.answered\(\)\n\s+setView\(/g)).toHaveLength(2)
   })
 })
 
@@ -172,11 +200,12 @@ describe('every state says what is true', () => {
 
   test('invalid: why, how to keep the account, and how to ask again', () => {
     const html = render({ kind: 'invalid', keep: 'idle', unsure: false })
-    expect(html).toContain('older than 24 hours')
+    expect(html).toContain('This link cannot confirm a deletion any more')
+    expect(html).toContain('the time in the email has passed')
     expect(html).toContain('until an hour before it is deleted')
     expect(html).toContain('Keep my account')
     expect(html).toContain('open the link in the newest one')
-    expect(html).toContain('To get a new link')
+    expect(html).toContain('If you still want to delete your account, open the Beebeeb app')
   })
 
   const SCREENS = [
@@ -197,8 +226,17 @@ describe('every state says what is true', () => {
       expect(html).not.toContain('Keep my account')
       expect(html).not.toContain('you can keep your account')
       expect(html).not.toContain(DONT_KNOW)
+      expect(html).toContain('href="mailto:support@beebeeb.io"')
+      expect(html).not.toContain('ask again')
       expect(buttons(html)).toBe(screen.kind === 'ready' || screen.kind === 'problem' ? 1 : 0)
     }
+  })
+
+  test('on the problem screen a refused keep appears below Delete, where Keep was', () => {
+    const html = render(viewAfterKeep(SCREENS[3], { kind: 'invalid' }))
+    expect(html.indexOf('data-testid="account-delete-keep-error"')).toBeGreaterThan(
+      html.indexOf('data-testid="account-delete-retry"'),
+    )
   })
 
   test('a failed keep offers Keep my account again, never a bare "try again"', () => {
@@ -217,6 +255,7 @@ describe('every state says what is true', () => {
       for (const unsure of [false, true]) {
         const html = render(viewAfterConfirm({ kind: 'problem', problem }, unsure))
         expect(html).toContain('press Delete my account')
+        expect(html).not.toContain('Nothing is deleted yet')
         expect(html).toContain('press Keep my account')
         expect(html).not.toMatch(/try again/i)
         expect(buttons(html)).toBe(2)

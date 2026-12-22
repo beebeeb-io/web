@@ -29,6 +29,9 @@ export interface DeleteLinkDeps extends LinkDeps {
 
 type Answer = { status: number; body: Record<string, unknown> } | DeleteLinkProblem
 
+/** A call without an answer by then counts as `no-answer`, so the page never waits without end. */
+const ANSWER_TIMEOUT_MS = 20_000
+
 async function post(action: 'delete-confirm' | 'delete-cancel', token: string, deps: DeleteLinkDeps): Promise<Answer> {
   // Checked before sending, so "you are offline" also means that nothing went out.
   if (!(deps.online ?? navigator.onLine)) return 'offline'
@@ -41,6 +44,7 @@ async function post(action: 'delete-confirm' | 'delete-cancel', token: string, d
       credentials: 'omit',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
+      signal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
     })
     if (res.status === 429) return 'rate-limited'
     const body: unknown = await res.json()
