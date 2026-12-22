@@ -70,7 +70,6 @@ export function BillingNotices() {
     accountState,
     apiPlan,
     totalStorageBytes,
-    checkoutIsSepa,
     heldUntil,
     handleCancelSubscription,
     handlePayNow,
@@ -257,25 +256,21 @@ export function BillingNotices() {
           <div className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
-                {/* Honest "still processing" state (task 0943). The redirect return
-                    cannot tell a deferred-SEPA charge (settles in a few days) from a
-                    slow webhook, so the copy never implies failure — it says the
-                    payment is settling and the page updates itself. A SEPA-mandate
-                    sub gets the explicit "charged to your SEPA mandate" wording. */}
+                {/* The return cannot tell a payment that is settling from one that was never
+                    finished, so the copy claims neither. Only a charge on the SEPA mandate,
+                    known from the intent saved before leaving, is said to have been made. */}
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 mb-1">
-                  {checkoutIsSepa ? 'Upgrade pending' : 'Still processing'}
+                  {intentMandate === 'directdebit' ? 'Upgrade pending' : 'Still processing'}
                 </div>
                 <h2 className="text-lg font-bold text-ink leading-snug mb-1">
-                  {checkoutIsSepa
+                  {intentMandate === 'directdebit'
                     ? 'Your upgrade is on its way'
                     : 'We are still confirming your payment'}
                 </h2>
                 <p className="text-[13.5px] text-ink-2 leading-relaxed">
-                  {checkoutIsSepa
+                  {intentMandate === 'directdebit'
                     ? 'Your payment was charged to your SEPA mandate. SEPA debits settle in a few days — your upgrade activates automatically once it clears. You can safely leave this page; this updates on its own.'
-                    : returnIsReactivation
-                    ? 'If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, you can start again from this page.'
-                    : 'Your payment is still settling with our processor — this can take a moment. This page updates automatically the instant it confirms, so there is nothing else you need to do.'}
+                    : 'If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, you can start again from this page.'}
                 </p>
               </div>
               <button

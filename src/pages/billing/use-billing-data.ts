@@ -713,11 +713,6 @@ export function useBillingData() {
   // extra "pay now to activate instantly" path. creditcard / null keep the
   // immediate-charge UX.
   const isSepaMandate = sub?.mandate_method === 'directdebit'
-  // For checkout-return banners, prefer the intent's captured mandate_method
-  // (known on the first frame, before `sub` refetches) and fall back to the live
-  // subscription (task 0946, F4). A SEPA charge is "settling", never "failed".
-  // A reactivation is a new hosted payment, never a charge on the old mandate.
-  const checkoutIsSepa = !returnIsReactivation && (intentMandate === 'directdebit' || isSepaMandate)
 
   // Task 1605 — cancelling-panel copy (never-paid trial vs. paid cancel) and
   // the active-trial 25 GB cap. Pure helpers in ../lib/trial-limits-copy.ts.
@@ -988,7 +983,6 @@ export function useBillingData() {
     usedBytes,
     usedPercent,
     isSepaMandate,
-    checkoutIsSepa,
     cancelCopy,
     trialCapped,
     heldUntil,
