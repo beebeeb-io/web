@@ -16,7 +16,6 @@ import {
   switchBillingCycle,
   cancelSubscription,
   reactivateSubscription,
-  getPaymentStatus,
   pauseSubscription,
   resumeSubscription,
   setPreference,
@@ -41,8 +40,8 @@ import {
   getPendingCheckout,
   resolveResumeAction,
   isAbandonedReactivation,
-  wasReactivationApplied,
 } from '../../lib/pending-checkout'
+import { findOpenReactivation } from '../../lib/open-reactivation'
 import { isNeverPaidCancelledTrial } from '../../lib/trial-limits-copy'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
@@ -223,24 +222,13 @@ function openUpgrade(plan: string) {
    * this call then handled the click, and no second payment may be started.
    */
   async function resumeOpenReactivation(): Promise<boolean> {
-    const pending = getPendingCheckout()
-    if (!pending?.paymentId || !isAbandonedReactivation(pending, sub)) return false
-    let status: string
-    try {
-      status = (await getPaymentStatus(pending.paymentId)).status
-    } catch (err) {
-      // The server does not know this payment for this account, so there is nothing to wait for.
-      if (err instanceof ApiError && err.status === 404) return false
-      throw err
-    }
-    if (status === 'canceled' || status === 'failed' || status === 'expired') return false
-    if (status === 'paid' && wasReactivationApplied(pending, sub)) {
-      clearPendingCheckout()
-      setPendingCheckoutState(null)
+    const open = await findOpenReactivation(sub)
+    if (!open) {
+      if (!getPendingCheckout()) setPendingCheckoutState(null)
       return false
     }
-    if (status === 'open' && pending.url) {
-      window.location.href = pending.url
+    if (open.url) {
+      window.location.href = open.url
       return true
     }
     showToast({

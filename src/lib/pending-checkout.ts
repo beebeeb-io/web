@@ -90,6 +90,10 @@ export function setPendingCheckout(
   paymentId?: string,
   url?: string,
 ) {
+  // A checkout that reopens a reactivation payment keeps that payment's record: with a new
+  // pre-state it would no longer be recognised, and the next click would start a second payment.
+  const stored = getPendingCheckout()
+  if (paymentId && stored?.paymentId === paymentId && isReactivation(stored)) return
   try {
     localStorage.setItem(
       PENDING_CHECKOUT_KEY,
