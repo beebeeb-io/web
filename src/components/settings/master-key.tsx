@@ -164,7 +164,6 @@ export function MasterKeySection() {
         onClose={() => {
           asked.current += 1
           setConfirming(0)
-          section.current?.querySelector<HTMLElement>('[data-testid="master-key-show"]')?.focus()
         }}
         description="Enter your password to show your master key."
         submitLabel="Show master key"

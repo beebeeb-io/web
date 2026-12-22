@@ -364,6 +364,8 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         e.preventDefault()
         setActiveIndex((prev) => (prev - 1 + items.length) % items.length)
       } else if (e.key === 'Enter') {
+        // Only from the search field: on a focused result, Enter runs that result.
+        if (!(e.target instanceof HTMLInputElement)) return
         e.preventDefault()
         items[activeIndex]?.action()
       } else if (e.key === 'Escape') {

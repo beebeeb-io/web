@@ -59,7 +59,8 @@ export function PasswordStepUp({ open, onConfirmed, onClose, description, submit
         aria-label="Confirm your identity"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') { e.preventDefault(); void submit() }
+          // Enter submits from the password field only: on a button it does what the button says.
+          if (e.key === 'Enter' && e.target instanceof HTMLInputElement) { e.preventDefault(); void submit() }
           else if (e.key === 'Escape') { e.preventDefault(); onClose() }
         }}
         className="relative w-full max-w-[420px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
