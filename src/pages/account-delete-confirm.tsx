@@ -3,7 +3,13 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { AuthShellFrame } from '../components/auth-shell-frame'
-import { cancelDeleteByLink, confirmDeleteByLink, type DeleteLinkProblem } from '../lib/account-delete-link'
+import {
+  cancelDeleteByLink,
+  confirmDeleteByLink,
+  type DeleteCancelResult,
+  type DeleteConfirmResult,
+  type DeleteLinkProblem,
+} from '../lib/account-delete-link'
 import { formatDay } from '../lib/coupon'
 import { formatDue } from '../lib/erase-request'
 import { readCancelToken } from '../lib/erase-request-link'
@@ -18,16 +24,20 @@ import { readCancelToken } from '../lib/erase-request-link'
  */
 export type KeepState = 'idle' | 'working' | 'invalid' | DeleteLinkProblem
 
+/**
+ * `unsure`: a delete or a keep was sent and its answer was lost, so the page does not know whether
+ * the deletion is scheduled. It stays true until the server gives an answer that settles it.
+ */
 export type DeleteConfirmView =
   /** The page cannot know whether this link was confirmed before, so it offers both ways. */
-  | { kind: 'ready'; keep: KeepState }
+  | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; keep: KeepState }
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
-  | { kind: 'invalid'; keep: KeepState }
+  | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
   | { kind: 'no-token' }
-  | { kind: 'problem'; problem: DeleteLinkProblem; keep: KeepState }
+  | { kind: 'problem'; problem: DeleteLinkProblem; keep: KeepState; unsure: boolean }
   | { kind: 'kept' }
 
 export function AccountDeleteConfirmPage() {
@@ -51,7 +61,9 @@ export function AccountDeleteConfirmPage() {
 }
 
 function DeleteConfirmFlow({ token }: { token: string | null }) {
-  const [view, setView] = useState<DeleteConfirmView>(token ? { kind: 'ready', keep: 'idle' } : { kind: 'no-token' })
+  const [view, setView] = useState<DeleteConfirmView>(
+    token ? { kind: 'ready', keep: 'idle', unsure: false } : { kind: 'no-token' },
+  )
   const titleRef = useRef<HTMLHeadingElement>(null)
   const acted = useRef(false)
   const busy = useRef(false)
@@ -66,10 +78,11 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
     if (!token || busy.current) return
     acted.current = true
     busy.current = true
+    const unsure = 'unsure' in view && view.unsure
     setView({ kind: 'working' })
     const result = await confirmDeleteByLink(token)
     busy.current = false
-    setView(result.kind === 'subscription' ? result : { ...result, keep: 'idle' })
+    setView(viewAfterConfirm(result, unsure))
   }
 
   const keep = async () => {
@@ -79,11 +92,40 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
     setView({ ...view, keep: 'working' })
     const result = await cancelDeleteByLink(token)
     busy.current = false
-    if (result.kind === 'kept') setView({ kind: 'kept' })
-    else setView({ ...view, keep: result.kind === 'invalid' ? 'invalid' : result.problem })
+    setView(viewAfterKeep(view, result))
   }
 
   return <DeleteConfirmContent view={view} onConfirm={() => void confirm()} onKeep={() => void keep()} titleRef={titleRef} />
+}
+
+/** What the page shows after an answer to Delete. `unsure`: whether it was unsure before this press. */
+export function viewAfterConfirm(result: DeleteConfirmResult, unsure: boolean): DeleteConfirmView {
+  switch (result.kind) {
+    case 'subscription':
+      return result
+    case 'scheduled':
+      return { ...result, keep: 'idle', unsure: false }
+    case 'invalid':
+      // Does not settle it: the lost press may be what used the link.
+      return { ...result, keep: 'idle', unsure }
+    case 'problem':
+      return { ...result, keep: 'idle', unsure: unsure || result.problem === 'no-answer' }
+  }
+}
+
+/** What the page shows after an answer to Keep: the same screen, unless the account is kept. */
+export function viewAfterKeep(
+  view: Extract<DeleteConfirmView, { keep: KeepState }>,
+  result: DeleteCancelResult,
+): DeleteConfirmView {
+  switch (result.kind) {
+    case 'kept':
+      return { kind: 'kept' }
+    case 'invalid':
+      return { ...view, keep: 'invalid', unsure: false }
+    case 'problem':
+      return { ...view, keep: result.problem, unsure: view.unsure || result.problem === 'no-answer' }
+  }
 }
 
 export interface DeleteConfirmContentProps {
@@ -119,7 +161,8 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
     case 'invalid':
-      return view.keep === 'idle' ? 'This link does not work any more. Nothing changed.' : ''
+      if (view.keep !== 'idle') return ''
+      return `This link does not work any more. ${view.unsure ? UNSURE : 'Nothing changed just now.'}`
     case 'kept':
       return 'Deletion cancelled. Your account stays.'
     default:
@@ -128,6 +171,10 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
 }
 
 const NEW_LINK = 'To get a new link, open the Beebeeb app where you asked to delete your account and ask again.'
+
+const UNSURE = 'We do not know whether your account is scheduled for deletion.'
+
+const REFUSED_TITLE = 'This link cannot stop a deletion'
 
 const linkClass = 'text-amber-deep font-medium hover:underline'
 
@@ -149,8 +196,10 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
               bring it back, not you, not Beebeeb.
             </p>
             <p>
-              Did you not ask for this? Press Keep my account in case it was already confirmed. Then change your password,
-              because someone else knows it.
+              Did you not ask for this?{' '}
+              {view.kind === 'ready' && view.keep === 'invalid'
+                ? 'Change your password, because someone else knows it.'
+                : 'Press Keep my account in case it was already confirmed. Then change your password, because someone else knows it.'}
             </p>
             <BBButton
               type="button"
@@ -163,12 +212,15 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
             >
               {view.kind === 'working' ? 'Confirming…' : 'Delete my account'}
             </BBButton>
-            <p>
-              Already confirmed and changed your mind? Keep your account with this same link, until an hour before it is
-              deleted.
-            </p>
+            {!(view.kind === 'ready' && view.keep === 'invalid') && (
+              <p>
+                Already confirmed and changed your mind? Keep your account with this same link, until an hour before it
+                is deleted.
+              </p>
+            )}
             <KeepAccount
               state={view.kind === 'ready' ? view.keep : 'idle'}
+              unsure={view.kind === 'ready' && view.unsure}
               disabled={view.kind === 'working'}
               onKeep={onKeep}
             />
@@ -177,21 +229,25 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
       }
 
     case 'scheduled':
+      if (view.keep === 'invalid') {
+        return { title: REFUSED_TITLE, body: <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} /> }
+      }
       return {
-        title: 'Deletion scheduled',
+        title: view.unsure ? 'Deletion may still be scheduled' : 'Deletion scheduled',
         body: (
           <>
             <p>
-              <span className="text-ink font-medium">Nothing is deleted yet.</span> Your account keeps working as usual
-              on every device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your
-              account and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
+              <span className="text-ink font-medium">Nothing is deleted yet.</span>{' '}
+              {view.unsure ? 'If the deletion was not stopped, your' : 'Your'} account keeps working as usual on every
+              device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your account
+              and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
             <p>
               Changed your mind? You can keep your account until{' '}
               <span className="text-ink font-medium">{formatDue(view.cancelUntil)}</span>, here or by opening the same
               link in our email again.
             </p>
-            <KeepAccount state={view.keep} onKeep={onKeep} />
+            <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
           </>
         ),
       }
@@ -218,13 +274,20 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
         title: 'This link does not work any more',
         body: (
           <>
-            <p>It was already used, a newer link replaced it, or it is older than 24 hours. Nothing changed just now.</p>
             <p>
-              If you confirmed before and changed your mind, you can keep your account with this link until an hour
-              before it is deleted.
+              It was already used, a newer link replaced it, or it is older than 24 hours.{' '}
+              {(view.keep === 'idle' || view.keep === 'working') && (view.unsure ? UNSURE : 'Nothing changed just now.')}
             </p>
-            <KeepAccount state={view.keep} onKeep={onKeep} />
-            <p>If you have a newer email from us, open the link in that one.</p>
+            {view.keep !== 'invalid' && (
+              <>
+                <p>If we sent you a newer email, open the link in the newest one.</p>
+                <p>
+                  If you confirmed before and changed your mind, you can keep your account with this link until an hour
+                  before it is deleted.
+                </p>
+              </>
+            )}
+            <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
             <p>{NEW_LINK}</p>
           </>
         ),
@@ -236,8 +299,8 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
         body: (
           <>
             <p>
-              The address of this page is not complete. Nothing changed just now. If you reloaded the page, open the link
-              in our email again.
+              The address of this page is not complete. Opening it changes nothing. If you reloaded the page, open the
+              link in our email again.
             </p>
             <p>{NEW_LINK}</p>
           </>
@@ -263,14 +326,23 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
 
     case 'problem':
       return {
-        title: 'We could not confirm this',
+        title: view.keep === 'invalid' ? REFUSED_TITLE : 'We could not confirm this',
         body: (
           <>
-            <p role="alert">
-              {view.problem === 'no-answer'
-                ? "We did not get a clear answer from Beebeeb. Nothing is deleted, but we can't tell whether your confirmation arrived. If you still want to delete your account, try again. If you changed your mind, press Keep my account."
-                : PROBLEM_NOTHING_CHANGED[view.problem]}
-            </p>
+            {/* After a failed Keep, the message next to that button says how things stand. */}
+            {(view.keep === 'idle' || view.keep === 'working') && (
+              <p role="alert">
+                {view.problem === 'no-answer'
+                  ? `We did not get a clear answer from Beebeeb. Nothing is deleted yet. ${UNSURE}`
+                  : notSent(view.problem, view.unsure)}
+              </p>
+            )}
+            {view.keep === 'invalid' ? (
+              <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
+            ) : (
+              <p>If you changed your mind, press Keep my account.</p>
+            )}
+            <p>If you still want to delete your account, press Delete my account.</p>
             <BBButton
               type="button"
               variant="danger"
@@ -280,36 +352,46 @@ function content(view: DeleteConfirmView, onConfirm: () => void, onKeep: () => v
               onClick={onConfirm}
               data-testid="account-delete-retry"
             >
-              Try again
+              Delete my account
             </BBButton>
-            {view.problem === 'no-answer' && <KeepAccount state={view.keep} onKeep={onKeep} />}
+            {view.keep !== 'invalid' && <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />}
           </>
         ),
       }
   }
 }
 
-const PROBLEM_NOTHING_CHANGED: Record<Exclude<DeleteLinkProblem, 'no-answer'>, string> = {
-  offline: 'You are offline. Nothing changed. Try again when you are connected.',
-  'rate-limited': 'There were too many tries from this network just now. Nothing changed. Wait a minute, then try again.',
+/** A press that never reached the server. It settles nothing about an earlier one that got no answer. */
+function notSent(problem: Exclude<DeleteLinkProblem, 'no-answer'>, unsure: boolean): string {
+  const state = unsure ? `This try changed nothing. ${UNSURE}` : 'Nothing changed.'
+  return problem === 'offline'
+    ? `You were offline. ${state} Connect to the internet first.`
+    : `There were too many tries from this network just now. ${state} Wait a minute first.`
 }
 
-function keepError(state: KeepState): string | null {
+function keepError(state: KeepState, unsure: boolean): string | null {
   switch (state) {
     case 'idle':
     case 'working':
       return null
     case 'invalid':
-      return 'There is no deletion this link can stop. Nothing was scheduled with it, it was stopped already, or the time to change your mind has passed.'
+      return 'There is no deletion this link can stop. Nothing is scheduled with it, the deletion was stopped already, or the time to change your mind has passed. When a deletion is stopped, you get an email. If we sent you a newer email, this older link does not work any more: open the link in the newest email.'
     case 'no-answer':
-      return "We did not get a clear answer from Beebeeb, so we can't tell whether the deletion was stopped. Try again. When it is stopped, you get an email."
+      return 'We did not get a clear answer from Beebeeb, so we do not know whether the deletion was stopped. Press Keep my account again. When it is stopped, you get an email.'
     default:
-      return PROBLEM_NOTHING_CHANGED[state]
+      return `${notSent(state, unsure)} Then press Keep my account again.`
   }
 }
 
-function KeepAccount({ state, disabled, onKeep }: { state: KeepState; disabled?: boolean; onKeep: () => void }) {
-  const error = keepError(state)
+interface KeepAccountProps {
+  state: KeepState
+  unsure: boolean
+  disabled?: boolean
+  onKeep: () => void
+}
+
+function KeepAccount({ state, unsure, disabled, onKeep }: KeepAccountProps) {
+  const error = keepError(state, unsure)
   return (
     <>
       {error && (

@@ -19,6 +19,8 @@ import {
   AccountDeleteConfirmPage,
   DeleteConfirmContent,
   deleteConfirmAnnouncement,
+  viewAfterConfirm,
+  viewAfterKeep,
   type DeleteConfirmView,
 } from '../src/pages/account-delete-confirm'
 
@@ -145,13 +147,13 @@ describe('opening the page', () => {
 
 describe('every state says what is true', () => {
   test('while a call runs, neither button can be pressed', () => {
-    for (const view of [{ kind: 'working' }, { kind: 'ready', keep: 'working' }] as const) {
+    for (const view of [{ kind: 'working' }, { kind: 'ready', keep: 'working', unsure: false }] as const) {
       expect(render(view).match(/<button[^>]*\sdisabled=/g)).toHaveLength(2)
     }
   })
 
   test('scheduled: nothing deleted yet, both dates, and Keep my account', () => {
-    const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep: 'idle' })
+    const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep: 'idle', unsure: false })
     expect(html).toContain('Deletion scheduled')
     expect(html).toContain('Nothing is deleted yet.')
     expect(html).toContain('keeps working as usual on every device')
@@ -169,38 +171,85 @@ describe('every state says what is true', () => {
   })
 
   test('invalid: why, how to keep the account, and how to ask again', () => {
-    const html = render({ kind: 'invalid', keep: 'idle' })
+    const html = render({ kind: 'invalid', keep: 'idle', unsure: false })
     expect(html).toContain('older than 24 hours')
     expect(html).toContain('until an hour before it is deleted')
     expect(html).toContain('Keep my account')
-    expect(html).toContain('If you have a newer email from us')
+    expect(html).toContain('open the link in the newest one')
     expect(html).toContain('To get a new link')
   })
 
-  test('a failed keep says why; only a refused link takes the button away', () => {
-    expect(render({ kind: 'invalid', keep: 'invalid' })).toContain('There is no deletion this link can stop')
-    expect(buttons(render({ kind: 'invalid', keep: 'invalid' }))).toBe(0)
-    const opened = render({ kind: 'ready', keep: 'invalid' })
-    expect(opened).toContain('There is no deletion this link can stop')
-    expect(opened).not.toContain('data-testid="account-delete-keep"')
-    for (const keep of ['offline', 'rate-limited', 'no-answer'] as const) {
-      const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep })
-      expect(html).toContain('data-testid="account-delete-keep-error"')
-      expect(buttons(html)).toBe(1)
+  const SCREENS = [
+    { kind: 'ready', keep: 'idle', unsure: false },
+    { kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep: 'idle', unsure: false },
+    { kind: 'invalid', keep: 'idle', unsure: false },
+    { kind: 'problem', problem: 'offline', keep: 'idle', unsure: false },
+    { kind: 'problem', problem: 'no-answer', keep: 'idle', unsure: true },
+  ] as const
+  const DONT_KNOW = 'We do not know whether your account is scheduled for deletion'
+
+  test('a refused keep points to the newest email, and no text names the button that is gone', () => {
+    for (const screen of SCREENS) {
+      const html = render(viewAfterKeep(screen, { kind: 'invalid' }))
+      expect(html).toContain('There is no deletion this link can stop')
+      expect(html).toContain('open the link in the newest email')
+      expect(html).not.toContain('data-testid="account-delete-keep"')
+      expect(html).not.toContain('Keep my account')
+      expect(html).not.toContain('you can keep your account')
+      expect(html).not.toContain(DONT_KNOW)
+      expect(buttons(html)).toBe(screen.kind === 'ready' || screen.kind === 'problem' ? 1 : 0)
     }
   })
 
-  test('problems: "nothing changed" only when that is sure, always with Try again', () => {
-    for (const problem of ['offline', 'rate-limited'] as const) {
-      const html = render({ kind: 'problem', problem, keep: 'idle' })
-      expect(html).toContain('Nothing changed')
-      expect(html).toContain('Try again')
+  test('a failed keep offers Keep my account again, never a bare "try again"', () => {
+    for (const screen of SCREENS) {
+      for (const problem of ['offline', 'rate-limited', 'no-answer'] as const) {
+        const html = render(viewAfterKeep(screen, { kind: 'problem', problem }))
+        expect(html).toContain('ress Keep my account again')
+        expect(html).toContain('data-testid="account-delete-keep"')
+        expect(html).not.toMatch(/try again/i)
+      }
     }
-    const unknown = render({ kind: 'problem', problem: 'no-answer', keep: 'idle' })
-    expect(unknown).toContain("we can't tell whether your confirmation arrived")
-    expect(unknown).not.toContain('Nothing changed')
-    expect(unknown).toContain('Try again')
-    expect(unknown).toContain('data-testid="account-delete-keep"')
+  })
+
+  test('a failed delete keeps both choices, each under its own name', () => {
+    for (const problem of ['offline', 'rate-limited', 'no-answer'] as const) {
+      for (const unsure of [false, true]) {
+        const html = render(viewAfterConfirm({ kind: 'problem', problem }, unsure))
+        expect(html).toContain('press Delete my account')
+        expect(html).toContain('press Keep my account')
+        expect(html).not.toMatch(/try again/i)
+        expect(buttons(html)).toBe(2)
+        const known = problem !== 'no-answer' && !unsure
+        expect(html.includes('Nothing changed')).toBe(known)
+        expect(html.includes(DONT_KNOW)).toBe(!known)
+      }
+    }
+  })
+
+  test('after a lost answer the page stays unsure until the server settles it', () => {
+    const lost = viewAfterConfirm({ kind: 'problem', problem: 'no-answer' }, false)
+    if (lost.kind !== 'problem') throw new Error('expected a problem')
+    for (const problem of ['offline', 'rate-limited'] as const) {
+      const html = render(viewAfterKeep(lost, { kind: 'problem', problem }))
+      expect(html).toContain(DONT_KNOW)
+      expect(html).not.toContain('Nothing changed')
+      expect(buttons(html)).toBe(2)
+    }
+    const used = viewAfterConfirm({ kind: 'invalid' }, true)
+    expect(render(used)).toContain(DONT_KNOW)
+    expect(render(used)).toContain('data-testid="account-delete-keep"')
+    expect(render(used)).not.toContain('Nothing changed')
+    expect(deleteConfirmAnnouncement(used)).toContain(DONT_KNOW)
+    const settled = viewAfterConfirm({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL }, true)
+    expect(render(settled)).toContain('Deletion scheduled')
+    expect(viewAfterKeep(lost, { kind: 'kept' })).toEqual({ kind: 'kept' })
+  })
+
+  test('a keep without an answer no longer claims the deletion is scheduled', () => {
+    const html = render(viewAfterKeep(SCREENS[1], { kind: 'problem', problem: 'no-answer' }))
+    expect(html).toContain('Deletion may still be scheduled')
+    expect(html).toContain('If the deletion was not stopped')
   })
 
   test('kept: the account stays, and the result is announced', () => {
