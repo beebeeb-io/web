@@ -137,6 +137,12 @@ describe('the page frame', () => {
     expect(html).toContain('42%')
     expect(html.indexOf('big.zip')).toBeLessThan(html.indexOf('note.txt'))
   })
+
+  test('the upload buttons are off while an upload runs', () => {
+    const off = (html: string) => html.match(/<button[^>]*\sdisabled=""[^>]*data-testid="member-upload(-folder)?"|<button[^>]*data-testid="member-upload(-folder)?"[^>]*\sdisabled=""/g) ?? []
+    expect(off(screen({ level: 'edit' }))).toHaveLength(0)
+    expect(off(screen({ level: 'edit', progress: [{ name: 'big.zip', percent: 42 }] }))).toHaveLength(2)
+  })
 })
 
 describe('member level fallback', () => {

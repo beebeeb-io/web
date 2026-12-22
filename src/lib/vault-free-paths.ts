@@ -16,6 +16,8 @@ const VAULT_FREE: RegExp[] = [
   /^\/erase-request\/cancel\/?$/,
   // Task 1918 round 3: the confirmation link of an erase request (the token is in the fragment).
   /^\/erase-request\/verify\/?$/,
+  // The link in the account deletion email (the token is in the fragment).
+  /^\/account\/delete\/confirm\/?$/,
 ]
 
 export function isVaultFreePath(pathname: string): boolean {

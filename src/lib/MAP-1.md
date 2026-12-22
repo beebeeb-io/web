@@ -7,6 +7,7 @@ Modules 1–48, sorted by path.
 | Module | Purpose | Public API |
 |---|---|---|
 | `account-activity-names.ts` | Decrypts activity-event file names and renders raw events as human-readable descriptions. | ActivityEncryptedNameSnapshot |
+| `account-delete-link.ts` | The link in the account deletion email: `<APP_URL>/account/delete/confirm#t=<token>`. | — |
 | `account-deleted-notice.ts` | Cross-navigation handoff for the account_deleted redirect (task 1404). | — |
 | `account-doc-cache.ts` | Task 1816 round 2 (Codex P2) — the cached account-stage onboarding document and whether the gate may trust it. | — |
 | `account-inactive.ts` | Task 1948 (1c) — a login of an account that is no longer active. | — |

@@ -67,6 +67,7 @@ const ReturnToApp    = lazyNamed(() => import('./pages/return-to-app'),  'Return
 const SurveyPage     = lazyNamed(() => import('./pages/survey'),         'SurveyPage')
 const EraseRequestCancelPage = lazyNamed(() => import('./pages/erase-request-cancel'), 'EraseRequestCancelPage')
 const EraseRequestVerifyPage = lazyNamed(() => import('./pages/erase-request-verify'), 'EraseRequestVerifyPage')
+const AccountDeleteConfirmPage = lazyNamed(() => import('./pages/account-delete-confirm'), 'AccountDeleteConfirmPage')
 const ShareViewPage  = lazyNamed(() => import('./pages/share-view'),     'ShareViewPage')
 const FolderLinkPage = lazyNamed(() => import('./pages/folder-link'),    'FolderLinkPage')
 const ForgotPassword = lazyNamed(() => import('./pages/forgot-password'),'ForgotPassword')
@@ -421,6 +422,7 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/surveys\//, // exit survey: the emailed link is the credential (task 1920)
   /^\/erase-request\/cancel(\/|$)/, // erase-request cancel link (task 1918)
   /^\/erase-request\/verify(\/|$)/, // erase-request confirmation link (task 1918 round 3)
+  /^\/account\/delete\/confirm(\/|$)/, // the link in the account deletion email
 ]
 function isPublicPath(pathname: string): boolean {
   return PUBLIC_ROUTE_PATTERNS.some((re) => re.test(pathname))
@@ -548,6 +550,7 @@ function VaultFreePages({ children }: { children: ReactNode }) {
         <Route path="/surveys/:id" element={<SurveyPage />} />
         <Route path="/erase-request/cancel" element={<EraseRequestCancelPage />} />
         <Route path="/erase-request/verify" element={<EraseRequestVerifyPage />} />
+        <Route path="/account/delete/confirm" element={<AccountDeleteConfirmPage />} />
       </Routes>
     </Suspense>
   )

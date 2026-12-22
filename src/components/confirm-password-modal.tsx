@@ -82,6 +82,8 @@ export function ConfirmPasswordModal({
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
       if (e.key === 'Enter') {
+        // Only from the password field: on a button, Enter does what the button says.
+        if (!(e.target instanceof HTMLInputElement)) return
         e.preventDefault()
         void handleSubmit()
       } else if (e.key === 'Escape') {

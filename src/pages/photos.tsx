@@ -342,13 +342,14 @@ export function Photos() {
       uploadFilesRef.current.delete(uploadId)
       return
     }
-    // F9: a create mints its id in core; the tag travels with the upload.
-    const newItemId = await ownedItem.mint(getMasterKey(), 'owner')
-    const fileId = newItemId.idText
-    const fileKey = await getFileKey(fileId)
     const abortController = new AbortController()
     uploadAbortRef.current.set(uploadId, abortController)
     try {
+      // F9: a create mints its id in core; the tag travels with the upload.
+      // Inside the try: a failure here must show as failed, not stay "Queued".
+      const newItemId = await ownedItem.mint(getMasterKey(), 'owner')
+      const fileId = newItemId.idText
+      const fileKey = await getFileKey(fileId)
       await encryptedUpload(file, fileId, fileKey, getMasterKey(), undefined, (p) => {
         setUploads((prev) => prev.map((u) => u.id === uploadId ? {
           ...u,

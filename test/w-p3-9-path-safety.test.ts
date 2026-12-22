@@ -185,7 +185,7 @@ const tree: Record<string, DriveFile[]> = {
 }
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
-  listFiles: async (folderId: string) => tree[folderId] ?? [],
+  listAllFiles: async (folderId: string) => tree[folderId] ?? [],
 })
 
 const names: Record<string, string> = {

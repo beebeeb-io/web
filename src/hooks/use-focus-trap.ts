@@ -6,7 +6,7 @@ const FOCUSABLE =
 
 /**
  * Traps focus within a container when `active` is true.
- * On activation, moves focus to the first focusable element.
+ * On activation, moves focus to the first focusable element, unless a field inside already has it.
  * On deactivation, returns focus to whatever was focused before.
  */
 export function useFocusTrap<T extends HTMLElement>(active: boolean) {
@@ -24,6 +24,8 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
 
     // Move focus into the container after a frame so the DOM is painted
     const raf = requestAnimationFrame(() => {
+      // A field that took the focus itself (a password) keeps it.
+      if (container.contains(document.activeElement)) return
       const first = container.querySelector<HTMLElement>(FOCUSABLE)
       first?.focus()
     })

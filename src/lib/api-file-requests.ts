@@ -117,12 +117,15 @@ export async function hideFileRequest(id: string): Promise<void> {
  * GET /api/v1/r/:token — public info for the upload page (no auth).
  */
 export async function getFileRequestPublic(token: string): Promise<FileRequestPublic> {
-  const res = await fetch(`${getApiUrl()}/api/v1/r/${encodeURIComponent(token)}`)
+  // The sender's page reads the counters to see what arrived: never a cached answer.
+  const res = await fetch(`${getApiUrl()}/api/v1/r/${encodeURIComponent(token)}`, { cache: 'no-store' })
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: 'Not found' })) as Record<string, unknown>
     throw new ApiError(
       (body.message ?? body.error ?? res.statusText) as string,
       res.status,
+      undefined,
+      body,
     )
   }
   return res.json() as Promise<FileRequestPublic>
@@ -153,6 +156,8 @@ export async function uploadToFileRequest(
     throw new ApiError(
       (body.message ?? body.error ?? res.statusText) as string,
       res.status,
+      undefined,
+      body,
     )
   }
   return res.json() as Promise<{ file_id: string; files_received: number; total_bytes_received: number; message: string }>

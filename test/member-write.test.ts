@@ -182,7 +182,7 @@ describe('memberUploadFiles', () => {
       (name) => progress.push(name),
     )
 
-    expect(result).toEqual({ added: 1, failed: 0 })
+    expect(result).toEqual({ added: 1, failed: [] })
     expect(uploadCalls).toHaveLength(1)
     const args = uploadCalls[0].args
     expect(args[4]).toBe(FOLDER_ID)
@@ -222,7 +222,7 @@ describe('memberUploadFiles', () => {
       [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
       () => undefined,
     )
-    expect(result).toEqual({ added: 1, failed: 1 })
+    expect(result).toEqual({ added: 1, failed: ['a.txt'] })
   })
 })
 
