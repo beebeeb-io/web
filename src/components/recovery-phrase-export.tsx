@@ -19,8 +19,8 @@ function downloadMasterKeyTxt(words: string[]): void {
 /** The 12 words in their numbered grid. */
 export function MasterKeyWords({ words }: { words: string[] }) {
   return (
-    <div className="bg-paper-2 border border-line rounded-lg p-4 select-text" data-testid="phrase-words">
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-2.5">
+    <div className="@container bg-paper-2 border border-line rounded-lg p-4 select-text" data-testid="phrase-words">
+      <div className="grid grid-cols-2 @sm:grid-cols-3 gap-x-5 gap-y-2.5">
         {words.map((w, i) => (
           <div key={i} className="flex items-baseline gap-2 pb-1.5 border-b border-dashed border-line">
             <span className="font-mono text-[11px] text-ink-4 w-5 select-none">{String(i + 1).padStart(2, '0')}</span>

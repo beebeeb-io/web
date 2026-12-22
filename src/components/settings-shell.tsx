@@ -143,12 +143,18 @@ interface SettingsRowProps {
   label: string
   hint?: string
   danger?: boolean
+  /** Label above the content below `lg`, for content that needs the width. */
+  stackBelowLg?: boolean
   children: ReactNode
 }
 
-export function SettingsRow({ label, hint, danger, children }: SettingsRowProps) {
+export function SettingsRow({ label, hint, danger, stackBelowLg, children }: SettingsRowProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-1 md:gap-5 px-4 md:px-7 py-4 border-b border-line">
+    <div
+      className={`grid grid-cols-1 gap-1 px-4 md:px-7 py-4 border-b border-line ${
+        stackBelowLg ? 'lg:grid-cols-[240px_1fr] lg:gap-5' : 'md:grid-cols-[240px_1fr] md:gap-5'
+      }`}
+    >
       <div>
         <div className={`text-[13px] font-medium ${danger ? 'text-red' : 'text-ink'}`}>{label}</div>
         {hint && (

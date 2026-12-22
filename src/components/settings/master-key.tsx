@@ -43,6 +43,11 @@ export function MasterKeySection() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [confirming, setConfirming] = useState(false)
+  // True from "Show master key" until the confirmation is closed: a password check that answers later shows nothing.
+  const asked = useRef(false)
+  useEffect(() => () => { asked.current = false }, [])
+  const section = useRef<HTMLDivElement>(null)
+  const lastView = useRef<View>('loading')
   const userId = user?.user_id ?? ''
   const email = user?.email ?? ''
 
@@ -86,6 +91,19 @@ export function MasterKeySection() {
     document.addEventListener('visibilitychange', hide)
     return () => document.removeEventListener('visibilitychange', hide)
   }, [go, view])
+
+  // The button that opened a view is gone with it, so focus moves along: to Done, and back to the row's button.
+  useEffect(() => {
+    const from = lastView.current
+    lastView.current = view
+    const back = from === 'shown' || from === 'adding'
+    const target =
+      view === 'shown' ? 'master-key-done'
+      : back && view === 'stored' ? 'master-key-show'
+      : back && view === 'not_stored' ? 'master-key-add'
+      : null
+    if (target) section.current?.querySelector<HTMLElement>(`[data-testid="${target}"]`)?.focus()
+  }, [view])
 
   async function reveal() {
     setConfirming(false)
@@ -133,17 +151,23 @@ export function MasterKeySection() {
 
   return (
     <SettingsRow
+      stackBelowLg
       label="Master key"
       hint="Your master key (12 words) is the only way to recover your account if you lose your password."
     >
       <StepUpAuth
         open={confirming}
-        onConfirmed={() => void reveal()}
-        onClose={() => setConfirming(false)}
+        onConfirmed={() => {
+          if (asked.current) void reveal()
+        }}
+        onClose={() => {
+          asked.current = false
+          setConfirming(false)
+        }}
         description="Enter your password to show your master key."
         submitLabel="Show master key"
       />
-      <div className="flex flex-col gap-3 max-w-[460px]" data-testid="master-key" data-view={view}>
+      <div ref={section} className="flex flex-col gap-3 max-w-[460px]" data-testid="master-key" data-view={view}>
         {view === 'loading' && (
           <div className="h-8 flex items-center" role="status" aria-label="Loading">
             <span className="w-3.5 h-3.5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
@@ -158,7 +182,11 @@ export function MasterKeySection() {
             </div>
             <p className="text-[12px] text-ink-3">Keep a copy outside Beebeeb too, on paper or in a password manager.</p>
             <div>
-              <BBButton size="sm" onClick={() => setConfirming(true)} disabled={busy} data-testid="master-key-show">
+              <BBButton size="sm" onClick={() => {
+                  asked.current = true
+                  setConfirming(true)
+                }}
+                disabled={busy} data-testid="master-key-show">
                 {busy ? 'Opening...' : 'Show master key'}
               </BBButton>
             </div>
@@ -215,21 +243,24 @@ export function MasterKeySection() {
             <p className="text-[12.5px] text-ink-2 leading-relaxed">
               Enter the 12 words you saved at sign-up. You only do this once, and you can paste them all at once.
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              {words.map((w, i) => (
-                <BBInput
-                  key={i}
-                  label={`Word ${i + 1}`}
-                  value={w}
-                  onChange={(e) => type(i, e.currentTarget.value)}
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  className="font-mono min-w-0 [&_input]:min-w-0 [&_input]:w-full"
-                  data-word={i + 1}
-                />
-              ))}
+            <div className="@container">
+              <div className="grid grid-cols-2 @sm:grid-cols-3 gap-3">
+                {words.map((w, i) => (
+                  <BBInput
+                    key={i}
+                    autoFocus={i === 0}
+                    label={`Word ${i + 1}`}
+                    value={w}
+                    onChange={(e) => type(i, e.currentTarget.value)}
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    className="font-mono min-w-0 [&_input]:min-w-0 [&_input]:w-full"
+                    data-word={i + 1}
+                  />
+                ))}
+              </div>
             </div>
             {error && <p className="text-xs text-red leading-relaxed" role="alert">{error}</p>}
             <div className="flex gap-2">

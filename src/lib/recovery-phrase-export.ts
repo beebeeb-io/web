@@ -27,7 +27,8 @@ export type Scheduler = (fn: () => void, ms: number) => unknown
 
 /**
  * Copy the phrase and schedule a best-effort wipe of the clipboard after 60 s,
- * to limit how long the phrase sits where other apps can read it.
+ * to limit how long the phrase sits where other apps can read it. A browser may
+ * refuse a write nobody asked for; the wipe then waits for the next use of the page.
  */
 export async function copyPhraseWithAutoClear(
   phrase: string,
@@ -35,7 +36,23 @@ export async function copyPhraseWithAutoClear(
   schedule: Scheduler = (fn, ms) => setTimeout(fn, ms),
 ): Promise<void> {
   await clipboard.writeText(phrase)
-  schedule(() => { clipboard.writeText('').catch(() => {}) }, CLIPBOARD_CLEAR_MS)
+  schedule(() => { clipboard.writeText('').catch(() => clearOnNextUse(clipboard)) }, CLIPBOARD_CLEAR_MS)
+}
+
+function clearOnNextUse(clipboard: ClipboardLike): void {
+  if (typeof window === 'undefined') return
+  const retry = (e: Event) => {
+    // Not on a shortcut: the person may be copying something else right now.
+    if (e instanceof KeyboardEvent && (e.ctrlKey || e.metaKey)) return
+    clipboard.writeText('').then(() => {
+      window.removeEventListener('click', retry, true)
+      window.removeEventListener('keydown', retry, true)
+      window.removeEventListener('focus', retry)
+    }, () => {})
+  }
+  window.addEventListener('click', retry, true)
+  window.addEventListener('keydown', retry, true)
+  window.addEventListener('focus', retry)
 }
 
 export function downloadPhraseTxt(words: string[]): void {

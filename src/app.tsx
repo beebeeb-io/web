@@ -10,6 +10,7 @@ import { readPlanIntent, guestRouteFallback } from './lib/plan-intent'
 import { planGateRedirect } from './lib/account-state'
 import { flushDeferredWelcomeFile } from './lib/welcome-file-upload'
 import { flushKeyEntryDraft } from './lib/key-entry'
+import { zeroize } from './lib/crypto'
 import { WsProvider } from './lib/ws-context'
 import { SyncProvider } from './lib/sync-context'
 import { OnboardingProvider } from './lib/onboarding-context'
@@ -282,8 +283,10 @@ function PlanGate({ children }: { children: ReactNode }) {
     }
     // The sealed key entry of a new account the server did not take yet: tried again at every start
     // and after every plan refresh, with or without a plan. No draft in this browser: no request.
-    void flushKeyEntryDraft(userId, masterKey)
-    if (accountState === 'ok') void flushDeferredWelcomeFile(userId, masterKey)
+    const flushes: Promise<unknown>[] = [flushKeyEntryDraft(userId, masterKey)]
+    if (accountState === 'ok') flushes.push(flushDeferredWelcomeFile(userId, masterKey))
+    // `masterKey` is this effect's own copy: wiped once both are done with it.
+    void Promise.allSettled(flushes).finally(() => zeroize(masterKey))
   }, [subscriptionSettled, accountState, userId, getMasterKey])
   if (subscriptionSettled) decidedFor.current = userId ?? null
   if (!subscriptionSettled && userId && decidedFor.current === userId) {
