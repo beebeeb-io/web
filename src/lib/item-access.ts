@@ -1,6 +1,6 @@
 // Who can open one of the owner's files or folders: people, links, and shared folders above it.
-import type { IconName, ShareInvite } from '@beebeeb/shared'
-import { getFile, getSentInvites, listFolderLinks } from './api'
+import type { IconName, MyShare, ShareInvite } from '@beebeeb/shared'
+import { getFile, getSentInvites, getSharesForFile, listFolderLinks } from './api'
 import type { FolderLink } from './folder-link-types'
 import { sharedFoldersEnabledForWrite } from './use-feature-flag'
 
@@ -16,6 +16,8 @@ export interface AccessItem {
   id: string
   /** Live public links on the item, bundles included. The server sends it to the owner only. */
   shareCount: number
+  /** The links made on the item itself. A bundle under another file is only in `shareCount`. */
+  shares: readonly Pick<MyShare, 'id' | 'has_passphrase' | 'max_opens' | 'open_count'>[]
   isTrashed: boolean
 }
 
@@ -25,6 +27,11 @@ function isLive(expiresAt: string | null | undefined, now: number): boolean {
   if (!expiresAt) return true
   const at = Date.parse(expiresAt)
   return !Number.isFinite(at) || at > now
+}
+
+/** The server refuses everyone once a link's opens are used up. */
+function hasOpensLeft(link: { max_opens: number | null; open_count: number }): boolean {
+  return link.max_opens === null || link.open_count < link.max_opens
 }
 
 /** 0 = not in yet, then view < add < edit. */
@@ -63,14 +70,29 @@ export function accessEntries(
     role: inviteRole(invite, item.id),
   }))
 
-  const liveFolderLinks = folderLinks.filter((l) => !l.revoked_at && !l.paused && isLive(l.expires_at, now))
-  const ownLink = item.shareCount > 0 || liveFolderLinks.some((l) => l.folder_id === item.id)
-  const linkAbove = liveFolderLinks.some((l) => above.has(l.folder_id))
-  if (ownLink || linkAbove) {
+  const folderLinkIds = new Set(folderLinks.map((l) => l.id))
+  const links = [
+    // A folder's own links are in both lists; the folder list also knows about pausing.
+    ...item.shares
+      .filter((s) => !folderLinkIds.has(s.id) && hasOpensLeft(s))
+      .map((s) => ({ own: true, password: s.has_passphrase })),
+    ...folderLinks
+      .filter((l) => l.folder_id === item.id || above.has(l.folder_id))
+      .filter((l) => !l.revoked_at && !l.paused && isLive(l.expires_at, now) && hasOpensLeft(l))
+      .map((l) => ({ own: l.folder_id === item.id, password: l.passphrase_protected })),
+  ]
+  const open = links.filter((l) => !l.password)
+  // Links we only know the number of: they may need a password or have no opens left.
+  const inBundle = item.shareCount > item.shares.length
+  if (links.length > 0 || inBundle) {
+    const unknown = open.length === 0 && inBundle
+    const ownLink = (open.length > 0 ? open : links).some((l) => l.own)
     entries.push({
-      name: 'Anyone with the link',
+      name: open.length > 0 ? 'Anyone with the link' : unknown ? 'Shared link' : 'Link with a password',
       // The server serves no link to an item in Trash.
-      role: item.isTrashed ? 'Off while it is in Trash' : ownLink ? 'Shared link' : 'Link to a shared folder',
+      role: item.isTrashed
+        ? 'Off while it is in Trash'
+        : unknown ? 'Link to several files' : ownLink ? 'Shared link' : 'Link to a shared folder',
       icon: 'link',
     })
   }
@@ -102,8 +124,9 @@ export async function loadItemAccess(fileId: string): Promise<FileAccessEntry[] 
     ])
     const { item, ancestors } = place
     if (typeof item.share_count !== 'number') return null
+    const shares = item.share_count > 0 ? await getSharesForFile(item.id) : []
     return accessEntries(
-      { id: item.id, shareCount: item.share_count, isTrashed: item.is_trashed },
+      { id: item.id, shareCount: item.share_count, shares, isTrashed: item.is_trashed },
       ancestors,
       invites,
       folderLinks,
