@@ -87,7 +87,7 @@ const SECTIONS: NotificationSection[] = [
     title: 'Security',
     icon: 'shield',
     note:
-      'Password changes are always emailed to you. New sign-ins arrive as a push notification on devices with the Beebeeb app. Two-factor and recovery-phrase alerts are not emailed yet.',
+      'Password changes are always emailed to you. New sign-ins arrive as a push notification on devices with the Beebeeb app. Two-factor and master key alerts are not emailed yet.',
     rows: [
       {
         key: 'new_device_login',

@@ -18,6 +18,7 @@ import {
   computeRecoveryCheck, deriveX25519Public, toBase64, fromBase64,
 } from '../../lib/crypto'
 import { useKeys } from '../../lib/key-context'
+import { formatDocumentDate } from '../../lib/dates'
 
 export function SettingsProfile() {
   const { user, refreshUser } = useAuth()
@@ -216,7 +217,7 @@ export function SettingsProfile() {
         subtitle="Your identity and how you appear to others."
       />
 
-      <SettingsRow label="Email" hint="Your login email.">
+      <SettingsRow label="Email" hint="The email you sign in with.">
         <BBInput value={email} readOnly className="max-w-[340px]" />
       </SettingsRow>
 
@@ -269,7 +270,7 @@ export function SettingsProfile() {
 
       <SettingsRow label="Account created" hint="">
         <span className="text-sm text-ink-3 font-mono">
-          {user?.created_at ? new Date(user.created_at).toLocaleDateString() : '--'}
+          {user?.created_at ? formatDocumentDate(user.created_at) : '--'}
         </span>
       </SettingsRow>
 
@@ -287,7 +288,7 @@ export function SettingsProfile() {
       </div>
 
       <div className="mx-7 mb-6 rounded-lg border border-red/20 bg-red/5 overflow-hidden">
-        <SettingsRow label="Change email" hint="Update the email address used to log in." danger>
+        <SettingsRow label="Change email" hint="Change the email address you sign in with." danger>
           <BBButton size="sm" variant="ghost" onClick={() => setEmailChangePwOpen(true)}>
             Change email
           </BBButton>

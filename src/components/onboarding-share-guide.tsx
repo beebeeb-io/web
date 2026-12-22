@@ -409,7 +409,7 @@ function DoneStep({ onClose }: { onClose: () => void }) {
         hand them over — because we never have them.
       </div>
       <BBButton size="md" variant="amber" onClick={onClose} className="mt-2">
-        Back to my files
+        Back to All files
       </BBButton>
     </div>
   )

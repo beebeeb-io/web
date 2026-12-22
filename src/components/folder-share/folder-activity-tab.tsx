@@ -13,6 +13,7 @@ import { decryptLinkLabel } from '../../lib/link-label'
 import { folderKeyForRoot } from '../../lib/owner-adoption'
 import type { SharedFolderActivityRow } from '../../lib/folder-link-types'
 import { useKeys } from '../../lib/key-context'
+import { formatDocumentDate } from '../../lib/dates'
 
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`
@@ -36,7 +37,7 @@ export function describeActivity(
     case 'items_renamed':
       return `${plural(n, 'item', 'items')} renamed by ${who}`
     case 'items_deleted':
-      return `${plural(n, 'item', 'items')} deleted by ${who} — restorable from Trash for 30 days`
+      return `${plural(n, 'item', 'items')} moved to Trash by ${who}, restorable for 30 days`
     case 'items_moved':
       return `Items moved by ${who}`
     default:
@@ -107,7 +108,7 @@ export function FolderActivityList({
             {describeActivity(row, labels[row.id] ?? null, actors[row.id] ?? null)}
           </span>
           <span className="shrink-0 font-mono text-[11px] text-ink-3">
-            {new Date(row.last_at).toLocaleDateString()}
+            {formatDocumentDate(row.last_at)}
           </span>
         </li>
       ))}

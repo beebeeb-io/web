@@ -38,6 +38,7 @@ import {
   zeroize,
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
+import { formatDocumentDate } from '../lib/dates'
 
 // ─── Small helpers ──────────────────────────────────────────────────────────
 
@@ -187,7 +188,7 @@ export function FileRequestPage() {
   // Form state
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [folderPath, setFolderPath] = useState<Crumb[]>([{ id: null, name: 'My files' }])
+  const [folderPath, setFolderPath] = useState<Crumb[]>([{ id: null, name: 'All files' }])
   const [maxFiles, setMaxFiles] = useState(1)
   const [maxBytes, setMaxBytes] = useState<number | null>(null)
   const [expirySecs, setExpirySecs] = useState<number | null>(null)
@@ -226,7 +227,7 @@ export function FileRequestPage() {
   const resetForm = useCallback(() => {
     setTitle('')
     setDescription('')
-    setFolderPath([{ id: null, name: 'My files' }])
+    setFolderPath([{ id: null, name: 'All files' }])
     setMaxFiles(1)
     setMaxBytes(null)
     setExpirySecs(null)
@@ -517,7 +518,7 @@ export function FileRequestPage() {
                           {r.expires_at && (
                             <span>
                               {status === 'expired' ? 'expired ' : 'expires '}
-                              {new Date(r.expires_at).toLocaleDateString()}
+                              {formatDocumentDate(r.expires_at)}
                             </span>
                           )}
                         </div>

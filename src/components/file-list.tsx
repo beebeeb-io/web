@@ -1059,7 +1059,7 @@ export function FileList({
                   clearSelection()
                 }}
               >
-                <Icon name="trash" size={13} /> Trash
+                <Icon name="trash" size={13} /> Move to Trash
               </BBButton>
             )}
             {onBulkShare && (

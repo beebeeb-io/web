@@ -154,7 +154,7 @@ export function ForgotPassword() {
             <Icon name="shield" size={14} className="text-ink-3 shrink-0 mt-0.5" />
             <p className="text-[12.5px] text-ink-2 leading-relaxed">
               Beebeeb is zero-knowledge by architecture. We never see your password
-              or encryption keys. Without your master key or a logged-in device,
+              or encryption keys. Without your master key or a signed-in device,
               we have no way to restore access to your vault.
             </p>
           </div>

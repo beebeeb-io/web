@@ -56,7 +56,7 @@ export function VaultUnlock() {
         // (see key-context.tsx's unlockVault doc comment). VaultUnlock has
         // no in-place provisioning flow of its own; route the user through
         // logout → login, which does (login.tsx's needsProvision screen).
-        setError('This device’s saved vault doesn’t match your account. Log out and sign in again to set it up.')
+        setError('This device’s saved vault doesn’t match your account. Sign out and sign in again to set it up.')
       } else if (outcome !== 'unlocked') {
         setError('Wrong password. Try again.')
       }
@@ -252,7 +252,7 @@ export function VaultUnlock() {
           onClick={logout}
           className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors"
         >
-          Log out and use a different account
+          Sign out and use a different account
         </button>
       </form>
     </AuthShell>

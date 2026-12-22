@@ -62,9 +62,9 @@ export function ConfirmPasswordModal({
         // log out and back in.
         showToast({
           icon: 'shield',
-          title: 'Please log out and back in',
+          title: 'Please sign out and back in',
           description:
-            'For security, this action requires a fresh login. Your data is safe.',
+            'For security, sign in again before you do this. Your data is safe.',
         })
         onCancel()
         return

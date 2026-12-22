@@ -26,7 +26,7 @@ function AppMark({ mark }: { mark: App['mark'] }) {
 
 const IN_DRIVE: { label: string; what: string; path: string; icon: IconName }[] = [
   { label: 'Plan and billing', what: 'Your plan, invoices and payment method', path: '/settings/billing', icon: 'cloud' },
-  { label: 'Profile and e-mail', what: 'Your name and the e-mail you sign in with', path: '/settings/profile', icon: 'users' },
+  { label: 'Profile and email', what: 'Your name and the email you sign in with', path: '/settings/profile', icon: 'users' },
   { label: 'Password and master key', what: 'Change your password, or check your master key', path: '/settings/security', icon: 'key' },
   { label: 'Delete account', what: 'Remove your account and everything in it', path: '/settings/delete-account', icon: 'trash' },
 ]

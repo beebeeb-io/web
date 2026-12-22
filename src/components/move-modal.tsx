@@ -43,7 +43,7 @@ export function MoveModal({
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>([
-    { id: null, name: 'My files' },
+    { id: null, name: 'All files' },
   ])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)

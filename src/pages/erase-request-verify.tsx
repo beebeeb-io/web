@@ -48,7 +48,7 @@ export function verifyAnnouncement(view: VerifyView): string {
     case 'verified':
       if (view.cancel === 'invalid') return 'This page could not cancel it.'
       if (view.cancel === 'unavailable' || view.cancel === 'rate-limited') return 'The cancel is unconfirmed.'
-      return `Erase confirmed. Every file moves to the trash on ${formatDue(view.dueAt)}.`
+      return `Erase confirmed. Every file moves to Trash on ${formatDue(view.dueAt)}.`
     case 'already':
       return 'Already confirmed. Nothing changed.'
     case 'expired':
@@ -58,7 +58,7 @@ export function verifyAnnouncement(view: VerifyView): string {
     case 'unavailable':
       return view.rateLimited ? 'Too many tries. Nothing was processed.' : 'We could not reach Beebeeb. The outcome is unknown.'
     case 'cancelled':
-      return 'Erase cancelled. Nothing will be moved to the trash.'
+      return 'Erase cancelled. Nothing will be moved to Trash.'
     default:
       return ''
   }
@@ -146,11 +146,11 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
       body: (
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-verify-ready">
           <p>
-            Someone signed in to this Beebeeb account asked to move every file and folder in it to the trash. Nothing
+            Someone signed in to this Beebeeb account asked to move every file and folder in it to Trash. Nothing
             happens unless you confirm here.
           </p>
           <p>
-            Confirming starts a {COOLDOWN_HOURS}-hour wait. When it ends, everything moves to the trash, where it can
+            Confirming starts a {COOLDOWN_HOURS}-hour wait. When it ends, everything moves to Trash, where it can
             still be restored before it is deleted for good. Until the move starts you can cancel it with the link in
             the email, {CANCEL_WHERE_SIGNED_IN}.
           </p>
@@ -182,7 +182,7 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-verify-verified">
           <p>
             On <span className="text-ink font-medium">{formatDue(view.dueAt)}</span> every file and folder in the
-            account moves to the trash ({itemsLabel(view.itemCount)} when you asked).{' '}
+            account moves to Trash ({itemsLabel(view.itemCount)} when you asked).{' '}
             {view.retentionDays != null
               ? `They can be restored from there for ${view.retentionDays} days before they are deleted for good.`
               : 'They can be restored from there before they are deleted for good.'}
@@ -240,7 +240,7 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
               <>
                 {' '}
                 On <span className="text-ink font-medium">{formatDue(view.dueAt)}</span> every file and folder in the
-                account moves to the trash.
+                account moves to Trash.
               </>
             )}
           </p>
@@ -273,7 +273,7 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
       title: 'Erase cancelled',
       body: (
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-verify-cancelled">
-          <p>Nothing will be moved to the trash. Your files stay where they are.</p>
+          <p>Nothing will be moved to Trash. Your files stay where they are.</p>
           <a href="/login" className="text-amber-deep font-medium hover:underline">
             Go to sign in
           </a>
@@ -307,7 +307,7 @@ function verifyContent(view: VerifyView, onConfirm: () => void, onCancel: () => 
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-verify-invalid">
           <p>The request it belongs to was cancelled or has already run.</p>
           <p>
-            Sign in to see where things stand. Anything that was moved is in the trash, where it can still be restored
+            Sign in to see where things stand. Anything that was moved is in Trash, where it can still be restored
             before it is deleted for good.
           </p>
           <a href="/login" className="text-amber-deep font-medium hover:underline">

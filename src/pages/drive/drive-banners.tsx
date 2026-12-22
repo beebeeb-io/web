@@ -232,8 +232,8 @@ export function DriveBanners({
             <Icon name="folder" size={14} className="text-amber-deep shrink-0" />
             <span className="flex-1 text-ink">
               {folderSuggestion.type === 'images'
-                ? `You have ${folderSuggestion.count} images in your root folder. Create a Photos folder and move them there?`
-                : `You have ${folderSuggestion.count} PDFs in your root folder. Create a Documents folder and move them there?`}
+                ? `You have ${folderSuggestion.count} images in All files. Create a Photos folder and move them there?`
+                : `You have ${folderSuggestion.count} PDFs in All files. Create a Documents folder and move them there?`}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <BBButton

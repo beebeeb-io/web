@@ -40,7 +40,7 @@ const SHORT_MESSAGE_MAX = 80
 /**
  * Task 1404 — exact brand-voice copy for the `account_deleted` 403 (task
  * 1403): say what happened, say it can't be undone. Both dates are
- * date-only (no time) in the viewer's locale. Pure formatter, called from
+ * date-only (no time) in one fixed form. Pure formatter, called from
  * app.tsx's central `registerAccountDeletedHandler` (the ONE place that
  * receives the raw `{deleted_at, shred_after}` body — see
  * `packages/shared/src/api/request.ts`'s `fireAccountDeleted`) right before
@@ -56,12 +56,12 @@ export function formatAccountDeletedMessage(
   return `This account was deleted on ${deleted}. Its encrypted data will be shredded on ${shredded}. We can't recover it.`
 }
 
-/** RFC3339 → date-only, locale-formatted ("September 13, 2026"). Null on anything unparseable. */
+/** RFC3339 → date-only, "13 September 2026". Null on anything unparseable. */
 function formatDateOnly(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return null
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+  return d.toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
 /**
@@ -218,7 +218,7 @@ export function userFriendlyError(err: unknown): string {
     // Task 1757 (server task 1755) — the typed refusals of the no-card trial. Each has its
     // own sentence; none may fall through to a vague conflict.
     if (err.code === 'trial_ended') {
-      return 'Your trial has ended and your account holds more than its included storage, so it is read-only. Subscribe, or free up space (the trash counts), to upload again.'
+      return 'Your trial has ended and your account holds more than its included storage, so it is read-only. Subscribe, or free up space (Trash counts), to upload again.'
     }
     const sharing = shareRefusalCopy(err)
     if (sharing) return sharing

@@ -10,7 +10,7 @@
  *  5. "Check again": a superseded follow-up reschedules, a click counts as the follow-up, and
  *     after an unknown CANCEL a read without a request clears it;
  *  6. counts, not "everything": "<n> items from this erase are still in the trash", and
- *     "Nothing from this erase is left in the trash.";
+ *     "Nothing from this erase is left in Trash.";
  *  7. a stale restore error clears on progress; unknown outcomes get a real "Check again" button;
  *  8. the note after `requested` depends on what came back;
  *  9. a cancel miss with a NEWER pending request says so and shows it;
@@ -312,18 +312,18 @@ describe('6. counts, not "everything"', () => {
   test('what is left: "<n> items from this erase are still in the trash"', async () => {
     const m = await lib()
     const text = m.inTrashText as Fn
-    expect(text(150)).toBe('150 items from this erase are still in the trash')
-    expect(text(1)).toBe('1 item from this erase is still in the trash')
+    expect(text(150)).toBe('150 items from this erase are still in Trash')
+    expect(text(1)).toBe('1 item from this erase is still in Trash')
     expect(text(null)).toBe(null)
-    expect(m.RESTORE_DONE_TEXT).toBe('Nothing from this erase is left in the trash.')
+    expect(m.RESTORE_DONE_TEXT).toBe('Nothing from this erase is left in Trash.')
   })
 
   test('the offer names the count and the date; the button keeps the email\'s words', async () => {
     const html = await drawRestore({ offer: 'offer', inTrash: 150 })
-    expect(textOf(html)).toContain('150 items from this erase are still in the trash until Tuesday 17 November 2026')
+    expect(textOf(html)).toContain('150 items from this erase are still in Trash until Tuesday 17 November 2026')
     expect(openTag(html, 'erase-restore-button')).toContain('<button')
     expect(html).toContain('Restore everything from the erase on Sunday 18 October 2026')
-    expect(await drawRestore({ offer: 'done', inTrash: 0 })).toContain('Nothing from this erase is left in the trash.')
+    expect(await drawRestore({ offer: 'done', inTrash: 0 })).toContain('Nothing from this erase is left in Trash.')
   })
 
   test('no surface says everything is back', () => {

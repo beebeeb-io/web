@@ -53,6 +53,7 @@ import { UnsavedChangesDialog } from '../editor/unsaved-changes-dialog'
 import { resolveOfficeFileKind } from '../../lib/office/office-file-kind'
 import { isOfficeLabsEnabled } from '../../lib/office/office-labs'
 import { rawInfoRowsOf } from '../../lib/raw-info-rows'
+import { formatDocumentDate } from '../../lib/dates'
 
 interface FilePreviewProps {
   file: DriveFile
@@ -965,7 +966,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             kind={kindLabel}
             size={sizeStr}
             items={[
-              ['Modified', new Date(file.updated_at).toLocaleDateString()],
+              ['Modified', formatDocumentDate(file.updated_at)],
               ...rawInfoRows,
             ]}
             cipher={CONTENT_CIPHER_LABEL}

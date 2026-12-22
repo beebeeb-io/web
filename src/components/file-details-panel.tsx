@@ -818,7 +818,7 @@ export function FileDetailsPanel({
             <Icon name="folder" size={11} /> Move
           </BBButton>
           <BBButton size="sm" variant="ghost" className="gap-1.5 ml-auto text-red-text" onClick={onTrash}>
-            <Icon name="trash" size={11} /> Trash
+            <Icon name="trash" size={11} /> Move to Trash
           </BBButton>
         </div>
       </div>

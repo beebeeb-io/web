@@ -121,7 +121,7 @@ export function StorageFull({
             <div className="p-3.5 rounded-lg border border-line-2 bg-paper-2">
               <div className="text-[13px] font-semibold">Clean up</div>
               <div className="text-[11.5px] text-ink-3 mt-1 leading-relaxed">
-                Empty trash, review large files
+                Empty Trash, review large files
               </div>
               <BBButton
                 size="sm"

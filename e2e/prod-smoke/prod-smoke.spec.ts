@@ -241,10 +241,10 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
   test('6. sign out, then sign in again', async () => {
     test.setTimeout(30_000)
     await page.locator('button[aria-haspopup="menu"]').first().click()
-    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
     await page.waitForURL(/\/login/, { timeout: 15_000 })
 
-    // Found the hard way (task 1495 notes): "Log out" is a FULL logout —
+    // Found the hard way (task 1495 notes): "Sign out" is a FULL logout —
     // key-context.tsx's fullLogout() explicitly wipes the IndexedDB vault
     // too ("the device should not retain wrapped keys" — intentional, not a
     // bug), so re-login on this same browser hits DeviceProvision exactly

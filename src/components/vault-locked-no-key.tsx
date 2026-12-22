@@ -439,14 +439,14 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
   return (
     <AuthShell
       title="Vault locked"
-      subtitle="This device can't open your vault — the vault key isn't in this browser."
+      subtitle="This device can't open your vault. Your master key isn't in this browser."
     >
       <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed">
         <div className="flex items-start gap-2.5">
           <Icon name="lock" size={16} className="text-ink-4 shrink-0 mt-0.5" />
           <p>
-            Your files are end-to-end encrypted, and the vault key exists only
-            in your own browser. The password you just set protects your
+            Your files are end-to-end encrypted, and your master key is
+            what opens them. The password you just set protects your
             account, but it can't unwrap the vault on this device — the key
             here is sealed with your previous password.
           </p>
@@ -464,7 +464,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           Unlock with master key
         </BBButton>
         <p className="text-[12px] text-ink-3 leading-relaxed mt-2.5">
-          Your master key (12 words) is the vault key.{' '}
+          Your master key is the 12 words from account setup.{' '}
           {onUnlockWithPhrase
             ? 'Entering it unlocks this device and re-secures the vault under your new password.'
             : 'Entering it opens the vault for this session only; sign in again with your new password to keep it on this device.'}
@@ -492,7 +492,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           If you've lost your master key
         </div>
         <p className="text-[12.5px] text-ink-3 leading-relaxed mb-2">
-          Without the vault key, the files can never be opened again — by
+          Without your master key, the files can never be opened again — by
           anyone. You can still close things out properly: stop the billing,
           erase the files, or delete the account. Each asks for its
           confirmation first.
@@ -500,8 +500,8 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
         <p className="text-[12px] text-ink-4 leading-relaxed mb-4">
           We can't show a readable list of your files here — names are
           encrypted — so per-file deletion isn't offered in this state. Use
-          Erase all files to move everything to the trash, or unlock with your
-          phrase to delete files individually.
+          Erase all files to move everything to Trash, or unlock with your
+          master key to delete files individually.
         </p>
 
         {/* Exit 1 — cancel subscription */}

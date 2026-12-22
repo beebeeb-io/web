@@ -148,7 +148,7 @@ export function ForgotPhrase({
               </BBButton>
               {onFoundPhrase && (
                 <BBButton size="sm" variant="ghost" onClick={onFoundPhrase}>
-                  I found my phrase
+                  I found my master key
                 </BBButton>
               )}
             </div>

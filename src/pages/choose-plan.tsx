@@ -524,7 +524,7 @@ export function ChoosePlan() {
           </Link>
         )}
         <Link to="/logout" className="hover:text-ink transition-colors" data-testid="choose-plan-logout">
-          Log out
+          Sign out
         </Link>
         <Link
           to="/settings/delete-account"

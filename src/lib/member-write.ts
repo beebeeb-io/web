@@ -155,7 +155,7 @@ export async function memberTrash(
   item: DriveFile,
 ): Promise<{ trashed: number }> {
   if (!memberPermissions(ctx.level).canDelete) {
-    throw new Error("This link can't delete files.")
+    throw new Error("This link can't move files to Trash.")
   }
   const result = await bulkTrashFiles([item.id])
   return { trashed: result.trashed.length }

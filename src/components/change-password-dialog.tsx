@@ -228,7 +228,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
           <div className="flex items-start gap-2.5 px-3 py-2.5 mb-lg rounded-md bg-amber-bg border border-amber-deep/20">
             <Icon name="shield" size={12} className="text-amber-deep mt-0.5 shrink-0" />
             <p className="text-[12px] text-ink-2 leading-relaxed">
-              This will invalidate all other sessions. You will stay logged in on this device only.
+              This signs you out everywhere else. You stay signed in on this device.
             </p>
           </div>
 

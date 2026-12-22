@@ -66,10 +66,10 @@ export function EraseRequestBannerView({
   } else if (card?.kind === 'pending' && card.request.due_at) {
     text =
       Date.parse(card.request.due_at) <= nowMs
-        ? 'Erase confirmed: every file and folder in this account moves to the trash shortly. Nothing has moved yet.'
-        : `Erase confirmed: every file and folder in this account moves to the trash on ${formatDue(card.request.due_at)}.`
+        ? 'Erase confirmed: every file and folder in this account moves to Trash shortly. Nothing has moved yet.'
+        : `Erase confirmed: every file and folder in this account moves to Trash on ${formatDue(card.request.due_at)}.`
   } else if (card?.kind === 'moving') {
-    text = 'Every file and folder in this account is moving to the trash now. Everything can be restored from Trash.'
+    text = 'Every file and folder in this account is moving to Trash now. Everything can be restored from Trash.'
   }
   return (
     <div

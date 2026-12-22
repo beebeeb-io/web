@@ -331,14 +331,14 @@ test('ENDED, over the allowance — read-only above it with the deletion date; t
   await page.goto('/')
   await skipTours(page)
   await openRowMenu(page, 'over.bin')
-  await page.getByRole('menuitem', { name: /Move to trash/ }).click()
+  await page.getByRole('menuitem', { name: /Move to Trash/ }).click()
   await expect(page.getByText('over.bin')).toHaveCount(0, { timeout: 30_000 })
   await runLifecycleSweep(async () => true)
   expect((await onboardingDoc(page)).account.state, 'a file in the trash still counts').toBe('trial_ended')
 
   // Emptying the trash trims below the allowance; the sweep clears the deadline.
   await page.goto('/trash')
-  await page.getByRole('button', { name: 'Empty trash' }).click()
+  await page.getByRole('button', { name: 'Empty Trash' }).click()
   await page.getByRole('button', { name: 'Delete permanently' }).click()
   await page.getByPlaceholder('Your password').fill(PASSWORD)
   await page.getByRole('button', { name: 'Delete permanently' }).last().click()

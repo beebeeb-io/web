@@ -41,12 +41,12 @@ export function DeleteBackupsDialog({
         ref={focusTrapRef}
         role="dialog"
         aria-modal="true"
-        aria-label="Delete the Backups folder"
+        aria-label="Move the Backups folder to Trash"
         className="relative w-[520px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
       >
         <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line">
           <Icon name="info" size={16} className="text-red-text shrink-0" />
-          <h3 className="text-base font-bold">Delete your device backups?</h3>
+          <h3 className="text-base font-bold">Move your device backups to Trash?</h3>
           <button
             onClick={onCancel}
             aria-label="Close"
@@ -91,7 +91,7 @@ export function DeleteBackupsDialog({
           </div>
 
           <p className="text-[13px] font-semibold text-ink">
-            Deleting the Backups folder is not recommended.
+            We advise against moving the Backups folder to Trash.
           </p>
 
           <div className="flex items-center gap-2.5">
@@ -104,7 +104,7 @@ export function DeleteBackupsDialog({
               className="flex-1 justify-center"
               onClick={onConfirm}
             >
-              Delete anyway
+              Move to Trash anyway
             </BBButton>
           </div>
         </div>

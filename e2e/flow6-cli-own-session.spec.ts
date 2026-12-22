@@ -179,14 +179,14 @@ test.describe('flow 6 fix 2: bb login mints the CLI its own, separately revocabl
     expect(before.rc, `bb ls before revoke:\n${before.out}`).toBe(0)
 
     await page.goto(`${WEB_URL}/settings/security`)
-    // The row container (bg-paper-2) that holds the "CLI (bb)" label and its Revoke button.
+    // The row container (bg-paper-2) that holds the "CLI (bb)" label and its Sign out button.
     const cliRow = page
       .getByText('CLI (bb)', { exact: true })
       .locator('xpath=ancestor::div[contains(@class,"bg-paper-2")][1]')
     await expect(cliRow).toBeVisible({ timeout: 15_000 })
-    await cliRow.getByRole('button', { name: 'Revoke' }).click()
-    await page.getByRole('button', { name: 'Confirm revoke' }).click()
-    await expect(page.getByText('Session revoked')).toBeVisible({ timeout: 10_000 })
+    await cliRow.getByRole('button', { name: 'Sign out' }).click()
+    await page.getByText('This device will be signed out.').locator('..').getByRole('button', { name: 'Sign out' }).click()
+    await expect(page.getByText('Device signed out')).toBeVisible({ timeout: 10_000 })
 
     const after = runBb(home, ['ls'])
     expect(after.rc, `bb ls after revoke must fail:\n${after.out}`).not.toBe(0)

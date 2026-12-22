@@ -25,7 +25,7 @@ function signInError(err: unknown): string {
     }
     if (err.status === 429) return 'Too many attempts. Wait a minute and try again.'
     if (err.status === 0) return err.message
-    if (err.status === 401) return 'That e-mail and password do not match. Check them and try again.'
+    if (err.status === 401) return 'That email and password do not match. Check them and try again.'
   }
   return 'Could not sign in right now. Try again in a moment.'
 }

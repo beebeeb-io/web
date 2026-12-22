@@ -91,7 +91,7 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
           disabled={!hasSelection}
           data-testid="member-delete"
         >
-          Delete
+          Move to Trash
         </BBButton>
       )}
     </div>

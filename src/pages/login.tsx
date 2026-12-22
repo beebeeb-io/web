@@ -309,7 +309,7 @@ export function Login() {
       clearLegacyBearer()
 
       if (!verifyResult.user_id) {
-        setError('Could not confirm account identity. Try logging in again.')
+        setError('Could not confirm account identity. Try signing in again.')
         setPartialToken(null)
         return
       }
@@ -343,7 +343,7 @@ export function Login() {
       // Back to the password step (where `error` is rendered) rather than
       // blaming the code.
       setPartialToken(null)
-      setError('Could not unlock vault. Try logging in again.')
+      setError('Could not unlock vault. Try signing in again.')
     }
   }
 
@@ -712,7 +712,7 @@ export function Login() {
           className="w-full mt-4 text-xs text-ink-3 hover:text-ink-2 transition-colors cursor-pointer"
           onClick={() => { setNeedsKsfMigration(false); setError('') }}
         >
-          Back to sign-in
+          Back to sign in
         </button>
       </AuthShell>
     )

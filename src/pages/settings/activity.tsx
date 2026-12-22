@@ -11,6 +11,7 @@ import {
   decryptActivitySnapshotName,
   hydrateActivityEventDescriptions,
 } from '../../lib/account-activity-names'
+import { formatDocumentDate } from '../../lib/dates'
 
 const PAGE_SIZE = 50
 
@@ -86,9 +87,9 @@ function actionMeta(type: string): ActionMeta {
     case 'user.logout_all':
       return { label: 'Signed out everywhere', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'auth.session.revoke':
-      return { label: 'Session revoked', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
+      return { label: 'Device signed out', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'auth.sessions.revoke_all':
-      return { label: 'All sessions revoked', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
+      return { label: 'Signed out everywhere else', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'user.password_change':
     case 'auth.password.changed':
       return { label: 'Password changed', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
@@ -113,7 +114,7 @@ function actionMeta(type: string): ActionMeta {
     case 'file.rename':
       return { label: 'Renamed', icon: 'file', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'file.trash':
-      return { label: 'Moved to trash', icon: 'trash', badgeClass: 'bg-amber-bg text-amber-deep border border-amber-deep/20' }
+      return { label: 'Moved to Trash', icon: 'trash', badgeClass: 'bg-amber-bg text-amber-deep border border-amber-deep/20' }
     case 'file.restore':
       return { label: 'Restored', icon: 'file', badgeClass: 'bg-green/10 text-green-text border border-green/20' }
     case 'file.delete':
@@ -136,7 +137,7 @@ function relativeTime(iso: string): string {
   const days = Math.floor(hrs / 24)
   if (days === 1) return 'yesterday'
   if (days < 30) return `${days} days ago`
-  return new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+  return formatDocumentDate(iso)
 }
 
 export function SettingsActivity() {

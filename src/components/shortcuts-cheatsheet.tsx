@@ -26,7 +26,7 @@ const groups = [
       ['New folder', 'N'],
       ['Open selection', 'Enter'],
       ['Download selection', `${modLabel} D`],
-      ['Move to trash', 'Del'],
+      ['Move to Trash', 'Del'],
     ],
   },
   {

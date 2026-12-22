@@ -374,12 +374,12 @@ export function useDriveActions(params: DriveActionsParams) {
           for (const id of ids) unindexFile(id)
           // Drop any trashed folders from Quick Access (no-op for unpinned ids).
           unpinFolders(ids)
-          showToast({ icon: 'trash', title: 'Moved to trash', description: `${count} file${count !== 1 ? 's' : ''} moved to trash` })
+          showToast({ icon: 'trash', title: 'Moved to Trash', description: `${count} file${count !== 1 ? 's' : ''} moved to Trash` })
           fetchFiles()
         } catch (err) {
           // A backup device or category folder in the batch: confirm the password, then once more.
           if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performBulkTrash(ids, token) })
-          else showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+          else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         } finally {
           setTrashingIds(new Set())
           resolve()

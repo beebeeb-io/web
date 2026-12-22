@@ -68,8 +68,8 @@ export function StepUpAuth({
       if (err instanceof SessionTooOldForConfirmationError) {
         showToast({
           icon: 'shield',
-          title: 'Please log out and back in',
-          description: 'For security, this action requires a fresh login.',
+          title: 'Please sign out and back in',
+          description: 'For security, sign in again before you do this.',
         })
         close()
       } else if (err instanceof IncorrectPasswordError) {

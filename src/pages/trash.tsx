@@ -160,7 +160,7 @@ export function Trash() {
       setFiles(data.map((f) => ({ ...f, was_in: '/' })))
     } catch (err) {
       console.error('[Trash] Failed to load trashed files:', err)
-      showToast({ icon: 'x', title: 'Failed to load trash', danger: true })
+      showToast({ icon: 'x', title: 'Could not load Trash', danger: true })
       setFiles([])
     } finally {
       setLoading(false)
@@ -291,8 +291,8 @@ export function Trash() {
           title: 'Restoring in the background',
           description:
             result.remaining != null
-              ? `${result.remaining} more items come back over the next minutes; the trash updates as they do.`
-              : 'The rest comes back over the next minutes; the trash updates as it does.',
+              ? `${result.remaining} more items come back over the next minutes; Trash updates as they do.`
+              : 'The rest comes back over the next minutes; Trash updates as it does.',
         })
       }
     } catch (err) {
@@ -531,7 +531,7 @@ export function Trash() {
               onClick={requestEmptyTrash}
               disabled={loading || files.length === 0}
             >
-              Empty trash
+              Empty Trash
             </BBButton>
           </div>
         </div>
@@ -553,7 +553,7 @@ export function Trash() {
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Was in</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Deleted</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Shreds in</span>
+          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Time left</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
           <span />
         </div>
@@ -623,6 +623,8 @@ export function Trash() {
                     <button
                       onClick={() => requestPermanentDelete(file.id)}
                       disabled={loading}
+                      title="Delete permanently"
+                      aria-label="Delete permanently"
                       className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
                     >
                       Delete
@@ -677,7 +679,7 @@ export function Trash() {
             </span>
           ) : (
             <>
-              <span className="font-mono">{files.length} item{files.length !== 1 ? 's' : ''} in trash</span>
+              <span className="font-mono">{files.length} item{files.length !== 1 ? 's' : ''} in Trash</span>
               <span>--</span>
               <span className="flex items-center gap-1.5">
                 <Icon name="shield" size={12} className="text-amber-deep" />

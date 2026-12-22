@@ -221,7 +221,7 @@ function UserCard() {
             className={itemClass}
           >
             <Icon name="x" size={13} className="shrink-0 text-ink-3" />
-            <span className="flex-1">Log out</span>
+            <span className="flex-1">Sign out</span>
           </button>
         </div>
       )}
@@ -554,8 +554,8 @@ export function DriveLayout({ children }: { children: ReactNode }) {
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); togglePin(folder.file_id) }}
                       className={`shrink-0 transition-opacity ${pinnedFolderIds.includes(folder.file_id) ? 'opacity-100 text-amber-deep' : 'opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink'}`}
-                      title={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from drive' : 'Pin to drive'}
-                      aria-label={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from drive' : 'Pin to drive'}
+                      title={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
+                      aria-label={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
                     >
                       <Icon name="star" size={11} />
                     </button>

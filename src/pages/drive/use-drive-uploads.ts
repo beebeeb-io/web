@@ -107,7 +107,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       showToast({
         icon: 'lock',
         title: 'Vault is locked',
-        description: 'Log in again to unlock encryption before resuming.',
+        description: 'Sign in again to unlock encryption before resuming.',
         danger: true,
       })
       return
@@ -546,7 +546,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       showToast({
         icon: 'lock',
         title: 'Vault is locked',
-        description: 'Log in again to unlock encryption before uploading.',
+        description: 'Sign in again to unlock encryption before uploading.',
         danger: true,
       })
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
@@ -745,7 +745,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       showToast({
         icon: 'lock',
         title: 'Vault is locked',
-        description: 'Log in again to unlock encryption before uploading.',
+        description: 'Sign in again to unlock encryption before uploading.',
         danger: true,
       })
       return

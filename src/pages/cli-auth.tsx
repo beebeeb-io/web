@@ -503,7 +503,7 @@ export function CliAuth() {
                 <p className="mt-3 text-[12px] text-ink-3">
                   Didn&apos;t expect this?{' '}
                   <Link to="/settings/security" className="text-amber-deep underline">
-                    Revoke it now
+                    Sign it out now
                   </Link>
                   .
                 </p>

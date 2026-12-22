@@ -20,6 +20,7 @@ import {
   decryptActivitySnapshotName,
   hydrateActivityEventDescriptions,
 } from '../lib/account-activity-names'
+import { formatDocumentDate } from '../lib/dates'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -87,7 +88,7 @@ function timeAgo(iso: string): string {
   if (h < 24) return `${h}h ago`
   const d = Math.floor(h / 24)
   if (d < 7) return `${d}d ago`
-  return new Date(iso).toLocaleDateString()
+  return formatDocumentDate(iso)
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -328,9 +329,9 @@ export function AccountActivityPanel() {
     try {
       await revokeAccountSession(id)
       setSessions(prev => prev.filter(s => s.id !== id))
-      showToast({ icon: 'check', title: 'Session signed out' })
+      showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out session', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out that device', danger: true })
     } finally {
       setRevoking(null)
     }
@@ -347,7 +348,7 @@ export function AccountActivityPanel() {
         title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}`,
       })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out all sessions', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions', danger: true })
     } finally {
       setRevokingAll(false)
     }
@@ -390,7 +391,7 @@ export function AccountActivityPanel() {
                     <span className="w-3 h-3 border-[1.5px] border-current border-t-transparent rounded-full animate-spin mr-1.5 inline-block" />
                     Signing out…
                   </>
-                : 'Sign out all others'}
+                : 'Sign out everywhere else'}
             </BBButton>
           )}
         </div>

@@ -653,7 +653,7 @@ export function SharedFolder() {
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Delete"
+            aria-label="Move to Trash?"
             className="relative w-full max-w-[24rem] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >

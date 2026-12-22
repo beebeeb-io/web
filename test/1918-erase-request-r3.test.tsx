@@ -300,7 +300,7 @@ describe('the confirmation page says what happens and waits for a click', () => 
     expect(html).toContain('Nothing happens unless you confirm here')
     expect(html).toContain('72-hour wait')
     expect(html).toContain('lapses after 24 hours')
-    expect(html).toContain('moves to the trash')
+    expect(html).toContain('moves to Trash')
     expect(buttonTag(html, 'erase-verify-confirm')).toContain('Confirm the erase')
     expect(buttonTag(html, 'erase-verify-confirm')).not.toContain('disabled')
   })
@@ -374,7 +374,7 @@ describe('the confirmation page says what happens and waits for a click', () => 
   test('cancelled from the page: nothing will move', async () => {
     const html = await renderVerify({ kind: 'cancelled' })
     expect(html).toContain('Erase cancelled')
-    expect(html).toContain('Nothing will be moved to the trash')
+    expect(html).toContain('Nothing will be moved to Trash')
   })
 })
 

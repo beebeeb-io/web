@@ -305,7 +305,7 @@ export function trialEndedUploadNotice(status: TrialEndedStatus | null): UploadB
       ? `${status.trimGuidance} Uploads resume once you are within your ${
           status.allowanceBytes !== null ? formatSize(status.allowanceBytes) : 'allowance'
         } or subscribe.`
-      : 'Uploads are paused until you free up space (the trash counts) or subscribe. Your files are still here to download.',
+      : 'Uploads are paused until you free up space (Trash counts) or subscribe. Your files are still here to download.',
     href: PAID_CHECKOUT_PATH,
   }
 }

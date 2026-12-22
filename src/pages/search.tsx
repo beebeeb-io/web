@@ -720,7 +720,7 @@ export function Search() {
         {!isUnlocked && (
           <div className="px-5 py-2 bg-paper-2 border-b border-line text-[12px] text-ink-3 flex items-center gap-2">
             <Icon name="lock" size={12} className="text-ink-4" />
-            Vault is locked. Log in to search your encrypted files.
+            Vault is locked. Sign in to search your encrypted files.
           </div>
         )}
 
@@ -763,7 +763,7 @@ export function Search() {
                 variant: 'default',
               }}
               secondaryCta={{
-                label: 'Check trash',
+                label: 'Check Trash',
                 icon: 'trash',
                 onClick: () => navigate('/trash'),
               }}

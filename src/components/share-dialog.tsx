@@ -636,7 +636,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
     setError(null)
 
     if (!isUnlocked) {
-      setError('Vault is locked. Log in again to share files.')
+      setError('Vault is locked. Sign in again to share files.')
       setLoading(false)
       return
     }

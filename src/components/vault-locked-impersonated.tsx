@@ -39,7 +39,7 @@ export function VaultLockedImpersonated() {
         <p>
           Account details, file names as stored, quota, billing, and sessions
           are still visible. To open the vault, use the account owner's own
-          logged-in browser.
+          signed-in browser.
         </p>
       </div>
     </AuthShell>

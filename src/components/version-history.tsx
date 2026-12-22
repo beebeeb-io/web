@@ -21,6 +21,7 @@ import {
 import { ownerWriteRefusal, restoreOwnerVersion } from '../lib/owner-write-guard'
 import { canDeleteVersion, versionContentBytes, versionDeleteCopy } from '../lib/version-delete-copy'
 import { useVersionDelete, VersionDeleteConfirm } from './version-delete'
+import { formatDateTime } from '../lib/dates'
 
 interface VersionHistoryProps {
   open: boolean
@@ -261,7 +262,7 @@ export function VersionHistory({
                     </div>
 
                     <div className="text-[11px] text-ink-4 mt-0.5 font-mono">
-                      {new Date(v.created_at).toLocaleString()}
+                      {formatDateTime(v.created_at)}
                     </div>
 
                     {isSelected && (

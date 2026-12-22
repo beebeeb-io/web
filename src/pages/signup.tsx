@@ -291,7 +291,7 @@ export function Signup() {
             to="/login"
             className="text-amber-deep font-medium hover:underline"
           >
-            Log in
+            Sign in
           </Link>
         </p>
 

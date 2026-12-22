@@ -156,7 +156,7 @@ export function ImpersonateRedeem() {
               <p className="text-[11px] text-ink-4 font-mono mt-1 break-all">{phase.message}</p>
               <div className="mt-3">
                 <BBButton variant="ghost" size="sm" onClick={() => navigate('/login', { replace: true })}>
-                  Return to login
+                  Back to sign in
                 </BBButton>
               </div>
             </div>

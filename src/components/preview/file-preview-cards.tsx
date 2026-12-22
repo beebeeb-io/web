@@ -154,7 +154,7 @@ export function PreviewErrorCard({
         </BBButton>
         {shareSourced && onDelete && (
           <BBButton variant="danger" size="sm" onClick={onDelete}>
-            Delete
+            Move to Trash
           </BBButton>
         )}
       </div>

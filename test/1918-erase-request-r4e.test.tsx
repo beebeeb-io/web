@@ -65,14 +65,14 @@ describe('the locked screen after an unknown cancel: the next read makes the not
     const t = await trackerAfterUnknownCancel()
     const after = t.afterRead(makeStatus({ last_executed: EXECUTED }), false)
     expect(after.mode).toBe(null)
-    expect(after.note).toBe('It had already run: every file is in the trash, where it can still be restored.')
+    expect(after.note).toBe('It had already run: every file is in Trash, where it can still be restored.')
   })
 
   test('it is MOVING (no longer cancellable): the move has started', async () => {
     const t = await trackerAfterUnknownCancel()
     const after = t.afterRead(makeStatus({ request: { ...PENDING, cancellable: false } }), false)
     expect(after.mode).toBe(null)
-    expect(after.note).toBe('The move to the trash has started, so it can no longer be cancelled. Everything can be restored from the trash.')
+    expect(after.note).toBe('The move to Trash has started, so it can no longer be cancelled. Everything can be restored from Trash.')
   })
 
   test('it is GONE (cancelled, or another erase ran): no request pending', async () => {

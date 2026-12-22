@@ -1059,9 +1059,9 @@ export function Drive() {
       {/* LD-0113: deleting a backup device or category folder needs a fresh password */}
       <ConfirmPasswordModal
         open={stepUpRetry !== null}
-        title="Delete this backup?"
+        title="Move this backup to Trash?"
         description={BACKUPS_STEP_UP}
-        confirmLabel="Delete"
+        confirmLabel="Move to Trash"
         onConfirmed={(token) => {
           const retry = stepUpRetry
           setStepUpRetry(null)

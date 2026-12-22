@@ -17,7 +17,7 @@ interface SharedMenuItem {
 const WITH_ME_ITEMS: SharedMenuItem[] = [
   { id: 'download', label: 'Download', icon: 'download' },
   { id: 'save-copy', label: 'Save copy to my drive', icon: 'folder', dividerAfter: true },
-  { id: 'forward', label: 'Forward to...', icon: 'share', dividerAfter: true },
+  { id: 'forward', label: 'Forward to…', icon: 'share', dividerAfter: true },
   { id: 'remove-shared', label: 'Remove from shared', icon: 'x', danger: true },
 ]
 

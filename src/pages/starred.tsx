@@ -181,10 +181,10 @@ export function Starred() {
       case 'trash':
         try {
           await deleteFile(file.id)
-          showToast({ icon: 'trash', title: 'Moved to trash', description: displayName(file) })
+          showToast({ icon: 'trash', title: 'Moved to Trash', description: displayName(file) })
           setFiles((prev) => prev.filter((f) => f.id !== file.id))
         } catch (err) {
-          showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+          showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         }
         break
     }
@@ -194,9 +194,9 @@ export function Starred() {
     try {
       await Promise.all(ids.map((id) => deleteFile(id)))
       setFiles((prev) => prev.filter((f) => !ids.includes(f.id)))
-      showToast({ icon: 'trash', title: 'Moved to trash', description: `${ids.length} file${ids.length !== 1 ? 's' : ''} moved to trash` })
+      showToast({ icon: 'trash', title: 'Moved to Trash', description: `${ids.length} file${ids.length !== 1 ? 's' : ''} moved to Trash` })
     } catch (err) {
-      showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+      showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
     }
   }
 

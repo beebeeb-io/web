@@ -23,6 +23,7 @@ import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist
 import { removeVaultWrapKey } from '../../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import QRCode from 'qrcode'
+import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 
 /* ── Master key ────────────────────────────── */
 
@@ -56,14 +57,6 @@ function RecoveryPhraseSection() {
 }
 
 /* ── Recent sign-ins ─────────────────────────────── */
-
-function formatSignInTime(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString(undefined, {
-    year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  })
-}
 
 function deviceLabel(ua: string | null): string {
   if (!ua) return 'Unknown device'
@@ -135,7 +128,7 @@ function RecentSignInsSection() {
               <tbody>
                 {signIns.map((s, i) => (
                   <tr key={i} className="border-b border-line last:border-b-0">
-                    <td className="px-3 py-2 font-mono text-[11.5px] text-ink-2">{formatSignInTime(s.at)}</td>
+                    <td className="px-3 py-2 font-mono text-[11.5px] text-ink-2">{formatDateTime(s.at)}</td>
                     <td className="px-3 py-2 text-ink-2">{deviceLabel(s.user_agent)}</td>
                     <td className="px-3 py-2 font-mono text-ink-3">{s.country_code ?? '—'}</td>
                     <td className="px-3 py-2">
@@ -291,7 +284,7 @@ function PasskeysSection() {
               <div className="flex-1 min-w-0">
                 <div className="text-[13px] font-medium text-ink truncate">{pk.name ?? '—'}</div>
                 <div className="text-[11px] font-mono text-ink-3">
-                  Added {pk.created_at ? new Date(pk.created_at).toLocaleDateString() : '—'}
+                  Added {pk.created_at ? formatDocumentDate(pk.created_at) : '—'}
                 </div>
               </div>
               <BBButton
@@ -683,7 +676,7 @@ function timeAgoLabel(iso: string): string {
   if (hours < 24) return `Active ${hours}h ago`
   const days = Math.floor(hours / 24)
   if (days < 30) return `Active ${days}d ago`
-  return `Active ${new Date(iso).toLocaleDateString()}`
+  return `Active ${formatDocumentDate(iso)}`
 }
 
 function DevicesSessionsSection() {
@@ -702,9 +695,9 @@ function DevicesSessionsSection() {
       await revokeAccountSession(id)
       setSessions((prev) => prev.filter((s) => s.id !== id))
       setRevoking(null)
-      showToast({ icon: 'check', title: 'Session revoked' })
+      showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to revoke session', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out that device', danger: true })
     }
   }, [showToast])
 
@@ -721,7 +714,7 @@ function DevicesSessionsSection() {
       const n = result.revoked
       showToast({ icon: 'check', title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out other sessions', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions', danger: true })
     } finally {
       setRevokingAll(false)
     }
@@ -749,7 +742,7 @@ function DevicesSessionsSection() {
                   <span className="w-3 h-3 border-[1.5px] border-current border-t-transparent rounded-full animate-spin mr-1.5 inline-block" />
                   Signing out…
                 </>
-              ) : 'Sign out everywhere'}
+              ) : 'Sign out everywhere else'}
             </BBButton>
           </div>
         )}
@@ -785,7 +778,7 @@ function DevicesSessionsSection() {
                 </div>
                 {!s.is_current && (
                   <BBButton size="sm" variant="ghost" onClick={() => setRevoking(s.id)}>
-                    Revoke
+                    Sign out
                   </BBButton>
                 )}
               </div>
@@ -793,7 +786,7 @@ function DevicesSessionsSection() {
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                   <span className="text-xs text-ink-2 flex-1">This device will be signed out.</span>
                   <BBButton size="sm" variant="danger" onClick={() => confirmRevoke(s.id)}>
-                    Confirm revoke
+                    Sign out
                   </BBButton>
                   <BBButton size="sm" variant="ghost" onClick={() => setRevoking(null)}>
                     Cancel
@@ -815,7 +808,7 @@ export function SettingsSecurity() {
     <SettingsShell activeSection="security">
       <SettingsHeader
         title="Security"
-        subtitle="Your vault keys, authentication methods, and active sessions."
+        subtitle="Your master key, sign-in methods, and active sessions."
       />
       <RecoveryPhraseSection />
       <RecentSignInsSection />
