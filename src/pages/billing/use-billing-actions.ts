@@ -38,6 +38,7 @@ import {
   setPendingCheckout,
   clearPendingCheckout,
   resolveResumeAction,
+  isAbandonedReactivation,
 } from '../../lib/pending-checkout'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
@@ -217,16 +218,20 @@ function openUpgrade(plan: string) {
     setReactivateLoading(true)
     try {
       const result = await reactivateSubscription()
-      if (result.action === 'checkout' && result.url) {
+      if (result.requires_payment) {
         // task 0957 (spec §3.3 item 1, "on EVERY path"): reactivate's fresh-
         // payment fallback redirected to a hosted checkout with NO persisted
         // intent at all — the ONE plan/cycle-affecting checkout redirect in
         // this file that skipped it. Same pattern as every other checkout
         // call site: snapshot pre-state + target before leaving the page.
-        setPendingCheckout('plan', effectivePlan, sub?.billing_cycle ?? 'monthly', makePreState(sub), result.payment_id)
+        // The row's plan, not `effectivePlan`: that reads 'free' once the paid period has elapsed.
+        setPendingCheckout('plan', sub?.plan ?? effectivePlan, sub?.billing_cycle ?? 'monthly', makePreState(sub), result.payment_id)
         window.location.href = result.url
         return
       }
+      // A retry from the watchdog banner can leave an earlier checkout intent behind.
+      clearPendingCheckout()
+      setPendingCheckoutState(null)
       showToast({ icon: 'check', title: 'Plan reactivated' })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
@@ -384,6 +389,13 @@ function openUpgrade(plan: string) {
    *   in-place cycle switch; `handleSwitchBillingCycle` is correct as-is.
    */
   async function handleResumeCheckout(pending: PendingCheckout) {
+    // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
+    if (isAbandonedReactivation(pending, sub)) {
+      setResumeCheckoutLoading(true)
+      await handleReactivate()
+      setResumeCheckoutLoading(false)
+      return
+    }
     const action = resolveResumeAction(pending, effectivePlan)
     if (action.kind === 'trial') {
       // Task 1037 — an abandoned trial-mandate checkout resumes on the chooser.

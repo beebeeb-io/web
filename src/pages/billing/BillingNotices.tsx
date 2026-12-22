@@ -17,6 +17,7 @@ import { formatStorageSI } from '../../lib/format'
 import { PLAN_META } from '../../lib/plan-constants'
 import {
   clearPendingCheckout,
+  isAbandonedReactivation,
 } from '../../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../../lib/trial-checkout'
 import { lapsedBannerCopy, lapsedHeading } from '../../lib/account-state'
@@ -274,6 +275,8 @@ export function BillingNotices() {
                   <>You started adding storage but didn't complete checkout.</>
                 ) : pendingCheckout.kind === 'trial' ? (
                   <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
+                ) : isAbandonedReactivation(pendingCheckout, sub) ? (
+                  <>You started reactivating your plan but didn't complete checkout.</>
                 ) : pendingCheckout.plan !== effectivePlan ? (
                   <>You started upgrading to <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't complete checkout.</>
                 ) : (

@@ -153,6 +153,17 @@ export function resolveResumeAction(
   return { kind: 'switch-cycle', cycle: pending.cycle === 'yearly' ? 'yearly' : 'monthly' }
 }
 
+/** True when the saved checkout is the payment `POST /billing/reactivate` asked for, still unpaid. */
+export function isAbandonedReactivation(pending: PendingCheckout, sub: Subscription | null | undefined): boolean {
+  return (
+    pending.kind === 'plan' &&
+    pending.pre.status === 'cancelling' &&
+    sub?.status === 'cancelling' &&
+    pending.plan === sub.plan &&
+    pending.cycle === (sub.billing_cycle ?? 'monthly')
+  )
+}
+
 export function clearPendingCheckout() {
   localStorage.removeItem(PENDING_CHECKOUT_KEY)
 }

@@ -280,6 +280,15 @@ export function userFriendlyError(err: unknown): string {
       // specifics never degrade into a generic conflict line.
       return err.message || 'You already have an active subscription on this plan. Manage it in Billing.'
     }
+    // Billing changes the server refuses because a store bills the plan, or a storage payment is
+    // still settling. Its sentence says which, at any length.
+    if (
+      err.code === 'managed_by_apple' ||
+      err.code === 'managed_by_store' ||
+      err.code === 'storage_addon_pending'
+    ) {
+      return err.message
+    }
     if (status === 401) return 'Your session expired. Sign in again.'
     if (status === 403) return "You don't have permission to do that."
     if (status === 404) return 'Not found.'
