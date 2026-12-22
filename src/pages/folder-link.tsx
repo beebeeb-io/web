@@ -240,16 +240,16 @@ function FolderLinkBody(props: {
   const [title, setTitle] = useState('Shared folder')
   // Uploads land in the folder the guest is looking at, not always the root.
   const [location, setLocation] = useState<string | null>(null)
-  const [dropped, setDropped] = useState<{ seq: number; tasks: GuestUploadTask[] } | null>(null)
+  const [dropped, setDropped] = useState<{ seq: number; tasks: GuestUploadTask[]; unreadable: string[] } | null>(null)
   const siblingNames = useRef<Map<string, string>>(new Map())
   const rememberNames = useCallback((parentId: string | null, names: string[]) => {
     for (const name of names) {
       siblingNames.current.set(`${parentId ?? 'root'}:${name.toLowerCase()}`, name)
     }
   }, [])
-  const drop = useCallback((tasks: GuestUploadTask[]) => {
-    if (tasks.length === 0) return
-    setDropped((current) => ({ seq: (current?.seq ?? 0) + 1, tasks }))
+  const drop = useCallback((tasks: GuestUploadTask[], unreadable: string[] = []) => {
+    if (tasks.length === 0 && unreadable.length === 0) return
+    setDropped((current) => ({ seq: (current?.seq ?? 0) + 1, tasks, unreadable }))
   }, [])
 
   const browser = (
@@ -276,7 +276,7 @@ function FolderLinkBody(props: {
         // The same drop zone as Files: drop anywhere on the folder to add.
         <UploadZone
           onFiles={(files) => drop(tasksFromFiles(files))}
-          onFolderFiles={(entries) => drop(tasksFromFolderFiles(entries))}
+          onFolderFiles={(entries, unreadable) => drop(tasksFromFolderFiles(entries), unreadable)}
         >
           <div className="mb-3">
             <GuestUploadPanel

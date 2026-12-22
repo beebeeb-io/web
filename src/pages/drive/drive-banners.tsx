@@ -11,7 +11,7 @@ export interface DedupWarning {
   hash: string
   /** Name of the previously uploaded file */
   existingName: string
-  /** Remaining files that are not duplicates — queued if the user skips */
+  /** Every other file of the same selection; they go on whichever answer is given */
   otherFiles: File[]
 }
 

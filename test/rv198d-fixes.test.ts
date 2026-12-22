@@ -130,7 +130,7 @@ const api = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => {
 
 const share = await import('../src/lib/folder-share-crypto')
 const adoption = await import('../src/lib/owner-adoption')
-const { publishOwnerUploadKey, moveOwnerItems, MOVED_BUT_UNPUBLISHED } = await import('../src/lib/owner-upload-key')
+const { publishOwnerUploadKey, moveOwnerItems } = await import('../src/lib/owner-upload-key')
 const { ensureOwnerFolderKey, REAL_FOLDER_LINK_PORTS } = await import('../src/lib/folder-link-create')
 const { FolderNeedsUpgradeError, FolderUpgradeRefusedError, FOLDER_NEEDS_UPGRADE } = await import('../src/lib/folder-upgrade')
 const { userFriendlyError } = await import('../src/lib/user-friendly-error')
@@ -236,8 +236,8 @@ describe('rv198d N2: a flag read that says off never skips a publish for a folde
 
   test('flag read off, a move into a folder seen with custody: the move stands and says it is not readable yet', async () => {
     markCustodySeen(ROOT); flagOn = false
-    await expect(moveOwnerItems({ ids: [FILE_ID], destinationId: ROOT, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
-      .rejects.toThrow(MOVED_BUT_UNPUBLISHED)
+    expect(await moveOwnerItems({ ids: [FILE_ID], destinationId: ROOT, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
+      .toEqual({ done: [FILE_ID], failed: [], unpublished: true })
     expect(published).toEqual([])
   })
 
@@ -449,8 +449,8 @@ describe('rv-web198e P3: on a write, a failed flag read aborts; it is never "off
     flagReadFails = true
     markCustodySeen(ROOT)
     await expect(publishOwnerUploadKey(SUB, FILE_ID, CHILD_KEY, false, { rootId: ROOT, folderKey: CUSTODY_KEY })).rejects.toThrow("This folder's keys are unavailable")
-    await expect(moveOwnerItems({ ids: [FILE_ID], destinationId: SUB, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
-      .rejects.toThrow(MOVED_BUT_UNPUBLISHED)
+    expect(await moveOwnerItems({ ids: [FILE_ID], destinationId: SUB, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
+      .toEqual({ done: [FILE_ID], failed: [], unpublished: true })
     expect(published).toEqual([])
   })
 

@@ -21,7 +21,7 @@ import {DriveFileList} from './drive/drive-file-list'
 import {DriveCreationOverlays} from './drive/drive-creation-overlays'
 import {DriveFileOverlays} from './drive/drive-file-overlays'
 import {DriveGuideOverlays} from './drive/drive-guide-overlays'
-import {useDriveUploads} from './drive/use-drive-uploads'
+import {useDriveUploads, type PendingUpload} from './drive/use-drive-uploads'
 import {FirstFiles} from '../components/onboarding/first-files'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
@@ -117,9 +117,9 @@ export function Drive() {
   const officeAvailable = FEATURE_OFFICE_EDITOR
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const uploadAbortRef = useRef<Map<string, AbortController>>(new Map())
-  // Cache the File object per upload-id so we can re-invoke the encrypted
-  // upload pipeline when the user clicks Retry on a failed item.
-  const uploadFilesRef = useRef<Map<string, File>>(new Map())
+  // What each upload card sends and where, so Retry on a failed item runs the
+  // same upload again.
+  const uploadFilesRef = useRef<Map<string, PendingUpload>>(new Map())
   // Bytes reserved by uploads queued but not yet reflected in `storageUsage`
   // (task 1544 finding 2a) -- see UploadQuotaLedger's doc comment. A plain
   // ref (not state): reserving/releasing must never itself trigger a

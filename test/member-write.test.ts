@@ -80,16 +80,15 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
 })
 
 const patches: Array<{ id: string; body: unknown }> = []
-const trashes: string[][] = []
+const trashes: string[] = []
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
   updateFile: async (id: string, body: unknown) => {
     patches.push({ id, body })
     return { id, name_encrypted: (body as { name_encrypted: string }).name_encrypted }
   },
-  bulkTrashFiles: async (ids: string[]) => {
-    trashes.push(ids)
-    return { trashed: ids, already_trashed: [], missing: [] }
+  deleteFile: async (id: string) => {
+    trashes.push(id)
   },
 })
 
@@ -277,11 +276,10 @@ describe('memberRename', () => {
 })
 
 describe('memberTrash', () => {
-  test('trashes the id in one call', async () => {
+  test("goes through the single-item route, which knows a member's level", async () => {
     trashes.length = 0
-    const result = await memberTrash(context('edit'), file())
-    expect(trashes).toEqual([[FILE_ID]])
-    expect(result).toEqual({ trashed: 1 })
+    await memberTrash(context('edit'), file())
+    expect(trashes).toEqual([FILE_ID])
   })
 })
 

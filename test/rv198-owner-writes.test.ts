@@ -32,6 +32,7 @@ const VIEWER = 'owner-user'
 
 let flagOn = true
 let publishFails = false
+const moveFailsFor = new Set<string>()
 const moved: Array<{ id: string; parent: string | null }> = []
 const published: Array<{ root: string; keys: { file_id: string; encrypted_file_key: string }[] }> = []
 let requests = 0
@@ -48,6 +49,7 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
 }))
 await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
   updateFile: async (id: string, body: { parent_id?: string | null }) => {
+    if (moveFailsFor.has(id)) throw new Error('refused')
     moved.push({ id, parent: body.parent_id ?? null })
     return { id }
   },
@@ -127,7 +129,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
   },
 }))
 
-const { moveOwnerItems, MOVED_BUT_UNPUBLISHED } = await import('../src/lib/owner-upload-key')
+const { moveOwnerItems } = await import('../src/lib/owner-upload-key')
 const { renameKeyFor, RENAME_KEY_UNAVAILABLE } = await import('../src/lib/owner-rename')
 const { saveTargetFor } = await import('../src/lib/owner-save-target')
 const { createOwnedItemOps } = await import('../src/lib/owned-item')
@@ -137,6 +139,7 @@ const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
 beforeEach(() => {
   flagOn = true
   publishFails = false
+  moveFailsFor.clear()
   moved.length = 0
   published.length = 0
   requests = 0
@@ -190,10 +193,19 @@ describe('P2-5: a move into a custody folder publishes its wraps', () => {
 
   test('a publish that fails after the move says so plainly (the move itself stands)', async () => {
     publishFails = true
-    await expect(
-      moveOwnerItems({ ids: [MOVED_FILE], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT }),
-    ).rejects.toThrow(MOVED_BUT_UNPUBLISHED)
+    expect(
+      await moveOwnerItems({ ids: [MOVED_FILE], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT }),
+    ).toEqual({ done: [MOVED_FILE], failed: [], unpublished: true })
     expect(moved).toHaveLength(1)
+  })
+
+  test('one item that cannot be moved does not keep the others from being published', async () => {
+    moveFailsFor.add(MOVED_FOLDER)
+    const outcome = await moveOwnerItems({ ids: [MOVED_FOLDER, MOVED_FILE], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT })
+    expect(outcome.done).toEqual([MOVED_FILE])
+    expect(outcome.failed.map((f) => f.item)).toEqual([MOVED_FOLDER])
+    expect(outcome.unpublished).toBe(false)
+    expect(published.flatMap((p) => p.keys).map((k) => k.file_id)).toEqual([MOVED_FILE])
   })
 
   test('every move in src/ goes through moveOwnerItems', () => {

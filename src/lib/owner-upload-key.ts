@@ -9,6 +9,7 @@
  * insert-only).
  */
 import { ApiError, createFolder, getFile, listSharedFolderKeys, publishSharedFolderKeys, updateFile, type DriveFile } from './api'
+import { runEach, type BulkOutcome } from './bulk-outcome'
 import { collectAllChildItems, sealChildKey } from './folder-share-crypto'
 import { adoptForeignTreeBeforeMove, assertNoSeenCustodyAbove, folderKeyForRoot, folderWrapFormat, needsOwnership, sharedRootFor } from './owner-adoption'
 import { fromBase64, zeroize } from './crypto'
@@ -181,8 +182,13 @@ async function folderThatLanded(args: {
 /** The server takes at most this many key rows per publish call. */
 const PUBLISH_BATCH = 1000
 
-/** Thrown after the move itself succeeded, when its wraps could not be published. */
+/** Said after the move itself succeeded, when its wraps could not be published. */
 export const MOVED_BUT_UNPUBLISHED = "Moved, but it isn't readable in the shared folder yet. Try moving it again."
+
+/** Which items moved, and whether a shared folder's members cannot open them yet. */
+export interface MoveOutcome extends BulkOutcome {
+  unpublished: boolean
+}
 
 /** A moved row: enough to know its kind, who added it, and its sealed name. */
 export type MovableRow = Pick<DriveFile, 'id'> &
@@ -208,6 +214,9 @@ export type MovableRow = Pick<DriveFile, 'id'> &
  * that it showed the shared root `R` for the chosen destination;
  * `pickerRootId` carries that answer. No answer (undefined or null) means no
  * publish: a local custody record for R does not say the user saw R there.
+ *
+ * One item that cannot be moved does not stop the others: what did move is
+ * published and reported in `done`. It throws only when nothing was moved.
  */
 export async function moveOwnerItems(args: {
   ids: string[]
@@ -218,31 +227,32 @@ export async function moveOwnerItems(args: {
   viewerId?: string | null
   /** The shared root the picker showed for the destination, or null. */
   pickerRootId?: string | null
-}): Promise<void> {
+}): Promise<MoveOutcome> {
   // L12 (2275): moving out of a shared root adopts every F item it takes along
   // FIRST, and a failed adoption refuses the move entirely (before any update).
   if (args.masterKey) await adoptBeforeLeavingRoot(args)
-  await Promise.all(args.ids.map((id) => updateFile(id, { parent_id: args.destinationId })))
+  const { done, failed } = await runEach(args.ids, (id) => updateFile(id, { parent_id: args.destinationId }))
   // L15: a deferred publish belongs to a site, and an item the owner just moved
   // on this client is not that site any more. Drop it here, for every move
   // caller, before any publish decision below.
   const queue = localStorageQueue()
-  if (queue) dropDeferredForItems(queue, args.ids)
-  if (!args.destinationId || !args.masterKey) return
+  if (queue) dropDeferredForItems(queue, done)
+  if (done.length === 0 || !args.destinationId || !args.masterKey) return { done, failed, unpublished: false }
   try {
     await publishMovedItems({
       masterKey: args.masterKey,
       destinationId: args.destinationId,
-      ids: args.ids,
+      ids: done,
       rows: args.rows,
       viewerId: args.viewerId ?? null,
       pickerRootId: args.pickerRootId,
     })
+    return { done, failed, unpublished: false }
   } catch (error) {
     console.warn('[move] shared-folder keys not published after a move', {
       status: error instanceof ApiError ? error.status : undefined,
     })
-    throw new Error(MOVED_BUT_UNPUBLISHED)
+    return { done, failed, unpublished: true }
   }
 }
 

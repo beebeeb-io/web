@@ -413,6 +413,14 @@ export async function permanentDeleteFile(
   })
 }
 
+export interface PermanentDeleteResult {
+  deleted: string[]
+  skipped_not_trashed: string[]
+  missing: string[]
+  kept: string[]
+  keptReason?: string
+}
+
 /**
  * Permanently erase many already-trashed files/folders in ONE request, gated by
  * a SINGLE step-up confirmation token (`POST /api/v1/files/permanent`). The
@@ -420,16 +428,35 @@ export async function permanentDeleteFile(
  * pool byte/object counts, deletes the rows, and emits per-row delete ops — so
  * "empty trash" / "delete selected" is one round-trip, not N. Only owned + trashed
  * ids are erased; live ids are skipped server-side, unknown ids reported missing.
+ *
+ * A folder that still holds something outside the trash is kept while the rest
+ * is erased; the server says so with a 409 that carries the same lists. That is
+ * an answer, not a failure: those folders are in `kept`, with the server's words.
  */
 export async function bulkPermanentDelete(
   ids: string[],
   confirmToken: string,
-): Promise<void> {
-  await request<void>('/api/v1/files/permanent', {
-    method: 'POST',
-    headers: { 'X-Confirm-Token': confirmToken },
-    body: JSON.stringify({ ids }),
-  })
+): Promise<PermanentDeleteResult> {
+  try {
+    const answer = await request<Omit<PermanentDeleteResult, 'kept' | 'keptReason'>>('/api/v1/files/permanent', {
+      method: 'POST',
+      headers: { 'X-Confirm-Token': confirmToken },
+      body: JSON.stringify({ ids }),
+    })
+    return { ...answer, kept: [] }
+  } catch (err) {
+    const details = err instanceof ApiError && err.status === 409 ? err.details : undefined
+    if (!details || !Array.isArray(details.deleted)) throw err
+    const list = (value: unknown): string[] => (Array.isArray(value) ? (value as string[]) : [])
+    const refused = Array.isArray(details.refused) ? (details.refused as { id: string }[]) : []
+    return {
+      deleted: list(details.deleted),
+      skipped_not_trashed: list(details.skipped_not_trashed),
+      missing: list(details.missing),
+      kept: [...refused.map((folder) => folder.id), ...list(details.cycles)],
+      keptReason: (err as Error).message,
+    }
+  }
 }
 
 export async function toggleStar(

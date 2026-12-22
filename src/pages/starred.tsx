@@ -15,6 +15,8 @@ import { useKeys } from '../lib/key-context'
 import { readFileMetadata } from '../lib/crypto'
 import { renameOwnerRow } from '../lib/owner-rename'
 import { moveOwnerItems } from '../lib/owner-upload-key'
+import { trashItems } from '../lib/bulk-trash'
+import { moveToast, trashToast } from '../lib/bulk-toast'
 import { encryptedDownload } from '../lib/encrypted-download'
 import {
   listFiles,
@@ -113,8 +115,8 @@ export function Starred() {
     if (!moveFileId) return
     try {
       // rv-web198c P2-5: a move into a shared folder publishes its wraps.
-      await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: null, pickerRootId })
-      showToast({ icon: 'folder', title: 'File moved', description: 'Moved successfully.' })
+      const outcome = await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: null, pickerRootId })
+      showToast(moveToast(outcome, { all: { title: 'File moved', description: 'Moved successfully.' }, nameOf: (id) => decryptedNames[id] }))
       fetchFiles()
     } catch (err) {
       showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move file.', danger: true })
@@ -192,9 +194,10 @@ export function Starred() {
 
   async function handleBulkTrash(ids: string[]) {
     try {
-      await Promise.all(ids.map((id) => deleteFile(id)))
-      setFiles((prev) => prev.filter((f) => !ids.includes(f.id)))
-      showToast({ icon: 'trash', title: 'Moved to trash', description: `${ids.length} file${ids.length !== 1 ? 's' : ''} moved to trash` })
+      const outcome = await trashItems(ids)
+      setFiles((prev) => prev.filter((f) => !outcome.done.includes(f.id)))
+      showToast(trashToast(outcome, (id) => decryptedNames[id]))
+      if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
       showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
     }
