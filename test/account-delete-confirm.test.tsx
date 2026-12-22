@@ -2,7 +2,7 @@
  * `/account/delete/confirm#t=<token>`: the page the account deletion email links to.
  *
  *  1. both calls post the token in the body, once, without credentials, and map every answer;
- *  2. opening the page sends nothing and shows one button; the token never reaches the markup;
+ *  2. opening the page sends nothing and offers both ways, delete and keep; the token never reaches the markup;
  *  3. every state says what is true (nothing deleted yet, the dates, how to keep the account);
  *  4. the page is public and vault-free: no guard, locked vault or redirect sits in front of it.
  */
@@ -112,12 +112,14 @@ describe('opening the page', () => {
       ),
     )
 
-  test('with a token: what will happen and one button; the token is not in the markup', () => {
+  test('with a token: what will happen, and both ways: delete and keep; the token is not in the markup', () => {
     const html = open(`/account/delete/confirm#t=${TOKEN}`)
     expect(html).toContain('Delete your Beebeeb account?')
-    expect(html).toContain('nothing changes unless you confirm here')
+    expect(html).toContain('If nobody has confirmed yet, nothing has changed')
+    expect(html).toContain('Already confirmed and changed your mind?')
     expect(html).toContain('data-testid="account-delete-confirm"')
-    expect(buttons(html)).toBe(1)
+    expect(html).toContain('data-testid="account-delete-keep"')
+    expect(buttons(html)).toBe(2)
     expect(html).not.toContain(TOKEN)
   })
 
@@ -142,8 +144,10 @@ describe('opening the page', () => {
 })
 
 describe('every state says what is true', () => {
-  test('working: the button cannot be pressed again', () => {
-    expect(render({ kind: 'working' })).toMatch(/<button[^>]*disabled/)
+  test('while a call runs, neither button can be pressed', () => {
+    for (const view of [{ kind: 'working' }, { kind: 'ready', keep: 'working' }] as const) {
+      expect(render(view).match(/<button[^>]*\sdisabled=/g)).toHaveLength(2)
+    }
   })
 
   test('scheduled: nothing deleted yet, both dates, and Keep my account', () => {
@@ -167,13 +171,18 @@ describe('every state says what is true', () => {
   test('invalid: why, how to keep the account, and how to ask again', () => {
     const html = render({ kind: 'invalid', keep: 'idle' })
     expect(html).toContain('older than 24 hours')
+    expect(html).toContain('until an hour before it is deleted')
     expect(html).toContain('Keep my account')
+    expect(html).toContain('If you have a newer email from us')
     expect(html).toContain('To get a new link')
   })
 
   test('a failed keep says why; only a refused link takes the button away', () => {
     expect(render({ kind: 'invalid', keep: 'invalid' })).toContain('There is no deletion this link can stop')
     expect(buttons(render({ kind: 'invalid', keep: 'invalid' }))).toBe(0)
+    const opened = render({ kind: 'ready', keep: 'invalid' })
+    expect(opened).toContain('There is no deletion this link can stop')
+    expect(opened).not.toContain('data-testid="account-delete-keep"')
     for (const keep of ['offline', 'rate-limited', 'no-answer'] as const) {
       const html = render({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL, keep })
       expect(html).toContain('data-testid="account-delete-keep-error"')
@@ -183,18 +192,20 @@ describe('every state says what is true', () => {
 
   test('problems: "nothing changed" only when that is sure, always with Try again', () => {
     for (const problem of ['offline', 'rate-limited'] as const) {
-      const html = render({ kind: 'problem', problem })
+      const html = render({ kind: 'problem', problem, keep: 'idle' })
       expect(html).toContain('Nothing changed')
       expect(html).toContain('Try again')
     }
-    const unknown = render({ kind: 'problem', problem: 'no-answer' })
+    const unknown = render({ kind: 'problem', problem: 'no-answer', keep: 'idle' })
     expect(unknown).toContain("we can't tell whether your confirmation arrived")
     expect(unknown).not.toContain('Nothing changed')
     expect(unknown).toContain('Try again')
+    expect(unknown).toContain('data-testid="account-delete-keep"')
   })
 
   test('kept: the account stays, and the result is announced', () => {
     expect(render({ kind: 'kept' })).toContain('Your account stays as it was')
+    expect(render({ kind: 'kept' })).toContain('Change your email password and your Beebeeb password')
     expect(deleteConfirmAnnouncement({ kind: 'kept' })).toBe('Deletion cancelled. Your account stays.')
   })
 })
