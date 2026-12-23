@@ -118,6 +118,7 @@ export async function installWasmCryptoMirror(
       // in process so code that mints under bun does not wait on the worker.
       mintItemIdWorker: async (masterKey: Uint8Array, foreign: boolean) =>
         foreign ? w.newForeignItemId(masterKey) : w.newOwnerItemId(masterKey),
+      isForeignItemIdWorker: async (itemId: string) => w.isForeignItemId(itemId),
       // 2275 L12: key-context resolves an owner row through core, never a local
       // derivation, so the owner resolver crossing is mirrored too.
       resolveOwnedItemWorker: async (args: ResolveOwnedItemArgs) => {

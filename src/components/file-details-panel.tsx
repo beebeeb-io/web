@@ -4,15 +4,16 @@ import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
-import { listVersions, type VersionListItem } from '../lib/api'
+import { getFile, listVersions, type VersionListItem } from '../lib/api'
 import { canDeleteVersion, versionContentBytes, versionDeleteCopy } from '../lib/version-delete-copy'
 import { useVersionDelete, VersionDeleteConfirm } from './version-delete'
 import { useKeys } from '../lib/key-context'
 import { fetchAndDecryptThumbnail } from '../lib/thumbnail'
 import { isPreviewable } from '../lib/preview'
 import { openFileNote, writeFileNote, UNVERIFIED_NOTE_OWNER_COPY } from '../lib/file-note'
-import { ownerWriteRefusal, type WriteTarget } from '../lib/owner-write-guard'
+import { isForeignId, ownerWriteRefusal, type WriteTarget } from '../lib/owner-write-guard'
 import { UnverifiedFileMetadataError } from '../lib/crypto'
+import { contentKeyBytes } from '../lib/request-row'
 import { loadItemAccess, type FileAccessEntry } from '../lib/item-access'
 import { useWsEvent } from '../lib/ws-context'
 
@@ -429,7 +430,13 @@ export function FileDetailsPanel({
 }: FileDetailsPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState<'info' | 'versions'>('info')
-  const { getFileKey, isUnlocked } = useKeys()
+  const { getFileKey: deriveKey, getFileKeyForFile, isUnlocked } = useKeys()
+  // A file a guest or member added is not sealed under a key of its id.
+  const getFileKey = useCallback(
+    async (id: string) =>
+      (await isForeignId(id)) ? contentKeyBytes(await getFileKeyForFile(await getFile(id))) : deriveKey(id),
+    [deriveKey, getFileKeyForFile],
+  )
 
   // ─── Who has access ───────────────────────────────
   // Null while loading or when the answer is not known: the panel then says
