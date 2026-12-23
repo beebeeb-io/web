@@ -69,7 +69,18 @@ export function canKeep(scheduled: ScheduledDeletion, nowMs = Date.now()): boole
   return nowMs < Date.parse(scheduled.cancelUntil)
 }
 
+/** The server deletes at `shredAfter` and tries again every hour, so well past it something is in the way. */
+const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000
+
+/** Null while the deletion still has to come. */
+function overdueText(scheduled: ScheduledDeletion, nowMs = Date.now()): string | null {
+  if (nowMs < Date.parse(scheduled.shredAfter) + OVERDUE_AFTER_MS) return null
+  return `Your account was due to be deleted on ${formatDay(scheduled.shredAfter)}, but that has not happened yet. Do you still have a subscription, also through Apple? Cancel it, and the deletion goes on by itself. Otherwise write to support@beebeeb.io.`
+}
+
 export function scheduledText(scheduled: ScheduledDeletion, nowMs?: number): string {
+  const overdue = overdueText(scheduled, nowMs)
+  if (overdue) return overdue
   const what = `Your account and everything in it is scheduled for deletion on ${formatDay(scheduled.shredAfter)}.`
   return canKeep(scheduled, nowMs)
     ? `${what} You can keep it until ${formatDue(scheduled.cancelUntil)}. Was this not you? Keep your account, then change your password.`
@@ -78,6 +89,8 @@ export function scheduledText(scheduled: ScheduledDeletion, nowMs?: number): str
 
 /** In the place of the form that asks for a deletion, once one is scheduled. */
 export function alreadyScheduledText(scheduled: ScheduledDeletion, nowMs?: number): string {
+  const overdue = overdueText(scheduled, nowMs)
+  if (overdue) return `You do not have to ask again. ${overdue}`
   const what = `You do not have to ask again: your account is scheduled for deletion on ${formatDay(scheduled.shredAfter)}.`
   return canKeep(scheduled, nowMs) ? `${what} Changed your mind? Press Keep my account at the top of this page.` : what
 }

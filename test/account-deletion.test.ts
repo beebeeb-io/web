@@ -84,3 +84,15 @@ test('the texts name both dates, and offer to keep the account only while that w
   expect(scheduledText(SCHEDULED, after)).toContain('The time to keep it has passed')
   expect(alreadyScheduledText(SCHEDULED, after)).not.toContain('Keep my account')
 })
+
+test('well past the day, the texts say it has not happened and what to do', () => {
+  const day = Date.parse(SCHEDULED.shredAfter)
+  expect(scheduledText(SCHEDULED, day)).toContain('The time to keep it has passed')
+  const late = day + 3 * 60 * 60 * 1000
+  for (const text of [scheduledText(SCHEDULED, late), alreadyScheduledText(SCHEDULED, late)]) {
+    expect(text).toContain(`was due to be deleted on ${formatDay(SCHEDULED.shredAfter)}, but that has not happened yet`)
+    expect(text).toContain('also through Apple')
+    expect(text).toContain('support@beebeeb.io')
+    expect(text).not.toContain('is scheduled for deletion')
+  }
+})
