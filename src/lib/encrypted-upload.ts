@@ -38,7 +38,7 @@ import {
   type ContentPin,
 } from './crypto'
 import type { StreamingEncryptor } from './crypto-stream-encrypt'
-import { abandonUpload, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
+import { abandonUpload, ApiError, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { lookupOwnRow } from './stored-row'
 import { withNetworkRetry } from './net-retry'
@@ -815,7 +815,13 @@ async function uploadFileWith(
   // again from chunk 0 (with a fresh encryptor) after a re-init.
   async function transferAndComplete(): Promise<DriveFile> {
     // The key goes first, on every attempt: a file that lands in a shared folder is one its people can open.
-    if (sharedFolderContext) await addSharedFolderKey(sharedFolderContext, serverFileId, false, activeFileKey, signal)
+    if (sharedFolderContext) {
+      await addSharedFolderKey(sharedFolderContext, serverFileId, false, activeFileKey, signal).catch((err: unknown) => {
+        // The server no longer has the file of a stored session: start over, never resume it.
+        if (resumingStoredFrames && err instanceof ApiError && err.status === 400) throw new SessionRestartRequired()
+        throw err
+      })
+    }
 
     let completedChunks = skipChunks.size
 
