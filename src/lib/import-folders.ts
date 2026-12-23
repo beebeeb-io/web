@@ -32,6 +32,7 @@ import { ownedItem, type NewItemIdHandle } from './owned-item'
 import { deriveFileKey, encryptFilename, serializeEncryptedBlob, zeroize } from './crypto'
 import { encryptedUpload } from './encrypted-upload'
 import { errorRetryable } from './user-friendly-error'
+import type { DropAnchor } from './publish-anchor'
 
 export interface ImportFolderTree {
   /**
@@ -52,6 +53,8 @@ export interface ImportFolderTreeOptions {
   onFolderFailed?: (folderPath: string, error: unknown) => void
   /** The folder the tree is made in; the drive's root when left out. */
   rootParentId?: string
+  /** Where the user was when they dropped this tree; an import has none and publishes nothing. */
+  anchor?: DropAnchor
   /** Seals a folder's name; the plain file-name form by default. */
   sealName?: typeof encryptFilename
   /** Called once for each folder that was created. */
@@ -104,6 +107,7 @@ export function createImportFolderTree(
           nameKey,
           masterKey: master(),
           newItemId,
+          anchor: options.anchor,
         })
         options.onFolderCreated?.({ id: folder.id, path: key, name, parentId })
         return folder.id

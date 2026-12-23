@@ -19,6 +19,7 @@ import { sharedFoldersEnabled } from './use-feature-flag'
 import { withNetworkRetry } from './net-retry'
 import {
   canPublishAnchored,
+  type DropAnchor,
   deferPublish,
   dropDeferredForItems,
   localStorageQueue,
@@ -100,6 +101,8 @@ export async function createOwnerFolder(args: {
   masterKey?: Uint8Array
   /** The core-minted id this folder was named under, with its tag (L13/F9). */
   newItemId?: { idText: string; tag: Uint8Array }
+  /** Set for a folder inside a dropped one. */
+  anchor?: DropAnchor
 }): Promise<DriveFile> {
   // F9: a caller that mints through core keeps the tag, so a retried create
   // proves the same id instead of a JS v4 with no provenance. `resume` checks
@@ -139,7 +142,7 @@ export async function createOwnerFolder(args: {
   if (args.parentId && args.nameKey && args.masterKey) {
     // Review F2: same L15 (b)3 rule as an owner upload. Only this tab's own
     // click trail may publish the name-key wrap; a create from a site that did
-    // not show R (an import, a drop) is owner-only — nothing is sent, and
+    // not show R (an import) is owner-only — nothing is sent, and
     // nothing is queued. Only an ANCHORED create whose destination is not yet
     // proven is deferred.
     await publishOrDeferOwnerUpload({
@@ -148,6 +151,7 @@ export async function createOwnerFolder(args: {
       fileId: created.id,
       fileKey: args.nameKey,
       isFolder: true,
+      anchor: args.anchor,
     })
   }
   return created
@@ -310,8 +314,10 @@ export async function publishOrDeferOwnerUpload(args: {
   fileId: string
   fileKey: Uint8Array
   isFolder?: boolean
+  /** Set for everything inside a dropped folder: where the user was at the drop. */
+  anchor?: DropAnchor
 }): Promise<'published' | 'deferred' | 'not_published'> {
-  const { masterKey, parentId, fileId, fileKey, isFolder = false } = args
+  const { masterKey, parentId, fileId, fileKey, isFolder = false, anchor } = args
   if (!(await sharedFoldersEnabled())) return 'not_published'
   const root = await sharedRootFor(parentId, parentId)
   if (!root) return 'not_published'
@@ -319,7 +325,7 @@ export async function publishOrDeferOwnerUpload(args: {
   // owner-only. It is NOT deferred: deferral is only for an anchored create
   // whose destination is still unproven (a pinned folder), and a queued row is
   // published later without the user ever having seen R.
-  if (!canPublishAnchored(parentId, root)) return 'not_published'
+  if (!(anchor ? anchor.trail.includes(root) : canPublishAnchored(parentId, root))) return 'not_published'
   if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'not_published'
   // L15 (b)2: the root is the one this client can PROVE it holds — the custody
   // key unwrapped with the master key — never merely the id the server's parent
@@ -328,9 +334,11 @@ export async function publishOrDeferOwnerUpload(args: {
   const folderKey = await folderKeyForRoot(masterKey, root)
   if (!folderKey) return 'not_published'
   try {
-    if (!(await destinationProven(masterKey, parentId, root, folderKey))) {
+    const place = `${root}/${parentId}`
+    if (!anchor?.proven.has(place) && !(await destinationProven(masterKey, parentId, root, folderKey))) {
       return deferOwnerCreate(fileId, parentId, root)
     }
+    anchor?.proven.add(place)
     await publishOwnerUploadKey(parentId, fileId, fileKey, isFolder, { rootId: root, folderKey })
     return 'published'
   } finally {

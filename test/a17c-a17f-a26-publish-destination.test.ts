@@ -195,7 +195,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
 }))
 
 const { publishOrDeferOwnerUpload } = await import('../src/lib/owner-upload-key')
-const { noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
+const { dropAnchor, noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
   await import('../src/lib/publish-anchor')
 const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
 const adoption = await import('../src/lib/owner-adoption')
@@ -227,12 +227,13 @@ function reset(): void {
   adoption.clearSharedFolderLookups()
 }
 
-async function create(parentId: string, fileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') {
+async function create(parentId: string, fileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', anchor?: ReturnType<typeof dropAnchor>) {
   return publishOrDeferOwnerUpload({
     masterKey: MASTER,
     parentId,
     fileId,
     fileKey: new Uint8Array(32).fill(9),
+    anchor,
   })
 }
 
@@ -290,6 +291,27 @@ describe('A17f: no removed trigger anchors a publish', () => {
     expect(published).toHaveLength(1)
     expect(published[0].folderId).toBe(ROOT)
     expect(readDeferredPublishes(store)).toEqual([])
+  })
+})
+
+describe('a folder dropped into the shared folder', () => {
+  const FILE_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+  test('its files publish into the new folder nobody clicked, also after the user moved on; the folder is proven once', async () => {
+    noteFolderClick(ROOT)
+    noteUrlFolder(ROOT)
+    const anchor = dropAnchor(ROOT)
+    noteUrlFolder(OUTSIDE)
+    expect(await create(DEST, undefined, anchor)).toBe('published')
+    expect(await create(DEST, FILE_2, anchor)).toBe('published')
+    expect(published).toHaveLength(2)
+    expect(inventoryReads).toBe(1)
+  })
+
+  test('dropped where the user did not click through the shared folder: nothing is published', async () => {
+    noteUrlFolder(ROOT)
+    expect(await create(DEST, undefined, dropAnchor(ROOT))).toBe('not_published')
+    expect(published).toEqual([])
   })
 })
 

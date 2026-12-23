@@ -5,7 +5,8 @@ import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
 import { useBrowseFiles, type FolderFile } from '../../components/upload-zone'
 import type { UploadItem } from '../../components/upload-progress'
-import type { DriveFile, StorageUsage } from '../../lib/api'
+import { getFile, type DriveFile, type StorageUsage } from '../../lib/api'
+import { contentKeyBytes } from '../../lib/request-row'
 import type { DedupWarning } from './drive-banners'
 import type { useKeys } from '../../lib/key-context'
 import type { useSearchIndex } from '../../hooks/use-search-index'
@@ -20,6 +21,7 @@ import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
 import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
 import { encryptedDownload } from '../../lib/encrypted-download'
 import { publishOrDeferOwnerUpload } from '../../lib/owner-upload-key'
+import { dropAnchor, type DropAnchor } from '../../lib/publish-anchor'
 import { createImportFolderTree } from '../../lib/import-folders'
 import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
 import { bulkToast } from '../../lib/bulk-toast'
@@ -81,6 +83,8 @@ export interface FolderUpload extends UploadPlace {
   sent: Map<FolderFile, SentUpload>
   /** The folders made so far; a retry puts the rest in the same ones. */
   folders: ReturnType<typeof createImportFolderTree>
+  /** Where the user was at the drop: what lets a shared folder's members open what is in it. */
+  anchor: DropAnchor
 }
 
 /** What an upload card needs to run (again). */
@@ -244,6 +248,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
           setPausedUploads((prev) => (prev.some((u) => u.fileId === match.fileId) ? prev : [...prev, match]))
           showToast({ icon: 'upload', title: 'Upload not restarted', description: sharedParentFailureMessage(err), danger: true })
           continue
+        }
+        // A new file in somebody else's folder needs an id of the kind its owner opens a wrapped key for.
+        if (sharedFolderContext && plan.kind === 'restart-new') {
+          const newItemId = await ownedItem.mint(getMasterKey(), 'foreign')
+          plan = { ...plan, fileId: newItemId.idText, newItemId }
         }
         if (plan.kind !== 'resume') {
           showToast({
@@ -668,7 +677,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const landed = upload.sent && !replaceFileId ? await newFileThatLanded(upload.sent) : null
       const identity = replaceFileId || landed ? null : await mintUploadIdentity(getMasterKey(), 'owner')
       const fileId = replaceFileId ?? landed?.id ?? identity!.idText
-      const fileKey = identity?.fileKey ?? (await getFileKey(fileId))
+      // A file a guest or member added is not sealed under a key of its id.
+      const fileKey = identity?.fileKey ?? (replaceFileId && (await ownedItem.isForeign(replaceFileId).catch(() => false))
+        ? contentKeyBytes(await getFileKeyForFile(await getFile(replaceFileId)))
+        : await getFileKey(fileId))
       let arrived = landed !== null
       let replaceOf: { nameEncrypted: string } | undefined
       let baseVersionNumber: number | undefined
@@ -908,6 +920,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
 
     const place = currentPlace()
+    const anchor = dropAnchor(place.parentId)
     const upload: FolderUpload = {
       kind: 'folder',
       rootName: folderFiles[0].relativePath.split('/')[0],
@@ -915,8 +928,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
       arrived: [],
       unreadable,
       sent: new Map(),
+      anchor,
       folders: createImportFolderTree(() => getMasterKey(), {
         rootParentId: place.parentId,
+        anchor,
         sealName: encryptFileMetadata,
         onFolderCreated: (folder) => {
           indexFile(folder.id, {
@@ -1094,6 +1109,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
       }
     }
     upload.sent.delete(ff)
+    if (parentId) {
+      // The file is in; what goes wrong here must not send it again.
+      const id = fileId
+      await getFileKey(id)
+        .then((fileKey) => publishOrDeferOwnerUpload({ masterKey: getMasterKey(), parentId, fileId: id, fileKey, anchor: upload.anchor }))
+        .catch(() => {})
+    }
     indexFile(fileId, {
       name: ff.file.name,
       path: indexPath(upload, folderPath),
