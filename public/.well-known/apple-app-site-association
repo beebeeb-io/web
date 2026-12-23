@@ -1,6 +1,6 @@
 {
   "webcredentials": {
-    "apps": ["R8352WDJJR.io.beebeeb.app"]
+    "apps": ["R8352WDJJR.io.beebeeb.app", "R8352WDJJR.io.beebeeb.twofa"]
   },
   "applinks": {
     "apps": [],
@@ -8,6 +8,10 @@
       {
         "appID": "R8352WDJJR.io.beebeeb.app",
         "paths": ["/s/*", "/share/*", "/invite/*", "/recover-with-phrase"]
+      },
+      {
+        "appID": "R8352WDJJR.io.beebeeb.twofa",
+        "paths": ["/account/delete/confirm", "/cli-auth"]
       }
     ]
   }
