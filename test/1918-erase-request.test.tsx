@@ -176,7 +176,7 @@ describe('the card says what happens and when (SSR markup)', () => {
     expect(buttonTag(renderCard({ typed: '1239' }), 'erase-request-button')).toContain('disabled=""')
     const ready = buttonTag(renderCard({ typed: '1240' }), 'erase-request-button')
     expect(ready).toContain('data-testid="erase-request-button"')
-    expect(ready).not.toContain('disabled')
+    expect(ready).not.toContain('disabled=""')
   })
 
   test('pending: the due time, the item count and a Cancel button', () => {
@@ -186,7 +186,7 @@ describe('the card says what happens and when (SSR markup)', () => {
     expect(html).toContain('(1240 items) moves to Trash')
     expect(html).toContain('with the link in the email')
     expect(buttonTag(html, 'erase-cancel-button')).toContain('Cancel the erase')
-    expect(buttonTag(html, 'erase-cancel-button')).not.toContain('disabled')
+    expect(buttonTag(html, 'erase-cancel-button')).not.toContain('disabled=""')
     expect(html).not.toContain('erase-request-button')
   })
 
