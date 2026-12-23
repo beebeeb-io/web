@@ -168,6 +168,15 @@ export function cardTrialView(doc: OnboardingDocument | null | undefined): CardT
   return { lengthDays, methods: known, checkoutEndpoint: sameOriginApiPath(endpoint) }
 }
 
+/**
+ * True when the server says it starts no trial of either kind for this account, so no page may
+ * offer one. An email that is not confirmed yet is no refusal: confirming it opens the trial.
+ */
+export function trialsClosed(doc: OnboardingDocument | null | undefined): boolean {
+  const offer = trialOfferView(doc)
+  return offer?.kind === 'unavailable' && offer.reason !== 'email_unverified' && !cardTrialView(doc)
+}
+
 /** The method to submit: the picked one while the server advertises it, else the first advertised. */
 export function effectiveCardMethod<M extends 'creditcard' | 'ideal'>(card: CardTrialView | null, picked: M): M | 'creditcard' | 'ideal' {
   return card && !card.methods.includes(picked) ? card.methods[0] : picked

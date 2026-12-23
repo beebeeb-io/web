@@ -38,7 +38,7 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
 import { useCanBuy } from '../hooks/use-can-buy'
 import { holdsWebPlan, purchaseGate, type PurchaseGate } from '../lib/can-buy'
-import { cardTrialView, noCardTrialStatus, trialOfferView } from '../lib/no-card-trial'
+import { noCardTrialStatus, trialsClosed } from '../lib/no-card-trial'
 
 type BillingCycle = 'monthly' | 'yearly'
 
@@ -399,9 +399,7 @@ export function Pricing() {
       ? 'checking'
       : accountGate
   // The server's own word on trials wins: when it starts none for this account, no button offers one.
-  const trialOffer = trialOfferView(accountDocument)
-  const trialClosed =
-    trialOffer?.kind === 'unavailable' && trialOffer.reason !== 'email_unverified' && !cardTrialView(accountDocument)
+  const trialClosed = trialsClosed(accountDocument)
   const [checkout, setCheckout] = useState<{ plan: PlanDef; title: string } | null>(null)
   function recheckPurchase() {
     recheck()

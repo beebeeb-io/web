@@ -294,7 +294,7 @@ test.describe('0905 14-day free trial — web UI (UNIT C)', () => {
     // Task 2164: the subtext is trialTermsLine — the mandate line unless the account document
     // offers the no-card trial (then "No card or iDEAL needed to start"). This spec's server has
     // no onboarding offer, so the mandate line shows.
-    await expect(page.getByText('14-day free trial. Card or iDEAL needed to start. No charge until day 15; cancel any time before.').first()).toBeVisible()
+    await expect(page.getByText('14-day free trial, up to 25 GB. Card or iDEAL needed to start. No charge until day 15; cancel any time before.').first()).toBeVisible()
     await page.screenshot({ path: 'e2e/screenshots/0905-gate1-start-trial-cta.png', fullPage: true })
   })
 
