@@ -196,6 +196,7 @@ function VersionsTab({
 
 // ─── Encrypted note section (server-synced, E2EE) ────────────────────────────
 
+const NOTE_NOT_SAVED = 'Your note was not saved. To try again, click in the note and then next to it.'
 const NOTE_NOT_OPENED = "This note could not be opened, so you can't change it now. Close these details and open them again."
 
 function EncryptedNoteSection({
@@ -276,10 +277,10 @@ function EncryptedNoteSection({
       savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
     } catch (err) {
       // A refused owner is permanent: say so. A read-only or unchecked row
-      // says so too. Anything else (network) fails silently and the user can
-      // retry by blurring again.
+      // says so too. Anything else (no connection, no key here) can be tried
+      // again by leaving the box once more.
       if (err instanceof UnverifiedFileMetadataError) setRefused(true)
-      else setWriteRefusal(ownerWriteRefusal(err))
+      else setWriteRefusal(ownerWriteRefusal(err) ?? NOTE_NOT_SAVED)
     } finally {
       setSaving(false)
     }
