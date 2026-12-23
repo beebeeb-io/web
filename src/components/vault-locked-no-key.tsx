@@ -425,7 +425,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
             ? 'Entering it unlocks this device and re-secures the vault under your new password.'
             : 'Entering it opens the vault for this session only; sign in again with your new password to keep it on this device.'}
         </p>
-        <p className="text-[11px] text-ink-4 leading-relaxed mt-1.5">
+        <p className="text-[11px] text-ink-3 leading-relaxed mt-1.5">
           Only ever enter your master key on <span className="font-mono">beebeeb.io</span> —
           never in an email, never on another site.
         </p>
@@ -454,7 +454,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           erase the files, or delete the account. Each asks for its
           confirmation first.
         </p>
-        <p className="text-[12px] text-ink-4 leading-relaxed mb-4">
+        <p className="text-[12px] text-ink-3 leading-relaxed mb-4">
           We can't show a readable list of your files here — names are
           encrypted — so per-file deletion isn't offered in this state. Use
           Erase all files to move everything to Trash, or unlock with your
@@ -535,9 +535,9 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           ) : deletion.sent ? (
             <>
               <div className="mb-2.5">
-                <DeleteRequestSent linkExpiresAt={deletion.sent.linkExpiresAt} />
+                <DeleteRequestSent sent={deletion.sent} />
               </div>
-              <BBButton type="button" size="sm" onClick={deletion.ask} disabled={deletion.sending}>
+              <BBButton type="button" size="sm" onClick={deletion.askNewLink} disabled={deletion.sending}>
                 {deletion.sending ? 'Sending…' : 'Ask for a new link'}
               </BBButton>
             </>
@@ -554,7 +554,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
                   placeholder="DELETE"
                   className="font-mono font-semibold"
                 />
-                <p className="text-[11px] text-ink-4 mt-1">Type DELETE to confirm</p>
+                <p className="text-[11px] text-ink-3 mt-1">Type DELETE to confirm</p>
               </div>
               <BBCheckbox
                 checked={accountGate}

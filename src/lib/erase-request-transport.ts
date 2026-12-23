@@ -56,18 +56,18 @@ export async function postEraseRequestOnce(
   return postConfirmedOnce('/api/v1/account/erase-request', { confirm_count: confirmCount }, confirmToken, deps)
 }
 
-/** The same single POST for any route that spends the `X-Confirm-Token` on the first attempt. */
+/** The same single POST for any route that spends the `X-Confirm-Token` on the first attempt. `null`: the route takes none. */
 export async function postConfirmedOnce(
   path: string,
   payload: unknown,
-  confirmToken: string,
+  confirmToken: string | null,
   deps: OnceDeps = {},
 ): Promise<unknown> {
   const doFetch = deps.fetchImpl ?? fetch
   const token = deps.token === undefined ? getToken() : deps.token
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-Confirm-Token': confirmToken,
+    ...(confirmToken !== null && { 'X-Confirm-Token': confirmToken }),
     ...(deps.extraHeaders ?? { ...provenanceHeaders(), ...expectedUserHeaders() }),
   }
   if (token) headers['Authorization'] = `Bearer ${token}`

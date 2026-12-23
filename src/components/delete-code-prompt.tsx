@@ -26,13 +26,14 @@ export function DeleteCodePrompt({ open, busy, ranOut, onSubmit, onClose }: Dele
   const ready = isPlausibleSecondFactorCode(code) && !busy
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" onClick={onClose}>
       <div className="absolute inset-0 bg-ink/20" />
       <div
         ref={trapRef}
         role="dialog"
         aria-modal="true"
         aria-label="Enter your two-factor code"
+        aria-describedby="delete-code-text"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose()
@@ -51,7 +52,7 @@ export function DeleteCodePrompt({ open, busy, ranOut, onSubmit, onClose }: Dele
           </div>
         </div>
         <div className="p-xl">
-          <p className="text-[12.5px] text-ink-2 leading-relaxed mb-md">
+          <p id="delete-code-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-md">
             {ranOut && 'The code you typed has run out. '}
             Enter the 6-digit code from your authenticator app, or an 8-digit backup code. A backup
             code works once.

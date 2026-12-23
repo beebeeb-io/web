@@ -108,7 +108,7 @@ export function keepRefusal(err: unknown): { message: string; askAgain?: boolean
   const status = err instanceof ApiError ? err.status : 0
   const code = err instanceof ApiError ? err.code : undefined
   if (code === 'confirmation_required') {
-    return { askAgain: true, message: 'That took too long, so nothing changed. Enter your password again to keep your account.' }
+    return { askAgain: true, message: 'That took too long, so nothing changed. Confirm again that it is you, to keep your account.' }
   }
   if (code === 'delete_not_scheduled') {
     return { message: 'We could not stop the deletion. Write to support@beebeeb.io.' }

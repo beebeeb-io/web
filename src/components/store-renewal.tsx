@@ -1,12 +1,12 @@
 // A plan that renews through Apple does not stop with the account: the sentence that says so, and the notice before a deletion is asked for.
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE } from '../lib/account-delete-link'
 import { createPressGate } from '../lib/press-gate'
 
-/** `before`: the deletion is still to be asked for or confirmed. */
-export function StoreRenewalText({ before = false }: { before?: boolean }) {
+/** `before`: the deletion is still to be asked for or confirmed. `onLink`: may stop the press on the link. */
+export function StoreRenewalText({ before = false, onLink }: { before?: boolean; onLink?: (event: MouseEvent) => void }) {
   return (
     <>
       {before ? STORE_RENEWAL_TEXT_BEFORE : STORE_RENEWAL_TEXT}{' '}
@@ -14,6 +14,7 @@ export function StoreRenewalText({ before = false }: { before?: boolean }) {
         href={APPLE_SUBSCRIPTIONS_URL}
         target="_blank"
         rel="noopener noreferrer"
+        onClick={onLink}
         className="text-amber-deep font-medium hover:underline"
         data-testid="store-renewal-link"
       >
@@ -33,7 +34,8 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
   const trapRef = useFocusTrap<HTMLDivElement>(open)
   const [gate] = useState(() => createPressGate())
 
-  // It opens where the code prompt's red button was: the second half of a double press does not go on.
+  // It opens where the code prompt's red button was, with the focus on the link: the second half of a
+  // double press or a held Enter key does nothing.
   useEffect(() => {
     if (open) gate.pause()
   }, [open, gate])
@@ -52,6 +54,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose()
+          if (event.key === 'Enter' && event.repeat) event.preventDefault()
         }}
         className="relative w-full max-w-[420px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
         data-testid="store-renewal-notice"
@@ -66,7 +69,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
         </div>
         <div className="p-xl">
           <p id="store-renewal-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-lg">
-            <StoreRenewalText before />
+            <StoreRenewalText before onLink={(event) => gate.isPaused() && event.preventDefault()} />
           </p>
           <div className="flex justify-end gap-2">
             <BBButton size="md" onClick={onClose}>

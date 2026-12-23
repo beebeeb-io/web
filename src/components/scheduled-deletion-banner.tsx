@@ -8,7 +8,7 @@ import { cancelAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { accountDeletion, canKeep, keepRefusal, scheduledText, useScheduledDeletion } from '../lib/account-deletion'
 
-const STEP_UP_TEXT = 'Enter your password to keep your account. The deletion is then cancelled.'
+const STEP_UP_TEXT = 'Confirm that it is you to keep your account. The deletion is then cancelled.'
 
 export function ScheduledDeletionBanner() {
   const { user } = useAuth()

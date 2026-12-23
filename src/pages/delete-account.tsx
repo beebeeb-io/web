@@ -13,14 +13,13 @@ const deletionItems: [string, string][] = [
   ['All files and versions', 'Encrypted blobs shredded from all regions'],
   ['All shared links', 'Links stop working'],
   ['Access for team members', 'All workspace memberships revoked'],
-  ['Audit logs', 'Retained 12 months per GDPR Art. 17'],
 ]
 
 export function DeleteAccount() {
   const navigate = useNavigate()
   const [confirmation, setConfirmation] = useState('')
   const [understood, setUnderstood] = useState(false)
-  const { ask, sending, sent, error, scheduled, dialogs } = useDeleteRequest()
+  const { ask, askNewLink, sending, sent, error, scheduled, dialogs } = useDeleteRequest()
 
   const canAsk = confirmation === 'DELETE' && understood && !sending
 
@@ -31,7 +30,7 @@ export function DeleteAccount() {
         {/* Header */}
         <div className="px-xl py-lg border-b border-line">
           <div className="flex items-center gap-2">
-            <Icon name="trash" size={14} className="text-red" />
+            <Icon name="trash" size={14} className="text-red-text" />
             <h2 className="text-lg font-bold text-ink">Delete your account</h2>
           </div>
           {!scheduled && (
@@ -47,13 +46,13 @@ export function DeleteAccount() {
             <p className="mb-lg text-[13px] text-ink-2 leading-relaxed">{alreadyScheduledText(scheduled)}</p>
           ) : sent ? (
             <div className="mb-lg">
-              <DeleteRequestSent linkExpiresAt={sent.linkExpiresAt} />
+              <DeleteRequestSent sent={sent} />
             </div>
           ) : (
             <>
               {/* Warning banner */}
               <div className="px-3.5 py-3 rounded-lg border border-red-border bg-red-bg mb-lg">
-                <p className="text-[12.5px] leading-relaxed text-red">
+                <p className="text-[12.5px] leading-relaxed text-red-text">
                   {DELETE_AFTER_CONFIRM}
                 </p>
               </div>
@@ -75,6 +74,10 @@ export function DeleteAccount() {
                     <span className="text-[11px] font-mono text-ink-3">{detail}</span>
                   </div>
                 ))}
+                <p className="mt-2 text-[12.5px] text-ink-3 leading-relaxed">
+                  What we keep: invoices and payment records for as long as the law requires, and some log lines about
+                  your account, such as the proof that you asked for the deletion.
+                </p>
               </div>
 
               {/* Type DELETE */}
@@ -122,7 +125,7 @@ export function DeleteAccount() {
               {sent || scheduled ? 'Back' : 'Cancel'}
             </BBButton>
             {scheduled ? null : sent ? (
-              <BBButton size="lg" className="flex-1 justify-center" onClick={ask} disabled={sending}>
+              <BBButton size="lg" className="flex-1 justify-center" onClick={askNewLink} disabled={sending}>
                 {sending ? 'Sending...' : 'Ask for a new link'}
               </BBButton>
             ) : (

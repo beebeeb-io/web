@@ -160,7 +160,18 @@ export async function requestAccountDeletion(
   deps?: OnceDeps,
 ): Promise<{ linkExpiresAt: string | null }> {
   const payload = { ...(code && { code: code.trim() }), ...(storeRenewalKnown && { store_renewal_known: true }) }
-  const body = await postConfirmedOnce('/api/v1/auth/account/delete-request', payload, confirmToken, deps)
+  return emailedLink(await postConfirmedOnce('/api/v1/auth/account/delete-request', payload, confirmToken, deps))
+}
+
+/**
+ * `POST /api/v1/auth/account/delete-resend`: a new link for the deletion that was asked for, without
+ * the password or a code. The link sent before works until the new email is out. Sent once.
+ */
+export async function resendAccountDeletion(deps?: OnceDeps): Promise<{ linkExpiresAt: string | null }> {
+  return emailedLink(await postConfirmedOnce('/api/v1/auth/account/delete-resend', {}, null, deps))
+}
+
+function emailedLink(body: unknown): { linkExpiresAt: string | null } {
   const answer = body as { email_link_sent?: unknown; link_expires_at?: unknown } | null
   if (answer?.email_link_sent !== true) throw new ApiError('Unexpected answer.', 0)
   return { linkExpiresAt: typeof answer.link_expires_at === 'string' ? answer.link_expires_at : null }

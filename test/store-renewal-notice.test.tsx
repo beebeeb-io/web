@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { DeleteCodePrompt } from '../src/components/delete-code-prompt'
 import { StoreRenewalNotice } from '../src/components/store-renewal'
 
 const render = (open: boolean) =>
@@ -24,18 +25,29 @@ test('going on sends what was typed again, now with the answer, and a new ask st
   const src = readFileSync(path.resolve(import.meta.dir, '../src/components/delete-request.tsx'), 'utf8')
   const goOn = src.slice(src.indexOf('const goOn'), src.indexOf('return {\n    ask'))
   expect(goOn.indexOf('storeRenewalKnown.current = true')).toBeLessThan(goOn.indexOf('void send(token, code)'))
-  expect(goOn).not.toContain('setStepUpText')
+  // A confirmation that ran out: the password first and nothing is sent; the code comes after it, once.
+  expect(goOn).toMatch(/if \(!confirmationStillWorks\(confirmedAt\.current\)\) setStepUpText\(STEP_UP_AGAIN_TEXT\)\s+else if \(code/)
+  expect(src).toMatch(/onConfirmed=\{\(token, method\) => \{\s+confirmedAt\.current = Date\.now\(\)\s+setStepUpText\(null\)/)
   expect(src.match(/storeRenewalKnown\.current = true/g)).toHaveLength(1)
   // A code that ran out: the prompt opens with the same confirm token and nothing is sent.
   expect(goOn).toMatch(
-    /if \(code && !codeStillWorks\(code, typedAt\)\) \{\s+setCodeRanOut\(true\)\s+setTokenForCode\(token\)\s+\} else void send\(token, code\)/,
+    /else if \(code && !codeStillWorks\(code, typedAt\)\) \{\s+setCodeRanOut\(true\)\s+setTokenForCode\(token\)\s+\} else void send\(token, code\)/,
   )
   expect(src).toMatch(/ask: \(\) => \{[\s\S]*?storeRenewalKnown\.current = false/)
 })
 
-test('"go on" does nothing in the first second after the notice opens; Cancel, Escape and the link do', () => {
+test('"go on" and the link do nothing in the first second after the notice opens, and a held Enter key never; Cancel and Escape work', () => {
   const src = readFileSync(path.resolve(import.meta.dir, '../src/components/store-renewal.tsx'), 'utf8')
   expect(src).toMatch(/if \(open\) gate\.pause\(\)\n\s+\}, \[open, gate\]\)/)
-  expect(src.match(/gate\.isPaused\(\)/g)).toHaveLength(1)
+  expect(src.match(/gate\.isPaused\(\)/g)).toHaveLength(2)
   expect(src).toContain('onClick={() => !gate.isPaused() && onContinue()}')
+  expect(src).toContain('onLink={(event) => gate.isPaused() && event.preventDefault()}')
+  expect(src).toContain("if (event.key === 'Enter' && event.repeat) event.preventDefault()")
+})
+
+test('the code dialog is described by its text, also when the code ran out, and keeps off the edges', () => {
+  const html = renderToStaticMarkup(<DeleteCodePrompt open busy={false} ranOut onSubmit={() => {}} onClose={() => {}} />)
+  expect(html).toContain('aria-describedby="delete-code-text"')
+  expect(html).toMatch(/<p id="delete-code-text"[^>]*>The code you typed has run out\. /)
+  expect(html).toMatch(/^<div class="fixed inset-0[^"]* px-4"/)
 })

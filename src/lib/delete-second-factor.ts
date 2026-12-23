@@ -14,12 +14,22 @@ export function codeStillWorks(code: string, typedAt: number, now = Date.now()):
   return code.trim().length === 8 || now - typedAt < CODE_LASTS_MS
 }
 
+/** A confirmation (password or passkey) works for 5 minutes; the rest is for the way there. */
+const CONFIRMATION_LASTS_MS = 4 * 60_000
+
+/** Whether a confirmation given at `confirmedAt` can still be sent. */
+export function confirmationStillWorks(confirmedAt: number, now = Date.now()): boolean {
+  return now - confirmedAt < CONFIRMATION_LASTS_MS
+}
+
 export interface DeleteRefusal {
   message: string
   /** Start over with the password: every try spends the confirmation, also a refused one. */
   askAgain?: boolean
   /** The account has a second factor this app did not know of. */
   needsCode?: boolean
+  /** The link sent before does not work any more: only a full ask gets a new one. */
+  linkGone?: boolean
   /** A deletion is scheduled already. */
   scheduled?: boolean
   /** A subscription is in the way that is cancelled on our billing page. */
@@ -28,8 +38,12 @@ export interface DeleteRefusal {
   storeRenews?: boolean
 }
 
-/** What a request for the deletion email that did not succeed means, in words for the person. */
-export function deleteRefusal(err: unknown): DeleteRefusal {
+/**
+ * What a request for the deletion email that did not succeed means, in words for the person.
+ * `resend`: a new link for a deletion asked for before, which leaves the earlier link alone until the
+ * new email is out. A full ask replaces the earlier link first.
+ */
+export function deleteRefusal(err: unknown, resend = false): DeleteRefusal {
   const status = err instanceof ApiError ? err.status : 0
   const code = err instanceof ApiError ? err.code : undefined
   switch (code) {
@@ -42,7 +56,7 @@ export function deleteRefusal(err: unknown): DeleteRefusal {
         message: 'Your account has two-factor authentication. Enter your password again, then the code.',
       }
     case 'confirmation_required':
-      return { askAgain: true, message: 'That took too long, so no email was sent. Enter your password again.' }
+      return { askAgain: true, message: 'That took too long, so no email was sent. Confirm again that it is you.' }
     case 'delete_request_rate_limited':
       return {
         message:
@@ -63,7 +77,17 @@ export function deleteRefusal(err: unknown): DeleteRefusal {
       // The message is for when the notice was already read and the answer stays the same.
       return { storeRenews: true, message: `No email was sent. ${STORE_RENEWAL_TEXT} Stop it there first, then ask again.` }
     case 'delete_email_failed':
-      return { message: 'We could not send the email. Nothing changed. Try again later.' }
+      return {
+        message: resend
+          ? 'We could not send a new email. The link we sent before still works. Try again later.'
+          : 'We could not send the email. Nothing is deleted. If we sent you a link before, it does not work any more. Try again later.',
+      }
+    case 'delete_link_invalid':
+      return {
+        linkGone: true,
+        message:
+          'The link we sent does not work any more. Confirm that it is you, then we email you a new one. Nothing is deleted until you confirm with that link.',
+      }
     case 'impersonated_session_blocked':
       return { message: 'An account cannot be deleted from a support session.' }
   }

@@ -4,21 +4,30 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteCodePrompt } from './delete-code-prompt'
 import { StoreRenewalNotice } from './store-renewal'
-import { requestAccountDeletion } from '../lib/api'
+import { requestAccountDeletion, resendAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
 import { accountDeletion, useScheduledDeletion, type ScheduledDeletion } from '../lib/account-deletion'
-import { codeStillWorks, deleteRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
+import { codeStillWorks, confirmationStillWorks, deleteRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
 import { formatDue } from '../lib/erase-request'
 
-const STEP_UP_TEXT = 'Enter your password. We then email you a link to confirm. Nothing is deleted until you confirm with that link.'
+const STEP_UP_TEXT = 'Confirm that it is you. We then email you a link to confirm the deletion. Nothing is deleted until you confirm with that link.'
+const STEP_UP_AGAIN_TEXT = 'That took a while, so no email was sent yet. Confirm again that it is you.'
+
+export interface SentLink {
+  linkExpiresAt: string | null
+  /** It took the place of a link sent before. */
+  again?: boolean
+}
 
 export interface DeleteRequest {
   /** Opens the password step. */
   ask: () => void
+  /** Once an email went out: a new link, without the password or a code. */
+  askNewLink: () => void
   sending: boolean
   /** The last email that went out, or null. */
-  sent: { linkExpiresAt: string | null } | null
+  sent: SentLink | null
   error: DeleteRefusal | null
   /** A deletion that is confirmed already: there is nothing to ask for. */
   scheduled: ScheduledDeletion | null
@@ -34,6 +43,8 @@ export function useDeleteRequest(): DeleteRequest {
   const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
   const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
+  /** When the person last confirmed with the password or a passkey. */
+  const confirmedAt = useRef(0)
   const [needsCode, setNeedsCode] = useState(false)
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState<DeleteRequest['sent']>(null)
@@ -73,12 +84,35 @@ export function useDeleteRequest(): DeleteRequest {
     }
   }
 
+  const askNewLink = async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setSending(true)
+    setError(null)
+    try {
+      setSent({ ...(await resendAccountDeletion()), again: true })
+    } catch (err) {
+      const refusal = deleteRefusal(err, true)
+      if (!refusal.linkGone) setError(refusal)
+      // The link ran out, or it was used: then the deletion is scheduled and there is nothing to ask.
+      else if (!user || !(await accountDeletion.refresh(user.user_id))) {
+        setSent(null)
+        storeRenewalKnown.current = false
+        setStepUpText(refusal.message)
+      }
+    } finally {
+      inFlight.current = false
+      setSending(false)
+    }
+  }
+
   const goOn = () => {
     if (!storeNotice) return
     const { token, code, typedAt } = storeNotice
     storeRenewalKnown.current = true
     setStoreNotice(null)
-    if (code && !codeStillWorks(code, typedAt)) {
+    if (!confirmationStillWorks(confirmedAt.current)) setStepUpText(STEP_UP_AGAIN_TEXT)
+    else if (code && !codeStillWorks(code, typedAt)) {
       setCodeRanOut(true)
       setTokenForCode(token)
     } else void send(token, code)
@@ -91,6 +125,7 @@ export function useDeleteRequest(): DeleteRequest {
       storeRenewalKnown.current = false
       setStepUpText(STEP_UP_TEXT)
     },
+    askNewLink: () => void askNewLink(),
     sending,
     sent,
     error,
@@ -102,6 +137,7 @@ export function useDeleteRequest(): DeleteRequest {
           description={stepUpText ?? undefined}
           submitLabel="Continue"
           onConfirmed={(token, method) => {
+            confirmedAt.current = Date.now()
             setStepUpText(null)
             setCodeRanOut(false)
             if ((user?.totp_enabled || needsCode) && method !== 'passkey') setTokenForCode(token)
@@ -123,10 +159,10 @@ export function useDeleteRequest(): DeleteRequest {
 }
 
 /** What the person reads once the email is out. Takes the focus, so it is read aloud. */
-export function DeleteRequestSent({ linkExpiresAt }: { linkExpiresAt: string | null }) {
+export function DeleteRequestSent({ sent }: { sent: SentLink }) {
   const { user } = useAuth()
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => ref.current?.focus(), [])
+  useEffect(() => ref.current?.focus(), [sent])
   return (
     <div
       ref={ref}
@@ -135,11 +171,12 @@ export function DeleteRequestSent({ linkExpiresAt }: { linkExpiresAt: string | n
       data-testid="delete-request-sent"
     >
       <p className="font-medium text-ink">
-        Check your email. We sent a link to <span className="break-all">{user?.email ?? 'your email address'}</span>.
+        Check your email. We sent a {sent.again ? 'new link' : 'link'} to <span className="break-all">{user?.email ?? 'your email address'}</span>.
       </p>
       <p>
         Nothing is deleted until you open that link and press Delete my account. You stay signed in.
-        {linkExpiresAt && ` The link works until ${formatDue(linkExpiresAt)}.`}
+        {sent.linkExpiresAt && ` The link works until ${formatDue(sent.linkExpiresAt)}.`}
+        {sent.again && ' The link we sent before does not work any more.'}
       </p>
       <p>{DELETE_AFTER_CONFIRM}</p>
       <p>No email? Look in your spam folder, or ask for a new link. The new link replaces this one.</p>

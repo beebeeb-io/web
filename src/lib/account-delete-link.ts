@@ -12,7 +12,7 @@ import { rateLimitPauseMs } from './rate-limit-backoff'
 
 /** What happens after the link is confirmed. One sentence, the same on every page that names a deletion. */
 export const DELETE_AFTER_CONFIRM =
-  'After you confirm, your account keeps working as usual on every device for 30 days. Until an hour before the end you can change your mind with the same link. After that, everything is deleted and nothing can bring it back, not you, not Beebeeb.'
+  'After you confirm, your account keeps working as usual on every device for 30 days. Until an hour before the end you can change your mind with the same link. After that, your account and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.'
 
 /** A plan that renews through Apple goes on after the account is gone. The same words on every page that names a deletion. */
 export const STORE_RENEWAL_TEXT =

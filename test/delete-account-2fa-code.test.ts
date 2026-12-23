@@ -1,9 +1,9 @@
 /** Asking for the account-deletion email: what is sent, once, and what each answer says. */
 import { describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
-import { requestAccountDeletion } from '../src/lib/api-account'
+import { requestAccountDeletion, resendAccountDeletion } from '../src/lib/api-account'
 import { STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
-import { codeStillWorks, deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+import { codeStillWorks, confirmationStillWorks, deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
 
 function recorder(status: number, body: unknown) {
   const calls: Array<{ url: string; init: RequestInit }> = []
@@ -51,6 +51,23 @@ describe('requestAccountDeletion', () => {
   })
 })
 
+describe('resendAccountDeletion', () => {
+  test('one POST to delete-resend, without a confirm token or a code', async () => {
+    const { calls, deps } = recorder(200, SENT)
+    expect(await resendAccountDeletion(deps)).toEqual({ linkExpiresAt: SENT.link_expires_at })
+    expect(calls.length).toBe(1)
+    expect(calls[0].url).toBe('http://test.local/api/v1/auth/account/delete-resend')
+    expect('X-Confirm-Token' in (calls[0].init.headers as Record<string, string>)).toBe(false)
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({})
+  })
+
+  test('a lost answer is not sent again', async () => {
+    const lost = recorder(0, null)
+    await expect(resendAccountDeletion(lost.deps)).rejects.toMatchObject({ status: 0 })
+    expect(lost.calls.length).toBe(1)
+  })
+})
+
 describe('deleteRefusal', () => {
   const of = (status: number, code?: string) => deleteRefusal(new ApiError('x', status, code))
 
@@ -71,8 +88,29 @@ describe('deleteRefusal', () => {
     expect(of(409, 'delete_already_scheduled').message).toContain('Keep my account')
     expect(of(429, 'delete_request_rate_limited').message).toContain('less than a minute ago')
     expect(of(429, 'too_many_requests').message).toContain('no email was sent')
-    expect(of(502, 'delete_email_failed').message).toContain('Nothing changed')
     for (const r of [of(409, 'delete_subscription_active'), of(429, 'delete_request_rate_limited')]) expect(r.askAgain).toBeUndefined()
+  })
+
+  test('a refused email says what is true about the link sent before', () => {
+    const failed = new ApiError('x', 502, 'delete_email_failed')
+    expect(deleteRefusal(failed).message).toContain('If we sent you a link before, it does not work any more.')
+    expect(deleteRefusal(failed, true).message).toContain('The link we sent before still works.')
+  })
+
+  test('only a link that is gone leads from a resend to a full ask', () => {
+    expect(deleteRefusal(new ApiError('x', 404, 'delete_link_invalid'), true).linkGone).toBe(true)
+    for (const [status, code] of [[429, 'delete_request_rate_limited'], [502, 'delete_email_failed'], [404, undefined], [0, undefined]] as const) {
+      expect(deleteRefusal(new ApiError('x', status, code), true).linkGone).toBeUndefined()
+    }
+  })
+
+  test('no text asks for a password somebody may not have, except after a code', () => {
+    expect(of(403, 'confirmation_required').message).not.toContain('password')
+  })
+
+  test('a confirmation is used again only while the server still takes it', () => {
+    expect(confirmationStillWorks(1000, 240_999)).toBe(true)
+    expect(confirmationStillWorks(1000, 241_000)).toBe(false)
   })
 
   test('a plan through Apple shows the notice and does not start over', () => {
