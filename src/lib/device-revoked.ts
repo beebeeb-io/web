@@ -13,6 +13,10 @@ import { isApiRequest } from './rate-limit-backoff'
 export const DEVICE_REVOKED_NOTICE =
   'This browser was signed out from another device. Sign in again to continue. You need your master key to open your files here. Anything you had typed but not saved was not kept.'
 
+/** The session that ended was a support view; the vault in this browser is the colleague's own. */
+export const SUPPORT_ENDED_NOTICE =
+  'The support session has ended. The files of your own account in this browser were not touched. Sign in again to continue.'
+
 /** The account pages hold no keys. */
 export const DEVICE_REVOKED_ACCOUNT_NOTICE =
   'This browser was signed out from another device. Sign in again to continue.'

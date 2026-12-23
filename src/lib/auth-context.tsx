@@ -38,6 +38,7 @@ import {
   signOutLocally,
 } from './account-inactive'
 import { registerDeviceRevokedHandler } from './device-revoked'
+import { clearSupportView, isSupportSession, noteSupportSession } from './impersonation-context'
 import { clearHeldCoupon } from './coupon'
 import { clearAllDismissed } from './onboarding/notice-dismissal'
 import { resetRegionStore } from './use-region-choices'
@@ -98,6 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setUser = useCallback((u: AuthUser | null) => {
     const before = getAuthStamp()
     setAuthIdentity(u?.user_id ?? null)
+    if (u) noteSupportSession(u.is_impersonation === true)
     if (getAuthStamp().generation !== before.generation) resetDirectSession()
     setUserState(u)
   }, [])
@@ -125,7 +127,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAllDismissed()
         resetRegionStore()
       },
-      logoutCleanup: () => onLogoutCallback?.(),
+      // A support view that ended: the keys and the vault in this browser are the colleague's own.
+      logoutCleanup: () => (isSupportSession() ? clearSupportView() : onLogoutCallback?.()),
       clearUser: () => setUser(null),
     }),
     [setUser],
@@ -159,7 +162,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       bumpAuthGeneration()
       // The ended cookie stays in the browser, so every later page load hears this again. Say it
       // only while there is something to sign out; the cleanup below removes the email.
-      if (stamp.userId || getEmail()) markSignedOut('device_revoked')
+      if (stamp.userId || getEmail()) markSignedOut(isSupportSession() ? 'support_ended' : 'device_revoked')
       void signOutLocally(signOutDeps)
     })
     return () => registerDeviceRevokedHandler(null)

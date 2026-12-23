@@ -50,8 +50,8 @@ export function isAccountSuspendedError(err: unknown): boolean {
 
 // ── page-load store ─────────────────────────────────────────────────────────
 
-/** Why this page load signed the login out: the account is not active, or another device ended it. */
-export type SignedOutReason = 'inactive' | 'device_revoked'
+/** Why this page load signed the login out: the account is not active, or another device ended it (`support_ended`: a support view). */
+export type SignedOutReason = 'inactive' | 'device_revoked' | 'support_ended'
 
 let signedOut: SignedOutReason | null = null
 const listeners = new Set<() => void>()

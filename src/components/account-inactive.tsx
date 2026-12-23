@@ -8,7 +8,7 @@
 import { useNavigate } from 'react-router-dom'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShellFrame } from './auth-shell-frame'
-import { DEVICE_REVOKED_NOTICE } from '../lib/device-revoked'
+import { DEVICE_REVOKED_NOTICE, SUPPORT_ENDED_NOTICE } from '../lib/device-revoked'
 import {
   ACCOUNT_INACTIVE_NOTICE,
   ACCOUNT_INACTIVE_SUPPORT_EMAIL,
@@ -25,6 +25,7 @@ import {
 export function SignedOutInactiveNotice({ deviceRevokedCopy = DEVICE_REVOKED_NOTICE }: { deviceRevokedCopy?: string }) {
   const reason = useSignedOutReason()
   if (!reason) return null
+  const copy = { inactive: ACCOUNT_INACTIVE_NOTICE, device_revoked: deviceRevokedCopy, support_ended: SUPPORT_ENDED_NOTICE }[reason]
   return (
     <div
       role="status"
@@ -32,7 +33,7 @@ export function SignedOutInactiveNotice({ deviceRevokedCopy = DEVICE_REVOKED_NOT
       data-testid={reason === 'inactive' ? 'account-inactive-notice' : 'device-revoked-notice'}
     >
       <Icon name="info" size={14} className="text-ink-3 shrink-0 mt-[2px]" />
-      <p className="text-[12.5px] text-ink-2 leading-relaxed">{reason === 'inactive' ? ACCOUNT_INACTIVE_NOTICE : deviceRevokedCopy}</p>
+      <p className="text-[12.5px] text-ink-2 leading-relaxed">{copy}</p>
     </div>
   )
 }

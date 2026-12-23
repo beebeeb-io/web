@@ -5,6 +5,42 @@ import { clearToken, getMe } from './api'
 
 const IMPERSONATING_EMAIL_KEY = 'bb_impersonating_email'
 const IMPERSONATING_ADMIN_ID_KEY = 'bb_impersonating_admin_id'
+const SUPPORT_VIEW_ENDED = 'beebeeb:support-view-ended'
+
+/**
+ * Whether the login the server last confirmed in this browser was a support view. Every tab shares
+ * the session, so this is kept per browser: when that session ends, the vault stored here is the
+ * colleague's own and stays, in every tab and after a reload.
+ */
+const SUPPORT_SESSION_KEY = 'bb_support_session'
+
+export function noteSupportSession(support: boolean): void {
+  try {
+    if (support) localStorage.setItem(SUPPORT_SESSION_KEY, '1')
+    else localStorage.removeItem(SUPPORT_SESSION_KEY)
+  } catch {
+    /* no storage: a sign-out then clears everything, as for any login */
+  }
+}
+
+export function isSupportSession(): boolean {
+  try {
+    return localStorage.getItem(SUPPORT_SESSION_KEY) !== null
+  } catch {
+    return false
+  }
+}
+
+/** The support view is over: this tab's markers go, and the banner with them. */
+export function clearSupportView(): void {
+  try {
+    sessionStorage.removeItem(IMPERSONATING_EMAIL_KEY)
+    sessionStorage.removeItem(IMPERSONATING_ADMIN_ID_KEY)
+    window.dispatchEvent(new Event(SUPPORT_VIEW_ENDED))
+  } catch {
+    /* no storage or no window: there was no marker */
+  }
+}
 
 /**
  * Task 1693 (Part A): is THIS tab currently inside an admin impersonation
@@ -83,6 +119,12 @@ export function ImpersonationProvider({ children }: { children: ReactNode }) {
   const [impersonatingEmail, setImpersonatingEmail] = useState<string | null>(() => {
     return sessionStorage.getItem(IMPERSONATING_EMAIL_KEY)
   })
+
+  useEffect(() => {
+    const ended = () => setImpersonatingEmail(null)
+    window.addEventListener(SUPPORT_VIEW_ENDED, ended)
+    return () => window.removeEventListener(SUPPORT_VIEW_ENDED, ended)
+  }, [])
 
   // If the email marker isn't set (e.g. the admin landed in this tab via a
   // direct link without going through /auth/impersonate, or sessionStorage
