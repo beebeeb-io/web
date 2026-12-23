@@ -152,8 +152,14 @@ async function signInElsewhere(browser: Browser, baseURL: string, email: string)
   await page.getByPlaceholder('Your password').fill(PW)
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
   const deletedCopy = page.getByText(/This account was deleted on/)
+  // A browser without the vault key asks for the 12 words: the sign-in went through (the address stays /login).
+  const newDevice = page.getByText('Set up this device')
   await expect
-    .poll(async () => (await deletedCopy.count()) > 0 || new URL(page.url()).pathname !== '/login', { timeout: 30_000 })
+    .poll(
+      async () =>
+        (await deletedCopy.count()) > 0 || (await newDevice.count()) > 0 || new URL(page.url()).pathname !== '/login',
+      { timeout: 30_000 },
+    )
     .toBe(true)
   const result = (await deletedCopy.count()) > 0 ? 'deleted' : 'signed-in'
   await context.close()
@@ -317,6 +323,7 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     await page.waitForTimeout(28_000)
     await notice(page).getByRole('button', { name: 'I know, go on', exact: true }).click()
     await expect(codeDialog(page)).toHaveCount(1)
+    await expect(codeDialog(page).getByText('The code you typed has run out.')).toHaveCount(1)
     await expect(passwordDialog(page)).toHaveCount(0)
     await page.waitForTimeout(1_000)
     expect(sent.length).toBe(1)
@@ -386,7 +393,7 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     })
     await link.goto(`/account/delete/confirm#t=${token}`)
 
-    const said = link.locator('p', { hasText: BEFORE })
+    const said = link.locator('p:not([role=status])', { hasText: BEFORE })
     await expect(said).toHaveText(`${BEFORE} ${LINK}`, { useInnerText: true, timeout: 15_000 })
     await expect(said.getByRole('link', { name: LINK })).toHaveAttribute('href', APPLE_URL)
     const red = link.getByTestId('account-delete-confirm')
@@ -410,7 +417,7 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     const again = await context.newPage()
     await again.route('**/dev/auto-login', (r) => r.fulfill({ status: 404 }))
     await again.goto(`/account/delete/confirm#t=${token}`)
-    const still = again.locator('p', { hasText: SENTENCE })
+    const still = again.locator('p:not([role=status])', { hasText: SENTENCE })
     await expect(still).toHaveText(`${SENTENCE} ${LINK}`, { useInnerText: true, timeout: 15_000 })
     await expect(again.getByText(/Your account is not deleted yet\./)).toHaveCount(0)
     await again.screenshot({ path: shotPath('link-reopened-scheduled.png'), fullPage: true })
