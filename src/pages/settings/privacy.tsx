@@ -20,6 +20,7 @@ import {
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { useAuth } from '../../lib/auth-context'
+import { DELETE_AFTER_CONFIRM } from '../../lib/account-delete-link'
 import { useFrozen } from '../../hooks/use-frozen'
 import {
   dataExportDownloadFilename,
@@ -388,7 +389,7 @@ function DeleteAccountCard() {
       <div className="flex items-start justify-between gap-4">
         <div className="flex-1 min-w-0">
           <p className="text-[13px] text-ink-2 leading-relaxed">
-            Permanently deletes your account and all your data. It can't be restored by you or by Beebeeb.
+            We email you a link to confirm. Nothing is deleted until you confirm with that link. {DELETE_AFTER_CONFIRM}
           </p>
           <p className="text-[11px] text-ink-4 mt-2">GDPR Article 17 — right to erasure.</p>
         </div>

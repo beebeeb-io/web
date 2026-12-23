@@ -10,6 +10,10 @@ import { getApiUrl } from '@beebeeb/shared'
 import type { LinkDeps } from './erase-request-link'
 import { rateLimitPauseMs } from './rate-limit-backoff'
 
+/** What happens after the link is confirmed. One sentence, the same on every page that names a deletion. */
+export const DELETE_AFTER_CONFIRM =
+  'After you confirm, your account keeps working as usual on every device for 30 days. Until an hour before the end you can change your mind with the same link. After that, everything is deleted and nothing can bring it back, not you, not Beebeeb.'
+
 /** Why a call did not get through. `no-answer`: it may have arrived, so the outcome is unknown. */
 export type DeleteLinkProblem = 'offline' | 'rate-limited' | 'no-answer'
 

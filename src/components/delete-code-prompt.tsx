@@ -8,13 +8,11 @@ import { isPlausibleSecondFactorCode } from '../lib/delete-second-factor'
 interface DeleteCodePromptProps {
   open: boolean
   busy: boolean
-  /** The server's refusal of the last code, shown under the field; null when there is none. */
-  error: string | null
   onSubmit: (code: string) => void
   onClose: () => void
 }
 
-export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: DeleteCodePromptProps) {
+export function DeleteCodePrompt({ open, busy, onSubmit, onClose }: DeleteCodePromptProps) {
   const [code, setCode] = useState('')
   const trapRef = useFocusTrap<HTMLDivElement>(open)
 
@@ -63,7 +61,6 @@ export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: Delet
             autoComplete="one-time-code"
             placeholder="123456"
             autoFocus
-            error={error ?? undefined}
             className="mb-lg font-mono"
           />
           <div className="flex justify-end gap-2">
@@ -76,7 +73,7 @@ export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: Delet
               onClick={() => onSubmit(code.trim())}
               disabled={!ready}
             >
-              {busy ? 'Deleting...' : 'Delete account'}
+              {busy ? 'Sending...' : 'Email me the link'}
             </BBButton>
           </div>
         </div>

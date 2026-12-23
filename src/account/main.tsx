@@ -2,6 +2,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { getApiUrl, initTelemetry, setClientInfo, setApiUrl } from '@beebeeb/shared'
+import { installDeviceRevokedWatch } from '../lib/device-revoked'
 import { installRateLimitBackoff } from '../lib/rate-limit-backoff'
 import { API_URL } from './api'
 import { AccountApp } from './app'
@@ -20,7 +21,9 @@ initTelemetry({
   environment: import.meta.env.PROD ? 'production' : 'development',
 })
 
-installRateLimitBackoff(new URL(getApiUrl(), window.location.href).origin)
+const apiOrigin = new URL(getApiUrl(), window.location.href).origin
+installRateLimitBackoff(apiOrigin)
+installDeviceRevokedWatch(apiOrigin)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

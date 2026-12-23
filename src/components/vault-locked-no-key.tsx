@@ -7,18 +7,16 @@ import { EraseRequestCard } from './erase-request-card'
 import { RestoreFromErase } from './restore-from-erase'
 import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
-import { DeleteCodePrompt } from './delete-code-prompt'
-import { classifyDeleteError } from '../lib/delete-second-factor'
+import { DeleteRequestSent, useDeleteRequest } from './delete-request'
+import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { DeviceProvision } from './device-provision'
 import { prepareInPlacePhraseUnlock } from '../lib/locked-phrase-unlock'
 import {
-  ApiError,
   cancelEraseRequest,
   cancelSubscription,
   createEraseRequest,
-  deleteAccountPermanently,
   getEraseRequest,
 } from '../lib/api'
 import {
@@ -73,8 +71,9 @@ import { clearPostResetLock } from '../lib/post-reset-lock'
  *          all apps should just not delete random stuff" — this supersedes the
  *          1704 open-question #7 default ("explicit confirmation, no time
  *          delay"); the screen no longer calls /files/permanent at all.
- *        - Delete account       — existing account deletion step-up (the fresh
- *          password works for it); ends logged out.
+ *        - Delete account       — password step-up (the fresh password works
+ *          for it), then the email with the link that confirms it. Nothing is
+ *          deleted here and the person stays signed in.
  *
  * Per-file blind deletion is deliberately NOT offered: file names are
  * encrypted (ciphertext) and a row of unidentifiable deletions is not honest
@@ -103,7 +102,7 @@ interface VaultLockedNoKeyProps {
 }
 
 export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: VaultLockedNoKeyProps) {
-  const { logout, user } = useAuth()
+  const { user } = useAuth()
   const { discardStalePasswordVault } = useKeys()
   const navigate = useNavigate()
   // Task 1810 round 2 (P2-3): with no password in hand the phrase screen is
@@ -148,13 +147,10 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
   // ── exit 3: delete account ──
   const [accountGate, setAccountGate] = useState(false)
   const [accountConfirm, setAccountConfirm] = useState('')
-  const [accountState, setAccountState] = useState<ExitState>('idle')
-  const [accountError, setAccountError] = useState('')
+  const deletion = useDeleteRequest()
 
-  // The one step-up dialog: 'erase' files the erase request; 'account' opens
-  // the account-deletion flow.
-  type StepUpKind = 'erase' | 'account'
-  const [stepUpKind, setStepUpKind] = useState<StepUpKind | null>(null)
+  // The password step of the erase request (the deletion has its own dialogs).
+  const [eraseStepUpOpen, setEraseStepUpOpen] = useState(false)
 
   const handleCancelSubscription = useCallback(async () => {
     if (!cancelGate || cancelState === 'working') return
@@ -372,58 +368,17 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     )
     : null
 
-  const [pendingDeleteToken, setPendingDeleteToken] = useState<string | null>(null)
-  const [deleteCodeError, setDeleteCodeError] = useState<string | null>(null)
-
-  const runAccountDeletion = useCallback(async (token: string, code?: string) => {
-    setAccountState('working')
-    setAccountError('')
-    setDeleteCodeError(null)
-    try {
-      await deleteAccountPermanently('DELETE', token, code)
-      // Same sign-out routine as the settings delete-account page: the
-      // account is gone server-side; clear the client session/key state and
-      // leave. Ends logged-out, exactly as the ruling requires.
-      await logout()
-      navigate('/login', { replace: true })
-    } catch (e) {
-      const verdict = classifyDeleteError(
-        e instanceof ApiError ? e.status : undefined,
-        e instanceof ApiError ? e.code : undefined,
-        e instanceof Error ? e.message : 'Deleting the account failed. Try again.',
-        code !== undefined,
-      )
-      if (verdict.restartStepUp) setPendingDeleteToken(null)
-      if (!verdict.restartStepUp && code !== undefined) setDeleteCodeError(verdict.message)
-      else setAccountError(verdict.message)
-      setAccountState('error')
-    }
-  }, [logout, navigate])
-
   const handleStepUpConfirmed = useCallback((token: string) => {
-    const kind = stepUpKind
-    setStepUpKind(null)
-    if (kind === 'erase') void runEraseRequest(token)
-    if (kind === 'account') {
-      if (user?.totp_enabled) {
-        setDeleteCodeError(null)
-        setPendingDeleteToken(token)
-      } else {
-        void runAccountDeletion(token)
-      }
-    }
-  }, [stepUpKind, runEraseRequest, runAccountDeletion, user?.totp_enabled])
-
-  const handleStepUpClosed = useCallback(() => {
-    setStepUpKind(null)
-  }, [])
+    setEraseStepUpOpen(false)
+    void runEraseRequest(token)
+  }, [runEraseRequest])
 
   const handleTryPreviousPassword = useCallback(() => {
     clearPostResetLock()
     onTryPreviousPassword?.()
   }, [onTryPreviousPassword])
 
-  const canDeleteAccount = accountGate && accountConfirm === 'DELETE' && accountState !== 'working'
+  const canDeleteAccount = accountGate && accountConfirm === 'DELETE' && !deletion.sending
 
   if (phraseInPlace) {
     return (
@@ -556,7 +511,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           retentionDays={eraseStatus?.trash_retention_days ?? 30}
           typed={eraseTyped}
           onTypedChange={setEraseTyped}
-          onRequest={() => setStepUpKind('erase')}
+          onRequest={() => setEraseStepUpOpen(true)}
           onCancel={() => void handleEraseCancel()}
           onRetryLoad={() => void loadEraseStatus()}
           busy={eraseBusy}
@@ -574,12 +529,21 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
             <Icon name="users" size={13} className="text-ink-3 shrink-0" />
             <span className="text-[13px] font-medium text-ink">Delete account</span>
           </div>
-          <p className="text-[12px] text-ink-3 leading-relaxed mb-2.5">
-            Cancels the subscription, deletes the account, and signs you out.
-            Encrypted data is shredded within 30 days. You can't sign back in.
-          </p>
-          {accountState !== 'done' && (
+          {deletion.sent ? (
             <>
+              <div className="mb-2.5">
+                <DeleteRequestSent linkExpiresAt={deletion.sent.linkExpiresAt} />
+              </div>
+              <BBButton type="button" size="sm" onClick={deletion.ask} disabled={deletion.sending}>
+                {deletion.sending ? 'Sending…' : 'Ask for a new link'}
+              </BBButton>
+            </>
+          ) : (
+            <>
+              <p className="text-[12px] text-ink-3 leading-relaxed mb-2.5">
+                We email you a link to confirm. Nothing is deleted until you confirm with that link.{' '}
+                {DELETE_AFTER_CONFIRM} If you have a subscription, cancel it first.
+              </p>
               <div className="mb-2">
                 <BBInput
                   value={accountConfirm}
@@ -595,41 +559,27 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
                 label="I understand my files cannot be recovered after deletion."
                 className="mb-2.5"
               />
-              <BBButton
-                type="button"
-                variant="danger"
-                size="sm"
-                onClick={() => setStepUpKind('account')}
-                disabled={!canDeleteAccount}
-              >
-                {accountState === 'working' ? 'Deleting…' : 'Delete permanently'}
+              <BBButton type="button" variant="danger" size="sm" onClick={deletion.ask} disabled={!canDeleteAccount}>
+                {deletion.sending ? 'Sending…' : 'Email me the link'}
               </BBButton>
             </>
           )}
-          {accountState === 'error' && <p className="text-[12px] text-red-text mt-2">{accountError}</p>}
+          {deletion.error && (
+            <p role="alert" className="text-[12px] text-red-text mt-2">
+              {deletion.error.message}
+            </p>
+          )}
         </div>
       </div>
 
-      <DeleteCodePrompt
-        open={pendingDeleteToken !== null}
-        busy={accountState === 'working'}
-        error={deleteCodeError}
-        onSubmit={(code) => pendingDeleteToken && void runAccountDeletion(pendingDeleteToken, code)}
-        onClose={() => setPendingDeleteToken(null)}
-      />
+      {deletion.dialogs}
 
       <StepUpAuth
-        open={stepUpKind !== null}
-        description={
-          stepUpKind === 'account'
-            ? 'Enter your password to delete your account. This cannot be undone.'
-            : `Enter your password to request the erase. We then email you a link to confirm it: nothing moves unless you do, and then not for ${eraseStatus?.cooldown_hours ?? 72} hours.`
-        }
-        submitLabel={
-          stepUpKind === 'account' ? 'Delete account' : 'Request erase'
-        }
+        open={eraseStepUpOpen}
+        description={`Enter your password to request the erase. We then email you a link to confirm it: nothing moves unless you do, and then not for ${eraseStatus?.cooldown_hours ?? 72} hours.`}
+        submitLabel="Request erase"
         onConfirmed={handleStepUpConfirmed}
-        onClose={handleStepUpClosed}
+        onClose={() => setEraseStepUpOpen(false)}
       />
     </AuthShell>
   )

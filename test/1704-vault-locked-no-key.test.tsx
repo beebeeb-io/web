@@ -122,7 +122,7 @@ afterEach(() => {
 function makeApiSpies(statusGate?: Promise<void>) {
   return {
     cancelSubscription: mock(async () => ({ message: 'nope' })),
-    deleteAccountPermanently: mock(async () => ({ message: 'nope', shred_after: 'nope' })),
+    requestAccountDeletion: mock(async () => ({ linkExpiresAt: null })),
     listAllFiles: mock(async () => [] as Array<{ id: string }>),
     bulkTrashFiles: mock(async (_ids: string[]) => ({})),
     bulkPermanentDelete: mock(async (_ids: string[], _t: string) => {}),
@@ -291,7 +291,7 @@ describe('task 1704 SLICE 2: ProtectedRoute routes the fresh-password/no-key cas
     // Rendering the surface fired ZERO api calls — every exit waits for its
     // explicit confirmation gate:
     expect(spies.cancelSubscription).not.toHaveBeenCalled()
-    expect(spies.deleteAccountPermanently).not.toHaveBeenCalled()
+    expect(spies.requestAccountDeletion).not.toHaveBeenCalled()
     expect(spies.bulkTrashFiles).not.toHaveBeenCalled()
     expect(spies.bulkPermanentDelete).not.toHaveBeenCalled()
     expect(spies.confirmAction).not.toHaveBeenCalled()
@@ -498,7 +498,9 @@ describe('task 1704 SLICE 2: VaultLockedNoKey copy + explicit confirmation gates
     expect(html).toContain('Delete account')
     expect(html).toContain('Type DELETE to confirm')
     expect(html).toContain('I understand my files cannot be recovered after deletion.')
-    expect(html).toContain('Delete permanently')
+    expect(html).toContain('Email me the link')
+    expect(html).toContain('Nothing is deleted until you confirm with that link.')
+    expect(html).not.toContain('signs you out')
   })
 
   test('honest explanation of why per-file blind deletion is NOT offered', async () => {

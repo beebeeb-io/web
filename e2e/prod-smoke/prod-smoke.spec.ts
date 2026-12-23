@@ -17,6 +17,8 @@ import {
   type VerificationCodeSource,
 } from './helpers'
 
+import { askToDeleteAccount, closeAccountNow } from '../helpers/close-account'
+
 /**
  * Task 1495 — scripted production smoke: the whole account lifecycle driven
  * through the REAL UI (no dev auto-login, no API shortcuts except where a
@@ -328,7 +330,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
   })
 
   test('10. delete the account; afterwards login fails and the API returns 401', async () => {
-    test.setTimeout(45_000)
+    test.setTimeout(90_000)
 
     // Capture a session token minted from the CURRENT (post-password-change,
     // test 8) cookie session, and prove it's valid, BEFORE triggering
@@ -361,16 +363,17 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
       200,
     )
 
-    await page.goto('/settings/delete-account')
-    await expect(page.getByText(/Delete your account/i)).toBeVisible({ timeout: 10_000 })
+    // The app asks for the confirmation email: nothing is deleted and nobody is signed out.
+    await askToDeleteAccount(page, PASSWORD_CHANGED)
+    await expect(page.getByTestId('delete-request-sent')).toBeVisible({ timeout: 15_000 })
+    const askedMe = await page.request.get(`${CLI_API_URL}/api/v1/auth/me`, {
+      headers: { Authorization: `Bearer ${freshSessionToken}` },
+    })
+    expect(askedMe.status(), 'asking for the email must leave the account signed in').toBe(200)
 
-    await page.getByPlaceholder('DELETE').fill('DELETE')
-    await page.getByRole('checkbox', { name: /files are encrypted and cannot be recovered/i }).click()
-    await page.getByRole('button', { name: /^delete permanently$/i }).click()
-
-    await expect(page.getByRole('dialog', { name: /confirm your identity/i })).toBeVisible({ timeout: 10_000 })
-    await page.getByLabel(/^password$/i).fill(PASSWORD_CHANGED)
-    await page.getByRole('button', { name: /^delete account$/i }).click()
+    // This run has no mailbox to open the link from: close the throwaway account now.
+    await closeAccountNow(page, PASSWORD_CHANGED, CLI_API_URL)
+    await page.goto('/logout')
     await page.waitForURL(/\/login/, { timeout: 15_000 })
 
     // (a) the UI: logging back in with the deleted account's credentials must fail.

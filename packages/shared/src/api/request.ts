@@ -228,6 +228,12 @@ export async function request<T>(
       if (code === 'opaque_ksf_outdated') {
         throw new ApiError(message, 401, code)
       }
+      // This device was signed out from another one, and the app already acted on that (it moved
+      // the login stamp): not an expiry on top of it. An app that does not act on it, or a login
+      // that is still current, takes the ordinary path below.
+      if (code === 'device_revoked' && !isCurrentAuthStamp(authStamp)) {
+        throw new ApiError(message, 401, code)
+      }
       // Only treat a 401 as session EXPIRY (→ global handler → /login) when a
       // session plausibly existed (bearer token, or a confirmed auth this
       // page-load). An anonymous 401 — e.g. a logged-out visitor on a public
