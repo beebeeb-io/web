@@ -18,7 +18,7 @@ import type { useToast } from '../../components/toast'
 import { timeAgo } from '../../components/file-list'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../../lib/new-folder'
 import { moveToast } from '../../lib/bulk-toast'
-import { createOwnerFolder, moveOwnerItems } from '../../lib/owner-upload-key'
+import { createOwnerFolder, moveOwnerItems, publishForMembers } from '../../lib/owner-upload-key'
 import { ownedItem } from '../../lib/owned-item'
 import { foldName, NewDocumentNameClashError } from '../../lib/new-document'
 import { blankDocumentBytes } from '../../lib/office/blank-documents'
@@ -29,7 +29,7 @@ import { decryptFileMetadata, encryptFileMetadata, serializeEncryptedBlob } from
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { deleteFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
 import { noteDriveFolderClick, publishDeferredOnAnchoredSite } from '../../lib/drive-anchors'
-import { dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
+import { dropAnchor, dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 
 export interface DriveCommandsParams {
   keys: ReturnType<typeof useKeys>
@@ -166,6 +166,8 @@ export function useDriveCommands(params: DriveCommandsParams) {
     // A tab handle, not the create id: the id is minted in core below, after
     // this function has already returned to the click that opened the tab.
     const tabToken = crypto.randomUUID()
+    // Where the person is now: they may open another folder while it is made.
+    const anchor = dropAnchor(currentParentId)
     let tab: Window | null = null
     if (type.editor === 'office') {
       tab = window.open('', `bb-office-${tabToken}`)
@@ -221,6 +223,15 @@ export function useDriveCommands(params: DriveCommandsParams) {
           undefined,
           { newItemId },
         )
+        if (currentParentId) {
+          await publishForMembers({
+            parentId: currentParentId,
+            fileId: created.id,
+            keys: async () => ({ masterKey: getMasterKey(), fileKey }),
+            anchor,
+            say: showToast,
+          })
+        }
         const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')
         const now = new Date().toISOString()
         indexFile(created.id, {

@@ -15,12 +15,13 @@ import { adoptForeignTreeBeforeMove, assertNoSeenCustodyAbove, folderKeyForRoot,
 import { fromBase64, zeroize } from './crypto'
 import { isSealedName } from './sealed-name'
 import { ownedItem, type KeyOrigin } from './owned-item'
-import { sharedFoldersEnabled } from './use-feature-flag'
+import { sharedFoldersEnabled, sharedFoldersEnabledForWrite } from './use-feature-flag'
 import { withNetworkRetry } from './net-retry'
 import {
-  canPublishAnchored,
+  type DeferredPublish,
   type DropAnchor,
   deferPublish,
+  dropAnchor,
   dropDeferredForItems,
   localStorageQueue,
   readDeferredPublishes,
@@ -67,21 +68,10 @@ export async function publishOwnerUploadKey(
   }
   const root = proven.rootId
   const folderKey = proven.folderKey
-  try {
-    await publishSharedFolderKeys(root, [{
-      file_id: fileId,
-      encrypted_file_key: await sealChildKey(folderKey, { rootId: root, itemId: fileId, isFolder }, fileKey),
-    }])
-  } catch (error) {
-    // A server without the route (405) or without the custody row (404) cannot
-    // take the wrap; the upload itself succeeded and the owner can open it.
-    // Any other failure is real and fails the upload, like an invite's wrap.
-    if (error instanceof ApiError && (error.status === 405 || error.status === 404)) {
-      console.warn('[upload] shared-folder key not published', { status: error.status })
-      return
-    }
-    throw error
-  }
+  await publishSharedFolderKeys(root, [{
+    file_id: fileId,
+    encrypted_file_key: await sealChildKey(folderKey, { rootId: root, itemId: fileId, isFolder }, fileKey),
+  }])
 }
 
 /**
@@ -303,10 +293,21 @@ async function adoptBeforeLeavingRoot(args: {
 }
 
 /**
+ * - `published`: the people in the shared folder can open the item.
+ * - `deferred`: not yet; it is tried again (`flushDeferredOwnerPublishes`).
+ * - `not_published`: it is in a shared folder, and only the owner can open it.
+ * - `not_shared`: the item is not in a shared folder.
+ * - `unchecked`: whether the folder is shared could not be looked up. An
+ *   anchored create is looked at again with the deferred ones.
+ */
+export type OwnerPublishOutcome = 'published' | 'deferred' | 'not_published' | 'not_shared' | 'unchecked'
+
+/**
  * L15 (2275) publish-or-defer for an anchored create. The destination must
  * have a proven custody root and an L7 format; only this tab's own click trail
  * may publish. Otherwise the (item, parent, root) is deferred for 7 days and
- * nothing is sent now.
+ * nothing is sent now. The item is on the server already, so a failure here is
+ * an outcome, never an error of the upload.
  */
 export async function publishOrDeferOwnerUpload(args: {
   masterKey: Uint8Array
@@ -314,36 +315,85 @@ export async function publishOrDeferOwnerUpload(args: {
   fileId: string
   fileKey: Uint8Array
   isFolder?: boolean
-  /** Set for dropped files and folders: where the user was at the drop. */
+  /** Where the user was when they added it; where they are now when left out. */
   anchor?: DropAnchor
-}): Promise<'published' | 'deferred' | 'not_published'> {
-  const { masterKey, parentId, fileId, fileKey, isFolder = false, anchor } = args
-  if (!(await sharedFoldersEnabled())) return 'not_published'
-  const root = await sharedRootFor(parentId, parentId)
-  if (!root) return 'not_published'
+}): Promise<OwnerPublishOutcome> {
+  const { masterKey, parentId, fileId, fileKey, isFolder = false, anchor = dropAnchor(parentId) } = args
+  let root: string | null
+  try {
+    if (!(await sharedFoldersEnabledForWrite())) return 'not_shared'
+    root = await sharedRootFor(parentId, parentId, true)
+  } catch {
+    return deferUnchecked(fileId, parentId, anchor)
+  }
+  if (!root) return 'not_shared'
   // L15 publish table: an owner create the user did not see R for is
   // owner-only. It is NOT deferred: deferral is only for an anchored create
   // whose destination is still unproven (a pinned folder), and a queued row is
   // published later without the user ever having seen R.
-  if (!(anchor ? anchor.trail.includes(root) : canPublishAnchored(parentId, root))) return 'not_published'
-  if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'not_published'
-  // L15 (b)2: the root is the one this client can PROVE it holds — the custody
-  // key unwrapped with the master key — never merely the id the server's parent
-  // walk named. Without that proof there is nothing to prove the destination
-  // against and nothing to seal under.
-  const folderKey = await folderKeyForRoot(masterKey, root)
-  if (!folderKey) return 'not_published'
+  if (!anchor.trail.includes(root)) return 'not_published'
+  let folderKey: Uint8Array | null = null
   try {
+    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'not_published'
+    // L15 (b)2: the root is the one this client can PROVE it holds — the custody
+    // key unwrapped with the master key — never merely the id the server's parent
+    // walk named. Without that proof there is nothing to prove the destination
+    // against and nothing to seal under.
+    folderKey = await folderKeyForRoot(masterKey, root)
+    if (!folderKey) return 'not_published'
     const place = `${root}/${parentId}`
-    if (!anchor?.proven.has(place) && !(await destinationProven(masterKey, parentId, root, folderKey))) {
-      return deferOwnerCreate(fileId, parentId, root)
+    if (!anchor.proven.has(place) && !(await destinationProven(masterKey, parentId, root, folderKey))) {
+      return deferOwnerCreate({ id: fileId, parentId, rootId: root })
     }
-    anchor?.proven.add(place)
+    anchor.proven.add(place)
     await publishOwnerUploadKey(parentId, fileId, fileKey, isFolder, { rootId: root, folderKey })
     return 'published'
+  } catch (error) {
+    console.warn('[upload] shared-folder key not published yet', {
+      status: error instanceof ApiError ? error.status : undefined,
+    })
+    return deferOwnerCreate({ id: fileId, parentId, rootId: root })
   } finally {
-    zeroize(folderKey)
+    if (folderKey) zeroize(folderKey)
   }
+}
+
+/** Said when the people in a shared folder can't open what the owner just added. */
+export interface UnpublishedNotice {
+  icon: 'lock'
+  title: string
+  description: string
+}
+
+/**
+ * After a file landed: publish its key for the people in the shared folder it
+ * is in, and say so once per drop when they can't open it. Never throws: the
+ * file is in, and must not be sent again for what goes wrong here.
+ */
+export async function publishForMembers(args: {
+  parentId: string
+  fileId: string
+  /** The keys as they are now; the vault can have been locked during the upload. */
+  keys: () => Promise<{ masterKey: Uint8Array; fileKey: Uint8Array }>
+  anchor: DropAnchor
+  say: (notice: UnpublishedNotice) => void
+}): Promise<void> {
+  const { parentId, fileId, anchor } = args
+  let outcome: OwnerPublishOutcome
+  try {
+    outcome = await publishOrDeferOwnerUpload({ ...(await args.keys()), parentId, fileId, anchor })
+  } catch {
+    outcome = deferUnchecked(fileId, parentId, anchor)
+  }
+  if (anchor.told || (outcome !== 'deferred' && outcome !== 'not_published')) return
+  anchor.told = true
+  args.say({
+    icon: 'lock',
+    title: "Others can't open it yet",
+    description: outcome === 'deferred'
+      ? "The people in this shared folder can't open what you added yet. Beebeeb tries again when you open a folder."
+      : "The people in this shared folder can't open what you added yet. Open Share on the shared folder and share it there.",
+  })
 }
 
 /**
@@ -368,14 +418,23 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
   for (const row of rows) {
     try {
       // The row's root is pinned. Nothing walks the parent chain again: only
-      // (b)2 re-runs, against this root, and the seal uses the same key.
-      const root = row.rootId
+      // (b)2 re-runs, against this root, and the seal uses the same key. A row
+      // whose root could not be looked up at the drop gets that lookup now,
+      // with the rule of the drop: R must be on its click path.
+      const root = row.rootId || (await sharedRootFor(row.parentId, row.parentId, true))
+      if (!root || (!row.rootId && !row.trail?.includes(root))) {
+        done.push(row.id)
+        continue
+      }
       if ((await folderWrapFormat(root, row.parentId)) !== 'l7') continue
       const folderKey = await folderKeyForRoot(masterKey, root)
       if (!folderKey) continue
       try {
         if (!(await destinationProven(masterKey, row.parentId, root, folderKey))) continue
-        const file = await getFile(row.id).catch(() => null)
+        const file = await getFile(row.id).catch((err: unknown) => {
+          if (err instanceof ApiError && err.status === 404) return null
+          throw err
+        })
         if (!file) {
           done.push(row.id)
           continue
@@ -408,10 +467,22 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
 }
 
 /** Pin a deferral for (item, parent, root); 7 days, dropped with the item. */
-function deferOwnerCreate(fileId: string, parentId: string, root: string): 'deferred' {
+function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own'>): 'deferred' | 'not_published' {
   const store = localStorageQueue()
-  if (store) deferPublish(store, { id: fileId, parentId, rootId: root, at: Date.now(), own: true })
-  return 'deferred'
+  if (!store) return 'not_published'
+  try {
+    deferPublish(store, { ...row, at: Date.now(), own: true })
+    return 'deferred'
+  } catch {
+    // The browser's storage is full or closed: nothing will try again.
+    return 'not_published'
+  }
+}
+
+/** The shared root could not be looked up: an anchored create is looked at again, against the same path. */
+function deferUnchecked(fileId: string, parentId: string, anchor: DropAnchor): 'unchecked' {
+  if (anchor.trail.length > 0) deferOwnerCreate({ id: fileId, parentId, rootId: '', trail: anchor.trail })
+  return 'unchecked'
 }
 
 /**
@@ -450,6 +521,9 @@ async function destinationProven(
       nameEncrypted: row.name_encrypted,
       sharedFolderId: root,
       folderKey,
+      // The key of a folder a guest or member made is not derived: core opens one of these and proves it on the name.
+      ownerWrap: row.owner_wrapped_file_key ? fromBase64(row.owner_wrapped_file_key) : null,
+      folderWrap: fromBase64(wrapped),
     })
     try {
       if (!PROVEN_ORIGINS.has(resolved.origin)) return false

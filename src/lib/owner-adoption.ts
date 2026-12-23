@@ -18,7 +18,7 @@ import {
   unwrapOwnerFileKey as coreUnwrapOwnerFileKey,
   wrapOwnerFileKey as coreWrapOwnerFileKey,
 } from './crypto'
-import { adoptOwnerFileKey, getFile, getSentInvites, getSharedFolder, type ShareInvite, type SharedFolderInfo } from './api'
+import { adoptOwnerFileKey, ApiError, getFile, getSentInvites, getSharedFolder, type ShareInvite, type SharedFolderInfo } from './api'
 import { listSharedFolderKeys } from './api-folder-links'
 import { collectAllChildItems } from './folder-share-crypto'
 import { assertNeverSawCustody, assertNoSeenAncestor, markCustodySeen } from './custody-memory'
@@ -155,6 +155,7 @@ export function forgetSharedFolderSession(): void {
 export function clearSharedFolderLookups(): void {
   custodyCache.clear()
   parentCache.clear()
+  ownerCopyCache.clear()
   sentInvitesCache = null
   // rv-web198c P3: the adoption bookkeeping is per account too.
   adoptedThisSession.clear()
@@ -466,15 +467,36 @@ export async function foreignRowKey(args: {
     if (owned) return owned
   }
   const root = await sharedRootFor(file.parent_id ?? null, file.id)
-  if (!root) return null
-  const opened = await openOwnerFile({
-    masterKey,
-    folderId: root,
-    file,
-    keyIndexPromise: keyIndexFor(root, file.id),
-    labelFor: async () => null,
+  if (root) {
+    const opened = await openOwnerFile({
+      masterKey,
+      folderId: root,
+      file,
+      keyIndexPromise: keyIndexFor(root, file.id),
+      labelFor: async () => null,
+    })
+    if (opened.kind === 'ok') return opened.fileKey
+  }
+  // A row of the sync tree does not say whether the owner has a copy of the key; the file's own row does.
+  if (file.owner_wrapped_file_key !== undefined) return null
+  const copy = await ownerCopyOf(file.id)
+  return copy ? unwrapOwnerFileKey(masterKey, file.id, copy) : null
+}
+
+const ownerCopyCache = new Map<string, Timed<string | null>>()
+
+/** The owner's copy of a file's key as the server has it now, asked once per file; null when there is none. */
+async function ownerCopyOf(id: string): Promise<string | null> {
+  const cached = fresh(ownerCopyCache.get(id), (value) => value !== null)
+  if (cached) {
+    try { return await cached } catch { /* stale or failed: refetch below */ }
+  }
+  const value = getFile(id).then((row) => row.owner_wrapped_file_key ?? null)
+  ownerCopyCache.set(id, { at: Date.now(), value })
+  return value.catch(() => {
+    if (ownerCopyCache.get(id)?.value === value) ownerCopyCache.delete(id)
+    return null
   })
-  return opened.kind === 'ok' ? opened.fileKey : null
 }
 
 /**
@@ -495,23 +517,25 @@ export async function assertNoSeenCustodyAbove(folderId: string): Promise<void> 
  * (shared through a link, or since), or an active folder invite (shared with
  * members only).
  */
-async function isSharedRoot(folderId: string): Promise<boolean> {
+async function isSharedRoot(folderId: string, strict: boolean): Promise<boolean> {
   if ((await sharedFolderCustody(folderId)) !== null) return true
   try {
     return activeFolderInvites(await sentInvites(), folderId).length > 0
-  } catch {
+  } catch (err) {
+    if (strict) throw err
     return false
   }
 }
 
 /** The nearest shared root at or above `folderId`, or null. */
-async function rootFromFolder(folderId: string): Promise<string | null> {
+async function rootFromFolder(folderId: string, strict = false): Promise<string | null> {
   let cursor: string | null = folderId
   for (let depth = 0; depth < MAX_ROOT_WALK && cursor; depth++) {
-    if (await isSharedRoot(cursor)) return cursor
+    if (await isSharedRoot(cursor, strict)) return cursor
     try {
       cursor = await parentOf(cursor)
-    } catch {
+    } catch (err) {
+      if (strict && !(err instanceof ApiError && err.status === 404)) throw err
       return null
     }
   }
@@ -525,13 +549,16 @@ async function rootFromFolder(folderId: string): Promise<string | null> {
  * shared folder — an ordinary vault file needs none of this. Every lookup on
  * the way is cached (see `sharedFolderCustody`), so a listing of N rows costs a
  * handful of requests, not N walks.
+ *
+ * `strict`: a lookup that fails throws, so it is never read as "not shared".
  */
 export async function sharedRootFor(
   startFolderId: string | null,
   fileId: string,
+  strict = false,
 ): Promise<string | null> {
   if (startFolderId) {
-    const root = await rootFromFolder(startFolderId)
+    const root = await rootFromFolder(startFolderId, strict)
     if (root) return root
   }
   let parent: string | null
