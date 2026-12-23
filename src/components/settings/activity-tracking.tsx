@@ -69,7 +69,7 @@ export function ActivityTrackingSettings() {
             </div>
             <div className="px-5 py-4">
               <p className="text-[13px] text-ink-2 leading-relaxed mb-4">
-                We stop recording your sign-ins and file actions now, and delete what was recorded within 30 days. While tracking is off, we can't warn about unusual downloads. The sync list and a few other records stay; they are listed under the setting.
+                We stop recording your sign-ins and file actions now, and delete what was recorded within 30 days. While tracking is off, we can't notice unusual downloads from your account. What we still keep is listed under the setting.
               </p>
               <div className="flex items-center gap-2 p-3 rounded-md bg-paper-2 border border-line mb-5">
                 <Icon name="shield" size={13} className="text-ink-3 shrink-0" />
@@ -127,7 +127,7 @@ export function ActivityTrackingSettings() {
                   <Icon name="shield" size={13} className="text-amber-deep shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <p className="text-[12px] text-ink-2 leading-relaxed">
-                      We now record your sign-ins (shortened IP address and device) and file actions (uploads, shares, deletes). You can turn this off at any time.
+                      We now record your sign-ins and account changes (with a shortened IP address and your device) and what you do with files: uploads, downloads, shares and deletes. You can turn this off at any time.
                     </p>
                     <button
                       className="text-[11px] text-amber-deep hover:underline mt-1"
@@ -143,15 +143,20 @@ export function ActivityTrackingSettings() {
                 <p>When on, we record sign-ins and what was done with your files, not what is in them. We cannot read them.</p>
                 <p>
                   With tracking off, we don't record sign-ins or file actions, apart from what is listed below. What was
-                  recorded before is deleted within 30 days. We also can't warn about unusual downloads.
+                  recorded before is deleted within 30 days. We also can't notice unusual downloads from your account.
                 </p>
                 <p>Still kept with tracking off:</p>
                 <ul className="list-disc pl-4">
-                  <li>The sync list that keeps your devices equal: what was done to which file. After 30 days it loses its time and device.</li>
+                  <li>The sync list that keeps your devices the same: what was done to which file. After 30 days it loses its time and device.</li>
+                  <li>The devices you are signed in on, and when each was last used.</li>
+                  <li>Your files and versions: when each was added and with which app.</li>
+                  <li>What you share and with whom, and how often a link was opened. Notices about sharing go after 30 days.</li>
+                  <li>Finished uploads, for 30 days.</li>
+                  <li>Payments, support messages, and a list of the other emails we sent you.</li>
                   <li>A team's own log.</li>
-                  <li>The proof that you asked for a deletion or an export.</li>
-                  <li>Abuse reports.</li>
+                  <li>The proof that you asked for a deletion or an export, and abuse reports.</li>
                   <li>One "last used" time per passkey, token, link and webhook.</li>
+                  <li>Errors in our server log, for 30 days. They can name your account.</li>
                 </ul>
               </div>
             </>
