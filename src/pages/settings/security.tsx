@@ -220,7 +220,7 @@ function VaultTimeoutSection() {
 
 function PasskeysSection() {
   const { showToast } = useToast()
-  const { getMasterKey, isUnlocked } = useKeys()
+  const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
   const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
@@ -252,13 +252,14 @@ function PasskeysSection() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await deletePasskey(id)
+      void forgetRemovedPasskeyVault()
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
       setDeletingId(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
     } catch {
       showToast({ icon: 'x', title: 'Failed to remove passkey', danger: true })
     }
-  }, [showToast])
+  }, [showToast, forgetRemovedPasskeyVault])
 
   return (
     <SettingsRow

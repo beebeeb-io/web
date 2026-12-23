@@ -35,6 +35,7 @@ import {
   clearVault,
   clearPasswordVault,
   clearPasskeyVault,
+  passkeyVaultOwner,
   wrapAndStoreWithPasskey,
   unwrapWithPasskey,
   tagVaultEntry,
@@ -56,7 +57,7 @@ import {
 import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
 import { clearThumbnailCache } from './thumbnail'
 import { cacheKeyPersistent, cacheKeySessionOnly } from './key-cache'
-import { ApiError, confirmAction, getFolderKeys, getSentInvites, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent } from './api'
+import { ApiError, confirmAction, getFolderKeys, getSentInvites, getVaultKeyEscrow, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent } from './api'
 import type { DriveFile, SyncNode } from './api'
 import { sharedFoldersEnabled } from './use-feature-flag'
 import { forgetSharedFolderSession, foreignRowKey, folderKeyForRoot, needsOwnership, openOwnerFile } from './owner-adoption'
@@ -148,6 +149,8 @@ interface KeyState {
    *  are open for exactly the account that passkey proved (now, or later with the password or the 12 words),
    *  the copy is made and the key is wiped. `null` wipes it at once: call that when the person leaves. */
   holdPasskeyProof: (proof: PasskeyProof | null) => void
+  /** Call after a passkey was removed: deletes this browser's own passkey vault when it was that passkey's. */
+  forgetRemovedPasskeyVault: () => Promise<void>
   /** Unwrap the master key from IndexedDB using password. See
    *  {@link VaultUnlockOutcome} — 'needs_provisioning' means the password
    *  was right but the entry could not be proven to belong to `userId`. */
@@ -896,6 +899,19 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     }
   }, [lock])
 
+  // The list of passkeys names no credential ids, so the server's copy says which passkey is gone: it is
+  // removed together with the passkey. Without a clear answer the entry goes too; that loses nothing, the
+  // server's copy or the password opens the files as well. Another account's entry is left alone.
+  const forgetRemovedPasskeyVault = useCallback(async (): Promise<void> => {
+    try {
+      const owner = await passkeyVaultOwner()
+      if (!owner || (owner.userId !== undefined && owner.userId !== user?.user_id)) return
+      if (owner.credentialId && (await getVaultKeyEscrow(owner.credentialId).catch(() => null))) return
+      await clearPasskeyVault()
+      setVaultExists(await hasVault())
+    } catch { /* IndexedDB unavailable: there is no entry to use either */ }
+  }, [user])
+
   // Task 1531/1534 (P0): cross-account master-key confusion. The cached/
   // persisted key stores (session-vault-cache, session-persist, the
   // password/passkey vault in IndexedDB) are single, per-ORIGIN slots — not
@@ -1064,6 +1080,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       setMasterKeyDirect,
       setMasterKeyFromPasskey,
       holdPasskeyProof,
+      forgetRemovedPasskeyVault,
       unlockVault,
       unlockVaultWithPasskey,
       unlock,
@@ -1080,7 +1097,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       lock,
       fullLogout,
     }),
-    [cryptoReady, cryptoLoading, cryptoError, isUnlocked, vaultExists, vaultChecked, setMasterKey, setMasterKeyDirect, setMasterKeyFromPasskey, holdPasskeyProof, unlockVault, unlockVaultWithPasskey, unlock, isUnlockedFor, getResidentUserId, getFileKey, getFileKeyForFile, getRequestRow, sealRequestRename, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, discardStalePasswordVault, lock, fullLogout],
+    [cryptoReady, cryptoLoading, cryptoError, isUnlocked, vaultExists, vaultChecked, setMasterKey, setMasterKeyDirect, setMasterKeyFromPasskey, holdPasskeyProof, forgetRemovedPasskeyVault, unlockVault, unlockVaultWithPasskey, unlock, isUnlockedFor, getResidentUserId, getFileKey, getFileKeyForFile, getRequestRow, sealRequestRename, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, discardStalePasswordVault, lock, fullLogout],
   )
 
   return <KeyContext.Provider value={value}>{children}</KeyContext.Provider>

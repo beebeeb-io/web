@@ -70,7 +70,7 @@ function detectDevice(): DeviceInfo {
 
 export function PasskeySetup() {
   const navigate = useNavigate()
-  const { getMasterKey, isUnlocked } = useKeys()
+  const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
   const [device] = useState(detectDevice)
   const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
   const [error, setError] = useState('')
@@ -117,6 +117,7 @@ export function PasskeySetup() {
   async function handleDelete(id: string) {
     try {
       await deletePasskey(id)
+      void forgetRemovedPasskeyVault()
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove passkey')
