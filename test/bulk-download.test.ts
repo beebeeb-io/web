@@ -58,6 +58,7 @@ const {
   downloadAsZipWith,
   expandDownloadEntries,
   ownerDownloadPorts,
+  packageZip,
   uniqueZipPath,
 } = await import('../src/lib/bulk-download')
 
@@ -196,4 +197,27 @@ describe('bulk download ports', () => {
     expect(uniqueZipPath('Holiday/note.txt', used)).toBe('Holiday/note (2).txt')
     expect(uniqueZipPath('Holiday/note.txt', used)).toBe('Holiday/note (3).txt')
   })
+})
+
+test('without a registered service worker the archive is built in memory', async () => {
+  const real = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
+  const listeners = { addEventListener: () => {}, removeEventListener: () => {} }
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { ready: new Promise(() => {}), controller: null, getRegistration: async () => undefined, ...listeners },
+  })
+  const hadWindow = 'window' in globalThis
+  if (!hadWindow) (globalThis as { window?: unknown }).window = globalThis
+  try {
+    // The limit applies only to an archive in memory, and is checked once the destination is known.
+    const made = packageZip(
+      [{ pathFor: (name) => name, fallbackName: 'a', load: async () => ({ plaintext: new Blob(['a']), filename: 'a' }) }],
+      { totalEstimatedBytes: 2, bufferedLimitBytes: 1 },
+    )
+    await expect(made).rejects.toThrow('too large')
+  } finally {
+    if (!hadWindow) delete (globalThis as { window?: unknown }).window
+    if (real) Object.defineProperty(navigator, 'serviceWorker', real)
+    else delete (navigator as { serviceWorker?: unknown }).serviceWorker
+  }
 })
