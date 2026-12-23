@@ -152,6 +152,15 @@ describe('429 backoff', () => {
     expect(b.calls()).toBe(1)
   })
 
+  test('the limit on the deletion email holds only that call', async () => {
+    const s = setup([r429({ error: 'delete_request_rate_limited' }, '60'), ok()])
+    const t = clock
+    expect((await s.f(ORIGIN + '/delete-resend', { method: 'POST' })).status).toBe(429)
+    expect((await s.f(ORIGIN + '/files')).status).toBe(200)
+    expect(clock).toBe(t)
+    expect(s.calls()).toBe(2)
+  })
+
   test('a pause holds other API requests', async () => {
     const s = setup([r429({}, '1'), ok(), ok()])
     const first = s.f(ORIGIN + '/a', { method: 'POST' }) // sets pause, returns 429
