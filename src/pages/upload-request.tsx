@@ -481,6 +481,7 @@ export function UploadRequestPage() {
                 onClick={() => canAddMore && fileInputRef.current?.click()}
                 className={`
                   relative rounded-xl border-2 border-dashed transition-colors
+                  has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-amber-deep
                   flex flex-col items-center justify-center gap-3 py-10 px-4
                   ${isWorking ? 'border-line bg-paper-2 cursor-not-allowed opacity-60' :
                     !canAddMore ? 'border-line bg-paper-2 cursor-not-allowed opacity-60' :
