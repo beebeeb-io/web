@@ -192,7 +192,7 @@ export function ImpressRibbonContent({ activeTab, states, busy, onCommand, onSli
   // file's header comment: no bridge call exists yet to set a slide
   // transition, so nothing here would actually do anything if drawn).
   return (
-    <div className="flex min-w-0 flex-1 items-center text-[12px] text-ink-4">
+    <div className="flex min-w-0 flex-1 items-center text-[12px] text-ink-3">
       Slide transitions aren&apos;t wired up yet — coming in a later update.
     </div>
   )

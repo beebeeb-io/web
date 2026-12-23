@@ -50,7 +50,7 @@ export function InvoicePreferencesPanel() {
                   type="email"
                   className="max-w-[340px]"
                 />
-                <div className="text-[11px] text-ink-4 mt-1.5">
+                <div className="text-[11px] text-ink-3 mt-1.5">
                   Defaults to your account email. Use a different address for a billing team.
                 </div>
               </div>

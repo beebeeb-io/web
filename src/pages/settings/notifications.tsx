@@ -379,7 +379,7 @@ export function SettingsNotifications() {
               {/* Section note (what is and is not emailed) */}
               {section.note && (
                 <div className="px-7 mt-2">
-                  <p className="text-[11px] text-ink-4 leading-relaxed flex items-center gap-1.5">
+                  <p className="text-[11px] text-ink-3 leading-relaxed flex items-center gap-1.5">
                     <Icon name="lock" size={10} className="text-ink-4 shrink-0" />
                     {section.note}
                   </p>

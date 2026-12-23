@@ -178,11 +178,11 @@ export function ShareInfoModal({
         {/* Body */}
         <div className="max-h-[60vh] overflow-y-auto">
           {loading && shares.length === 0 ? (
-            <div className="py-10 text-center text-[12px] text-ink-4">Loading…</div>
+            <div className="py-10 text-center text-[12px] text-ink-3">Loading…</div>
           ) : shares.length === 0 ? (
             <div className="py-10 px-5 text-center">
               <div className="text-[13px] text-ink-2 mb-1">No active share links</div>
-              <div className="text-[11.5px] text-ink-4">
+              <div className="text-[11.5px] text-ink-3">
                 Create one to send this file with end-to-end encryption.
               </div>
             </div>
@@ -202,13 +202,13 @@ export function ShareInfoModal({
                       ? `${share.token.slice(0, 12)}…${share.token.slice(-4)}`
                       : 'Share link'}
                   </span>
-                  <span className="text-[11px] text-ink-4 shrink-0">
+                  <span className="text-[11px] text-ink-3 shrink-0">
                     {formatExpiry(share.expires_at)}
                   </span>
                 </div>
 
                 {/* Opens count */}
-                <div className="text-[11px] text-ink-4">
+                <div className="text-[11px] text-ink-3">
                   {share.max_opens
                     ? `${share.open_count} / ${share.max_opens} opens`
                     : `${share.open_count} ${share.open_count === 1 ? 'open' : 'opens'}`}

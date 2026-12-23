@@ -429,7 +429,7 @@ export function UploadRequestPage() {
             </div>
           </div>
         </div>
-        <p className="text-center text-[12px] text-ink-4 mt-4">
+        <p className="text-center text-[12px] text-ink-3 mt-4">
           Want encrypted storage for your own files?{' '}
           <a href="/signup" className="text-amber-deep hover:underline">Start a 14-day free trial</a>
         </p>
@@ -456,7 +456,7 @@ export function UploadRequestPage() {
             </p>
           )}
           {requestInfo && (
-            <p className="text-[11px] text-ink-4 text-center font-mono mt-2">
+            <p className="text-[11px] text-ink-3 text-center font-mono mt-2">
               {requestInfo.files_received} of {requestInfo.max_files} received
               {requestInfo.max_total_bytes != null && (
                 <> · up to {formatBytes(requestInfo.max_total_bytes)} total</>
@@ -505,7 +505,7 @@ export function UploadRequestPage() {
                   <div className="text-[13px] font-medium text-ink">
                     {remainingFiles > 1 ? 'Drop files or click to browse' : 'Drop a file or click to browse'}
                   </div>
-                  <div className="text-[11px] text-ink-4 mt-1">
+                  <div className="text-[11px] text-ink-3 mt-1">
                     {remainingFiles > 1
                       ? `Any file type · up to ${remainingFiles} files`
                       : 'Any file type'}
@@ -530,7 +530,7 @@ export function UploadRequestPage() {
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-medium text-ink truncate">{it.file.name}</div>
-                        <div className="text-[10px] text-ink-4 font-mono">
+                        <div className="text-[10px] text-ink-3 font-mono">
                           {formatBytes(it.file.size)}
                           {it.status === 'encrypting' && ' · encrypting…'}
                           {it.status === 'uploading' && (it.waiting ? ' · too many uploads right now, waiting…' : ' · sending…')}
@@ -552,7 +552,7 @@ export function UploadRequestPage() {
                         <button
                           type="button"
                           onClick={() => removeItem(it.id)}
-                          className="text-[11px] text-ink-4 hover:text-red-text transition-colors cursor-pointer"
+                          className="text-[11px] text-ink-3 hover:text-red-text transition-colors cursor-pointer"
                         >
                           Remove
                         </button>

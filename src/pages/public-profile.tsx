@@ -191,7 +191,7 @@ function EmptyShares() {
         <Icon name="lock" size={20} className="text-ink-4" />
       </div>
       <p className="text-[14px] font-semibold text-ink-2">No public files</p>
-      <p className="text-[12px] text-ink-4 max-w-[22ch] leading-relaxed">
+      <p className="text-[12px] text-ink-3 max-w-[22ch] leading-relaxed">
         This user hasn't shared any files publicly yet.
       </p>
     </div>

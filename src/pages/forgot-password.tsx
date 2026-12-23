@@ -184,7 +184,7 @@ export function ForgotPassword() {
               <Icon name="mail" size={12} />
               support@beebeeb.io
             </a>
-            <p className="text-[12px] text-ink-4 leading-relaxed">
+            <p className="text-[12px] text-ink-3 leading-relaxed">
               Include the email address on the account. Do not send us your
               master key — it is useless to us and dangerous to send.
             </p>

@@ -185,7 +185,7 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
                   Copy link
                 </button>
               ) : (
-                <p className="text-[11px] text-ink-4 leading-snug flex items-start gap-1.5">
+                <p className="text-[11px] text-ink-3 leading-snug flex items-start gap-1.5">
                   <Icon name="lock" size={11} className="text-ink-4 shrink-0 mt-px" />
                   <span>
                     The key for this link isn&apos;t stored here. Use the full link from when you

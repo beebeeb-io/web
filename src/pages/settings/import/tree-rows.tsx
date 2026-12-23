@@ -76,7 +76,7 @@ export function DropboxTreeRow({
           ))}
           {node.hasMore && (
             <div
-              className="px-4 py-1.5 text-[11.5px] text-ink-4 italic"
+              className="px-4 py-1.5 text-[11.5px] text-ink-3 italic"
               style={{ paddingLeft: 16 + (depth + 1) * 20 }}
             >
               More items not shown — full list loaded during import
@@ -166,7 +166,7 @@ export function GDriveTreeRow({
           ))}
           {node.hasMore && (
             <div
-              className="px-4 py-1.5 text-[11.5px] text-ink-4 italic"
+              className="px-4 py-1.5 text-[11.5px] text-ink-3 italic"
               style={{ paddingLeft: 16 + (depth + 1) * 20 }}
             >
               More items not shown — full list loaded during import

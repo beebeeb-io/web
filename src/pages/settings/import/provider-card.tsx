@@ -53,7 +53,7 @@ export function ProviderCard({
       )}
 
       {!comingSoon && usDisclosure && (
-        <p className="text-[11px] text-ink-4 leading-relaxed">{usDisclosure}</p>
+        <p className="text-[11px] text-ink-3 leading-relaxed">{usDisclosure}</p>
       )}
 
       {comingSoon && (

@@ -41,7 +41,7 @@ export function AcquisitionCTA({
   }, [])
   return (
     <div className="mt-6 text-center px-4">
-      <p className="text-[12.5px] text-ink-4 mb-1">Liked how this worked?</p>
+      <p className="text-[12.5px] text-ink-3 mb-1">Liked how this worked?</p>
       <p className="text-[13px] text-ink-3 mb-4 leading-relaxed max-w-[320px] mx-auto">
         This file was shared with end-to-end encryption.
         {' '}Get the same for your own files.
@@ -52,7 +52,7 @@ export function AcquisitionCTA({
       >
         Start a 14-day free trial
       </a>
-      <p className="text-[11px] text-ink-4 mt-2.5">
+      <p className="text-[11px] text-ink-3 mt-2.5">
         {fromPriceEur != null && <>From {formatEur(fromPriceEur)}/month. </>}
         Cancel any time during the trial. No tracking, no ads.
       </p>

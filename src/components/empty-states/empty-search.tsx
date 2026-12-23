@@ -33,7 +33,7 @@ export function EmptySearch({
           re-share.
         </p>
 
-        <p className="text-[11.5px] text-ink-4 leading-relaxed mb-4 max-w-[360px] mx-auto">
+        <p className="text-[11.5px] text-ink-3 leading-relaxed mb-4 max-w-[360px] mx-auto">
           Tip: Try searching for a file type like &ldquo;pdf&rdquo;, &ldquo;jpg&rdquo;, or a date like &ldquo;May&rdquo;
         </p>
 

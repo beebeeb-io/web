@@ -342,7 +342,7 @@ export function UpgradeDialog({
             be an honest-voice violation. Guus to confirm the enabled method set,
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
-          <div className="text-[11px] text-ink-4 text-center mt-2">
+          <div className="text-[11px] text-ink-3 text-center mt-2">
             Next: billing details, then choose your payment method
           </div>
         </div>

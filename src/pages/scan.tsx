@@ -605,7 +605,7 @@ export function ScanPage() {
                 </div>
               )}
 
-              <p className="text-[10px] text-ink-4 text-center font-mono mt-1">
+              <p className="text-[10px] text-ink-3 text-center font-mono mt-1">
                 Encrypted end-to-end before upload
               </p>
             </div>

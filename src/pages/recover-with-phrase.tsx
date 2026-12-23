@@ -437,7 +437,7 @@ export function RecoverWithPhrase() {
               onChange={(e) => { setPhraseInput(e.target.value); setPhraseError('') }}
               className="w-full font-mono text-[13px] text-ink bg-paper border border-line rounded-md px-3 py-2 resize-none placeholder:text-ink-4 leading-relaxed"
             />
-            <p className="text-[11px] text-ink-4 mt-1">
+            <p className="text-[11px] text-ink-3 mt-1">
               Paste or type all {WORD_COUNT} words, separated by spaces. Case-insensitive.
             </p>
           </div>

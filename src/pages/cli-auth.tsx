@@ -357,7 +357,7 @@ export function CliAuth() {
                   Continue
                 </BBButton>
 
-                <p className="mt-3 text-center text-[11px] text-ink-4">
+                <p className="mt-3 text-center text-[11px] text-ink-3">
                   Nothing is shared with the device until you approve it on the next screen.
                 </p>
               </form>
@@ -406,7 +406,7 @@ export function CliAuth() {
                         Called <span className="font-medium">“{state.request.device_name}”</span>
                       </div>
                     )}
-                    <p className="mt-1.5 text-[11px] text-ink-4 leading-relaxed">
+                    <p className="mt-1.5 text-[11px] text-ink-3 leading-relaxed">
                       Reported by the device itself, so it can be wrong or made up. The address and time above were
                       measured by Beebeeb.
                     </p>
@@ -469,7 +469,7 @@ export function CliAuth() {
                   </BBButton>
                 </div>
 
-                <p className="mt-3 text-center text-[11px] text-ink-4">
+                <p className="mt-3 text-center text-[11px] text-ink-3">
                   You&apos;ll be asked for your password or passkey first. Your key is end-to-end encrypted before it
                   leaves this page.
                 </p>
@@ -496,7 +496,7 @@ export function CliAuth() {
                   The device has been signed in as <span className="font-medium text-ink">{user.email}</span>.
                   You can close this tab and return to it.
                 </p>
-                <p className="mt-4 font-mono text-[11px] text-ink-4">
+                <p className="mt-4 font-mono text-[11px] text-ink-3">
                   It has its own session, shown as “CLI (bb)” under Settings → Security → Devices &amp; sessions.
                   This browser stays signed in.
                 </p>

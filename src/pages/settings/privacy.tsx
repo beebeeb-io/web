@@ -222,10 +222,10 @@ function DataExportCard() {
         )}
 
         <div className="flex flex-col gap-1">
-          <p className="text-[11px] text-ink-4 leading-relaxed">
+          <p className="text-[11px] text-ink-3 leading-relaxed">
             Your files are exported encrypted. Use your master key or any signed-in device to decrypt them.
           </p>
-          <p className="text-[11px] text-ink-4">
+          <p className="text-[11px] text-ink-3">
             You can request one export per day. The download link stays available for 7 days. GDPR Article 15.
           </p>
         </div>
@@ -391,7 +391,7 @@ function DeleteAccountCard() {
           <p className="text-[13px] text-ink-2 leading-relaxed">
             We email you a link to confirm. Nothing is deleted until you confirm with that link. {DELETE_AFTER_CONFIRM}
           </p>
-          <p className="text-[11px] text-ink-4 mt-2">GDPR Article 17 — right to erasure.</p>
+          <p className="text-[11px] text-ink-3 mt-2">GDPR Article 17 — right to erasure.</p>
         </div>
         <Link
           to="/settings/delete-account"
