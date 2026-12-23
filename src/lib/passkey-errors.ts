@@ -63,3 +63,13 @@ export function passkeyLoginErrorMessage(err: unknown): string {
   }
   return err.message.trim() || LOGIN_FALLBACK
 }
+
+/** What a passkey does, said after adding one: with and without a copy of the master key that it opens. */
+export function passkeyAddedMessage(opensFiles: boolean): string {
+  return opensFiles
+    ? 'Passkey added. It signs you in and opens your files.'
+    : "Passkey added. It signs you in, but it doesn't open your files. Keep your 12 words safe."
+}
+
+/** The line under a passkey without such a copy (`prf: false`) in a list. */
+export const PASSKEY_SIGNS_IN_ONLY = "Signs you in. Doesn't open your files."

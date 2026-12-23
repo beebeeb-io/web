@@ -13,6 +13,7 @@ import {
 } from '../lib/api'
 import { useKeys } from '../lib/key-context'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
+import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../lib/passkey-errors'
 import { formatDocumentDate } from '../lib/dates'
 
 // ─── Device detection ──────────────────────────────
@@ -91,14 +92,14 @@ export function PasskeySetup() {
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
-  // modal + the WebAuthn create ceremony + vault-key escrow wrapping —
+  // modal + the WebAuthn create ceremony + the master key copy —
   // shared with security.tsx and settings/security.tsx.
   const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
-    onAdded: () => {
+    onAdded: (_info, opensFiles) => {
       setError('')
-      setSuccess('Passkey created successfully')
+      setSuccess(passkeyAddedMessage(opensFiles))
       loadPasskeys()
     },
     onError: (message) => {
@@ -133,7 +134,7 @@ export function PasskeySetup() {
       />
       <SettingsHeader
         title="Passkeys"
-        subtitle="Faster sign-in. Tied to this device's secure enclave. Replaces your password on trusted devices."
+        subtitle="A passkey signs you in without your password. If your device supports it, it opens your files too."
       />
 
       <div className="p-7">
@@ -218,6 +219,9 @@ export function PasskeySetup() {
                   <div className="text-[11px] text-ink-3 mt-0.5 font-mono">
                     Created {formatDocumentDate(pk.created_at)}
                   </div>
+                  {pk.prf === false && (
+                    <div className="text-[11px] text-ink-3 mt-0.5">{PASSKEY_SIGNS_IN_ONLY}</div>
+                  )}
                 </div>
                 <BBButton
                   size="sm"

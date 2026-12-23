@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from 'react'
 import QRCode from 'qrcode'
 import { ApiError, BBButton, BBChip, BBInput, Icon, type MySignIn, type PasskeyInfo } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { PASSKEY_SIGNS_IN_ONLY } from '../../lib/passkey-errors'
 import { deletePasskey, disableTwoStep, enableTwoStep, getMySignIns, listPasskeys, setupTwoStep } from '../api'
 import { PasswordStepUp } from '../password-step-up'
 import { useSession } from '../session'
@@ -333,6 +334,9 @@ function PasskeysRow() {
                   <div className="text-[11px] font-mono text-ink-3">
                     Added {pk.created_at ? formatDocumentDate(pk.created_at) : '—'}
                   </div>
+                  {pk.prf === false && (
+                    <div className="text-[11px] text-ink-3 mt-0.5">{PASSKEY_SIGNS_IN_ONLY}</div>
+                  )}
                 </div>
                 <BBButton size="sm" variant="ghost" onClick={() => setRemoving(pk.id)}>Remove</BBButton>
               </div>

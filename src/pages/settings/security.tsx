@@ -21,6 +21,7 @@ import {
 } from '../../lib/api'
 import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
+import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../../lib/passkey-errors'
 import QRCode from 'qrcode'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 
@@ -230,14 +231,14 @@ function PasskeysSection() {
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
-  // modal + the WebAuthn create ceremony + vault-key escrow wrapping —
+  // modal + the WebAuthn create ceremony + the master key copy —
   // shared with passkey-setup.tsx and security.tsx.
   const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
-    onAdded: (info) => {
+    onAdded: (info, opensFiles) => {
       setPasskeys((prev) => [...prev, info])
-      showToast({ icon: 'check', title: 'Passkey added' })
+      showToast({ icon: 'check', title: passkeyAddedMessage(opensFiles) })
     },
     onError: (message) => {
       showToast({ icon: 'x', title: message, danger: true })
@@ -284,6 +285,9 @@ function PasskeysSection() {
                 <div className="text-[11px] font-mono text-ink-3">
                   Added {pk.created_at ? formatDocumentDate(pk.created_at) : '—'}
                 </div>
+                {pk.prf === false && (
+                  <div className="text-[11px] text-ink-3 mt-0.5">{PASSKEY_SIGNS_IN_ONLY}</div>
+                )}
               </div>
               <BBButton
                 size="sm"
