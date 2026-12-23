@@ -22,7 +22,7 @@ import {
 } from '../lib/api'
 import { parseFolderAccessLevel, type FolderAccessLevel } from '../lib/folder-link-types'
 import type { MemberContext } from '../lib/member-write'
-import { memberRename, memberTrash, memberUploadFiles, writeErrorAction } from '../lib/member-write'
+import { memberRename, memberUploadFiles, writeErrorAction } from '../lib/member-write'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
 import { decryptFileMetadata, zeroize } from '../lib/crypto'
@@ -63,7 +63,11 @@ export interface SharedFolderRow {
 export interface UploadRow {
   name: string
   percent: number
+  /** It did not make it; the row stays until the next upload. */
+  notSent?: boolean
 }
+
+const isUploading = (rows: UploadRow[]) => rows.some((row) => !row.notSent)
 
 export interface SharedFolderScreenProps {
   role: 'owner' | 'member'
@@ -81,7 +85,6 @@ export interface SharedFolderScreenProps {
   errorMessage: string | null
   onUpload: (files: File[]) => void
   onRename: () => void
-  onDelete: () => void
   onSelect: (id: string) => void
   onNavigate: (file: DriveFile) => void
   onBreadcrumb: (index: number) => void
@@ -108,7 +111,6 @@ export function SharedFolderScreen({
   errorMessage,
   onUpload,
   onRename,
-  onDelete,
   onSelect,
   onNavigate,
   onBreadcrumb,
@@ -143,9 +145,8 @@ export function SharedFolderScreen({
             level={level}
             onUpload={onUpload}
             onRename={onRename}
-            onDelete={onDelete}
             hasSelection={selectedId !== null}
-            uploading={progress.length > 0}
+            uploading={isUploading(progress)}
           />
         </div>
       </div>
@@ -162,7 +163,7 @@ export function SharedFolderScreen({
             <div key={row.name} className="flex items-center gap-3 text-[12px] text-ink-2">
               <Icon name="upload" size={12} className="text-ink-3" />
               <span className="truncate flex-1">{row.name}</span>
-              <span className="font-mono text-[11px] text-ink-3">{row.percent}%</span>
+              <span className="font-mono text-[11px] text-ink-3">{row.notSent ? 'Not sent' : `${row.percent}%`}</span>
             </div>
           ))}
         </div>
@@ -316,10 +317,9 @@ export function SharedFolder() {
   const [currentParent, setCurrentParent] = useState<string | undefined>(undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [progress, setProgress] = useState<UploadRow[]>([])
-  useLeaveWarning(progress.length > 0)
+  useLeaveWarning(isUploading(progress))
   const [actionError, setActionError] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<DriveFile | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState<DriveFile | null>(null)
 
   const fetchInvite = useCallback(async () => {
     if (!inviteId) return null
@@ -483,6 +483,7 @@ export function SharedFolder() {
     if (!memberContext || picked.length === 0) return
     setActionError(null)
     setProgress(picked.map((f) => ({ name: f.name, percent: 0 })))
+    let notSent = picked.map((f) => f.name)
     try {
       const result = await memberUploadFiles(
         memberContext,
@@ -495,7 +496,10 @@ export function SharedFolder() {
         },
       )
       // Said before the reload, so nothing that happens there can hide it.
-      if (result.failed.length > 0) {
+      notSent = result.failed
+      if (result.refusal && result.added === 0) {
+        setActionError(userFriendlyError(result.refusal))
+      } else if (result.failed.length > 0) {
         const count = result.failed.length
         setActionError(`${count} file${count !== 1 ? 's' : ''} could not be uploaded: ${result.failed.join(', ')}`)
       }
@@ -510,7 +514,7 @@ export function SharedFolder() {
     } catch (err) {
       await recoverFromWrite(err)
     } finally {
-      setProgress([])
+      setProgress(notSent.map((name) => ({ name, percent: 0, notSent: true })))
     }
   }, [memberContext, currentParent, loadFiles, recoverFromWrite, showToast])
 
@@ -527,21 +531,6 @@ export function SharedFolder() {
       setRenameTarget(null)
     }
   }, [memberContext, renameTarget, loadFiles, currentParent, recoverFromWrite, showToast])
-
-  const handleDeleteConfirm = useCallback(async () => {
-    if (!memberContext || !confirmDelete) return
-    setActionError(null)
-    try {
-      await memberTrash(memberContext, confirmDelete)
-      setSelectedId(null)
-      await loadFiles(currentParent)
-      showToast({ icon: 'check', title: 'Moved to Trash', description: 'Restorable for 30 days.' })
-    } catch (err) {
-      await recoverFromWrite(err)
-    } finally {
-      setConfirmDelete(null)
-    }
-  }, [memberContext, confirmDelete, loadFiles, currentParent, recoverFromWrite, showToast])
 
   function navigateToSubfolder(file: DriveFile) {
     if (!file.is_folder) return
@@ -628,10 +617,6 @@ export function SharedFolder() {
           const target = rows.find((r) => r.file.id === selectedId)
           if (target) setRenameTarget(target.file)
         }}
-        onDelete={() => {
-          const target = rows.find((r) => r.file.id === selectedId)
-          if (target) setConfirmDelete(target.file)
-        }}
         onSelect={setSelectedId}
         onNavigate={navigateToSubfolder}
         onBreadcrumb={navigateToBreadcrumb}
@@ -651,34 +636,6 @@ export function SharedFolder() {
           )
         }
       />
-
-      {confirmDelete && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={() => setConfirmDelete(null)}>
-          <div className="absolute inset-0 bg-ink/20" />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Move to Trash?"
-            className="relative w-full max-w-[24rem] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-xl py-lg">
-              <h3 className="text-sm font-semibold text-ink mb-1">Move to Trash?</h3>
-              <p className="text-[13px] text-ink-3">
-                The owner can restore it from Trash for 30 days.
-              </p>
-            </div>
-            <div className="px-xl py-md border-t border-line flex justify-end gap-2">
-              <BBButton type="button" variant="ghost" size="sm" onClick={() => setConfirmDelete(null)}>
-                Cancel
-              </BBButton>
-              <BBButton type="button" variant="amber" size="sm" onClick={handleDeleteConfirm}>
-                Move to Trash
-              </BBButton>
-            </div>
-          </div>
-        </div>
-      )}
     </>
   )
 }

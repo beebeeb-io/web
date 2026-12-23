@@ -14,19 +14,18 @@ export interface MemberActionsProps {
   level: FolderAccessLevel
   onUpload: (files: File[]) => void
   onRename: () => void
-  onDelete: () => void
   /** When false the edit actions render disabled (nothing selected yet). */
   hasSelection?: boolean
   /** One batch at a time: a second would hide what happened to the first. */
   uploading?: boolean
 }
 
-export function MemberActions({ level, onUpload, onRename, onDelete, hasSelection = false, uploading = false }: MemberActionsProps) {
+export function MemberActions({ level, onUpload, onRename, hasSelection = false, uploading = false }: MemberActionsProps) {
   const perms = memberPermissions(level)
   const fileInput = useRef<HTMLInputElement>(null)
   const folderInput = useRef<HTMLInputElement>(null)
 
-  if (!perms.canUpload && !perms.canRename && !perms.canDelete) return null
+  if (!perms.canUpload && !perms.canRename) return null
 
   return (
     <div className="flex items-center gap-2" data-testid="member-actions">
@@ -93,17 +92,6 @@ export function MemberActions({ level, onUpload, onRename, onDelete, hasSelectio
           data-testid="member-rename"
         >
           Rename
-        </BBButton>
-      )}
-      {perms.canDelete && (
-        <BBButton
-          size="sm"
-          variant="ghost"
-          onClick={onDelete}
-          disabled={!hasSelection}
-          data-testid="member-delete"
-        >
-          Move to Trash
         </BBButton>
       )}
     </div>

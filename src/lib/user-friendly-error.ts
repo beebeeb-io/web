@@ -25,6 +25,10 @@ export const VERSION_NEWER_APP_COPY =
 export const VERSION_UNREADABLE_COPY =
   "Beebeeb can't read this file's details on this device, so it left the file unchanged. Open it in the desktop app or the CLI."
 
+/** The server took no change to an item somebody else owns. */
+export const SHARED_WRITE_REFUSED_COPY =
+  "This folder belongs to somebody else and you can't change it here. Nothing was changed."
+
 /** The copy for the version-commitment refusals (426, 400, unreadable name), or null for any other error. */
 export function versionRefusalCopy(err: unknown): string | null {
   if (err instanceof ApiError && (err.code === 'client_upgrade_required' || err.code === 'version_metadata_required')) {
@@ -281,6 +285,7 @@ export function userFriendlyError(err: unknown): string {
       // specifics never degrade into a generic conflict line.
       return err.message || 'You already have an active subscription on this plan. Manage it in Billing.'
     }
+    if (err.code === 'shared_write_unsupported') return SHARED_WRITE_REFUSED_COPY
     if (status === 401) return 'Your session expired. Sign in again.'
     if (status === 403) return "You don't have permission to do that."
     if (status === 404) return 'Not found.'

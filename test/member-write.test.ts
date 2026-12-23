@@ -5,6 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
+import { ApiError } from '@beebeeb/shared'
 import { loadWasm } from './helpers/wasm-crypto-mirror'
 import { ownedFolderCrypto } from './helpers/owned-folder-wasm'
 
@@ -56,10 +57,12 @@ interface UploadCall {
 
 const uploadCalls: UploadCall[] = []
 let uploadFails = 0
+let uploadRefusal: Error | null = null
 
 await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
   encryptedUpload: async (...args: unknown[]) => {
     uploadCalls.push({ args })
+    if (uploadRefusal) throw uploadRefusal
     if (uploadFails > 0) {
       uploadFails -= 1
       throw new Error('upload refused')
@@ -79,16 +82,12 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
   },
 })
 
-const patches: Array<{ id: string; body: unknown }> = []
-const trashes: string[] = []
+const patches: Array<{ id: string; body: unknown; sharedWrite: unknown }> = []
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
-  updateFile: async (id: string, body: unknown) => {
-    patches.push({ id, body })
+  updateFile: async (id: string, body: unknown, _signal: unknown, sharedWrite: unknown) => {
+    patches.push({ id, body, sharedWrite })
     return { id, name_encrypted: (body as { name_encrypted: string }).name_encrypted }
-  },
-  deleteFile: async (id: string) => {
-    trashes.push(id)
   },
 })
 
@@ -107,7 +106,6 @@ const {
   memberPermissions,
   memberUploadFiles,
   memberRename,
-  memberTrash,
 } = await import('../src/lib/member-write')
 
 function context(
@@ -147,7 +145,6 @@ describe('memberPermissions', () => {
       canUpload: false,
       canCreateFolder: false,
       canRename: false,
-      canDelete: false,
     })
   })
 
@@ -156,16 +153,14 @@ describe('memberPermissions', () => {
       canUpload: true,
       canCreateFolder: true,
       canRename: false,
-      canDelete: false,
     })
   })
 
-  test('edit can do everything', () => {
+  test('edit can rename too; nobody but the owner can move or delete', () => {
     expect(memberPermissions('edit')).toEqual({
       canUpload: true,
       canCreateFolder: true,
       canRename: true,
-      canDelete: true,
     })
   })
 })
@@ -223,6 +218,23 @@ describe('memberUploadFiles', () => {
     )
     expect(result).toEqual({ added: 1, failed: ['a.txt'] })
   })
+
+  test('a server that takes no change here is asked once, and every file is reported as not sent', async () => {
+    uploadCalls.length = 0
+    uploadRefusal = new ApiError('refused', 403, 'shared_write_unsupported')
+    try {
+      const result = await memberUploadFiles(
+        context('add'),
+        FOLDER_ID,
+        [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
+        () => undefined,
+      )
+      expect(result).toEqual({ added: 0, failed: ['a.txt', 'b.txt'], refusal: uploadRefusal })
+      expect(uploadCalls).toHaveLength(1)
+    } finally {
+      uploadRefusal = null
+    }
+  })
 })
 
 describe('memberRename', () => {
@@ -235,6 +247,7 @@ describe('memberRename', () => {
 
     expect(patches).toHaveLength(1)
     expect(patches[0].id).toBe(FILE_ID)
+    expect(patches[0].sharedWrite).toBe(true)
     const nameEncrypted = (patches[0].body as { name_encrypted: string }).name_encrypted
     const blob = JSON.parse(nameEncrypted) as { nonce: number[]; ciphertext: number[] }
     const plain = wasm.decrypt_chunk(
@@ -272,14 +285,6 @@ describe('memberRename', () => {
     patches.length = 0
     await expect(memberRename(ctx, file({ name_encrypted: 'x' }), 'nope.txt')).rejects.toThrow(/unknown folder wrap format/)
     expect(patches).toHaveLength(0)
-  })
-})
-
-describe('memberTrash', () => {
-  test("goes through the single-item route, which knows a member's level", async () => {
-    trashes.length = 0
-    await memberTrash(context('edit'), file())
-    expect(trashes).toEqual([FILE_ID])
   })
 })
 
