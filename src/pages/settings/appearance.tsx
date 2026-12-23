@@ -452,7 +452,7 @@ export function SettingsAppearance() {
       {/* ─ Welcome checklist ─────────────────────── */}
       <SettingsRow
         label="Welcome checklist"
-        hint="Reopen the getting-started steps — upload, two-factor auth, sharing, and devices."
+        hint="Reopen the getting-started steps — upload, two-factor authentication, sharing, and devices."
       >
         <BBButton
           size="sm"

@@ -101,7 +101,7 @@ const SECTIONS: NotificationSection[] = [
       },
       {
         key: 'two_fa_changes',
-        label: '2FA changes',
+        label: 'Two-factor changes',
         description: 'Two-factor authentication was enabled or disabled.',
       },
       {

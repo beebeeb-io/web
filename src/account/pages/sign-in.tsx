@@ -129,8 +129,8 @@ export function SignIn() {
   if (partialToken) {
     return (
       <AuthShell
-        title="Two-step sign-in"
-        subtitle="Your account has two-step sign-in turned on."
+        title="Two-factor authentication"
+        subtitle="Your account has two-factor authentication turned on."
       >
         <TwoFactorPrompt
           onVerify={handleTwoStep}
@@ -150,7 +150,7 @@ export function SignIn() {
       subtitle={
         target
           ? `Sign in to your Beebeeb account to continue to ${target.label}.`
-          : 'The sign-in Drive and Station share. Manage your two-step and sessions here.'
+          : 'The sign-in Drive and Station share. Manage your two-factor authentication and sessions here.'
       }
     >
       <form onSubmit={handleSubmit}>

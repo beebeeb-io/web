@@ -37,7 +37,7 @@ test('security section does not promise emails the server never sends', async ({
   await expect(page.getByText(/always sent via email/i)).toHaveCount(0)
 
   // Not emailed today: switch reads OFF and cannot be turned on.
-  for (const label of ['New device sign-in', '2FA changes', 'Master key used']) {
+  for (const label of ['New device sign-in', 'Two-factor changes', 'Master key used']) {
     const sw = emailSwitch(page, label)
     await expect(sw, `${label} email switch`).toHaveAttribute('aria-checked', 'false')
     await expect(sw, `${label} email switch`).toBeDisabled()
