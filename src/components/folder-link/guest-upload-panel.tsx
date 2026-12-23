@@ -142,7 +142,7 @@ export function GuestUploadPanel(props: {
       setError(null)
       setRows(new Map())
       try {
-        let added = 0
+        let reload = false
         for (const { parentId, tasks } of batches) {
           const result = await uploadGuestFiles({
             token: props.token,
@@ -155,11 +155,13 @@ export function GuestUploadPanel(props: {
             actorNameEncrypted,
             onEvent: (event) => {
               setRows((current) => new Map(current).set(event.task, event.state))
+              // Without an answer the file can still be there.
+              if (event.state.name === 'rejected' && event.state.reason === 'network') reload = true
             },
           })
-          added += result.added
+          if (result.added > 0) reload = true
         }
-        if (added > 0) props.onUploaded()
+        if (reload) props.onUploaded()
       } catch {
         setError('The upload did not finish.')
       } finally {
