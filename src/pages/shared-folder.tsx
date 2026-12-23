@@ -288,10 +288,19 @@ export function SharedFolderScreen({
   )
 }
 
+/**
+ * One page per folder and invite: going from one shared folder to another keeps
+ * the same route, so the key starts the page afresh. The folder key, the open
+ * subfolder and the listed files of one folder never reach the next.
+ */
 export function SharedFolder() {
   const { folderId } = useParams<{ folderId: string }>()
   const [searchParams] = useSearchParams()
   const inviteId = searchParams.get('invite')
+  return <SharedFolderPage key={`${folderId}:${inviteId}`} folderId={folderId} inviteId={inviteId} />
+}
+
+function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined; inviteId: string | null }) {
   const { isUnlocked, getMasterKey } = useKeys()
   const { user } = useAuth()
   const { showToast } = useToast()
