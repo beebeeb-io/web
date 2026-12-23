@@ -5,6 +5,7 @@ import { initTelemetry } from '@beebeeb/shared'
 import { App } from './app'
 import { getApiUrl } from '@beebeeb/shared'
 import { installDeviceRevokedWatch } from './lib/device-revoked'
+import { removeStoredWrapKeys } from './lib/passkey-vault'
 import { installRateLimitBackoff } from './lib/rate-limit-backoff'
 import { ensureShareLinkWasm } from './lib/share-links-wasm'
 import './lib/i18n'
@@ -24,6 +25,7 @@ initTelemetry({
 const apiOrigin = new URL(getApiUrl(), window.location.href).origin
 installRateLimitBackoff(apiOrigin)
 installDeviceRevokedWatch(apiOrigin)
+removeStoredWrapKeys()
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/sw.js').catch(() => {})

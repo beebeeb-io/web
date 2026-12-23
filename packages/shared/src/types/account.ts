@@ -3,6 +3,8 @@ export interface PasskeyInfo {
   id: string
   name: string
   created_at: string
+  /** The server has a copy of the master key that this passkey opens. Absent on an older server. */
+  prf?: boolean
 }
 
 export interface PasskeyRegisterStartResponse {

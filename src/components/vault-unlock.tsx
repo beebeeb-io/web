@@ -1,16 +1,14 @@
 // The vault-unlock screen: password or master key.
-import { type FormEvent, useState, useCallback } from 'react'
+import { type FormEvent, useState, useCallback, useEffect, useRef } from 'react'
 import { AuthShell } from './auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
-import { fromBase64 } from '../lib/crypto'
 import {
   listPasskeys,
   startPasskeyLogin,
   finishPasskeyLogin,
-  getVaultKeyEscrow,
   serverOptsToGetOptions,
   credentialToAuthenticationJSON,
   getEmail,
@@ -18,20 +16,30 @@ import {
 } from '../lib/api'
 import {
   prfExtensionInputs,
-  extractPrfOutput,
   getVaultWrapKey,
-  decryptVaultBlob,
 } from '../lib/passkey-vault'
-import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
+import { openFilesWithPasskey } from '../lib/passkey-copy'
+import { PASSKEY_CANNOT_OPEN, PASSKEY_COPY_PASSWORD, passkeyLoginErrorMessage } from '../lib/passkey-errors'
 
 export function VaultUnlock() {
-  const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey } = useKeys()
+  const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey, holdPasskeyProof } = useKeys()
   const { user, logout, refreshUser } = useAuth()
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [passkeyLoading, setPasskeyLoading] = useState(false)
+  // The passkey gave its key but has no copy of the master key yet: the password makes one.
+  const [passkeyCopy, setPasskeyCopy] = useState(false)
+  // Leaving this screen wipes the key a passkey gave, also when its answer comes after that.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+      holdPasskeyProof(null)
+    }
+  }, [holdPasskeyProof])
 
   // Check if passkeys are available (browser supports WebAuthn)
   const canUsePasskey = typeof window !== 'undefined' && !!window.PublicKeyCredential
@@ -69,7 +77,10 @@ export function VaultUnlock() {
 
   const handlePasskeyUnlock = useCallback(async () => {
     setError('')
+    setPasskeyCopy(false)
+    holdPasskeyProof(null)
     setPasskeyLoading(true)
+    let wrapKey: Uint8Array | null = null
 
     try {
       const email = getEmail()
@@ -114,6 +125,8 @@ export function VaultUnlock() {
         return
       }
 
+      wrapKey = await getVaultWrapKey(credential)
+
       // Step 4: Complete server-side authentication
       const credentialData = credentialToAuthenticationJSON(credential)
       const finishResult = await finishPasskeyLogin(credentialData, startRes.auth_state, startRes.user_id)
@@ -146,40 +159,25 @@ export function VaultUnlock() {
       }
       const authedUserId = finishResult.user_id
 
-      // Step 5: Retrieve and decrypt vault key
-      const credentialId = credential.id
-      const extensionResults = credential.getClientExtensionResults()
-      const prfOutput = extractPrfOutput(extensionResults)
-      const wrapKey = await getVaultWrapKey(credentialId, prfOutput, false)
-
-      if (!wrapKey) {
-        setError('Passkey verified, but no vault key is linked to it. Use your password.')
-        return
+      // Step 5: open the files with the key this passkey gives. Without a copy to open, keep the key
+      // until the password has opened them: that makes the copy.
+      const proof = wrapKey && { credentialId: credential.id, userId: authedUserId, wrapKey }
+      const opened = proof
+        ? await openFilesWithPasskey(proof, { unlockVaultWithPasskey, setMasterKeyFromPasskey })
+        : 'closed'
+      if (proof && opened === 'no_copy' && here.current) {
+        holdPasskeyProof(proof)
+        setPasskeyCopy(true)
+      } else if (opened !== 'opened') {
+        setError(PASSKEY_CANNOT_OPEN)
       }
-
-      const localOk = await unlockVaultWithPasskey(wrapKey, authedUserId)
-      if (localOk) return
-
-      // Fall back to server escrow
-      const escrowBlob = await getVaultKeyEscrow(credentialId)
-      if (!escrowBlob) {
-        setError('Passkey verified, but no vault key found. Use your password.')
-        return
-      }
-
-      const masterKey = await decryptVaultBlob(wrapKey, fromBase64(escrowBlob))
-      if (!masterKey) {
-        setError('Failed to decrypt vault key. Use your password.')
-        return
-      }
-
-      await setMasterKeyFromPasskey(masterKey, wrapKey, authedUserId)
     } catch (err) {
       setError(passkeyLoginErrorMessage(err))
     } finally {
+      wrapKey?.fill(0)
       setPasskeyLoading(false)
     }
-  }, [unlockVaultWithPasskey, setMasterKeyFromPasskey, refreshUser])
+  }, [unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
 
   if (!vaultExists) return null
 
@@ -213,6 +211,7 @@ export function VaultUnlock() {
           </div>
         </div>
 
+        {passkeyCopy && <p role="status" className="text-xs text-ink-2 mb-3">{PASSKEY_COPY_PASSWORD}</p>}
         {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
         <BBButton

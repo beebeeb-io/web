@@ -3,8 +3,10 @@ import { useCallback, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShell } from '../auth-shell'
 import { StepUpAuth } from '../step-up-auth'
+import { useToast } from '../toast'
 import { confirmAction } from '../../lib/api'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
+import { passkeyAddedMessage } from '../../lib/passkey-errors'
 
 /** Sign-up step bar: the master key, the password, then the passkey and first files that follow account creation. */
 export const SIGNUP_STEP_LABELS = ['Master key', 'Password', 'Passkey', 'First files']
@@ -46,6 +48,7 @@ export interface PasskeyOfferProps {
 }
 
 export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps) {
+  const { showToast } = useToast()
   const [error, setError] = useState('')
   const [needStepUp, setNeedStepUp] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -54,7 +57,10 @@ export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps)
   const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked: true,
     getMasterKey,
-    onAdded: () => onDone(true),
+    onAdded: (_info, opensFiles) => {
+      if (!opensFiles) showToast({ icon: 'key', title: passkeyAddedMessage(false) })
+      onDone(true)
+    },
     onError: () => setError(PASSKEY_NOT_ADDED),
   })
 

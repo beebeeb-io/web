@@ -3,24 +3,19 @@ import { useCallback, useRef, useState } from 'react'
 import {
   startPasskeyRegistration,
   finishPasskeyRegistration,
-  storeVaultKeyEscrow,
   serverOptsToCreateOptions,
   credentialToRegistrationJSON,
   type PasskeyInfo,
 } from '../lib/api'
-import {
-  prfExtensionInputs,
-  extractPrfOutput,
-  getVaultWrapKey,
-  encryptVaultBlob,
-} from '../lib/passkey-vault'
-import { toBase64 } from '../lib/crypto'
+import { prfExtensionInputs } from '../lib/passkey-vault'
+import { newPasskeyWrapKey, storePasskeyCopy } from '../lib/passkey-copy'
 import { passkeyErrorMessage } from '../lib/passkey-errors'
 
 interface UseAddPasskeyFlowOptions {
   isUnlocked: boolean
   getMasterKey: () => Uint8Array
-  onAdded: (info: PasskeyInfo) => void
+  /** `opensFiles`: the server has a copy of the master key that this passkey opens. */
+  onAdded: (info: PasskeyInfo, opensFiles: boolean) => void
   onError: (message: string) => void
 }
 
@@ -50,8 +45,9 @@ interface UseAddPasskeyFlowResult {
  *   2. once confirmed, call `register-start` WITH that token,
  *   3. run the WebAuthn CREATE ceremony,
  *   4. call `register-finish` with the resulting `reg_id`,
- *   5. wrap the vault key for passkey-unlock, if the vault is unlocked,
- *   6. report success/failure back to the caller.
+ *   5. lock a copy of the master key with the passkey, if the vault is unlocked
+ *      (this can ask the device once more, see `newPasskeyWrapKey`),
+ *   6. report success/failure back to the caller, and whether the passkey opens the files.
  *
  * Used identically by passkey-setup.tsx, security.tsx and
  * settings/security.tsx — do not fork this logic a fourth time; add a
@@ -102,29 +98,22 @@ export function useAddPasskeyFlow({
           const credentialData = credentialToRegistrationJSON(credential)
           const info = await finishPasskeyRegistration(credentialData, startRes.reg_id, pendingNameRef.current)
 
-          // Wrap master key for passkey vault unlock. Non-critical: passkey
-          // sign-in still works without it, the user just needs the
-          // password to unlock the vault on this device.
+          // The passkey is there now and stays, with or without a copy of the master key.
+          let opensFiles = false
           if (isUnlocked) {
-            try {
-              const credentialId = credential.id
-              const extensionResults = credential.getClientExtensionResults()
-              const prfOutput = extractPrfOutput(extensionResults)
-              const wrapKey = await getVaultWrapKey(credentialId, prfOutput, true)
-
-              if (wrapKey) {
-                const masterKey = getMasterKey()
-                const encryptedBlob = await encryptVaultBlob(wrapKey, masterKey)
-                await storeVaultKeyEscrow(credentialId, toBase64(encryptedBlob))
-              }
-            } catch (escrowErr) {
-              if (import.meta.env.DEV) {
-                console.warn('[use-add-passkey-flow] Vault key escrow failed:', escrowErr)
+            const wrapKey = await newPasskeyWrapKey(credential, createOptions.rp.id)
+            if (wrapKey) {
+              try {
+                opensFiles = await storePasskeyCopy(credential.id, wrapKey, getMasterKey())
+              } catch {
+                // The files were locked in the meantime: no copy.
+              } finally {
+                wrapKey.fill(0)
               }
             }
           }
 
-          onAdded(info)
+          onAdded({ ...info, prf: opensFiles }, opensFiles)
         } catch (err) {
           // Never toast webauthn-rs / DOMException wording raw (e.g. "The
           // clients relying party origin does not match our servers

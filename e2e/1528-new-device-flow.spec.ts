@@ -1,4 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
+import {
+  addPasskey,
+  addVirtualAuthenticator,
+  clearLocalDeviceState,
+  PASSKEY_SIGNS_IN,
+  signInWithPasskey,
+} from './helpers/passkey'
 import { signupAndUnlock } from './helpers/signup'
 
 /**
@@ -32,12 +39,13 @@ import { signupAndUnlock } from './helpers/signup'
  * IndexedDB (all databases — beebeeb_vault, beebeeb_session_cache,
  * beebeeb_session_persist) + localStorage (which is what actually
  * determines "this device has no vault yet" — see key-context.tsx's
- * hasVault()/restoreCachedKey() and passkey-vault.ts's localStorage PRF
- * fallback) + cookies, then sign in again. The virtual authenticator/
+ * hasVault()/restoreCachedKey()) + cookies, then sign in again. The virtual authenticator/
  * credential stays attached to the page (the real-world analog: the same
  * physical passkey, now used on a wiped device) while every piece of
  * browser-side STATE that DeviceProvision's branching actually depends on
- * is gone — which is the thing this test needs to prove.
+ * is gone — which is the thing this test needs to prove. The authenticator
+ * has no PRF, so the passkey gives no key that opens the files; one that does
+ * is in passkey-opens-files.spec.ts.
  */
 
 const PASSWORD_LOGIN_PW = 'DeviceFlow1528Password!'
@@ -46,21 +54,6 @@ const PASSKEY_LOGIN_PW = 'DeviceFlow1529Passkey!'
 // A brand-new account per test: override the [authenticated] project's
 // dev-auto-login storageState (task 1526's pattern).
 test.use({ storageState: { cookies: [], origins: [] } })
-
-async function addVirtualAuthenticator(page: Page): Promise<void> {
-  const client = await page.context().newCDPSession(page)
-  await client.send('WebAuthn.enable')
-  await client.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  })
-}
 
 /** All object-store keys currently in IndexedDB's beebeeb_vault 'keys' store. */
 async function vaultEntryIds(page: Page): Promise<string[]> {
@@ -137,31 +130,6 @@ async function sessionPersistEntryIds(page: Page): Promise<string[]> {
  *  IndexedDB blob — null when nothing has ever been persisted there. */
 async function sessionPersistToken(page: Page): Promise<string | null> {
   return page.evaluate(() => localStorage.getItem('bb_spt'))
-}
-
-/** Simulates "this is a fresh device" for the CURRENT page: wipes every
- *  IndexedDB database, localStorage, and the session cookie — everything
- *  DeviceProvision's branching and the vault auto-unlock paths read — while
- *  leaving the page's WebAuthn virtual authenticator (if any) attached. */
-async function clearLocalDeviceState(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    localStorage.clear()
-    const dbs = (await indexedDB.databases?.()) ?? []
-    await Promise.all(
-      dbs
-        .filter((d): d is IDBDatabaseInfo & { name: string } => !!d.name)
-        .map(
-          (d) =>
-            new Promise<void>((resolve) => {
-              const req = indexedDB.deleteDatabase(d.name)
-              req.onsuccess = () => resolve()
-              req.onerror = () => resolve()
-              req.onblocked = () => resolve()
-            }),
-        ),
-    )
-  })
-  await page.context().clearCookies()
 }
 
 async function waitForCryptoReady(page: Page): Promise<void> {
@@ -252,39 +220,31 @@ test.describe('task 1529 (P0): passkey sign-in on a new device is session-only',
     // (~60) the 30 s default ran out at the "Passkey added" step
     // (e2e classification 2026-09-26, flaky under PR #97's harness).
     test.setTimeout(90_000)
-    await addVirtualAuthenticator(page)
+    await addVirtualAuthenticator(page, { prf: false })
     await page.goto('/?nodev=1')
     const account = await signupAndUnlock(page, { password: PASSKEY_LOGIN_PW })
 
     // Register a passkey for this account (real production flow: step-up
     // with the account password, then the WebAuthn CREATE ceremony against
-    // the virtual authenticator — no PRF, so registration also generates
-    // and escrows a localStorage-fallback wrap key server-side).
-    await page.goto('/settings/security?nodev=1')
-    await expect(page.getByText('Devices & sessions')).toBeVisible({ timeout: 10_000 })
-    await page.getByRole('button', { name: 'Add passkey' }).click()
-    await expect(page.getByRole('dialog', { name: 'Confirm your identity' })).toBeVisible({ timeout: 10_000 })
-    await page.getByLabel('Password').fill(PASSKEY_LOGIN_PW)
-    await page.getByRole('button', { name: 'Continue' }).click()
-    await expect(page.getByText('Passkey added')).toBeVisible({ timeout: 15_000 })
+    // the virtual authenticator). Without PRF there is no copy of the master
+    // key, and the app says that this passkey does not open the files.
+    await addPasskey(page, PASSKEY_LOGIN_PW, PASSKEY_SIGNS_IN)
 
     // Simulate a second, fresh device for the SAME passkey: wipe every
     // piece of local browser state DeviceProvision's branching depends on
     // (see clearLocalDeviceState's doc comment for why this — not a second
     // browser context — is what proves "no vault on this device" here).
     await clearLocalDeviceState(page)
-    await page.goto('/login?nodev=1')
-    await waitForCryptoReady(page)
-    await page.getByLabel(/email/i).fill(account.email)
-    // Switch to the passkey path (mirrors handlePasskeyLogin — no password
-    // field is ever filled on this page instance for the passkey path).
-    await page.getByRole('button', { name: 'Sign in with passkey' }).click()
-    await page.getByRole('button', { name: /continue with passkey/i }).click()
+    // No password field is ever filled on this page instance.
+    await signInWithPasskey(page, account.email)
 
-    // No local wrap key (localStorage cleared, no PRF) → escrow auto-unlock
-    // fails → falls through to DeviceProvision, same 12-box screen as the
-    // password path, password === '' this time.
+    // No vault on this device and no copy that this passkey opens → falls
+    // through to DeviceProvision, same 12-box screen as the password path,
+    // password === '' this time.
     await expectOnlyPhraseScreen(page)
+
+    // This passkey cannot get a copy, so the screen does not say that it will.
+    await expect(page.getByText(/so this passkey can open your files too/)).toHaveCount(0)
 
     await page.getByLabel('Recovery word 1', { exact: true }).fill(account.recoveryPhrase)
     await page.getByRole('button', { name: /restore vault/i }).click()
