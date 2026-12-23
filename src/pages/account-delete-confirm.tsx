@@ -6,6 +6,7 @@ import { AuthShellFrame } from '../components/auth-shell-frame'
 import {
   cancelDeleteByLink,
   confirmDeleteByLink,
+  DELETE_AFTER_CONFIRM,
   type DeleteCancelResult,
   type DeleteConfirmResult,
   type DeleteLinkProblem,
@@ -228,11 +229,7 @@ function content(
               This link is for deleting your Beebeeb account and everything in it. If nobody has confirmed yet, nothing
               has changed, and nothing changes unless you confirm here.
             </p>
-            <p>
-              After you confirm, your account keeps working as usual on every device for 30 days. Until an hour before
-              the end you can change your mind with the same link. After that, everything is deleted and nothing can
-              bring it back, not you, not Beebeeb.
-            </p>
+            <p>{DELETE_AFTER_CONFIRM}</p>
             <p>
               Did you not ask for this?{' '}
               {view.kind === 'ready' && view.keep === 'invalid'

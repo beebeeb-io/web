@@ -20,7 +20,8 @@ const webauthnSupported = typeof window !== 'undefined' && !!window.PublicKeyCre
 
 interface StepUpAuthProps {
   open: boolean
-  onConfirmed: (token: string) => void
+  /** `method`: how the person proved it. The server asks no second factor after a passkey. */
+  onConfirmed: (token: string, method: 'password' | 'passkey') => void
   onClose: () => void
   onCancel?: () => void
   description?: string
@@ -63,7 +64,7 @@ export function StepUpAuth({
     setError(null)
     try {
       const { confirmation_token } = await confirmAction(password, grant)
-      onConfirmed(confirmation_token)
+      onConfirmed(confirmation_token, 'password')
     } catch (err) {
       if (err instanceof SessionTooOldForConfirmationError) {
         showToast({
@@ -95,7 +96,7 @@ export function StepUpAuth({
     setError(null)
     try {
       const { confirmation_token } = await confirmPasskey(grant)
-      onConfirmed(confirmation_token)
+      onConfirmed(confirmation_token, 'passkey')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not confirm your identity')
     } finally {

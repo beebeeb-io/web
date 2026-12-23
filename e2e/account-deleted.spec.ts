@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { closeAccountNow } from './helpers/close-account'
 import { signupAndUnlock as sharedSignupAndUnlock } from './helpers/signup'
 
 /**
@@ -28,39 +29,7 @@ async function signupAndUnlock(page: Page, email: string) {
   await sharedSignupAndUnlock(page, { email, password: TEST_PASSWORD })
 }
 
-/**
- * Delete the just-signed-up account via the real /settings/delete-account
- * UI: type DELETE, check the encrypted-data-cannot-be-recovered box, confirm
- * identity with the account's password (StepUpAuth's OPAQUE re-auth), submit.
- * Resolves once redirected to /login (delete-account.tsx's success path).
- */
-async function deleteAccountViaUi(page: Page) {
-  await page.goto('/settings/delete-account')
-  await expect(page.getByText(/Delete your account/i)).toBeVisible({ timeout: 10_000 })
-
-  await page.getByPlaceholder('DELETE').fill('DELETE')
-  await page
-    .getByRole('checkbox', { name: /files are encrypted and cannot be recovered/i })
-    .click()
-
-  // The cookie notice overlays the bottom action row; dismiss it first.
-  const essentialOnly = page.getByRole('button', { name: /^essential only$/i })
-  if (await essentialOnly.isVisible()) await essentialOnly.click()
-  await page.getByRole('button', { name: /^delete permanently$/i }).click()
-
-  // StepUpAuth modal — re-confirm identity with the account password.
-  await expect(page.getByRole('dialog', { name: /confirm your identity/i })).toBeVisible({
-    timeout: 10_000,
-  })
-  await page.getByLabel(/^password$/i).fill(TEST_PASSWORD)
-  await page.getByRole('button', { name: /^delete account$/i }).click()
-
-  // delete-account.tsx navigates('/login', {replace: true}) on success, after
-  // running the sign-out routine (task 1407) — no bounce back to `/`, and no
-  // hard-navigation workaround needed any more (see e2e's own regression
-  // spec: delete-account-clears-state.spec.ts).
-  await page.waitForURL(/\/login/, { timeout: 15_000 })
-}
+const API = process.env.E2E_API_URL ?? 'http://localhost:3001'
 
 test.describe('account_deleted login copy (task 1404)', () => {
   // Fresh, unauthenticated context per test (mirrors auth.spec.ts) — this
@@ -77,12 +46,13 @@ test.describe('account_deleted login copy (task 1404)', () => {
     const email = uniqueEmail()
 
     await signupAndUnlock(page, email)
-    await deleteAccountViaUi(page)
+    await closeAccountNow(page, TEST_PASSWORD, API)
 
-    // Now on /login (fresh from the delete redirect) — attempt to log back
+    // The account is closed: sign out here and attempt to log back
     // in with the SAME credentials. Task 1403: this must be REJECTED with
     // the typed account_deleted 403, not a normal login.
-    await expect(page).toHaveURL(/\/login/)
+    await page.goto('/logout')
+    await page.waitForURL(/\/login/, { timeout: 15_000 })
     await page.waitForSelector('body[data-crypto-ready="true"]', { timeout: 15_000 })
 
     await page.getByLabel(/email/i).fill(email)

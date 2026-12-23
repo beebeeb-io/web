@@ -1,62 +1,71 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { deleteAccountPermanently } from '../src/lib/api-account'
-import { classifyDeleteError, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+/** Asking for the account-deletion email: what is sent, once, and what each answer says. */
+import { describe, expect, test } from 'bun:test'
+import { ApiError } from '@beebeeb/shared'
+import { requestAccountDeletion } from '../src/lib/api-account'
+import { deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
 
-const realFetch = globalThis.fetch
-afterEach(() => {
-  globalThis.fetch = realFetch
-})
-
-function captureBody(): { bodies: string[]; headers: Record<string, string>[] } {
-  const seen = { bodies: [] as string[], headers: [] as Record<string, string>[] }
-  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
-    seen.bodies.push(String(init?.body ?? ''))
-    seen.headers.push({ ...(init?.headers as Record<string, string>) })
-    return new Response(JSON.stringify({ message: 'ok', shred_after: 'x' }), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    })
-  }) as typeof fetch
-  return seen
+function recorder(status: number, body: unknown) {
+  const calls: Array<{ url: string; init: RequestInit }> = []
+  const fetchImpl = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    if (status === 0) throw new TypeError('network')
+    return new Response(JSON.stringify(body), { status })
+  }) as unknown as typeof fetch
+  return { calls, deps: { fetchImpl, apiUrl: 'http://test.local', token: null, extraHeaders: {}, afterAuthFailure: async () => {} } }
 }
+const SENT = { email_link_sent: true, link_expires_at: '2027-01-01T10:00:00Z', scheduled: false }
 
-describe('deleteAccountPermanently request body', () => {
-  test('sends the trimmed code next to the confirmation', async () => {
-    const seen = captureBody()
-    await deleteAccountPermanently('DELETE', 'tok', ' 123456 ')
-    expect(seen.bodies.length).toBe(1)
-    expect(JSON.parse(seen.bodies[0])).toEqual({ confirmation: 'DELETE', code: '123456' })
+describe('requestAccountDeletion', () => {
+  test('posts to delete-request with the confirm token and the trimmed code', async () => {
+    const { calls, deps } = recorder(200, SENT)
+    expect(await requestAccountDeletion('tok', ' 123456 ', deps)).toEqual({ linkExpiresAt: SENT.link_expires_at })
+    expect(calls.length).toBe(1)
+    expect(calls[0].url).toBe('http://test.local/api/v1/auth/account/delete-request')
+    expect(calls[0].init.method).toBe('POST')
+    expect((calls[0].init.headers as Record<string, string>)['X-Confirm-Token']).toBe('tok')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ code: '123456' })
   })
 
-  test('sends no code field for an account without 2FA', async () => {
-    const seen = captureBody()
-    await deleteAccountPermanently('DELETE', 'tok')
-    expect(seen.bodies.length).toBe(1)
-    expect(JSON.parse(seen.bodies[0])).toEqual({ confirmation: 'DELETE' })
+  test('no code field without a second factor', async () => {
+    const { calls, deps } = recorder(200, SENT)
+    await requestAccountDeletion('tok', undefined, deps)
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({})
+  })
+
+  test('a lost answer is not sent again, and an answer without the email is not a success', async () => {
+    const lost = recorder(0, null)
+    await expect(requestAccountDeletion('tok', undefined, lost.deps)).rejects.toMatchObject({ status: 0 })
+    expect(lost.calls.length).toBe(1)
+    await expect(requestAccountDeletion('tok', undefined, recorder(200, {}).deps)).rejects.toMatchObject({ status: 0 })
   })
 })
 
-describe('delete error handling', () => {
+describe('deleteRefusal', () => {
+  const of = (status: number, code?: string) => deleteRefusal(new ApiError('x', status, code))
+
   test('accepts 6 and 8 digit codes only', () => {
-    const accepted = ['123456', '12345678', ' 123456 '].filter(isPlausibleSecondFactorCode)
-    const refused = ['', '12345', '1234567', 'abcdef', '123 456'].filter(isPlausibleSecondFactorCode)
-    expect(accepted.length).toBe(3)
-    expect(refused.length).toBe(0)
+    expect(['123456', '12345678', ' 123456 '].filter(isPlausibleSecondFactorCode).length).toBe(3)
+    expect(['', '12345', '1234567', 'abcdef', '123 456'].filter(isPlausibleSecondFactorCode).length).toBe(0)
   })
 
-  test('a wrong code is retyped; an expired step-up starts over', () => {
-    expect(classifyDeleteError(400, 'invalid_totp_code', 'Invalid code').restartStepUp).toBe(false)
-    expect(classifyDeleteError(403, 'second_factor_required', 'x').restartStepUp).toBe(false)
-    expect(classifyDeleteError(403, 'confirmation_required', 'x').restartStepUp).toBe(true)
+  test('a spent confirmation starts over from the password', () => {
+    expect(of(400, 'invalid_totp_code').askAgain).toBe(true)
+    expect(of(403, 'confirmation_required').askAgain).toBe(true)
+    expect(of(403, 'second_factor_required')).toMatchObject({ askAgain: true, needsCode: true })
   })
 
-  test('a wrong code starts over with the password and says why; never "expired"', () => {
-    const v = classifyDeleteError(400, 'invalid_totp_code', 'Invalid code', true)
-    expect(v.restartStepUp).toBe(true)
-    expect(v.message).toBe("That code didn't work. Confirm your password again to try once more.")
-    expect(v.serverMessage).toBe('Invalid code')
-    expect(v.message).not.toContain('expired')
-    // No code was sent: a 400 is not a wrong-code case.
-    expect(classifyDeleteError(400, 'x', 'Bad', false).restartStepUp).toBe(false)
+  test('the other refusals stay on the page with their own words', () => {
+    expect(of(409, 'delete_subscription_active')).toMatchObject({ billing: true })
+    expect(of(409, 'delete_already_scheduled').message).toContain('Keep my account')
+    expect(of(429, 'delete_request_rate_limited').message).toContain('less than a minute ago')
+    expect(of(429, 'too_many_requests').message).toContain('no email was sent')
+    expect(of(502, 'delete_email_failed').message).toContain('Nothing changed')
+    for (const r of [of(409, 'delete_subscription_active'), of(429, 'delete_request_rate_limited')]) expect(r.askAgain).toBeUndefined()
+  })
+
+  test('no clear answer never claims that nothing was sent', () => {
+    for (const r of [of(0), of(500), of(504), deleteRefusal(new Error('boom'))]) {
+      expect(r.message).toContain('we do not know whether the email was sent')
+    }
   })
 })
