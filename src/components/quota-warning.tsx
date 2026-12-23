@@ -90,7 +90,7 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
         className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
           isFull
             ? 'bg-red-fill text-on-red hover:brightness-95'
-            : 'bg-amber text-on-amber hover:bg-amber/90'
+            : 'bg-amber text-on-amber hover:brightness-95 active:brightness-90'
         }`}
       >
         {planSlug && planCanAddStorage(planSlug) ? 'Add storage' : 'Upgrade'}

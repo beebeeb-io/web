@@ -568,7 +568,7 @@ export function ScanPage() {
                     type="button"
                     onClick={handleCapture}
                     disabled={!cameraReady || !!cameraError}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-[14px] font-semibold bg-amber text-on-amber hover:bg-amber/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-[14px] font-semibold bg-amber text-on-amber hover:brightness-95 active:brightness-90 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
                   >
                     <Icon name="camera" size={16} />
                     Capture
@@ -590,7 +590,7 @@ export function ScanPage() {
                     type="button"
                     onClick={handleSaveToVault}
                     disabled={pages.length === 0}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-[14px] font-semibold bg-amber text-on-amber hover:bg-amber/90 disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg text-[14px] font-semibold bg-amber text-on-amber hover:brightness-95 active:brightness-90 disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
                   >
                     <Icon name="lock" size={16} />
                     Save {pages.length} page{pages.length !== 1 ? 's' : ''} to vault
