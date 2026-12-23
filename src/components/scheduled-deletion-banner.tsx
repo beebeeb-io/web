@@ -20,17 +20,25 @@ export function ScheduledDeletionBanner() {
   const [error, setError] = useState('')
   const inFlight = useRef(false)
 
-  // The link is confirmed in another tab or on another device, so look again when the person comes back.
+  // The link is confirmed in another tab or on another device, so look again when the person comes back:
+  // at most once a minute (later, when they were back sooner), and not without a connection.
   useEffect(() => {
     setStepUpText(null)
     setError('')
     if (!userId) return
+    let later: ReturnType<typeof setTimeout> | undefined
     const look = () => {
-      if (!inFlight.current) void accountDeletion.refresh(userId)
+      clearTimeout(later)
+      const wait = accountDeletion.lookIn(userId)
+      if (wait > 0) later = setTimeout(look, wait)
+      else if (!inFlight.current && navigator.onLine) void accountDeletion.refresh(userId)
     }
     look()
     window.addEventListener('focus', look)
-    return () => window.removeEventListener('focus', look)
+    return () => {
+      clearTimeout(later)
+      window.removeEventListener('focus', look)
+    }
   }, [userId])
 
   if (!userId || !scheduled) return null

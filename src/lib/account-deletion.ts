@@ -30,10 +30,14 @@ function isDate(value: unknown): value is string {
   return typeof value === 'string' && !Number.isNaN(Date.parse(value))
 }
 
+/** The notice asks by itself at most this often. */
+export const LOOK_EVERY_MS = 60_000
+
 /** What the server last said, per account. A read that fails keeps it. */
 export function createDeletionStore(fetcher: () => Promise<unknown>) {
   let known: { userId: string; scheduled: ScheduledDeletion | null } | null = null
   let newest = 0
+  let asked: { userId: string; at: number } | null = null
   const listeners = new Set<() => void>()
   const set = (userId: string, scheduled: ScheduledDeletion | null) => {
     known = { userId, scheduled }
@@ -44,11 +48,15 @@ export function createDeletionStore(fetcher: () => Promise<unknown>) {
     /** Asks the server. Resolves to `undefined` without a clear answer, or when a newer read or a keep overtook it. */
     async refresh(userId: string): Promise<ScheduledDeletion | null | undefined> {
       const mine = ++newest
+      asked = { userId, at: Date.now() }
       const scheduled = await fetcher().then(parseDeletion, () => undefined)
       if (scheduled === undefined || mine !== newest) return undefined
       set(userId, scheduled)
       return scheduled
     },
+    /** How long the notice still waits before it asks by itself; 0: it may ask now. */
+    lookIn: (userId: string, nowMs = Date.now()) =>
+      asked?.userId === userId ? Math.max(0, asked.at + LOOK_EVERY_MS - nowMs) : 0,
     kept(userId: string) {
       newest++
       set(userId, null)

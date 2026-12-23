@@ -1,6 +1,6 @@
 // Account-recovery API calls: password change, forgot/reset, and opaque set-password.
 import { resetFinalizeRequest } from './api-reset-finalize'
-import { ApiError, request, setToken } from '@beebeeb/shared'
+import { ApiError, getApiUrl, getToken, provenanceHeaders, request, setToken } from '@beebeeb/shared'
 import { postConfirmedOnce, postEraseRequestOnce, type OnceDeps } from './erase-request-transport'
 import { setEmail } from './api-session'
 import { ResetFinalizeResult } from './api-auth-opaque'
@@ -177,9 +177,19 @@ function emailedLink(body: unknown): { linkExpiresAt: string | null } {
   return { linkExpiresAt: typeof answer.link_expires_at === 'string' ? answer.link_expires_at : null }
 }
 
-/** `GET /api/v1/auth/account/deletion`: whether a deletion is asked for or scheduled (parsed in `account-deletion.ts`). */
-export async function getAccountDeletion(): Promise<unknown> {
-  return request<unknown>('/api/v1/auth/account/deletion')
+/**
+ * `GET /api/v1/auth/account/deletion`: whether a deletion is asked for or scheduled (parsed in
+ * `account-deletion.ts`). The app asks this by itself, so a failure stays quiet: not through
+ * `request()`, which shows a message when there is no connection.
+ */
+export async function getAccountDeletion(deps: Pick<OnceDeps, 'fetchImpl' | 'apiUrl' | 'token'> = {}): Promise<unknown> {
+  const token = deps.token === undefined ? getToken() : deps.token
+  const res = await (deps.fetchImpl ?? fetch)(`${deps.apiUrl ?? getApiUrl()}/api/v1/auth/account/deletion`, {
+    headers: { ...provenanceHeaders(), ...(token && { Authorization: `Bearer ${token}` }) },
+    credentials: 'include',
+  })
+  if (!res.ok) throw new ApiError('No clear answer.', res.status)
+  return res.json()
 }
 
 /**

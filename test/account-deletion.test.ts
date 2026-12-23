@@ -1,8 +1,8 @@
 /** The scheduled deletion the app shows: what the server's answer means, whose it is, and how it is stopped. */
 import { describe, expect, test } from 'bun:test'
-import { ApiError } from '@beebeeb/shared'
-import { cancelAccountDeletion } from '../src/lib/api-account'
-import { alreadyScheduledText, createDeletionStore, keepRefusal, parseDeletion, scheduledText } from '../src/lib/account-deletion'
+import { ApiError, registerErrorNotifier } from '@beebeeb/shared'
+import { cancelAccountDeletion, getAccountDeletion } from '../src/lib/api-account'
+import { alreadyScheduledText, createDeletionStore, keepRefusal, LOOK_EVERY_MS, parseDeletion, scheduledText } from '../src/lib/account-deletion'
 import { formatDay } from '../src/lib/coupon'
 import { formatDue } from '../src/lib/erase-request'
 
@@ -33,6 +33,35 @@ describe('reading it', () => {
     }
     expect(await store.refresh('a')).toBeUndefined()
     expect(store.get('a')).toEqual(SCHEDULED)
+  })
+
+  test('the notice waits a minute after every read, also one that failed, and per account', async () => {
+    const store = createDeletionStore(async () => {
+      throw new TypeError('network')
+    })
+    expect(store.lookIn('a')).toBe(0)
+    const before = Date.now()
+    await store.refresh('a')
+    expect(store.lookIn('a', before)).toBeGreaterThanOrEqual(LOOK_EVERY_MS)
+    expect(store.lookIn('a', Date.now() + LOOK_EVERY_MS)).toBe(0)
+    expect(store.lookIn('b')).toBe(0)
+  })
+
+  test('the read shows no message when it fails', async () => {
+    const shown: string[] = []
+    registerErrorNotifier((message) => shown.push(message))
+    try {
+      const down = (async () => {
+        throw new TypeError('network')
+      }) as unknown as typeof fetch
+      const refused = (async () => new Response('{}', { status: 500 })) as unknown as typeof fetch
+      for (const fetchImpl of [down, refused]) {
+        await expect(getAccountDeletion({ fetchImpl, apiUrl: 'http://test.local', token: null })).rejects.toThrow()
+      }
+      expect(shown).toEqual([])
+    } finally {
+      registerErrorNotifier(null as unknown as (message: string) => void)
+    }
   })
 
   test('a read from before a keep does not bring the notice back', async () => {
