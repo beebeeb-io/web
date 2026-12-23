@@ -252,7 +252,7 @@ that one tab until it is closed, except the trip to the account page: signing in
 |---|---|
 | `src/session/` | the client: sign-in, state, keys in the browser, tabs, requests, signals, install; `inner.ts` is what these files give each other |
 | `src/gate/` | `AccountGate` with its screens, the sheets of `confirm` and `askOldMasterKey`, `useAccount` |
-| `src/pages/` | one file per page, and `AccountPage`, `AccountRow`, `AccountBanner` |
+| `src/pages/` | one file per page, their common parts in `parts.tsx`, and `AccountPage`, `AccountRow`, `AccountBanner` |
 | `src/api/` | the calls of the pages, with their types |
 
 `bun run typecheck` in this folder.
