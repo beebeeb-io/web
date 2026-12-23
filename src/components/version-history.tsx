@@ -65,7 +65,7 @@ export function VersionHistory({
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [loading, setLoading] = useState(false)
   const { showToast } = useToast()
-  const { getFileKey, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
+  const { getFileKeyForFile, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
   const navigate = useNavigate()
   const { planDetails } = useDriveData()
@@ -112,7 +112,10 @@ export function VersionHistory({
 
   async function handleDownload(version: VersionListItem) {
     try {
-      const fileKey = await getFileKey(fileId)
+      const fileKey = await getFileKeyForFile(
+        file && file.id === fileId ? file : await getFile(fileId),
+        { plaintextChunk: true },
+      )
       const plaintext = await decryptVersionToBlob(
         fileId,
         version.id,

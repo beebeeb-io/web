@@ -14,6 +14,7 @@ import { useKeys } from '../lib/key-context'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { TrashRowSkeleton } from '@beebeeb/shared'
 import { readNameMetadata } from '../lib/crypto'
+import { isRequestContentSource } from '../lib/request-row'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { EmptyTrash } from '../components/empty-states/empty-trash'
 import { RestoreFromEraseOffer } from '../components/restore-from-erase'
@@ -127,7 +128,7 @@ function ConfirmDeleteDialog({ open, count, all, onConfirm, onCancel }: ConfirmD
 export function Trash() {
   const navigate = useNavigate()
   const { showToast } = useToast()
-  const { getFileKey, isUnlocked } = useKeys()
+  const { getFileKeyForFile, isUnlocked } = useKeys()
   const { previewFile, openPreview, closePreview } = useFilePreview()
   const [files, setFiles] = useState<(DriveFile & { was_in: string })[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
@@ -207,7 +208,8 @@ export function Trash() {
       if (!file.name_encrypted.startsWith('{')) {
         return file.name_encrypted
       }
-      const fileKey = await getFileKey(file.id)
+      const fileKey = await getFileKeyForFile(file)
+      if (isRequestContentSource(fileKey)) return fileKey.name ?? 'Encrypted file'
       // Core's display reader (task 1943): name subkey first, then the legacy
       // raw key; a {name, mime_type} plaintext or a bare legacy filename.
       const { name } = await readNameMetadata(fileKey, file.name_encrypted)
@@ -249,7 +251,7 @@ export function Trash() {
     }
     decryptAll()
     return () => { cancelled = true }
-  }, [files, isUnlocked, getFileKey])
+  }, [files, isUnlocked, getFileKeyForFile])
 
   /** Get the display name for a file (decrypted if available, raw otherwise). */
   function displayName(file: DriveFile): string {

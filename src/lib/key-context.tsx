@@ -56,7 +56,7 @@ import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
 import { clearThumbnailCache } from './thumbnail'
 import { cacheKeyPersistent, cacheKeySessionOnly } from './key-cache'
 import { ApiError, confirmAction, getFolderKeys, getSentInvites, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent, verifyRecoveryCheck } from './api'
-import type { DriveFile } from './api'
+import type { DriveFile, SyncNode } from './api'
 import { sharedFoldersEnabled } from './use-feature-flag'
 import { forgetSharedFolderSession, foreignRowKey, folderKeyForRoot, needsOwnership, openOwnerFile } from './owner-adoption'
 import { createSharedFolderKeyCache } from './shared-folder-key-cache'
@@ -174,7 +174,7 @@ interface KeyState {
    *  files use the normal derive_file_key(master, id) path. Prefer this over
    *  getFileKey wherever the full file object is available (naming, preview,
    *  download). `expectedUserId` — see `getFileKey`. */
-  getFileKeyForFile: (file: DriveFile, options?: FileKeyOptions) => Promise<ContentKey>
+  getFileKeyForFile: (file: DriveFile | SyncNode, options?: FileKeyOptions) => Promise<ContentKey>
   /** 2275 §15: a request row, resolved by core: the name core decrypted, the
    *  seal it opened, and a decrypt-only content source (never a key). Every
    *  other row is not a request row and must use `getFileKeyForFile`. */
@@ -675,7 +675,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     return labels
   }))
 
-  const getFileKeyForFile = useCallback(async (file: DriveFile, options: FileKeyOptions = {}): Promise<ContentKey> => {
+  const getFileKeyForFile = useCallback(async (row: DriveFile | SyncNode, options: FileKeyOptions = {}): Promise<ContentKey> => {
+    const file = row as DriveFile
     if (!isBoundTo(options.expectedUserId)) {
       throw new Error('Vault is locked — unlock first')
     }
