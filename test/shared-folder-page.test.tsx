@@ -120,6 +120,31 @@ describe('the page frame', () => {
     expect(html).toContain("You're editing as Sam")
   })
 
+  test('somebody who may only look is not told that they are editing', () => {
+    const html = plain(screen({ level: 'view', displayName: 'Sam' }))
+    expect(html).toContain('You can only view this folder.')
+    expect(html).not.toContain("You're editing")
+  })
+
+  test('somebody who may add but not change reads that', () => {
+    expect(plain(screen({ level: 'add', displayName: 'Sam' }))).toContain("You're adding files as Sam")
+  })
+
+  test('an empty folder that invites a drop has a drop zone; without the right to add there is neither', () => {
+    const add = screen({ level: 'add', rows: [] })
+    expect(plain(add)).toContain('Drop files here, or use Upload.')
+    expect(add).toContain('aria-label="Drop files here to upload"')
+    const view = screen({ level: 'view', rows: [] })
+    expect(plain(view)).not.toContain('Drop files here')
+    expect(view).not.toContain('aria-label="Drop files here to upload"')
+  })
+
+  test('a list that could not be read is not shown as an empty folder', () => {
+    const html = plain(screen({ rows: [], loadFailed: true }))
+    expect(html).toContain('This folder could not be loaded')
+    expect(html).not.toContain('Empty folder')
+  })
+
   test('the owner does not see the editing strip', () => {
     const html = screen({ role: 'owner', level: 'edit' })
     expect(html).not.toContain('shared-folder-editing-as')
@@ -149,6 +174,19 @@ describe('the page frame', () => {
     expect(plain(html)).toContain('big.zip')
     expect(plain(html)).toContain('Not sent')
     expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*data-testid="member-upload"/)
+  })
+})
+
+describe('what is left of an upload', () => {
+  test('a file without an answer is not called unsent, and can be tried again', () => {
+    const html = screen({
+      level: 'add',
+      progress: [{ name: 'big.zip', percent: 0, unsure: true }],
+      onRetryUpload: () => undefined,
+    })
+    expect(plain(html)).toContain('Not confirmed')
+    expect(plain(html)).not.toContain('Not sent')
+    expect(html).toContain('member-upload-retry')
   })
 })
 

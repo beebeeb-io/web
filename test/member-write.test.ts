@@ -3,7 +3,7 @@
  * sealed. The crypto is the real core WASM behind the worker-free mirror; the
  * upload pipeline and the API are fakes that record what they were handed.
  */
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { ApiError } from '@beebeeb/shared'
 import { loadWasm } from './helpers/wasm-crypto-mirror'
@@ -45,6 +45,10 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
     const out = wasm.encrypt_chunk(key, encoder.encode(newName))
     return JSON.stringify({ nonce: Array.from(out.nonce as Uint8Array), ciphertext: Array.from(out.ciphertext as Uint8Array) })
   },
+  encryptFileMetadata: async (key: Uint8Array, name: string) => {
+    const out = wasm.encrypt_chunk(key, encoder.encode(JSON.stringify({ name, mime_type: null })))
+    return { nonce: out.nonce as Uint8Array, ciphertext: out.ciphertext as Uint8Array }
+  },
   encryptFilename: async (key: Uint8Array, filename: string) => {
     const out = wasm.encrypt_chunk(key, encoder.encode(filename))
     return { nonce: out.nonce as Uint8Array, ciphertext: out.ciphertext as Uint8Array }
@@ -58,8 +62,25 @@ interface UploadCall {
 const uploadCalls: UploadCall[] = []
 let uploadFails = 0
 let uploadRefusal: Error | null = null
+/** Every chunk goes up, then the connection drops. */
+let answerLost = false
+/** What the server says about a file when it is looked up; null: it has none. */
+let row: ((id: string) => unknown) | null = null
+const folders: Array<{ parentId?: string; folderId: string; sharedWrite?: boolean }> = []
+const folderKeys: Array<{ sharedFolderId: string; itemId: string; isFolder: boolean }> = []
+
+await mockModuleScoped('../src/lib/owner-upload-key', import.meta.dir, {
+  createOwnerFolder: async (args: { parentId?: string; folderId: string; sharedWrite?: boolean }) => {
+    folders.push({ parentId: args.parentId, folderId: args.folderId, sharedWrite: args.sharedWrite })
+    return { id: args.folderId }
+  },
+})
 
 await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
+  uploadThumbnails: async () => undefined,
+  addSharedFolderKey: async (ctx: { sharedFolderId: string }, itemId: string, isFolder: boolean) => {
+    folderKeys.push({ sharedFolderId: ctx.sharedFolderId, itemId, isFolder })
+  },
   encryptedUpload: async (...args: unknown[]) => {
     uploadCalls.push({ args })
     if (uploadRefusal) throw uploadRefusal
@@ -68,7 +89,12 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
       throw new Error('upload refused')
     }
     const file = args[0] as File
-    ;(args[5] as ((p: unknown) => void) | undefined)?.({ stage: 'Uploading', progress: 50 })
+    const onProgress = args[5] as ((p: unknown) => void) | undefined
+    if (answerLost) {
+      onProgress?.({ stage: 'Uploading', progress: 95, uploadedChunks: 1, totalChunks: 1 })
+      throw new Error('connection lost')
+    }
+    onProgress?.({ stage: 'Uploading', progress: 50 })
     return {
       id: args[1] as string,
       name_encrypted: '',
@@ -84,7 +110,16 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
 
 const patches: Array<{ id: string; body: unknown; sharedWrite: unknown }> = []
 
+await mockModuleScoped('../src/lib/upload-resume', import.meta.dir, { removeUploadState: async () => undefined })
+
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
+  getFile: async (id: string) => {
+    if (!row) throw new ApiError('not found', 404, 'not_found')
+    return row(id)
+  },
+  abandonUpload: async () => {
+    throw new ApiError('not found', 404, 'not_found')
+  },
   updateFile: async (id: string, body: unknown, _signal: unknown, sharedWrite: unknown) => {
     patches.push({ id, body, sharedWrite })
     return { id, name_encrypted: (body as { name_encrypted: string }).name_encrypted }
@@ -105,6 +140,7 @@ function seal(key: Uint8Array, plaintext: Uint8Array): string {
 const {
   memberPermissions,
   memberUploadFiles,
+  memberUploadTasks,
   memberRename,
 } = await import('../src/lib/member-write')
 
@@ -166,13 +202,27 @@ describe('memberPermissions', () => {
 })
 
 describe('memberUploadFiles', () => {
-  test('seals each child key with the member folder key and the invite', async () => {
+  const pick = (file: File, relativePath = file.name) => ({ file, relativePath })
+  const send = (
+    ctx: ReturnType<typeof context>,
+    picked: ReturnType<typeof pick>[],
+    onProgress: (name: string) => void = () => undefined,
+  ) => memberUploadFiles(ctx, memberUploadTasks(FOLDER_ID, picked), (task) => onProgress(task.relativePath))
+  const names = (result: Awaited<ReturnType<typeof memberUploadFiles>>) => result.failed.map((task) => task.relativePath)
+
+  beforeEach(() => {
     uploadCalls.length = 0
+    folders.length = 0
+    folderKeys.length = 0
+    answerLost = false
+    row = null
+  })
+
+  test('seals each child key with the member folder key and the invite', async () => {
     const progress: string[] = []
-    const result = await memberUploadFiles(
+    const result = await send(
       context('add'),
-      FOLDER_ID,
-      [new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' })],
+      [pick(new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' }))],
       (name) => progress.push(name),
     )
 
@@ -186,54 +236,69 @@ describe('memberUploadFiles', () => {
   })
 
   test('L7b: in a custody folder the upload is handed the L7 format (also after a flag rollback: the custody read still answers)', async () => {
-    uploadCalls.length = 0
-    await memberUploadFiles(
-      context('add', undefined, 'l7'),
-      FOLDER_ID,
-      [new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' })],
-      () => undefined,
-    )
+    await send(context('add', undefined, 'l7'), [pick(new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' }))])
     expect(uploadCalls[0].args[7]).toMatchObject({ format: 'l7', sharedFolderId: FOLDER_ID })
   })
 
-  test('a top-level upload lands inside the shared folder, not the member drive', async () => {
-    uploadCalls.length = 0
-    await memberUploadFiles(
-      context('add'),
-      null,
-      [new File([new Uint8Array(5)], 'root.txt', { type: 'text/plain' })],
-      () => undefined,
-    )
-    expect(uploadCalls[0].args[4]).toBe(FOLDER_ID)
-  })
-
-  test('a failed file is counted and does not stop the batch', async () => {
-    uploadCalls.length = 0
+  test('a failed file is kept for a retry and does not stop the batch', async () => {
     uploadFails = 1
-    const result = await memberUploadFiles(
-      context('add'),
-      FOLDER_ID,
-      [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
-      () => undefined,
-    )
-    expect(result).toEqual({ added: 1, failed: ['a.txt'] })
+    const result = await send(context('add'), [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'))])
+    expect(result.added).toBe(1)
+    expect(names(result)).toEqual(['a.txt'])
+
+    const again = await memberUploadFiles(context('add'), result.failed, () => undefined)
+    expect(again).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(3)
   })
 
   test('a server that takes no change here is asked once, and every file is reported as not sent', async () => {
-    uploadCalls.length = 0
     uploadRefusal = new ApiError('refused', 403, 'shared_write_unsupported')
     try {
-      const result = await memberUploadFiles(
-        context('add'),
-        FOLDER_ID,
-        [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
-        () => undefined,
-      )
-      expect(result).toEqual({ added: 0, failed: ['a.txt', 'b.txt'], refusal: uploadRefusal })
+      const result = await send(context('add'), [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'))])
+      expect(result).toMatchObject({ added: 0, refusal: uploadRefusal })
+      expect(names(result)).toEqual(['a.txt', 'b.txt'])
       expect(uploadCalls).toHaveLength(1)
     } finally {
       uploadRefusal = null
     }
+  })
+
+  test('a picked folder and its subfolders are made once, each with its key for the shared folder', async () => {
+    const result = await send(context('add'), [
+      pick(new File(['a'], 'a.txt'), 'Trip/a.txt'),
+      pick(new File(['b'], 'b.txt'), 'Trip/2026/b.txt'),
+      pick(new File(['c'], 'c.txt'), 'Trip/2026/c.txt'),
+    ])
+    expect(result).toEqual({ added: 3, failed: [] })
+    expect(folders).toHaveLength(2)
+    const [trip, year] = folders
+    expect(trip).toMatchObject({ parentId: FOLDER_ID, sharedWrite: true })
+    expect(year).toMatchObject({ parentId: trip.folderId, sharedWrite: true })
+    expect(folderKeys).toEqual([
+      { sharedFolderId: FOLDER_ID, itemId: trip.folderId, isFolder: true },
+      { sharedFolderId: FOLDER_ID, itemId: year.folderId, isFolder: true },
+    ])
+    expect(uploadCalls.map((call) => call.args[4])).toEqual([trip.folderId, year.folderId, year.folderId])
+  })
+
+  test('only the answer was lost: the file counts as added and is not sent again', async () => {
+    answerLost = true
+    row = (id) => ({ id, is_uploading: false, is_trashed: false })
+    expect(await send(context('add'), [pick(new File(['a'], 'a.txt'))])).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(1)
+  })
+
+  test('no answer at all: not called failed for certain, and a retry looks before it sends', async () => {
+    answerLost = true
+    row = () => {
+      throw new ApiError('boom', 500, 'server_error')
+    }
+    const result = await send(context('add'), [pick(new File(['a'], 'a.txt'))])
+    expect(result.failed).toMatchObject([{ relativePath: 'a.txt', unsure: true }])
+
+    row = (id) => ({ id, is_uploading: false, is_trashed: false })
+    expect(await memberUploadFiles(context('add'), result.failed, () => undefined)).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(1)
   })
 })
 

@@ -55,6 +55,8 @@ export interface ImportFolderTreeOptions {
   rootParentId?: string
   /** Where the user was when they dropped this tree; an import has none and publishes nothing. */
   anchor?: DropAnchor
+  /** Makes one folder; the owner's own create by default. */
+  createFolder?: typeof createOwnerFolder
   /** Seals a folder's name; the plain file-name form by default. */
   sealName?: typeof encryptFilename
   /** Called once for each folder that was created. */
@@ -69,6 +71,7 @@ export function createImportFolderTree(
 ): ImportFolderTree & { retryStopped(): void } {
   const master = typeof masterKey === 'function' ? masterKey : () => masterKey
   const mintId = options.mintId ?? (() => ownedItem.mint(master(), 'owner'))
+  const makeFolder = options.createFolder ?? createOwnerFolder
   const sealName = options.sealName ?? encryptFilename
   // Keyed by the normalised path ('/A/B'). The promise is kept unless it
   // rejects with a transient error: any other rejection keeps the subtree
@@ -100,7 +103,7 @@ export function createImportFolderTree(
         }
         // Inside a shared folder its name-key wrap is published too.
         // It aborts unless the answer names `folderId` (L13 echo check).
-        const folder = await createOwnerFolder({
+        const folder = await makeFolder({
           nameEncrypted,
           parentId,
           folderId,

@@ -38,7 +38,7 @@ import {
   type ContentPin,
 } from './crypto'
 import type { StreamingEncryptor } from './crypto-stream-encrypt'
-import { abandonUpload, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
+import { abandonUpload, ApiError, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { lookupOwnRow } from './stored-row'
 import { withNetworkRetry } from './net-retry'
@@ -814,6 +814,15 @@ async function uploadFileWith(
   // Transfers every chunk against the CURRENT session and completes it. Run
   // again from chunk 0 (with a fresh encryptor) after a re-init.
   async function transferAndComplete(): Promise<DriveFile> {
+    // The key goes first, on every attempt: a file that lands in a shared folder is one its people can open.
+    if (sharedFolderContext) {
+      await addSharedFolderKey(sharedFolderContext, serverFileId, false, activeFileKey, signal).catch((err: unknown) => {
+        // The server no longer has the file of a stored session: start over, never resume it.
+        if (resumingStoredFrames && err instanceof ApiError && err.status === 400) throw new SessionRestartRequired()
+        throw err
+      })
+    }
+
     let completedChunks = skipChunks.size
 
     onProgress?.({
@@ -953,7 +962,8 @@ async function uploadFileWith(
 
     // L13: completeUpload throws ServerChangedItemIdError (stage `complete`)
     // when the answer names any id but this upload's. That happens before the
-    // resume record is dropped or any key is published. The record is KEPT
+    // resume record is dropped, and no key is ever published for the answer's
+    // id. The record is KEPT
     // (the bytes went up under this upload's own id, and the file may exist):
     // what that does is that the Drive resume banner offers this file again,
     // under that same id. Nothing else uses it: a Retry of the card or a new
@@ -1015,28 +1025,35 @@ async function uploadFileWith(
   // Clean up IndexedDB state on success
   await removeUploadState(serverFileId)
 
-  // If uploading to a shared folder, register the file key under the folder_key
-  if (sharedFolderContext) {
-    const { sealFolderChild, folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
-    const { addFolderKeys } = await import('./api')
-    // Bound to (shared root, this file, file) for a custody folder (L7); the
-    // legacy invite format only for a flag-off invite-only folder (L7b).
-    const encryptedKey = await sealFolderChild(
-      sharedFolderContext.format,
-      sharedFolderContext.folderKey,
-      { rootId: sharedFolderContext.sharedFolderId, itemId: serverFileId, isFolder: false },
-      activeFileKey,
-    )
-    await addFolderKeys(sharedFolderContext.inviteId, [{
-      file_id: serverFileId,
-      encrypted_file_key: encryptedKey,
-    }], await folderKeyId(sharedFolderContext.folderKey), wireWrapFormat(sharedFolderContext.format))
-  }
-
   await uploadThumbnails(serverFileId, file, activeFileKey)
 
   onProgress?.({ stage: 'Done', progress: 100 })
   return fileMeta
+}
+
+/**
+ * Registers the key of an item in a shared folder, wrapped under the folder key. The item must be known to
+ * the server (an upload from its init on, a folder once it is made); sending the same key again is harmless.
+ */
+export async function addSharedFolderKey(
+  ctx: SharedFolderUploadContext,
+  itemId: string,
+  isFolder: boolean,
+  key: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { sealFolderChild, folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
+  const { addFolderKeys } = await import('./api')
+  // Bound to (shared root, this item, its kind) for a custody folder (L7); the
+  // legacy invite format only for a flag-off invite-only folder (L7b).
+  const encryptedKey = await sealFolderChild(
+    ctx.format, ctx.folderKey, { rootId: ctx.sharedFolderId, itemId, isFolder }, key,
+  )
+  const keyId = await folderKeyId(ctx.folderKey)
+  await withNetworkRetry(
+    () => addFolderKeys(ctx.inviteId, [{ file_id: itemId, encrypted_file_key: encryptedKey }], keyId, wireWrapFormat(ctx.format)),
+    signal,
+  )
 }
 
 /** Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort. */
