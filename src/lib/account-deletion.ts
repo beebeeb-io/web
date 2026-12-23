@@ -10,8 +10,8 @@ export interface ScheduledDeletion {
   shredAfter: string
   /** From then on the server does not stop the deletion any more. */
   cancelUntil: string
-  /** A plan still renews through Apple, which the deletion does not stop. */
-  storeRenews?: true
+  /** Whether a plan still renews through Apple, which the deletion does not stop. Absent: the server does not say. */
+  storeRenews?: boolean
 }
 
 /** `null`: nothing is scheduled. `undefined`: the answer does not say. */
@@ -22,7 +22,7 @@ export function parseDeletion(body: unknown): ScheduledDeletion | null | undefin
   return {
     shredAfter: b.shred_after,
     cancelUntil: b.cancel_until,
-    ...(b.store_subscription_active === true && { storeRenews: true as const }),
+    ...(typeof b.store_subscription_active === 'boolean' && { storeRenews: b.store_subscription_active }),
   }
 }
 
@@ -81,8 +81,8 @@ const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000
 /** Null while the deletion still has to come. */
 function overdueText(scheduled: ScheduledDeletion, nowMs = Date.now()): string | null {
   if (nowMs < Date.parse(scheduled.shredAfter) + OVERDUE_AFTER_MS) return null
-  // A server that names the Apple plan does not wait for it, so then only another subscription can be in the way.
-  const what = scheduled.storeRenews ? 'subscription with us' : 'subscription, also through Apple'
+  // A server that says whether a plan renews through Apple does not wait for it, so then only another subscription can be in the way.
+  const what = scheduled.storeRenews !== undefined ? 'subscription with us' : 'subscription, also through Apple'
   return `Your account was due to be deleted on ${formatDay(scheduled.shredAfter)}, but that has not happened yet. Do you still have a ${what}? Cancel it, and the deletion goes on by itself. Otherwise write to support@beebeeb.io.`
 }
 

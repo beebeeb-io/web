@@ -16,7 +16,9 @@ export const DELETE_AFTER_CONFIRM =
 
 /** A plan that renews through Apple goes on after the account is gone. The same words on every page that names a deletion. */
 export const STORE_RENEWAL_TEXT =
-  "Your plan is paid through Apple. Deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you."
+  "Your plan is paid through Apple, and deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you."
+/** The same where the deletion is still to be asked for or confirmed. */
+export const STORE_RENEWAL_TEXT_BEFORE = `Your account is not deleted yet. ${STORE_RENEWAL_TEXT}`
 export const STORE_RENEWAL_LINK = 'Open App Store subscriptions'
 export const APPLE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions'
 

@@ -9,6 +9,7 @@ import {
   confirmDeleteByLink,
   DELETE_AFTER_CONFIRM,
   STORE_RENEWAL_TEXT,
+  STORE_RENEWAL_TEXT_BEFORE,
   storeRenewsByLink,
   type DeleteCancelResult,
   type DeleteConfirmResult,
@@ -234,7 +235,7 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews =
     case 'ready':
     case 'working':
     case 'problem':
-      return storeRenews ? STORE_RENEWAL_TEXT : ''
+      return storeRenews ? STORE_RENEWAL_TEXT_BEFORE : ''
     default:
       return ''
   }
@@ -262,7 +263,7 @@ function content(
 ): { title: string; body: ReactNode } {
   const storeNotice = storeRenews && (
     <p>
-      <StoreRenewalText />
+      <StoreRenewalText before />
     </p>
   )
   switch (view.kind) {

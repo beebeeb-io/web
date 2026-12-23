@@ -1,12 +1,13 @@
 // A plan that renews through Apple does not stop with the account: the sentence that says so, and the notice before a deletion is asked for.
 import { BBButton, Icon } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
-import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT } from '../lib/account-delete-link'
+import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE } from '../lib/account-delete-link'
 
-export function StoreRenewalText() {
+/** `before`: the deletion is still to be asked for or confirmed. */
+export function StoreRenewalText({ before = false }: { before?: boolean }) {
   return (
     <>
-      {STORE_RENEWAL_TEXT}{' '}
+      {before ? STORE_RENEWAL_TEXT_BEFORE : STORE_RENEWAL_TEXT}{' '}
       <a
         href={APPLE_SUBSCRIPTIONS_URL}
         target="_blank"
@@ -56,7 +57,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
         </div>
         <div className="p-xl">
           <p id="store-renewal-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-lg">
-            <StoreRenewalText />
+            <StoreRenewalText before />
           </p>
           <div className="flex justify-end gap-2">
             <BBButton size="md" onClick={onClose}>

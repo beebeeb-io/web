@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { APPLE_SUBSCRIPTIONS_URL, cancelDeleteByLink, confirmDeleteByLink, STORE_RENEWAL_TEXT, storeRenewsByLink } from '../src/lib/account-delete-link'
+import { APPLE_SUBSCRIPTIONS_URL, cancelDeleteByLink, confirmDeleteByLink, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE, storeRenewsByLink } from '../src/lib/account-delete-link'
 import { formatDay } from '../src/lib/coupon'
 import { formatDue } from '../src/lib/erase-request'
 import { isVaultFreePath } from '../src/lib/vault-free-paths'
@@ -244,12 +244,12 @@ describe('every state says what is true', () => {
       const html = decode(
         renderToStaticMarkup(<DeleteConfirmContent view={view} storeRenews onConfirm={() => {}} onKeep={() => {}} />),
       )
-      const said = html.indexOf(STORE_RENEWAL_TEXT)
+      const said = html.indexOf(STORE_RENEWAL_TEXT_BEFORE)
       expect(said).toBeGreaterThan(-1)
       expect(said).toBeLessThan(html.indexOf('<button'))
       expect(html).toContain(`href="${APPLE_SUBSCRIPTIONS_URL}"`)
       expect(buttons(html)).toBe(buttons(render(view)))
-      expect(deleteConfirmAnnouncement(view, true)).toBe(STORE_RENEWAL_TEXT)
+      expect(deleteConfirmAnnouncement(view, true)).toBe(STORE_RENEWAL_TEXT_BEFORE)
       expect(render(view)).not.toContain('Apple')
       expect(deleteConfirmAnnouncement(view)).toBe('')
     }
@@ -259,6 +259,7 @@ describe('every state says what is true', () => {
     const view = { kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL } as const
     const renews = viewAfterConfirm({ ...view, storeRenews: true }, false)
     expect(render(renews)).toContain(STORE_RENEWAL_TEXT)
+    expect(render(renews)).not.toContain(STORE_RENEWAL_TEXT_BEFORE)
     expect(render(renews)).toContain(`href="${APPLE_SUBSCRIPTIONS_URL}"`)
     expect(deleteConfirmAnnouncement(renews)).toContain(STORE_RENEWAL_TEXT)
     expect(render(viewAfterKeep(renews as Extract<DeleteConfirmView, { kind: 'scheduled' }>, { kind: 'problem', problem: 'offline' }))).toContain(STORE_RENEWAL_TEXT)

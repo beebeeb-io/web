@@ -11,7 +11,7 @@ const render = (open: boolean) =>
 test('says who can stop the plan, links to the App Store, and lets the person go on', () => {
   const html = render(true)
   expect(html).toContain(
-    "Your plan is paid through Apple. Deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you.",
+    "Your account is not deleted yet. Your plan is paid through Apple, and deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you.",
   )
   expect(html).toContain('href="https://apps.apple.com/account/subscriptions"')
   expect(html).toContain('Open App Store subscriptions')
