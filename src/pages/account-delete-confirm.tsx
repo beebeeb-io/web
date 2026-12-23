@@ -323,8 +323,11 @@ function content(
             <p>
               <span className="text-ink font-medium">Nothing is deleted yet.</span>{' '}
               {view.unsure ? 'If the deletion was not stopped, your' : 'Your'} account keeps working as usual on every
-              device until <span className="text-ink font-medium">{view.shredAfter ? formatDay(view.shredAfter) : '30 days after the deletion was confirmed'}</span>. Then your account
-              and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
+              device until{' '}
+              <span className="text-ink font-medium">
+                {view.shredAfter ? formatDay(view.shredAfter) : '30 days after the deletion was confirmed'}
+              </span>
+              . Then your account and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
             {view.storeRenews && (
               <p>
