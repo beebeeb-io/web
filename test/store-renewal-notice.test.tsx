@@ -26,3 +26,10 @@ test('going on sends what was typed again, now with the answer, and a new ask st
   expect(goOn).not.toContain('setStepUpText')
   expect(src).toMatch(/ask: \(\) => \{[\s\S]*?storeRenewalKnown\.current = false/)
 })
+
+test('"go on" does nothing in the first second after the notice opens; Cancel, Escape and the link do', () => {
+  const src = readFileSync(path.resolve(import.meta.dir, '../src/components/store-renewal.tsx'), 'utf8')
+  expect(src).toMatch(/if \(open\) gate\.pause\(\)\n\s+\}, \[open, gate\]\)/)
+  expect(src.match(/gate\.isPaused\(\)/g)).toHaveLength(1)
+  expect(src).toContain('onClick={() => !gate.isPaused() && onContinue()}')
+})

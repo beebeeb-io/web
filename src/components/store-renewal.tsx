@@ -1,7 +1,9 @@
 // A plan that renews through Apple does not stop with the account: the sentence that says so, and the notice before a deletion is asked for.
+import { useEffect, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE } from '../lib/account-delete-link'
+import { createPressGate } from '../lib/press-gate'
 
 /** `before`: the deletion is still to be asked for or confirmed. */
 export function StoreRenewalText({ before = false }: { before?: boolean }) {
@@ -29,6 +31,13 @@ interface StoreRenewalNoticeProps {
 
 export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNoticeProps) {
   const trapRef = useFocusTrap<HTMLDivElement>(open)
+  const [gate] = useState(() => createPressGate())
+
+  // It opens where the code prompt's red button was: the second half of a double press does not go on.
+  useEffect(() => {
+    if (open) gate.pause()
+  }, [open, gate])
+
   if (!open) return null
 
   return (
@@ -63,7 +72,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
             <BBButton size="md" onClick={onClose}>
               Cancel
             </BBButton>
-            <BBButton size="md" variant="danger" onClick={onContinue}>
+            <BBButton size="md" variant="danger" onClick={() => !gate.isPaused() && onContinue()}>
               I know, go on
             </BBButton>
           </div>
