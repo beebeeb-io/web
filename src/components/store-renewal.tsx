@@ -41,7 +41,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" onClick={onClose}>
       <div className="absolute inset-0 bg-ink/20" />
       <div
         ref={trapRef}

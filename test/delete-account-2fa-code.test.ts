@@ -84,8 +84,8 @@ describe('deleteRefusal', () => {
   })
 
   test('a code typed before the notice is sent again only while it works; a backup code always', () => {
-    expect(codeStillWorks('123456', 1000, 30_999)).toBe(true)
-    expect(codeStillWorks('123456', 1000, 31_000)).toBe(false)
+    expect(codeStillWorks('123456', 1000, 25_999)).toBe(true)
+    expect(codeStillWorks('123456', 1000, 26_000)).toBe(false)
     expect(codeStillWorks('12345678', 1000, 600_000)).toBe(true)
   })
 

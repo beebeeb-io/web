@@ -94,6 +94,7 @@ describe('the calls of the link', () => {
     expect(await answer(200, { ...SCHEDULED, store_subscription_active: false })).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
     expect(await answer(200, { ...SCHEDULED, store_subscription_active: true })).toMatchObject({ kind: 'scheduled', storeRenews: true })
     expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(409, { error: 'managed_by_apple' })).toEqual({ kind: 'problem', problem: 'no-answer' })
     expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
     expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
     expect(await answer(500, { error: 'internal' })).toEqual({ kind: 'problem', problem: 'no-answer' })
