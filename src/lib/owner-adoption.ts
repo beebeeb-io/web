@@ -454,7 +454,9 @@ export async function foreignRowKey(args: {
   keyIndexFor: (rootId: string, fileId: string) => Promise<Map<string, string>>
 }): Promise<Uint8Array | null> {
   const { masterKey, file, viewerId, keyIndexFor } = args
-  if (!needsOwnership(file, viewerId)) return null
+  // A row that says who added it and names the viewer is asked nothing more. A row that says nothing
+  // (the sync tree sends no uploader) goes by its id, below.
+  if (file.uploaded_by && !needsOwnership(file, viewerId)) return null
   // The server's columns are a hint only (L12): an id that is not foreign is
   // the owner's own row, and its wrap path is never taken for it.
   if (!(await itemIsForeign(file.id))) return null

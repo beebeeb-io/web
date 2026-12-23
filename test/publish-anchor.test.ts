@@ -8,6 +8,7 @@ import {
   PUBLISH_QUEUE_KEY,
   PUBLISH_QUEUE_TTL_MS,
   canPublishAnchored,
+  dropAnchor,
   deferPublish,
   dropDeferredForItems,
   noteFolderClick,
@@ -35,6 +36,18 @@ const ITEM = '44444444-4444-8444-8444-444444444444'
 beforeEach(() => resetAnchorsForTests())
 
 describe('anchored publishes (L15/§14)', () => {
+  test('a dropped folder keeps the path of the drop, and only when it led to the open folder', () => {
+    noteFolderClick(ROOT)
+    noteFolderClick(FOLDER)
+    noteUrlFolder(FOLDER)
+    const anchor = dropAnchor(FOLDER)
+    noteUrlFolder(ELSEWHERE)
+    expect(anchor.trail).toEqual([ROOT, FOLDER])
+    // Opened by a link, a pin or the search: nothing was clicked through.
+    expect(dropAnchor(ELSEWHERE).trail).toEqual([])
+    expect(dropAnchor(undefined).trail).toEqual([])
+  })
+
   test('A14: a folder the user clicked through in this tab anchors', () => {
     noteFolderClick(ROOT)
     noteFolderClick(FOLDER)

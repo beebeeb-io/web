@@ -62,7 +62,6 @@ const baseProps = {
   errorMessage: null,
   onUpload: () => undefined,
   onRename: () => undefined,
-  onDelete: () => undefined,
   onSelect: () => undefined,
   onNavigate: () => undefined,
   onBreadcrumb: () => undefined,
@@ -92,11 +91,11 @@ describe('what a level may see', () => {
     expect(html).not.toContain('member-delete')
   })
 
-  test('edit shows rename and delete too', () => {
+  test('edit shows rename too; only the owner can delete', () => {
     const html = screen({ level: 'edit' })
     expect(html).toContain('member-upload-input')
     expect(html).toContain('member-rename')
-    expect(html).toContain('member-delete')
+    expect(html).not.toContain('member-delete')
   })
 })
 
@@ -104,6 +103,7 @@ describe('a refused write', () => {
   test('a 403 asks the page to refetch the level, anything else is just reported', () => {
     expect(writeErrorAction(new ApiError('forbidden', 403, 'forbidden'))).toBe('refetch')
     expect(writeErrorAction(new ApiError('boom', 500, 'server_error'))).toBe('report')
+    expect(writeErrorAction(new ApiError('no', 403, 'shared_write_unsupported'))).toBe('report')
     expect(writeErrorAction(new Error('network'))).toBe('report')
   })
 
@@ -142,6 +142,13 @@ describe('the page frame', () => {
     const off = (html: string) => html.match(/<button[^>]*\sdisabled=""[^>]*data-testid="member-upload(-folder)?"|<button[^>]*data-testid="member-upload(-folder)?"[^>]*\sdisabled=""/g) ?? []
     expect(off(screen({ level: 'edit' }))).toHaveLength(0)
     expect(off(screen({ level: 'edit', progress: [{ name: 'big.zip', percent: 42 }] }))).toHaveLength(2)
+  })
+
+  test('a file that was not sent stays listed, and the upload buttons are on again', () => {
+    const html = screen({ level: 'edit', progress: [{ name: 'big.zip', percent: 0, notSent: true }] })
+    expect(plain(html)).toContain('big.zip')
+    expect(plain(html)).toContain('Not sent')
+    expect(html).not.toMatch(/<button[^>]*\sdisabled=""[^>]*data-testid="member-upload"/)
   })
 })
 

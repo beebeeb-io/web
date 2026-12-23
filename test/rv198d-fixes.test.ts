@@ -336,6 +336,16 @@ describe("R1: getFileKeyForFile's foreign-row branch is flag-gated (foreignRowKe
     expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
   })
 
+  test('flag on, a row of the sync tree (it names no uploader): the id decides', async () => {
+    custody = 'record'
+    const row = await share.sealChildKey(CUSTODY_KEY, { rootId: ROOT, itemId: FILE_ID, isFolder: false }, CHILD_KEY)
+    const fn = wasm.encrypt_metadata(CHILD_KEY, JSON.stringify({ name: 'a.txt', mime_type: null })) as { nonce: Uint8Array; ciphertext: Uint8Array }
+    const file = { id: FILE_ID, parent_id: ROOT, name_encrypted: encodeEnvelope(wasm, fn.nonce, fn.ciphertext) }
+    const key = await adoption.foreignRowKey({ masterKey: MASTER, file, viewerId: 'acct-owner',
+      keyIndexFor: async () => new Map([[FILE_ID, row]]) })
+    expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
+  })
+
   test('flag on, legacy invite-only folder: no owner-side legacy read (R1)', async () => {
     sentInvites = await legacyInviteRows('approved')
     const legacyRow = await share.legacyInviteChildWrap(LEGACY_KEY, CHILD_KEY)

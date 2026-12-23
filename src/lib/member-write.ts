@@ -15,7 +15,7 @@
  */
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
-import { ApiError, deleteFile, updateFile } from './api'
+import { ApiError, updateFile } from './api'
 import { sealRenameNameWithKey } from './crypto'
 import { encryptedUpload, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
@@ -41,29 +41,33 @@ export interface MemberPermissions {
   canUpload: boolean
   canCreateFolder: boolean
   canRename: boolean
-  canDelete: boolean
 }
 
 /**
  * `add` may put new items into the tree (including a new folder, which is just
- * an upload of a folder); only `edit` may touch what is already there.
+ * an upload of a folder); only `edit` may touch what is already there. Nobody
+ * but the owner can move or delete here yet.
  */
 export function memberPermissions(level: FolderAccessLevel): MemberPermissions {
   return {
     canUpload: canAdd(level),
     canCreateFolder: canAdd(level),
     canRename: canEdit(level),
-    canDelete: canEdit(level),
   }
 }
 
 /**
  * A refused write is not retried: the level the page believes may be stale, so
  * a 403 re-reads `getSharedFolder` and the UI drops what the member may no
- * longer do. Anything else is just reported.
+ * longer do. Anything else is just reported, also when the server takes no
+ * change from here at all, whatever the level.
  */
 export function writeErrorAction(err: unknown): 'refetch' | 'report' {
-  return err instanceof ApiError && err.status === 403 ? 'refetch' : 'report'
+  return err instanceof ApiError && err.status === 403 && !isSharedWriteRefusal(err) ? 'refetch' : 'report'
+}
+
+export function isSharedWriteRefusal(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'shared_write_unsupported'
 }
 
 /** The item's own key: the wrapped child key, opened for exactly this row. */
@@ -80,7 +84,7 @@ export async function memberUploadFiles(
   parentId: string | null,
   files: File[],
   onProgress: (name: string, p: UploadProgress) => void,
-): Promise<{ added: number; failed: string[] }> {
+): Promise<{ added: number; failed: string[]; refusal?: unknown }> {
   if (!memberPermissions(ctx.level).canUpload) {
     throw new Error("This link can't add files.")
   }
@@ -96,7 +100,7 @@ export async function memberUploadFiles(
   let added = 0
   /** Names of the files that did not make it. */
   const failed: string[] = []
-  for (const file of files) {
+  for (const [at, file] of files.entries()) {
     try {
       // L13 (SF-0001, T5.1): the member's create is an F id minted by core;
       // the file key stays derived from the MEMBER's own master under it, and
@@ -118,7 +122,11 @@ export async function memberUploadFiles(
         { newItemId: { idText: identity.idText, tag: identity.tag } },
       )
       added += 1
-    } catch {
+    } catch (err) {
+      // Every other file would get the same answer: stop, nothing is sent twice.
+      if (isSharedWriteRefusal(err)) {
+        return { added, failed: [...failed, ...files.slice(at).map((f) => f.name)], refusal: err }
+      }
       failed.push(file.name)
     }
   }
@@ -148,19 +156,6 @@ export async function memberRename(
   }
   const fileKey = await deps.openKey(ctx, item)
   const sealed = await deps.seal(fileKey, item.name_encrypted, newName, item.mime_type ?? undefined)
-  return deps.update(item.id, { name_encrypted: sealed })
-}
-
-/**
- * One item, through the route that knows a member's level: the bulk route only
- * takes the caller's own items and answers `missing` for the owner's.
- */
-export async function memberTrash(
-  ctx: MemberContext,
-  item: DriveFile,
-): Promise<void> {
-  if (!memberPermissions(ctx.level).canDelete) {
-    throw new Error("This link can't move files to Trash.")
-  }
-  await deleteFile(item.id)
+  // Sealed with the item's own key, which the owner has: the call may say so.
+  return deps.update(item.id, { name_encrypted: sealed }, undefined, true)
 }

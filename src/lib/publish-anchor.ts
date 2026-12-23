@@ -89,11 +89,6 @@ export function navigationSettled(): boolean {
   return path[path.length - 1] === urlFolder
 }
 
-/** Is this folder on the tab's current click path? */
-export function isAnchoredFolder(folderId: string): boolean {
-  return path.includes(folderId)
-}
-
 /**
  * May a publish happen for an item created under `folderId`, whose proven root
  * is `rootId`? Only when the tab's current click path ends at the destination
@@ -102,9 +97,29 @@ export function isAnchoredFolder(folderId: string): boolean {
  * place any folder under R, so seeing D says nothing about R.
  */
 export function canPublishAnchored(folderId: string, rootId: string): boolean {
-  if (!navigationSettled()) return false
-  if (path[path.length - 1] !== folderId) return false
-  return isAnchoredFolder(rootId)
+  return anchorTrail(folderId).includes(rootId)
+}
+
+/** The click path when it ends at `folderId`, where the user now is; otherwise empty. */
+function anchorTrail(folderId: string): readonly string[] {
+  if (!navigationSettled() || path[path.length - 1] !== folderId) return []
+  return [...path]
+}
+
+/**
+ * The anchor of a folder the user drops or picks into the open folder. The new
+ * folders inside it are never clicked, and the user may move on while it
+ * uploads, so what was open at the drop counts for everything in it. The same
+ * rule: R must be on the click path that led to the drop's destination.
+ */
+export interface DropAnchor {
+  trail: readonly string[]
+  /** The destinations already proven inside a root ("root/folder"), so each is proven once per drop. */
+  proven: Set<string>
+}
+
+export function dropAnchor(folderId: string | undefined): DropAnchor {
+  return { trail: folderId ? anchorTrail(folderId) : [], proven: new Set() }
 }
 
 export function resetAnchorsForTests(): void {

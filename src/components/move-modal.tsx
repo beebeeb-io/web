@@ -4,11 +4,12 @@ import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { listFiles } from '../lib/api'
+import { listFiles, type DriveFile } from '../lib/api'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../lib/new-folder'
 import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
-import { decryptFileMetadata, encryptFilename } from '../lib/crypto'
+import { encryptFilename } from '../lib/crypto'
+import { readRowName } from '../lib/row-name'
 import { isSharedRootById, pickerFolderLabel } from '../lib/display-markers'
 
 interface MoveModalProps {
@@ -25,6 +26,7 @@ interface MoveModalProps {
 interface FolderNode {
   id: string
   name: string
+  row: DriveFile
   children: FolderNode[]
   loaded: boolean
   expanded: boolean
@@ -37,7 +39,7 @@ export function MoveModal({
   mode: initialMode = 'move',
   onConfirm,
 }: MoveModalProps) {
-  const { getFileKey, getMasterKey, isUnlocked, cryptoReady } = useKeys()
+  const { getFileKey, getFileKeyForFile, getMasterKey, isUnlocked, cryptoReady } = useKeys()
   const { showToast } = useToast()
   const [folders, setFolders] = useState<FolderNode[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
@@ -66,6 +68,7 @@ export function MoveModal({
         folderFiles.map((f) => ({
           id: f.id,
           name: f.name_encrypted,
+          row: f,
           children: [],
           loaded: false,
           expanded: false,
@@ -96,19 +99,13 @@ export function MoveModal({
       const names: Record<string, string> = {}
       for (const folder of folders) {
         if (cancelled) return
-        try {
-          const fileKey = await getFileKey(folder.id)
-          const { name } = await decryptFileMetadata(fileKey, folder.name)
-          names[folder.id] = name
-        } catch {
-          names[folder.id] = folder.name
-        }
+        names[folder.id] = (await readRowName(folder.row, getFileKeyForFile).catch(() => null)) ?? 'Encrypted file'
       }
       if (!cancelled) setDecryptedNames((prev) => ({ ...prev, ...names }))
     }
     decryptAll()
     return () => { cancelled = true }
-  }, [folders, isUnlocked, getFileKey])
+  }, [folders, isUnlocked, getFileKeyForFile])
 
   // Close on escape
   useEffect(() => {

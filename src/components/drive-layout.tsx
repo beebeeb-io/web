@@ -28,6 +28,7 @@ import { useSync } from '../lib/sync-context'
 import { useSearchIndex, type NodeNameResolver } from '../hooks/use-search-index'
 import { QuotaWarning } from './quota-warning'
 import { QuickAccess } from './quick-access'
+import { readRowName } from '../lib/row-name'
 import { EmailVerifyBanner } from './email-verify-banner'
 import { EraseRequestBanner } from './erase-request-banner'
 import { TrialBanner } from './trial-banner'
@@ -300,7 +301,7 @@ function useRecentUploadBadge(pathname: string) {
 export function DriveLayout({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { user } = useAuth()
-  const { isUnlocked, getMasterKey, getFileKey, cryptoReady } = useKeys()
+  const { isUnlocked, getMasterKey, getFileKeyForFile, cryptoReady } = useKeys()
   const sync = useSync()
   const { reconcileFromTree } = useSearchIndex()
   const { isFrozen } = useFrozen()
@@ -342,11 +343,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
     if (!isUnlocked || !cryptoReady || !sync.ready) return
     if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current)
     backfillTimerRef.current = setTimeout(() => {
-      const resolveName: NodeNameResolver = async (node) => {
-        const key = await getFileKey(node.id)
-        const { name } = await decryptFileMetadata(key, node.name_encrypted)
-        return name && name !== 'Encrypted file' ? name : null
-      }
+      const resolveName: NodeNameResolver = (node) => readRowName(node, getFileKeyForFile)
       void reconcileFromTree(sync.allNodes(), resolveName)
     }, 1500)
     return () => { if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current) }
@@ -517,7 +514,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
           onDrop={handleQuickAccessDrop}
           className={quickAccessDragOver ? 'ring-1 ring-amber/40 rounded-md bg-amber-bg/20 mx-1' : ''}
         >
-          <QuickAccess />
+          <QuickAccess sharedFolders={sharedFolders} />
           {quickAccessDragOver && (
             <div className="px-4 pb-2 text-[11px] text-amber-deep text-center">
               Drop to pin

@@ -5,9 +5,9 @@ import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
+import { readRowName } from '../lib/row-name'
 import { useSync } from '../lib/sync-context'
 import { useSearchIndex } from '../hooks/use-search-index'
-import { decryptFileMetadata } from '../lib/crypto'
 import { modLabel } from '../hooks/use-keyboard-shortcuts'
 import { listClientDevices, type ClientDevice } from '../lib/api'
 import { FEATURE_OFFICE_EDITOR } from '../lib/flags'
@@ -69,7 +69,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const { logout } = useAuth()
-  const { isUnlocked, getFileKey } = useKeys()
+  const { isUnlocked, getFileKeyForFile } = useKeys()
   const sync = useSync()
   // The shared core-backed index (B4) — query returns file_ids; metadata + name
   // come from the live sync tree (the index no longer stores them).
@@ -85,16 +85,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       const node = sync.getNode(nodeId)
       if (!node) return null
       try {
-        const key = await getFileKey(node.id)
-        const { name } = await decryptFileMetadata(key, node.name_encrypted)
-        if (name && name !== 'Encrypted file') {
+        const name = await readRowName(node, getFileKeyForFile)
+        if (name) {
           nameCacheRef.current.set(nodeId, name)
           return name
         }
       } catch { /* undecryptable right now — caller skips it */ }
       return null
     },
-    [sync, getFileKey],
+    [sync, getFileKeyForFile],
   )
 
   // Build a node's folder path (root → parent, excluding its own name) from the
