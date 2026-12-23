@@ -18,6 +18,8 @@ import type { CryptoWorker } from '../../workers/crypto.worker'
 const MEMORY_THRESHOLD_BYTES = 256 * 1024 * 1024
 /** Check memory every N completed ops (cheap: a single Comlink round-trip). */
 const MEM_CHECK_INTERVAL = 16
+/** How long a new worker may take to load; long enough for a slow connection. */
+const WORKER_START_LIMIT_MS = 60_000
 
 let currentWorker: Worker | null = null
 let workerProxy: Comlink.Remote<CryptoWorker> | null = null
@@ -32,13 +34,37 @@ let restartPromise: Promise<void> | null = null
 let opsSinceMemCheck = 0
 let idleNotifier: (() => void) | null = null
 
-function spawnWorker(): { worker: Worker; proxy: Comlink.Remote<CryptoWorker> } {
+/**
+ * A worker with WASM ready. Fails when its script or the WASM does not load:
+ * a script that never ran answers nothing, so only the worker's own error event
+ * or the time limit tells. The next call then starts a new one.
+ */
+async function startWorker(): Promise<{ worker: Worker; proxy: Comlink.Remote<CryptoWorker> }> {
   const worker = new Worker(
     new URL('../../workers/crypto.worker.ts', import.meta.url),
     { type: 'module' },
   )
-  const proxy = Comlink.wrap<CryptoWorker>(worker)
-  return { worker, proxy }
+  let limit: ReturnType<typeof setTimeout> | undefined
+  try {
+    const proxy = Comlink.wrap<CryptoWorker>(worker)
+    await Promise.race([
+      proxy.init(),
+      new Promise<never>((_, reject) => {
+        const fail = () => reject(new Error('Encryption could not be loaded. Check your connection and try again.'))
+        worker.onerror = fail
+        worker.onmessageerror = fail
+        limit = setTimeout(fail, WORKER_START_LIMIT_MS)
+      }),
+    ])
+    return { worker, proxy }
+  } catch (err) {
+    worker.terminate()
+    throw err
+  } finally {
+    clearTimeout(limit)
+    worker.onerror = null
+    worker.onmessageerror = null
+  }
 }
 
 /** Spawn the crypto worker and initialize WASM inside it (singleton). */
@@ -47,8 +73,7 @@ export async function initCrypto(): Promise<void> {
   if (initPromise) return initPromise
 
   initPromise = (async () => {
-    const { worker, proxy } = spawnWorker()
-    await proxy.init()
+    const { worker, proxy } = await startWorker()
     currentWorker = worker
     workerProxy = proxy
   })()
@@ -199,8 +224,7 @@ async function maybeRestart(): Promise<void> {
       } catch (err) {
         console.warn('[crypto] worker.terminate() failed', err)
       }
-      const { worker, proxy } = spawnWorker()
-      await proxy.init()
+      const { worker, proxy } = await startWorker()
       currentWorker = worker
       workerProxy = proxy
       // Best-effort observability — useful when watching the manual test.
