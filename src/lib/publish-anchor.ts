@@ -107,9 +107,9 @@ function anchorTrail(folderId: string): readonly string[] {
 }
 
 /**
- * The anchor of a folder the user drops or picks into the open folder. The new
- * folders inside it are never clicked, and the user may move on while it
- * uploads, so what was open at the drop counts for everything in it. The same
+ * The anchor of the files or the folder the user drops or picks into the open
+ * folder. New folders inside it are never clicked, and the user may move on
+ * while it uploads, so what was open at the drop counts for everything in it. The same
  * rule: R must be on the click path that led to the drop's destination.
  */
 export interface DropAnchor {

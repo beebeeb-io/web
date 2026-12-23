@@ -45,6 +45,8 @@ export interface UploadPlace {
   parentId: string | undefined
   /** The path the search index stores for it, "/" for the root. */
   path: string
+  /** Where the user was at the drop: what lets a shared folder's members open what is uploaded. */
+  anchor: DropAnchor
 }
 
 export interface ResolvedUpload {
@@ -83,8 +85,6 @@ export interface FolderUpload extends UploadPlace {
   sent: Map<FolderFile, SentUpload>
   /** The folders made so far; a retry puts the rest in the same ones. */
   folders: ReturnType<typeof createImportFolderTree>
-  /** Where the user was at the drop: what lets a shared folder's members open what is in it. */
-  anchor: DropAnchor
 }
 
 /** What an upload card needs to run (again). */
@@ -157,7 +157,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
   const { showToast } = useToast()
 
   function currentPlace(): UploadPlace {
-    return { parentId: currentParentId, path: `/${breadcrumbs.slice(1).map((b) => b.name).join('/')}` }
+    return {
+      parentId: currentParentId,
+      path: `/${breadcrumbs.slice(1).map((b) => b.name).join('/')}`,
+      anchor: dropAnchor(currentParentId),
+    }
   }
 
   async function handleResumeFile(selectedFiles: File[]) {
@@ -616,12 +620,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
     uploadFilesRef.current.delete(uploadId)
     quotaLedgerRef.current.release(uploadId)
     setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-    const { file, parentId, path } = upload
+    const { file, parentId, path, anchor } = upload
     const conflict = {
       newFile: file,
       existingFileId: fileId,
       existingName: current.name ?? file.name,
-      place: { parentId, path },
+      place: { parentId, path, anchor },
       replaces: current,
     }
     setPendingConflict((prev) => prev
@@ -646,7 +650,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
    * after all is not sent again, and what was half-sent is ended.
    */
   async function doEncryptedUpload(uploadId: string, upload: FileUpload) {
-    const { file, replaceFileId, conflictCreated, parentId, path } = upload
+    const { file, replaceFileId, conflictCreated, parentId, path, anchor } = upload
     if (!isUnlocked || !cryptoReady) {
       showToast({
         icon: 'lock',
@@ -734,8 +738,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
         newItemId: identity ? { idText: identity.idText, tag: identity.tag } : undefined,
         onSession: (session) => { upload.sent = { fileId, isNew: !replaceFileId, ...session } },
       })
-      // L15 (2275): publish only from an anchored call site — this tab's own
-      // click trail must contain the destination; otherwise nothing is sent
+      // L15 (2275): publish only from an anchored call site — this tab's click
+      // trail at the drop must lead to the destination; otherwise nothing is sent
       // and nothing is queued (the item stays owner-only). Only an anchored
       // create whose destination is not yet proven is deferred.
       if (!replaceFileId && parentId) {
@@ -744,6 +748,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
           parentId,
           fileId,
           fileKey,
+          anchor,
         }).catch(() => {})
       }
 
@@ -914,7 +919,6 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
 
     const place = currentPlace()
-    const anchor = dropAnchor(place.parentId)
     const upload: FolderUpload = {
       kind: 'folder',
       rootName: folderFiles[0].relativePath.split('/')[0],
@@ -922,10 +926,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
       arrived: [],
       unreadable,
       sent: new Map(),
-      anchor,
       folders: createImportFolderTree(() => getMasterKey(), {
         rootParentId: place.parentId,
-        anchor,
+        anchor: place.anchor,
         sealName: encryptFileMetadata,
         onFolderCreated: (folder) => {
           indexFile(folder.id, {

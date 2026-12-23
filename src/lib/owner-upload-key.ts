@@ -314,7 +314,7 @@ export async function publishOrDeferOwnerUpload(args: {
   fileId: string
   fileKey: Uint8Array
   isFolder?: boolean
-  /** Set for everything inside a dropped folder: where the user was at the drop. */
+  /** Set for dropped files and folders: where the user was at the drop. */
   anchor?: DropAnchor
 }): Promise<'published' | 'deferred' | 'not_published'> {
   const { masterKey, parentId, fileId, fileKey, isFolder = false, anchor } = args
