@@ -18,7 +18,6 @@ import {
 } from '../lib/api'
 import {
   prfExtensionInputs,
-  extractPrfOutput,
   getVaultWrapKey,
   decryptVaultBlob,
 } from '../lib/passkey-vault'
@@ -148,9 +147,7 @@ export function VaultUnlock() {
 
       // Step 5: Retrieve and decrypt vault key
       const credentialId = credential.id
-      const extensionResults = credential.getClientExtensionResults()
-      const prfOutput = extractPrfOutput(extensionResults)
-      const wrapKey = await getVaultWrapKey(credentialId, prfOutput, false)
+      const wrapKey = await getVaultWrapKey(credential)
 
       if (!wrapKey) {
         setError('Passkey verified, but no vault key is linked to it. Use your password.')

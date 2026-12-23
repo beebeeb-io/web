@@ -12,7 +12,6 @@ import {
   type PasskeyInfo,
 } from '../lib/api'
 import { useKeys } from '../lib/key-context'
-import { removeVaultWrapKey } from '../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
 import { formatDocumentDate } from '../lib/dates'
 
@@ -117,7 +116,6 @@ export function PasskeySetup() {
   async function handleDelete(id: string) {
     try {
       await deletePasskey(id)
-      removeVaultWrapKey(id) // Clean up localStorage fallback key
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove passkey')

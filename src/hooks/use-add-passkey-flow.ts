@@ -10,7 +10,6 @@ import {
 } from '../lib/api'
 import {
   prfExtensionInputs,
-  extractPrfOutput,
   getVaultWrapKey,
   encryptVaultBlob,
 } from '../lib/passkey-vault'
@@ -108,9 +107,7 @@ export function useAddPasskeyFlow({
           if (isUnlocked) {
             try {
               const credentialId = credential.id
-              const extensionResults = credential.getClientExtensionResults()
-              const prfOutput = extractPrfOutput(extensionResults)
-              const wrapKey = await getVaultWrapKey(credentialId, prfOutput, true)
+              const wrapKey = await getVaultWrapKey(credential)
 
               if (wrapKey) {
                 const masterKey = getMasterKey()

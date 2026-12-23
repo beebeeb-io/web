@@ -18,7 +18,7 @@ import { startPasskeyLogin, finishPasskeyLogin, setToken, clearLegacyBearer, opa
 import { opaqueLoginStart, opaqueLoginFinish, toBase64, fromBase64 } from '../lib/crypto'
 import { autoUpgradeToV1 } from '../lib/auto-upgrade'
 import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
-import { prfExtensionInputs, extractPrfOutput, getVaultWrapKey, decryptVaultBlob } from '../lib/passkey-vault'
+import { prfExtensionInputs, getVaultWrapKey, decryptVaultBlob } from '../lib/passkey-vault'
 import { sanitizeRedirect } from '../lib/safe-redirect'
 import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
@@ -110,7 +110,7 @@ export function Login() {
   const [needsKsfMigration, setNeedsKsfMigration] = useState(false)
 
   // Passkey vault fallback — passkey auth succeeded but vault couldn't auto-unlock
-  // (no PRF, no localStorage key, no escrow, or decryption failed).
+  // (no PRF result, no copy on the server, or a copy it could not use).
   // User needs to enter their password so we can unlock or provision the vault.
   const [passkeyNeedsPassword, setPasskeyNeedsPassword] = useState(false)
   const [passkeyFallbackPassword, setPasskeyFallbackPassword] = useState('')
@@ -536,11 +536,7 @@ export function Login() {
         // of showing a generic "Passkey authentication failed" error.
         try {
           const credentialId = credential.id
-          const extensionResults = credential.getClientExtensionResults()
-          const prfOutput = extractPrfOutput(extensionResults)
-
-          // Retrieve vault wrap key (from PRF output or localStorage fallback)
-          const wrapKey = await getVaultWrapKey(credentialId, prfOutput, false)
+          const wrapKey = await getVaultWrapKey(credential)
 
           if (wrapKey) {
             // Try local passkey vault first, then server escrow

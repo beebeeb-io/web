@@ -20,7 +20,6 @@ import {
   type AccountSession, type PasskeyInfo, type MySignIn,
 } from '../../lib/api'
 import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist'
-import { removeVaultWrapKey } from '../../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import QRCode from 'qrcode'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
@@ -252,7 +251,6 @@ function PasskeysSection() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await deletePasskey(id)
-      removeVaultWrapKey(id) // Clean up localStorage fallback key
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
       setDeletingId(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
