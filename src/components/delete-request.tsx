@@ -6,6 +6,7 @@ import { DeleteCodePrompt } from './delete-code-prompt'
 import { requestAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
+import { accountDeletion, useScheduledDeletion, type ScheduledDeletion } from '../lib/account-deletion'
 import { deleteRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
 import { formatDue } from '../lib/erase-request'
 
@@ -18,6 +19,8 @@ export interface DeleteRequest {
   /** The last email that went out, or null. */
   sent: { linkExpiresAt: string | null } | null
   error: DeleteRefusal | null
+  /** A deletion that is confirmed already: there is nothing to ask for. */
+  scheduled: ScheduledDeletion | null
   /** The two dialogs; render them once. */
   dialogs: ReactNode
 }
@@ -31,6 +34,16 @@ export function useDeleteRequest(): DeleteRequest {
   const [sent, setSent] = useState<DeleteRequest['sent']>(null)
   const [error, setError] = useState<DeleteRefusal | null>(null)
   const inFlight = useRef(false)
+  const scheduled = useScheduledDeletion()
+
+  // Confirmed since: that link is used, so the page no longer points to it, also not after a keep.
+  useEffect(() => {
+    if (!scheduled) return
+    setSent(null)
+    setError(null)
+    setStepUpText(null)
+    setTokenForCode(null)
+  }, [scheduled])
 
   const send = async (token: string, code?: string) => {
     if (inFlight.current) return
@@ -42,6 +55,7 @@ export function useDeleteRequest(): DeleteRequest {
     } catch (err) {
       const refusal = deleteRefusal(err)
       if (refusal.needsCode) setNeedsCode(true)
+      if (refusal.scheduled && user) void accountDeletion.refresh(user.user_id)
       if (refusal.askAgain) setStepUpText(refusal.message)
       else setError(refusal)
     } finally {
@@ -60,6 +74,7 @@ export function useDeleteRequest(): DeleteRequest {
     sending,
     sent,
     error,
+    scheduled,
     dialogs: (
       <>
         <StepUpAuth

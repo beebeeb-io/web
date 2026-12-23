@@ -145,6 +145,7 @@ import { ThemeProvider } from './lib/theme-context'
 import { DisplayProvider } from './lib/display-context'
 import { BillingBanner } from './components/billing-banner'
 import { AccountNoticeBanner } from './components/account-notice-banner'
+import { ScheduledDeletionBanner } from './components/scheduled-deletion-banner'
 import { IncidentBanner } from './components/incident-banner'
 import { BillingSuspendedOverlay } from './components/billing-suspended-overlay'
 import { CookieBanner } from './components/cookie-banner'
@@ -584,6 +585,7 @@ export function App() {
         <OfflineBanner />
         <BillingBanner />
         <AccountNoticeBanner />
+        <ScheduledDeletionBanner />
         <BillingSuspendedOverlay />
         <GlobalShortcuts />
         <CookieBanner />

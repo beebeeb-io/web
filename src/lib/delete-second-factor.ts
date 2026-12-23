@@ -11,7 +11,9 @@ export interface DeleteRefusal {
   askAgain?: boolean
   /** The account has a second factor this app did not know of. */
   needsCode?: boolean
-  /** A subscription is in the way. */
+  /** A deletion is scheduled already. */
+  scheduled?: boolean
+  /** A subscription is in the way that is cancelled on our billing page. */
   billing?: boolean
 }
 
@@ -37,13 +39,19 @@ export function deleteRefusal(err: unknown): DeleteRefusal {
       }
     case 'delete_already_scheduled':
       return {
+        scheduled: true,
         message:
-          'You already confirmed this: your account is scheduled for deletion. Changed your mind? Open the link in our email again and press Keep my account.',
+          'Your account is already scheduled for deletion. Changed your mind? Press Keep my account at the top of this page, or open the link in our email again.',
       }
     case 'delete_subscription_active':
       return {
         billing: true,
         message: 'You still have an active subscription, so no email was sent. Cancel your subscription first, then ask again.',
+      }
+    case 'managed_by_apple':
+      return {
+        message:
+          'Your subscription runs through Apple, so no email was sent. Cancel it in your Apple subscription settings, then ask again.',
       }
     case 'delete_email_failed':
       return { message: 'We could not send the email. Nothing changed. Try again later.' }

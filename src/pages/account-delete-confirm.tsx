@@ -34,7 +34,7 @@ export type DeleteConfirmView =
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
   | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; keep: KeepState; unsure: boolean }
-  | { kind: 'subscription' }
+  | { kind: 'subscription'; apple?: true }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
   | { kind: 'no-token' }
@@ -292,14 +292,21 @@ function content(
         title: 'Cancel your subscription first',
         body: (
           <>
-            <p>You still have an active subscription, so your account was not scheduled for deletion. Nothing changed.</p>
             <p>
-              Cancel the subscription on the billing page of the account you want to delete. Then open the link in our
-              email again. The same link keeps working until the time in that email.
+              {view.apple ? 'Your subscription runs through Apple' : 'You still have an active subscription'}, so your
+              account was not scheduled for deletion. Nothing changed.
             </p>
-            <a href="/settings/billing" className={outcomeLinkClass} onClick={onLink} data-testid="account-delete-billing">
-              Go to billing
-            </a>
+            <p>
+              {view.apple
+                ? 'Cancel it in your Apple subscription settings.'
+                : 'Cancel the subscription on the billing page of the account you want to delete.'}{' '}
+              Then open the link in our email again. The same link keeps working until the time in that email.
+            </p>
+            {!view.apple && (
+              <a href="/settings/billing" className={outcomeLinkClass} onClick={onLink} data-testid="account-delete-billing">
+                Go to billing
+              </a>
+            )}
           </>
         ),
       }

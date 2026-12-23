@@ -20,8 +20,8 @@ export type DeleteLinkProblem = 'offline' | 'rate-limited' | 'no-answer'
 export type DeleteConfirmResult =
   /** Scheduled: the account works as usual until `shredAfter` and can be kept until `cancelUntil`. */
   | { kind: 'scheduled'; shredAfter: string; cancelUntil: string }
-  /** A live subscription refuses it. Nothing changed and the link stays valid. */
-  | { kind: 'subscription' }
+  /** A live subscription refuses it. Nothing changed and the link stays valid. `apple`: only Apple can cancel it. */
+  | { kind: 'subscription'; apple?: true }
   /** Used, replaced, expired or never valid: the server says one thing for all. */
   | { kind: 'invalid' }
   | { kind: 'problem'; problem: DeleteLinkProblem }
@@ -75,6 +75,7 @@ export async function confirmDeleteByLink(token: string, deps: DeleteLinkDeps = 
     return { kind: 'scheduled', shredAfter: body.shred_after, cancelUntil: body.cancel_until }
   }
   if (status === 409 && body.error === 'delete_subscription_active') return { kind: 'subscription' }
+  if (status === 409 && body.error === 'managed_by_apple') return { kind: 'subscription', apple: true }
   if (status === 404 && body.error === 'delete_link_invalid') return { kind: 'invalid' }
   return { kind: 'problem', problem: 'no-answer' }
 }

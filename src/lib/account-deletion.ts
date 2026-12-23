@@ -1,0 +1,104 @@
+// The deletion this account is scheduled for, shared by the notice above every page and the screens that ask for one.
+import { useSyncExternalStore } from 'react'
+import { ApiError } from '@beebeeb/shared'
+import { getAccountDeletion } from './api'
+import { useAuth } from './auth-context'
+import { formatDay } from './coupon'
+import { formatDue } from './erase-request'
+
+export interface ScheduledDeletion {
+  shredAfter: string
+  /** From then on the server does not stop the deletion any more. */
+  cancelUntil: string
+}
+
+/** `null`: nothing is scheduled. `undefined`: the answer does not say. */
+export function parseDeletion(body: unknown): ScheduledDeletion | null | undefined {
+  const b = (body ?? {}) as { state?: unknown; shred_after?: unknown; cancel_until?: unknown }
+  if (b.state === 'none' || b.state === 'requested') return null
+  if (b.state !== 'scheduled' || !isDate(b.shred_after) || !isDate(b.cancel_until)) return undefined
+  return { shredAfter: b.shred_after, cancelUntil: b.cancel_until }
+}
+
+function isDate(value: unknown): value is string {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value))
+}
+
+/** What the server last said, per account. A read that fails keeps it. */
+export function createDeletionStore(fetcher: () => Promise<unknown>) {
+  let known: { userId: string; scheduled: ScheduledDeletion | null } | null = null
+  let newest = 0
+  const listeners = new Set<() => void>()
+  const set = (userId: string, scheduled: ScheduledDeletion | null) => {
+    known = { userId, scheduled }
+    for (const listener of [...listeners]) listener()
+  }
+  return {
+    get: (userId: string | undefined) => (known && known.userId === userId ? known.scheduled : null),
+    /** Asks the server. Resolves to `undefined` without a clear answer, or when a newer read or a keep overtook it. */
+    async refresh(userId: string): Promise<ScheduledDeletion | null | undefined> {
+      const mine = ++newest
+      const scheduled = await fetcher().then(parseDeletion, () => undefined)
+      if (scheduled === undefined || mine !== newest) return undefined
+      set(userId, scheduled)
+      return scheduled
+    },
+    kept(userId: string) {
+      newest++
+      set(userId, null)
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+  }
+}
+
+export const accountDeletion = createDeletionStore(() => getAccountDeletion())
+
+/** The scheduled deletion of the signed-in account, or null. `ScheduledDeletionBanner` does the reading. */
+export function useScheduledDeletion(): ScheduledDeletion | null {
+  const { user } = useAuth()
+  const get = () => accountDeletion.get(user?.user_id)
+  return useSyncExternalStore(accountDeletion.subscribe, get, get)
+}
+
+export function canKeep(scheduled: ScheduledDeletion, nowMs = Date.now()): boolean {
+  return nowMs < Date.parse(scheduled.cancelUntil)
+}
+
+export function scheduledText(scheduled: ScheduledDeletion, nowMs?: number): string {
+  const what = `Your account and everything in it is scheduled for deletion on ${formatDay(scheduled.shredAfter)}.`
+  return canKeep(scheduled, nowMs)
+    ? `${what} You can keep it until ${formatDue(scheduled.cancelUntil)}. Was this not you? Keep your account, then change your password.`
+    : `${what} The time to keep it has passed.`
+}
+
+/** In the place of the form that asks for a deletion, once one is scheduled. */
+export function alreadyScheduledText(scheduled: ScheduledDeletion, nowMs?: number): string {
+  const what = `You do not have to ask again: your account is scheduled for deletion on ${formatDay(scheduled.shredAfter)}.`
+  return canKeep(scheduled, nowMs) ? `${what} Changed your mind? Press Keep my account at the top of this page.` : what
+}
+
+/** What a refused or lost "Keep my account" means, once a new read did not show that the account is kept. */
+export function keepRefusal(err: unknown): { message: string; askAgain?: boolean } {
+  const status = err instanceof ApiError ? err.status : 0
+  const code = err instanceof ApiError ? err.code : undefined
+  if (code === 'confirmation_required') {
+    return { askAgain: true, message: 'That took too long, so nothing changed. Enter your password again to keep your account.' }
+  }
+  if (code === 'delete_not_scheduled') {
+    return { message: 'We could not stop the deletion. Write to support@beebeeb.io.' }
+  }
+  if (code === 'impersonated_session_blocked') {
+    return { message: 'A deletion cannot be stopped from a support session.' }
+  }
+  if (status === 429) return { message: 'There were too many tries just now, so nothing changed. Wait a minute, then press Keep my account again.' }
+  if (status >= 400 && status < 500) return { message: 'We could not do this, so nothing changed. Press Keep my account again later.' }
+  return {
+    message:
+      'We did not get a clear answer, so we do not know whether the deletion was stopped. Press Keep my account again. When it is stopped, you get an email.',
+  }
+}

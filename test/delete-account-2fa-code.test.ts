@@ -56,7 +56,10 @@ describe('deleteRefusal', () => {
 
   test('the other refusals stay on the page with their own words', () => {
     expect(of(409, 'delete_subscription_active')).toMatchObject({ billing: true })
+    expect(of(409, 'delete_already_scheduled')).toMatchObject({ scheduled: true })
     expect(of(409, 'delete_already_scheduled').message).toContain('Keep my account')
+    expect(of(409, 'managed_by_apple').message).toContain('Apple subscription settings')
+    expect(of(409, 'managed_by_apple').billing).toBeUndefined()
     expect(of(429, 'delete_request_rate_limited').message).toContain('less than a minute ago')
     expect(of(429, 'too_many_requests').message).toContain('no email was sent')
     expect(of(502, 'delete_email_failed').message).toContain('Nothing changed')
