@@ -48,6 +48,8 @@ import { formatClock } from '../../lib/dates'
 interface ConflictState {
   latestVersionNumber: number
   latestText: string | null
+  /** The other version could not be opened here: there is nothing to wait for. */
+  latestUnreadable?: boolean
 }
 
 interface FileEditorProps {
@@ -321,21 +323,23 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
             // above; size_bytes/chunk_count are both present and correct).
             try {
               const latest = await getFile(file.id)
-              const fileKey = await getFileKey(file.id)
+              const fileKey = await getFileKeyForFile(latest)
               const { plaintext } = await decryptToBlob(
                 file.id,
                 fileKey,
-                file.name_encrypted,
+                latest.name_encrypted,
                 mimeType ?? undefined,
                 latest.chunk_count,
                 latest.size_bytes,
                 { masterKey: getMasterKey() },
               )
               const text = await plaintext.text()
-              setConflict({ latestVersionNumber: serverVersion, latestText: text })
+              // Not when the dialog was closed in the meantime.
+              setConflict((open) => open && { ...open, latestText: text })
             } catch {
-              // Diff content failed to load — the dialog still offers all three
-              // actions, just without a preview of the other side.
+              // The dialog still offers all three actions, and says that the
+              // other side can't be shown.
+              setConflict((open) => open && { ...open, latestUnreadable: true })
             }
             return
           }
@@ -618,6 +622,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           latestVersionNumber={conflict.latestVersionNumber}
           openedVersionNumber={versionNumber}
           latestText={conflict.latestText}
+          latestUnreadable={conflict.latestUnreadable}
           localText={doc}
           saving={saving}
           onAction={handleConflictAction}
