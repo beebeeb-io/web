@@ -334,6 +334,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     return order.map((label) => ({ label, items: map.get(label)! }))
   }, [items])
 
+  // The rows as they are shown: the highlight and the keys count in this order.
+  const shown = useMemo(() => groups.flatMap((group) => group.items), [groups])
+
   // Reset on open
   useEffect(() => {
     if (open) {
@@ -357,23 +360,24 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        setActiveIndex((prev) => (prev + 1) % items.length)
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setActiveIndex((prev) => (prev - 1 + items.length) % items.length)
+        // Enter then runs the highlighted row, not the one that had the focus.
+        inputRef.current?.focus()
+        if (shown.length === 0) return
+        const step = e.key === 'ArrowDown' ? 1 : -1
+        setActiveIndex((prev) => (prev + step + shown.length) % shown.length)
       } else if (e.key === 'Enter') {
         // Only from the search field: on a focused result, Enter runs that result.
         if (!(e.target instanceof HTMLInputElement)) return
         e.preventDefault()
-        items[activeIndex]?.action()
+        shown[activeIndex]?.action()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
       }
     },
-    [items, activeIndex, onClose],
+    [shown, activeIndex, onClose],
   )
 
   if (!open) return null
@@ -439,6 +443,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         : 'border-l-2 border-transparent hover:bg-paper-2'
                     }`}
                     onClick={() => item.action()}
+                    onFocus={() => setActiveIndex(idx)}
                     onMouseEnter={() => setActiveIndex(idx)}
                   >
                     <Icon
