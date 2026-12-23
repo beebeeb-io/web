@@ -28,6 +28,7 @@ import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRest
 import { parseHeaderInt, requestEncryptedBody } from './encrypted-download'
 import { versionRefusalCopy } from './user-friendly-error'
 import { isRequestUpload } from './request-row'
+import { ownedItem } from './owned-item'
 import {
   OWNER_REPAIR_READ_ONLY,
   isKnownWritableVersion,
@@ -104,11 +105,16 @@ function checkFailed(cause?: unknown): Error {
   return new Error(OWNER_WRITE_CHECK_FAILED, cause === undefined ? undefined : { cause })
 }
 
+/** Core's answer for an item id; text that is not an item id is not foreign. */
+export const isForeignId = (id: string): Promise<boolean> => ownedItem.isForeign(id).catch(() => false)
+
 /**
  * Is this row's content sealed under one of the OWNER's conventions?
  * - `other`: a request upload (sealed content key), a guest's row (link) or a
  *   row another member uploaded. The owner's master key resolves nothing for
- *   it, so there is nothing to check.
+ *   it, so there is nothing to check. The id decides before the uploader: once
+ *   the owner saves such a file the server names nobody else, but the content
+ *   stays sealed under the file's own key.
  * - `owner`: the viewer's own upload, or a row with no uploader recorded
  *   (legacy rows; the server sets `uploaded_by` at upload commit).
  * - `unknown` (round 3, X4): an uploader is recorded but the viewer is not
@@ -116,17 +122,21 @@ function checkFailed(cause?: unknown): Error {
  *   good, and skipping it would let an owner row through: the caller refuses
  *   with the unlock copy instead.
  */
-function contentOwner(file: WriteTarget, viewerId: string | null | undefined): 'owner' | 'other' | 'unknown' {
+async function contentOwner(
+  file: WriteTarget,
+  viewerId: string | null | undefined,
+): Promise<'owner' | 'other' | 'unknown'> {
   if (isRequestUpload(file)) return 'other'
   if (file.acted_via_share_id != null) return 'other'
+  if (await isForeignId(file.id)) return 'other'
   if (!file.uploaded_by) return 'owner'
   if (!viewerId) return 'unknown'
   return file.uploaded_by === viewerId ? 'owner' : 'other'
 }
 
 /** True when the owner check applies; throws the unlock copy when the viewer is unknown. */
-function isOwnerContentRow(file: WriteTarget, viewerId: string | null | undefined): boolean {
-  const owner = contentOwner(file, viewerId)
+async function isOwnerContentRow(file: WriteTarget, viewerId: string | null | undefined): Promise<boolean> {
+  const owner = await contentOwner(file, viewerId)
   if (owner === 'unknown') throw needsUnlock()
   return owner === 'owner'
 }
@@ -319,7 +329,7 @@ export async function assertCurrentVersionWritable(
   // answers 4xx. Its NAME is covered by the mark above (the name resolver
   // marks an upper_repair name), so nothing is fetched for it.
   if (file.is_folder) return
-  if (!isOwnerContentRow(file, opts.viewerId)) return
+  if (!(await isOwnerContentRow(file, opts.viewerId))) return
   // Round 3 (X2): a write that needs no key (a restore, a note clear) must not
   // pass unchecked because the vault is locked.
   if (!masterKey) throw needsUnlock()
@@ -332,7 +342,7 @@ export async function assertCurrentVersionWritable(
     if (isAbort(err)) throw err
     throw checkFailed(err)
   }
-  if (fresh.is_folder || !isOwnerContentRow(fresh, opts.viewerId)) return
+  if (fresh.is_folder || !(await isOwnerContentRow(fresh, opts.viewerId))) return
   const versionKey = freshVersionKey(fresh)
   if (versionKey && isKnownWritableVersion(versionKey)) return
   // The check only reports which owner convention authenticates chunk 0 and
@@ -370,7 +380,7 @@ export async function assertRestoreWritable(
   opts: WriteCheckOptions = {},
 ): Promise<void> {
   if (isOwnerRepairReadOnly(file.id)) throw new Error(OWNER_REPAIR_READ_ONLY)
-  if (file.is_folder || !isOwnerContentRow(file, opts.viewerId)) return
+  if (file.is_folder || !(await isOwnerContentRow(file, opts.viewerId))) return
   if (!masterKey) throw needsUnlock()
   try {
     await assertCurrentVersionWritable(file, masterKey, opts)
@@ -405,7 +415,7 @@ export async function restoreOwnerVersion(args: {
   await assertRestoreWritable(args.file, args.version, args.masterKey, { viewerId: args.residentUserId })
   const { file, version, masterKey } = args
   // A row that is not the owner's own (a member's, a request upload) has no write target here: as before, no body.
-  if (!masterKey || file.is_folder || !isOwnerContentRow(file, args.residentUserId)) {
+  if (!masterKey || file.is_folder || !(await isOwnerContentRow(file, args.residentUserId))) {
     return restoreVersion(file.id, version.id)
   }
   // Core decides the counter and the pin; nothing is posted when it refuses (VersionUnreadableError).

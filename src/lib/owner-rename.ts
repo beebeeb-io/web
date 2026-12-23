@@ -22,7 +22,7 @@ import { contentKeyBytes, isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentK
 export { RENAME_KEY_UNAVAILABLE } from './request-row'
 import { needsOwnership } from './owner-adoption'
 import { assertOwnerRepairWritable } from './owner-repair'
-import { assertCurrentVersionWritable } from './owner-write-guard'
+import { assertCurrentVersionWritable, isForeignId } from './owner-write-guard'
 
 /** The calls a rename makes; tests pass the worker's ops in process. */
 export interface RenameDeps {
@@ -62,6 +62,11 @@ export interface RenameKeyArgs {
   sealRequestRename?: (file: DriveFile, newName: string) => Promise<string>
 }
 
+/** A row sealed under its own key. The id decides first: after the owner saves a member's file, its uploader is the owner. */
+async function hasOwnKey(file: DriveFile, viewerId: string | null): Promise<boolean> {
+  return (await isForeignId(file.id)) || needsOwnership(file, viewerId)
+}
+
 export async function renameKeyFor(args: RenameKeyArgs): Promise<Uint8Array> {
   const { file } = args
   if (!file) return args.getFileKey(args.fileId)
@@ -70,7 +75,7 @@ export async function renameKeyFor(args: RenameKeyArgs): Promise<Uint8Array> {
   // convention row therefore stays on its binary key and no mixed-key row is
   // created. Foreign rows keep the proven-name check below.
   const key = contentKeyBytes(await args.getFileKeyForFile(file))
-  if (!needsOwnership(file, args.viewerId)) return key
+  if (!(await hasOwnKey(file, args.viewerId))) return key
   try {
     await args.readName(key, file.name_encrypted)
   } catch {
@@ -116,7 +121,7 @@ export async function renameOwnerRow(
     return
   }
   // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
-  if (needsOwnership(file, args.viewerId)) {
+  if (await hasOwnKey(file, args.viewerId)) {
     const fileKey = await renameKeyFor({ ...args, file })
     try {
       const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName)

@@ -25,6 +25,7 @@ let listed: Array<{ id: string; version_number: number; version_metadata_encrypt
 
 const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) => ({
   ...r,
+  isForeignItemIdWorker: async () => false,
   resolveWriteTarget: async (args: unknown) => {
     if (resolveError) throw resolveError
     resolved.push(args)
