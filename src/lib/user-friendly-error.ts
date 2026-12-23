@@ -15,6 +15,7 @@ import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
+import { REACTIVATE_FIRST_CODE, reactivateFirstMessage } from './checkout-same-plan'
 import { strictRefusalMessage } from './storage-regions'
 import { shareRefusalCopy, startTrialErrorCopy, trialBillingRefusalCopy } from './no-card-trial'
 
@@ -243,19 +244,14 @@ export function userFriendlyError(err: unknown): string {
     }
     if (err.code === 'quota_exceeded') {
       // Task 1605 — the 25 GB TRIAL cap (not the account's real plan quota)
-      // carries its own actionable server message ("...Pay now to unlock
-      // your full plan storage.") via the additive `is_trial_cap` flag. An
+      // carries its own server message, which names what this person can do
+      // (pay now, subscribe, or wait for the first payment), via the additive `is_trial_cap` flag. An
       // ordinary plan-quota hit keeps the existing generic copy.
       // The no-card trial's sentence ("You've reached the 6 MB trial storage cap. Subscribe to
       // unlock your full plan storage.", task 1755) is longer than the 80-character cutoff
       // `looksUserFriendly` applies to unknown messages, but it is the server's own sentence for
       // exactly this case, so it is trusted up to a sane bound.
       if (err.details?.is_trial_cap === true && err.message.length > 0 && err.message.length <= 200) {
-        // "Pay now" exists only in a trial that still runs, and this line cannot tell whether the
-        // person already subscribed. What lifts the limit is the same for both.
-        if (/pay now to unlock/i.test(err.message)) {
-          return err.message.replace(/pay now to unlock.*$/i, 'Your full plan storage starts with your first payment.')
-        }
         return err.message
       }
       return 'Storage full. Free up space or upgrade your plan to keep uploading.'
@@ -268,6 +264,7 @@ export function userFriendlyError(err: unknown): string {
       // exact amount and target tier.
       return looksUserFriendly(err.message) ? err.message : 'Free up storage before switching to this plan.'
     }
+    if (err.code === REACTIVATE_FIRST_CODE) return reactivateFirstMessage(err)
     if (err.code === 'already_subscribed') {
       // Task 1707 — the same-plan re-purchase guard: the server refused a
       // checkout for the exact plan+cycle the user already has active. The

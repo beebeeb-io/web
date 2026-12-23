@@ -23,6 +23,8 @@ import { handleBillingResetTestMode } from '../lib/billing-reset'
 import {
   PAY_OPEN_AMOUNT_PATH,
   isPaymentOverdueError,
+  isReactivateFirstError,
+  reactivateFirstMessage,
   isSamePlanActiveError,
   paymentOverdueMessage,
   samePlanConflictMessage,
@@ -67,7 +69,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Can I switch plans or cancel at any time?',
-    a: 'Yes. An upgrade starts right away: you pay the full price of the new plan and a new period begins. Time left on your old plan is not credited. A downgrade starts at the end of your current period. You can cancel any time from Settings. When a paid plan ends, your files stay read-only for 60 days before they are deleted.',
+    a: 'Yes. An upgrade starts right away: you pay the full price of the new plan and a new period begins. Time left on your old plan is not credited. During a trial nothing is charged until the trial ends. A downgrade starts at the end of your current period. You can cancel any time from Settings. When a paid plan ends, your files stay read-only for 60 days before they are deleted.',
   },
   {
     q: 'What happens to my files if I downgrade?',
@@ -599,6 +601,15 @@ export function Pricing() {
           title: 'Subscription reset',
           description: resetMessage,
         })
+        return
+      }
+      // Cancelled since this page was read: the plan comes back first, on the billing page.
+      if (isReactivateFirstError(err)) {
+        setCheckout(null)
+        showToast({ icon: 'info', title: 'Reactivate your plan first', description: reactivateFirstMessage(err) })
+        loadSubscription()
+        refreshPlanDetails()
+        navigate(PAID_CHECKOUT_PATH)
         return
       }
       // Tasks 1707 — the server refused because this plan is already running, or has an amount

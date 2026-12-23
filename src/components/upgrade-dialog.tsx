@@ -8,8 +8,10 @@ import { useToast } from './toast'
 import { createCheckoutSession } from '../lib/api'
 import {
   isPaymentOverdueError,
+  isReactivateFirstError,
   isSamePlanActiveError,
   paymentOverdueMessage,
+  reactivateFirstMessage,
   samePlanConflictMessage,
 } from '../lib/checkout-same-plan'
 import { useDriveData } from '../lib/drive-data-context'
@@ -18,6 +20,7 @@ import { BillingInfoStep } from './billing/BillingInfoStep'
 import { formatEuros } from '../lib/billing/money'
 import { dueTodayVatCaption } from '../lib/checkout-summary-copy'
 import { formatDocumentDate } from '../lib/format'
+import { subscribedInTrial } from '../lib/first-charge'
 import { firstChargeAfterTrial, replacesPaidPlan } from '../lib/pricing-action'
 import type { Subscription } from '@beebeeb/shared'
 
@@ -125,7 +128,7 @@ export function UpgradeDialog({
   const trialEnd = firstChargeAfterTrial(subscription)
   const trialEndLabel = trialEnd ? formatDocumentDate(trialEnd) : null
   const replaces = replacesPaidPlan(subscription)
-  const title = replaces || subscription?.status === 'past_due' ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
+  const title = replaces || subscribedInTrial(subscription) || subscription?.status === 'past_due' ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
 
   // Every opening starts at the cycle the person came with, not at the one of an earlier opening.
   const [wasOpen, setWasOpen] = useState(open)
@@ -202,6 +205,17 @@ export function UpgradeDialog({
           description: 'Payments are not set up yet. Contact support to upgrade.',
           danger: true,
         })
+        handleClose()
+        return
+      }
+      // The cancelled plan still has paid time: the billing page behind this dialog brings it back.
+      if (isReactivateFirstError(checkoutErr)) {
+        showToast({
+          icon: 'info',
+          title: 'Reactivate your plan first',
+          description: reactivateFirstMessage(checkoutErr),
+        })
+        onStaleSnapshot?.()
         handleClose()
         return
       }
@@ -283,6 +297,7 @@ export function UpgradeDialog({
               netCentsFallback={netCentsFallback}
               onProceed={proceedToPayment}
               onBack={() => setStep('cycle')}
+              proceedLabel={trialEndLabel ? 'Continue to confirm your card' : undefined}
               summaryNote={
                 trialEndLabel
                   ? `Nothing is taken today. First charged on ${trialEndLabel}, when your trial ends, then every ${unit} until you cancel.`

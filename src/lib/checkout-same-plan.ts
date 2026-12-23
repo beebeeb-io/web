@@ -44,6 +44,21 @@ export function paymentOverdueMessage(err: ApiError): string {
   return err.message || 'Your last payment did not go through. Pay the open amount on the Billing page.'
 }
 
+/** The server's code when a cancelled plan still has paid time and has to come back first. Nothing was charged. */
+export const REACTIVATE_FIRST_CODE = 'reactivate_first'
+
+/**
+ * True when `err` refuses the other cycle or a lower plan because the cancelled plan still runs, or
+ * the very same plan and cycle (`subscription_cancelling`): the way on is the same.
+ */
+export function isReactivateFirstError(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 409 && (err.code === REACTIVATE_FIRST_CODE || err.code === 'subscription_cancelling')
+}
+
+export function reactivateFirstMessage(err: ApiError): string {
+  return err.message || 'Your plan is cancelled but still runs. Reactivate it on the Billing page first, then change the cycle or plan.'
+}
+
 /**
  * Grounded copy for the same-plan 409. The server's own message already names
  * the exact plan + cycle and where to manage it — that IS the friendly copy,

@@ -90,6 +90,7 @@ export function BillingNotices() {
     setPayNowReturn,
     setPayOverdueReturn,
     canResumeCheckout,
+    resumeReactivates,
     billedByApple,
     purchase,
     purchaseChecking,
@@ -322,6 +323,8 @@ export function BillingNotices() {
                 <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
               ) : isReactivation(pendingCheckout) ? (
                 <>The payment to reactivate your plan is not complete yet.</>
+              ) : resumeReactivates(pendingCheckout) ? (
+                <>Your <span className="font-semibold text-ink">{meta.label}</span> plan is cancelled. Reactivate it first, then change the cycle or plan.</>
               ) : !startedFromActivePlan(pendingCheckout) || effectivePlan === 'free' ? (
                 <>You started buying <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish paying.</>
               ) : pendingCheckout.plan !== effectivePlan ? (
@@ -337,7 +340,9 @@ export function BillingNotices() {
                 disabled={resumeCheckoutLoading}
                 onClick={() => void handleResumeCheckout(pendingCheckout)}
               >
-                {resumeCheckoutLoading ? 'Starting checkout...' : 'Continue'}
+                {resumeCheckoutLoading
+                  ? 'Starting checkout...'
+                  : resumeReactivates(pendingCheckout) && !isReactivation(pendingCheckout) ? `Reactivate ${meta.label}` : 'Continue'}
               </BBButton>
             )}
             <button
@@ -355,11 +360,11 @@ export function BillingNotices() {
             honest copy + the pay-overdue CTA), so this one only shows for the
             earlier grace window (day 0 through wk3). */}
         {!billedByApple && sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
-          <div className="flex items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
+          <div className="flex flex-wrap items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
             <Icon name="x" size={14} className="text-red shrink-0" />
             {confirmOverdueIntent ? (
               <>
-                <span className="flex-1" data-testid="billing-past-due-confirm-copy">
+                <span className="flex-1 min-w-[16rem]" data-testid="billing-past-due-confirm-copy">
                   {CONFIRM_OVERDUE_COPY}
                 </span>
                 <BBButton
@@ -383,7 +388,7 @@ export function BillingNotices() {
               </>
             ) : (
               <>
-                <span className="flex-1">
+                <span className="flex-1 min-w-[16rem]">
                   Your last payment failed. Pay the open amount or update your payment method to avoid losing access.
                 </span>
                 <BBButton

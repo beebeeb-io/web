@@ -26,7 +26,13 @@ import {
   ApiError,
 } from '../../lib/api'
 import { purchaseGateLine } from '../../lib/can-buy'
-import { isPaymentOverdueError, paymentOverdueMessage } from '../../lib/checkout-same-plan'
+import {
+  isPaymentOverdueError,
+  isReactivateFirstError,
+  paymentOverdueMessage,
+  reactivateFirstMessage,
+} from '../../lib/checkout-same-plan'
+import { mustReactivateFirst } from '../../lib/pricing-action'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
@@ -113,9 +119,18 @@ export function useBillingActions(data: BillingData) {
     return false
   }
 
+  /**
+   * An unfinished checkout that goes on as a reactivation: the cancelled plan is bought again, or it
+   * still has paid time and the server sells the other cycle or a lower plan only once it is back.
+   */
+  function resumeReactivates(pending: PendingCheckout): boolean {
+    if (sub?.status !== 'cancelling' || pending.kind !== 'plan') return false
+    return isReactivation(pending) || mustReactivateFirst(sub, pending.plan)
+  }
+
   /** Whether "Continue" on an unfinished checkout can work: a reactivation is no first purchase. */
   function canResumeCheckout(pending: PendingCheckout): boolean {
-    return isReactivation(pending) && sub?.status === 'cancelling' ? !billedByApple : purchase === 'open'
+    return resumeReactivates(pending) ? !billedByApple : purchase === 'open'
   }
 
   /** `cycle`: the one the person already picked; the dialog starts on yearly without it. */
@@ -478,7 +493,7 @@ export function useBillingActions(data: BillingData) {
     if (!canResumeCheckout(pending) && !mayBuy()) return
     // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
     // Once the cancelled plan has ended it is bought again below.
-    if (isReactivation(pending) && sub?.status === 'cancelling') {
+    if (resumeReactivates(pending)) {
       setResumeCheckoutLoading(true)
       await handleReactivate()
       setResumeCheckoutLoading(false)
@@ -543,6 +558,15 @@ export function useBillingActions(data: BillingData) {
           title: 'Subscription reset',
           description: resetMessage,
         })
+        setResumeCheckoutLoading(false)
+        return
+      }
+      // Cancelled since this page was loaded: after the reload it shows Reactivate.
+      if (isReactivateFirstError(err)) {
+        clearPendingCheckout()
+        setPendingCheckoutState(null)
+        showToast({ icon: 'info', title: 'Reactivate your plan first', description: reactivateFirstMessage(err) })
+        await loadData()
         setResumeCheckoutLoading(false)
         return
       }
@@ -696,6 +720,7 @@ export function useBillingActions(data: BillingData) {
     handleSwitchBillingCycle,
     handleResumeCheckout,
     canResumeCheckout,
+    resumeReactivates,
     handleStartTrial,
     handleConvertTrial,
     payNowState,

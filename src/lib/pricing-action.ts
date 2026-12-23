@@ -5,7 +5,8 @@
 import type { Subscription } from '@beebeeb/shared'
 import { resolveAccountState } from './account-state'
 import { isCurrentPlanCycle } from './checkout-same-plan'
-import { PLAN_RANK } from './plan-constants'
+import { firstChargeAhead, subscribedInTrial } from './first-charge'
+import { PLAN_LABELS, PLAN_RANK } from './plan-constants'
 import { isTrialPlanSlug, trialStillPossible } from './trial-checkout'
 import { isNeverPaidCancelledTrial } from './trial-limits-copy'
 
@@ -27,6 +28,19 @@ export interface PricingActionInput {
 
 const TRIAL_LABEL = 'Start 14-day trial'
 
+/**
+ * A cancelled plan of ours that still has paid time comes back first: until then the server sells only
+ * a higher plan, never the other cycle or a lower one.
+ */
+export function mustReactivateFirst(
+  sub: Pick<Subscription, 'plan' | 'status' | 'account_state' | 'uploads_blocked_at'> | null | undefined,
+  planId: string,
+): boolean {
+  if (!sub || sub.plan === 'free' || sub.status !== 'cancelling') return false
+  if (resolveAccountState(sub) !== 'ok' || isNeverPaidCancelledTrial(sub)) return false
+  return (PLAN_RANK[planId] ?? 0) <= (PLAN_RANK[sub.plan] ?? 0)
+}
+
 export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, free }: PricingActionInput): PricingAction {
   if (!signedIn) return { kind: 'signup', label: free ? `Start with ${plan.name}` : TRIAL_LABEL }
   if (isCurrentPlanCycle(sub, plan.id, cycle)) return { kind: 'current', label: 'Current plan' }
@@ -41,12 +55,8 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
     // The cycle switch keeps extra storage and charges nothing twice; it lives on the billing page.
     return { kind: 'manage', label: cycle === 'yearly' ? 'Switch to yearly' : 'Switch to monthly' }
   }
-  if (running && sub.status === 'cancelling' && samePlan && sub.billing_cycle === cycle && !isNeverPaidCancelledTrial(sub)) {
-    return { kind: 'manage', label: `Reactivate ${plan.name}` }
-  }
-  // A cancelled plan still runs: the billing page says how to get to a lower one.
-  if (running && sub.status === 'cancelling' && lower && !isNeverPaidCancelledTrial(sub)) {
-    return { kind: 'manage', label: `Switch to ${plan.name}` }
+  if (sub && mustReactivateFirst(sub, plan.id)) {
+    return { kind: 'manage', label: `Reactivate ${samePlan ? plan.name : PLAN_LABELS[sub.plan] ?? 'your plan'}` }
   }
   if (running && (sub.status === 'active' || sub.status === 'past_due')) {
     return lower
@@ -59,11 +69,18 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
   return { kind: 'checkout', label: free ? `Choose ${plan.name}` : `Subscribe to ${plan.name}` }
 }
 
-/** The end of a running trial when it still lies ahead: a purchase then is first charged on that day. */
+/**
+ * The end of a running trial when it still lies ahead: a purchase then is first charged on that day.
+ * A higher plan for somebody who already subscribed during the trial keeps that same day.
+ */
 export function firstChargeAfterTrial(
-  sub: Pick<Subscription, 'status' | 'trial_ends_at'> | null | undefined,
+  sub:
+    | Pick<Subscription, 'status' | 'trial_ends_at' | 'current_period_end' | 'trial_auto_converts' | 'confirm_payment_by' | 'is_mock'>
+    | null
+    | undefined,
   now: number = Date.now(),
 ): string | null {
+  if (subscribedInTrial(sub)) return firstChargeAhead(sub, now)
   const end = sub?.status === 'trialing' ? sub.trial_ends_at : null
   if (!end) return null
   return new Date(end).getTime() > now ? end : null
@@ -71,8 +88,13 @@ export function firstChargeAfterTrial(
 
 /** A paid plan of ours that still runs and that a purchase replaces today, without credit for its unused time. */
 export function replacesPaidPlan(
-  sub: Pick<Subscription, 'plan' | 'status' | 'account_state' | 'uploads_blocked_at'> | null | undefined,
+  sub:
+    | Pick<Subscription, 'plan' | 'status' | 'account_state' | 'uploads_blocked_at' | 'trial_ends_at' | 'current_period_end' | 'is_mock'>
+    | null
+    | undefined,
 ): boolean {
   if (!sub || sub.plan === 'free' || resolveAccountState(sub) !== 'ok') return false
+  // Subscribed during the trial: nothing was paid yet, so there is no paid time to lose.
+  if (subscribedInTrial(sub)) return false
   return sub.status === 'active' || (sub.status === 'cancelling' && !isNeverPaidCancelledTrial(sub))
 }

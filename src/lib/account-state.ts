@@ -263,7 +263,7 @@ export function uploadRefusalNotice(
   err: unknown,
   opts: {
     noCardTrial?: boolean
-    /** Subscribed during the trial: "pay now" does not exist, the first charge comes by itself. */
+    /** Subscribed during the trial: the first charge comes by itself, so "pay now" is never said. */
     subscribed?: boolean
     /** The day of that first charge, ready to show. */
     firstChargeLabel?: string | null
@@ -288,15 +288,18 @@ export function uploadRefusalNotice(
       const limit = typeof details.limit_bytes === 'number' ? details.limit_bytes : null
       const noCard = opts.noCardTrial === true || details.no_card_trial === true
       const rawMessage = (err as { message?: unknown }).message
-      const description = opts.subscribed
+      const sentence = typeof rawMessage === 'string' && rawMessage.length > 0 && rawMessage.length <= 200 ? rawMessage : null
+      // An older server says "Pay now" to somebody who already subscribed too: that one sentence is replaced.
+      const fits = sentence !== null && !(opts.subscribed && /pay now/i.test(sentence))
+      const description = fits
+        ? sentence
+        : opts.subscribed
         ? `Your trial holds up to ${formatSize(limit ?? 25_000_000_000)}. Your full storage starts with your first payment${
             opts.firstChargeLabel ? ` on ${opts.firstChargeLabel}` : ''
           }.`
-        : typeof rawMessage === 'string' && rawMessage.length > 0 && rawMessage.length <= 200
-          ? rawMessage
-          : noCard
-            ? "You've reached your trial storage cap. Subscribe to unlock your full plan storage."
-            : "You've reached the 25 GB trial storage cap. Pay now to unlock your full plan storage."
+        : noCard
+          ? "You've reached your trial storage cap. Subscribe to unlock your full plan storage."
+          : "You've reached the 25 GB trial storage cap. Pay now to unlock your full plan storage."
       return {
         title: limit !== null ? `${formatSize(limit)} trial cap reached` : 'Trial cap reached',
         description,
