@@ -7,8 +7,8 @@ import { signupAndUnlock, uniqueEmail } from './helpers/signup'
 
 /**
  * Asking to delete an account: password, the second factor of an account that has one, then the
- * email with the link. `POST /auth/account/delete-request` is the only call: nothing is deleted
- * and the person stays signed in.
+ * email with the link. `POST /auth/account/delete-request` asks for it and `delete-resend` sends a new
+ * link without the password or a code: nothing is deleted and the person stays signed in.
  *
  * Real stack only (e2e/scripts/web-e2e.sh). Both accounts go through the real sign-up flow.
  */
@@ -65,13 +65,15 @@ async function enableTotp(page: Page): Promise<{ secret: string; backupCodes: st
 }
 
 const PATH = '/api/v1/auth/account/delete-request'
+const RESEND_PATH = '/api/v1/auth/account/delete-resend'
 
-/** Every request for the deletion email, with its JSON body; `deleted` counts the one-step deletes. */
+/** Every request for the deletion email, with its JSON body; `resent` counts the new links, `deleted` the one-step deletes. */
 function trackAsks(page: Page) {
-  const seen = { asked: [] as Array<Record<string, unknown>>, deleted: 0 }
+  const seen = { asked: [] as Array<Record<string, unknown>>, resent: 0, deleted: 0 }
   page.on('request', (r: Request) => {
     const { pathname } = new URL(r.url())
     if (r.method() === 'POST' && pathname === PATH) seen.asked.push((r.postDataJSON() as Record<string, unknown>) ?? {})
+    if (r.method() === 'POST' && pathname === RESEND_PATH) seen.resent++
     if (r.method() === 'DELETE' && pathname === '/api/v1/auth/account') seen.deleted++
   })
   return seen
@@ -82,6 +84,8 @@ const answer = (page: Page) =>
 
 const codeDialog = (page: Page) => page.getByRole('dialog', { name: 'Enter your two-factor code' })
 
+// Both accounts are made here, so start signed out: the sign-up page sends a signed-in person on.
+test.use({ storageState: { cookies: [], origins: [] } })
 test.describe.configure({ retries: 0 })
 
 test('2FA account: a wrong code goes back to the password, a backup code gets the email out', async ({ page }) => {
@@ -133,11 +137,12 @@ test('account without 2FA: no code field, the email goes out, and the person sta
   await expect(page).toHaveURL(/\/settings\/delete-account/)
   await page.screenshot({ path: shotPath('04-no2fa-email-sent.png') })
 
-  // A second ask inside the minute sends nothing and says so.
+  // A new link inside the minute sends nothing and says so, without asking for the password.
   await page.getByRole('button', { name: /^ask for a new link$/i }).click()
-  await passPasswordStep(page, PW)
   await expect(page.getByText(/We emailed you a link less than a minute ago/)).toBeVisible()
-  expect(seen.asked).toEqual([{}, {}])
+  await expect(page.getByRole('dialog', { name: /confirm your identity/i })).toHaveCount(0)
+  expect(seen.asked).toEqual([{}])
+  expect(seen.resent).toBe(1)
   expect(seen.deleted).toBe(0)
 
   await page.goto('/')

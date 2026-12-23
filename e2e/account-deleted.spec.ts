@@ -23,7 +23,6 @@ const uniqueEmail = () =>
 
 const TEST_PASSWORD = 'AccountDeleted1234'
 
-/**
 /** Full signup flow (email, master key, confirm, password) via the shared helper, landing on `/` with the vault unlocked. */
 async function signupAndUnlock(page: Page, email: string) {
   await sharedSignupAndUnlock(page, { email, password: TEST_PASSWORD })
@@ -59,7 +58,7 @@ test.describe('account_deleted login copy (task 1404)', () => {
     await page.getByPlaceholder('Your password').fill(TEST_PASSWORD)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-    const errorBox = page.locator('p.text-red-text').first()
+    const errorBox = page.locator('p.text-red-text', { hasText: 'This account was deleted on' })
     await expect(errorBox).toBeVisible({ timeout: 10_000 })
 
     // Verification evidence (task 1404) — the login form showing the exact
