@@ -75,15 +75,29 @@ async function post(action: 'delete-check' | 'delete-confirm' | 'delete-cancel',
   }
 }
 
+export interface DeleteLinkCheck {
+  /** The plan still renews through Apple. */
+  renews: boolean
+  /** The deletion is confirmed already, and this link can still stop it. */
+  scheduled: boolean
+  /** Null when the server does not say. */
+  shredAfter: string | null
+  cancelUntil: string | null
+}
+
 /**
- * Asked once when the page opens: does the plan still renew through Apple, and is the deletion
- * scheduled already? It changes nothing and does not spend the link. Any answer but a clear yes (an
- * older server, too many tries, offline) counts as no. Never throws.
+ * Asked once when the page opens. It changes nothing and does not spend the link. Any answer but a
+ * clear yes (an older server, too many tries, offline) counts as no. Never throws.
  */
-export async function storeRenewsByLink(token: string, deps: DeleteLinkDeps = {}): Promise<{ renews: boolean; scheduled: boolean }> {
+export async function checkDeleteLink(token: string, deps: DeleteLinkDeps = {}): Promise<DeleteLinkCheck> {
   const answer = await post('delete-check', token, deps)
   const body = typeof answer !== 'string' && answer.status === 200 ? answer.body : {}
-  return { renews: body.store_subscription_active === true, scheduled: body.scheduled === true }
+  return {
+    renews: body.store_subscription_active === true,
+    scheduled: body.scheduled === true,
+    shredAfter: isDate(body.shred_after) ? body.shred_after : null,
+    cancelUntil: isDate(body.cancel_until) ? body.cancel_until : null,
+  }
 }
 
 /** Never throws. */

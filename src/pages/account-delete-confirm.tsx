@@ -6,13 +6,14 @@ import { AuthShellFrame } from '../components/auth-shell-frame'
 import { StoreRenewalText } from '../components/store-renewal'
 import {
   cancelDeleteByLink,
+  checkDeleteLink,
   confirmDeleteByLink,
   DELETE_AFTER_CONFIRM,
   STORE_RENEWAL_TEXT,
   STORE_RENEWAL_TEXT_BEFORE,
-  storeRenewsByLink,
   type DeleteCancelResult,
   type DeleteConfirmResult,
+  type DeleteLinkCheck,
   type DeleteLinkProblem,
 } from '../lib/account-delete-link'
 import { formatDay } from '../lib/coupon'
@@ -26,8 +27,7 @@ import { createPressGate } from '../lib/press-gate'
  *
  * The token is read from the fragment, taken out of the address bar and the history entry, and
  * kept in memory only. Opening the page changes nothing (mail scanners open links and run their
- * JavaScript): it only asks whether the plan renews through Apple, and the confirm goes out on the
- * press of the button.
+ * JavaScript): it only asks how things stand, and the confirm goes out on the press of the button.
  */
 export type KeepState = 'idle' | 'working' | 'invalid' | DeleteLinkProblem
 
@@ -39,7 +39,8 @@ export type DeleteConfirmView =
   /** The page cannot know whether this link was confirmed before, so it offers both ways. */
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: true; keep: KeepState; unsure: boolean }
+  /** The dates are null when the server did not say them. */
+  | { kind: 'scheduled'; shredAfter: string | null; cancelUntil: string | null; storeRenews?: true; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
@@ -81,11 +82,12 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   useEffect(() => {
     if (!token || checked.current) return
     checked.current = true
-    void storeRenewsByLink(token).then((answer) => {
-      if (!answer.renews) return
-      // The notice pushes Delete down to where Keep was.
+    void checkDeleteLink(token).then((answer) => {
+      if (!answer.renews && !answer.scheduled) return
+      // The buttons move: Delete goes, or the notice pushes it down to where Keep was.
       gate.pause()
       setStore(answer)
+      setView((shown) => viewAfterCheck(shown, answer))
     })
   }, [token, gate])
 
@@ -125,6 +127,19 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
       titleRef={titleRef}
     />
   )
+}
+
+/** What the page shows once it knows how things stand. After a press, the answer to that press decides. */
+export function viewAfterCheck(view: DeleteConfirmView, check: DeleteLinkCheck): DeleteConfirmView {
+  if (!check.scheduled || view.kind !== 'ready' || view.keep !== 'idle') return view
+  return {
+    kind: 'scheduled',
+    shredAfter: check.shredAfter,
+    cancelUntil: check.cancelUntil,
+    ...(check.renews && { storeRenews: true as const }),
+    keep: 'idle',
+    unsure: false,
+  }
 }
 
 /** What the page shows after an answer to Delete. `unsure`: whether it was unsure before this press. */
@@ -203,7 +218,7 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews =
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
-        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.${view.storeRenews ? ` ${STORE_RENEWAL_TEXT}` : ''}`
+        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${keepUntil(view.cancelUntil)}.${view.storeRenews ? ` ${STORE_RENEWAL_TEXT}` : ''}`
         : ''
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
@@ -222,6 +237,8 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews =
       return ''
   }
 }
+
+const keepUntil = (cancelUntil: string | null) => (cancelUntil ? formatDue(cancelUntil) : 'an hour before it is deleted')
 
 const NEW_LINK = 'you still want to delete your account, open the Beebeeb app where you asked for it and ask again.'
 
@@ -246,7 +263,7 @@ function content(
 ): { title: string; body: ReactNode } {
   const storeNotice = storeRenews && (
     <p>
-      <StoreRenewalText before={!alreadyScheduled} />
+      <StoreRenewalText before={!alreadyScheduled} onLink={onLink} />
     </p>
   )
   switch (view.kind) {
@@ -306,17 +323,17 @@ function content(
             <p>
               <span className="text-ink font-medium">Nothing is deleted yet.</span>{' '}
               {view.unsure ? 'If the deletion was not stopped, your' : 'Your'} account keeps working as usual on every
-              device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your account
+              device until <span className="text-ink font-medium">{view.shredAfter ? formatDay(view.shredAfter) : '30 days after the deletion was confirmed'}</span>. Then your account
               and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
             {view.storeRenews && (
               <p>
-                <StoreRenewalText />
+                <StoreRenewalText onLink={onLink} />
               </p>
             )}
             <p>
               Changed your mind? You can keep your account until{' '}
-              <span className="text-ink font-medium">{formatDue(view.cancelUntil)}</span>, here or by opening the same
+              <span className="text-ink font-medium">{keepUntil(view.cancelUntil)}</span>, here or by opening the same
               link in our email again.
             </p>
             <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
