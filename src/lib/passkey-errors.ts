@@ -73,3 +73,6 @@ export function passkeyAddedMessage(opensFiles: boolean): string {
 
 /** The line under a passkey without such a copy (`prf: false`) in a list. */
 export const PASSKEY_SIGNS_IN_ONLY = "Signs you in. Doesn't open your files."
+
+/** The locked screen: the passkey is this account's, but it gave no key that opens the files. */
+export const PASSKEY_CANNOT_OPEN = 'This passkey cannot open your files on this browser. Use your password.'

@@ -1,9 +1,16 @@
-// The copy of the master key that a passkey opens: make it and put it on the server.
+// The copy of the master key that a passkey opens: make it, put it on the server, open the files with it.
 import { ApiError, getAuthStamp, isCurrentAuthStamp } from '@beebeeb/shared'
-import { storeVaultKeyEscrow, verifyRecoveryCheck } from './api'
-import { computeRecoveryCheck, toBase64 } from './crypto'
-import { encryptVaultBlob, getVaultWrapKey, isPrfSupported, prfExtensionInputs } from './passkey-vault'
+import { getVaultKeyEscrow, storeVaultKeyEscrow, verifyRecoveryCheck } from './api'
+import { computeRecoveryCheck, fromBase64, toBase64 } from './crypto'
+import { decryptVaultBlob, encryptVaultBlob, getVaultWrapKey, isPrfSupported, prfExtensionInputs } from './passkey-vault'
 import { recoveredKeyMatchesAccount } from './recovery-validation'
+
+/** A passkey that has just signed `userId` in, with the wrap key it gave. */
+export interface PasskeyProof {
+  credentialId: string
+  userId: string
+  wrapKey: Uint8Array
+}
 
 /**
  * Does the server know `key` as the master key of the account that is signed in now? False too when it
@@ -85,4 +92,32 @@ export async function newPasskeyWrapKey(
   } catch {
     return null
   }
+}
+
+/** The two setters of the key context that open the files; both refuse a key of another account. */
+interface PasskeyUnlock {
+  unlockVaultWithPasskey: (wrapKey: Uint8Array, userId: string) => Promise<boolean>
+  setMasterKeyFromPasskey: (key: Uint8Array, wrapKey: Uint8Array, userId: string, credentialId: string) => Promise<boolean>
+}
+
+/**
+ * Open the files with a passkey that has just signed the account in: this browser's own passkey vault first,
+ * then the server's copy. `no_copy`: the server has none for this passkey. `closed`: there is one, but it
+ * did not open or could not be proven to be this account's key.
+ */
+export async function openFilesWithPasskey(
+  { credentialId, userId, wrapKey }: PasskeyProof,
+  keys: PasskeyUnlock,
+): Promise<'opened' | 'no_copy' | 'closed'> {
+  const stamp = getAuthStamp()
+  if (await keys.unlockVaultWithPasskey(wrapKey, userId)) return 'opened'
+  const blob = await getVaultKeyEscrow(credentialId)
+  if (!blob) return 'no_copy'
+  const key = await decryptVaultBlob(wrapKey, fromBase64(blob))
+  if (!key) return 'closed'
+  if (!isCurrentAuthStamp(stamp)) {
+    key.fill(0)
+    return 'closed'
+  }
+  return (await keys.setMasterKeyFromPasskey(key, wrapKey, userId, credentialId)) ? 'opened' : 'closed'
 }

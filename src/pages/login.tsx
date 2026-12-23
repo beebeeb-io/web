@@ -14,11 +14,12 @@ import type { ProvisionAuthMethod } from '../lib/device-provision-logic'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { devAutoAuth } from '../lib/dev-auth'
-import { startPasskeyLogin, finishPasskeyLogin, setToken, clearLegacyBearer, opaqueLoginStart as apiOpaqueLoginStart, opaqueLoginFinish as apiOpaqueLoginFinish, serverOptsToGetOptions, credentialToAuthenticationJSON, getVaultKeyEscrow } from '../lib/api'
-import { opaqueLoginStart, opaqueLoginFinish, toBase64, fromBase64 } from '../lib/crypto'
+import { startPasskeyLogin, finishPasskeyLogin, setToken, clearLegacyBearer, opaqueLoginStart as apiOpaqueLoginStart, opaqueLoginFinish as apiOpaqueLoginFinish, serverOptsToGetOptions, credentialToAuthenticationJSON } from '../lib/api'
+import { opaqueLoginStart, opaqueLoginFinish, toBase64 } from '../lib/crypto'
 import { autoUpgradeToV1 } from '../lib/auto-upgrade'
 import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
-import { prfExtensionInputs, getVaultWrapKey, decryptVaultBlob } from '../lib/passkey-vault'
+import { prfExtensionInputs, getVaultWrapKey } from '../lib/passkey-vault'
+import { openFilesWithPasskey } from '../lib/passkey-copy'
 import { sanitizeRedirect } from '../lib/safe-redirect'
 import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
@@ -539,21 +540,13 @@ export function Login() {
           const wrapKey = await getVaultWrapKey(credential)
 
           if (wrapKey) {
-            // Try local passkey vault first, then server escrow
-            const localOk = await unlockVaultWithPasskey(wrapKey, authedUserId)
-            if (localOk) {
+            const opened = await openFilesWithPasskey(
+              { credentialId, userId: authedUserId, wrapKey },
+              { unlockVaultWithPasskey, setMasterKeyFromPasskey },
+            )
+            if (opened === 'opened') {
               navigateAfterLogin()
               return
-            }
-
-            const escrowBlob = await getVaultKeyEscrow(credentialId)
-            if (escrowBlob) {
-              const masterKey = await decryptVaultBlob(wrapKey, fromBase64(escrowBlob))
-              if (masterKey) {
-                await setMasterKeyFromPasskey(masterKey, wrapKey, authedUserId)
-                navigateAfterLogin()
-                return
-              }
             }
           }
         } catch (vaultErr) {

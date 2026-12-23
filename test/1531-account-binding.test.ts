@@ -246,7 +246,7 @@ describe('task 1531/1534 (P0): vault.ts passkey-vault rejects a wrong-account un
   test('unwrapWithPasskey(rightWrapKey, wrongExpectedUserId) returns null', async () => {
     const key = randomKey()
     const wrapKey = crypto.getRandomValues(new Uint8Array(32))
-    await wrapAndStoreWithPasskey(key, wrapKey, ACCOUNT_A)
+    await wrapAndStoreWithPasskey(key, wrapKey, ACCOUNT_A, 'cred')
 
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_B)).toBeNull()
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_A)).toEqual({ key, untagged: false })

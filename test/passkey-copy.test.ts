@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { ApiError, bumpAuthGeneration, setAuthIdentity } from '@beebeeb/shared'
-import { fromBase64 } from '../src/lib/crypto'
-import { decryptVaultBlob } from '../src/lib/passkey-vault'
+import { fromBase64, toBase64 } from '../src/lib/crypto'
+import { decryptVaultBlob, encryptVaultBlob } from '../src/lib/passkey-vault'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 
 /** The copy of the master key under a passkey: whose key it may hold, and when it is not made. */
@@ -9,18 +9,20 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 const stored: Array<{ id: string; blob: string }> = []
 let verify: () => Promise<boolean> = async () => true
 let store: () => Promise<void> = async () => {}
+let copy: string | null = null
 
 await mockModuleScoped('../src/lib/crypto.ts', import.meta.dir, {
   computeRecoveryCheck: async () => new Uint8Array(32),
 })
 await mockModuleScoped('../src/lib/api.ts', import.meta.dir, {
   verifyRecoveryCheck: () => verify(),
+  getVaultKeyEscrow: async () => copy,
   storeVaultKeyEscrow: async (id: string, blob: string) => {
     await store()
     stored.push({ id, blob })
   },
 })
-const { newPasskeyWrapKey, storePasskeyCopy } = await import('../src/lib/passkey-copy')
+const { newPasskeyWrapKey, openFilesWithPasskey, storePasskeyCopy } = await import('../src/lib/passkey-copy')
 
 const wrapKey = () => new Uint8Array(32).fill(3)
 const masterKey = () => new Uint8Array(32).fill(9)
@@ -80,6 +82,47 @@ describe('storePasskeyCopy', () => {
       throw new ApiError('account mismatch', 409, 'account_mismatch')
     }
     expect(await storePasskeyCopy('cred', wrapKey(), masterKey())).toBe(false)
+  })
+})
+
+describe('openFilesWithPasskey', () => {
+  const proof = () => ({ credentialId: 'cred', userId: 'user-a', wrapKey: wrapKey() })
+  const keys = (local: boolean, accepted: boolean) => {
+    const taken: Uint8Array[] = []
+    return {
+      taken,
+      unlockVaultWithPasskey: async () => local,
+      setMasterKeyFromPasskey: async (key: Uint8Array) => (taken.push(key), accepted),
+    }
+  }
+
+  test('says apart: no copy, a copy that opens, a copy it may not use', async () => {
+    copy = null
+    expect(await openFilesWithPasskey(proof(), keys(false, true))).toBe('no_copy')
+    expect(await openFilesWithPasskey(proof(), keys(true, true))).toBe('opened')
+    copy = toBase64(await encryptVaultBlob(wrapKey(), masterKey()))
+    const accepts = keys(false, true)
+    expect(await openFilesWithPasskey(proof(), accepts)).toBe('opened')
+    expect(accepts.taken).toEqual([masterKey()])
+    expect(await openFilesWithPasskey(proof(), keys(false, false))).toBe('closed')
+  })
+
+  test('a copy locked with another key is not handed on', async () => {
+    copy = toBase64(await encryptVaultBlob(new Uint8Array(32).fill(4), masterKey()))
+    const k = keys(false, true)
+    expect(await openFilesWithPasskey(proof(), k)).toBe('closed')
+    expect(k.taken).toEqual([])
+  })
+
+  test('a sign-out before the copy arrives: the key is not handed on', async () => {
+    copy = toBase64(await encryptVaultBlob(wrapKey(), masterKey()))
+    const k = keys(false, true)
+    k.unlockVaultWithPasskey = async () => {
+      bumpAuthGeneration()
+      return false
+    }
+    expect(await openFilesWithPasskey(proof(), k)).toBe('closed')
+    expect(k.taken).toEqual([])
   })
 })
 

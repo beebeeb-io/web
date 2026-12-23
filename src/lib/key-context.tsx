@@ -34,6 +34,7 @@ import {
   hasVault,
   clearVault,
   clearPasswordVault,
+  clearPasskeyVault,
   wrapAndStoreWithPasskey,
   unwrapWithPasskey,
   tagVaultEntry,
@@ -55,7 +56,7 @@ import {
 import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
 import { clearThumbnailCache } from './thumbnail'
 import { cacheKeyPersistent, cacheKeySessionOnly } from './key-cache'
-import { ApiError, confirmAction, getFolderKeys, getSentInvites, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent, verifyRecoveryCheck } from './api'
+import { ApiError, confirmAction, getFolderKeys, getSentInvites, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent } from './api'
 import type { DriveFile, SyncNode } from './api'
 import { sharedFoldersEnabled } from './use-feature-flag'
 import { forgetSharedFolderSession, foreignRowKey, folderKeyForRoot, needsOwnership, openOwnerFile } from './owner-adoption'
@@ -72,8 +73,9 @@ import {
   type RequestRowResolver,
 } from './request-row-resolver'
 import { fetchOwnerFirstChunkFrames } from './owner-write-guard'
-import { backfillRecoveryCheckIfAbsent, recoveredKeyMatchesAccount } from './recovery-validation'
-import { getAuthStamp, setExpectedUserProvider, registerAccountMismatchHandler } from '@beebeeb/shared'
+import { backfillRecoveryCheckIfAbsent } from './recovery-validation'
+import { keyIsThisAccounts } from './passkey-copy'
+import { getAuthStamp, isCurrentAuthStamp, setExpectedUserProvider, registerAccountMismatchHandler } from '@beebeeb/shared'
 
 /**
  * Outcome of `unlockVault` (task 1531/1534 P0 continuation, web PR #85).
@@ -138,8 +140,10 @@ interface KeyState {
   setMasterKey: (key: Uint8Array, password: string, userId: string) => Promise<void>
   /** Set the master key directly without password wrapping (passkey vault unlock). */
   setMasterKeyDirect: (key: Uint8Array, userId: string) => void
-  /** Set the master key and wrap it with a passkey-derived key into IndexedDB. */
-  setMasterKeyFromPasskey: (key: Uint8Array, wrapKey: Uint8Array, userId: string) => Promise<void>
+  /** Take the master key from the server's copy for a passkey and keep it in IndexedDB under that passkey.
+   *  Only when the server says it is this account's key and the same sign-in is still current; otherwise it
+   *  wipes the key, uses nothing and resolves false. */
+  setMasterKeyFromPasskey: (key: Uint8Array, wrapKey: Uint8Array, userId: string, credentialId: string) => Promise<boolean>
   /** Unwrap the master key from IndexedDB using password. See
    *  {@link VaultUnlockOutcome} — 'needs_provisioning' means the password
    *  was right but the entry could not be proven to belong to `userId`. */
@@ -444,7 +448,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   //
   // CRITICAL: call this ONLY with a key already proven to be the account's —
   // i.e. local-vault keyCheck (unlockVault), passkey-escrow AEAD-decrypt
-  // (unlockVaultWithPasskey / setMasterKeyFromPasskey / setMasterKeyDirect), a
+  // (unlockVaultWithPasskey / setMasterKeyDirect), a
   // freshly-generated signup key, a password-change re-wrap of the live key, or
   // the 0874-validated recovery-phrase path (all funnel through setMasterKey).
   // It MUST NOT be wired into the legacy `unlock(password, salt)` path, which
@@ -509,20 +513,10 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     backfillRecoveryCheck(key)
   }, [backfillRecoveryCheck])
 
-  const setMasterKeyFromPasskey = useCallback(async (key: Uint8Array, wrapKey: Uint8Array, userId: string) => {
-    masterKeyRef.current = key
-    residentKeyUserIdRef.current = userId
-    await wrapAndStoreWithPasskey(key, wrapKey, userId)
-    setVaultExists(true)
-    setKeyPresent(true)
-    cacheKey(key, userId)
-    backfillRecoveryCheck(key)
-  }, [cacheKey, backfillRecoveryCheck])
-
   // Task 1531/1534 (P0 continuation, web PR #85, crypto-security-reviewer):
   // the SERVER-SIDE proof an UNTAGGED local unwrap (password/keyCheck, or
   // passkey PRF/escrow AEAD) must pass before it is trusted. Delegates to
-  // `recoveredKeyMatchesAccount` (recovery-validation.ts — already
+  // `keyIsThisAccounts` (passkey-copy.ts, over recovery-validation.ts — already
   // unit-tested there, already used for the recovery-phrase provisioning
   // gate) rather than re-implementing the same check: `verifyRecoveryCheck`
   // resolves `true` on a genuine match, resolves `false` ONLY on a
@@ -532,18 +526,41 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   // That re-throw is caught HERE and treated as "not verified" — an
   // unreachable verifier must never be read as "fine, proceed" (same
   // fail-closed rule `recoveredKeyMatchesAccount`'s own doc comment states).
-  const verifyUntaggedKey = useCallback(async (key: Uint8Array): Promise<boolean> => {
+  const verifyUntaggedKey = keyIsThisAccounts
+
+  // A copy from the server is only bytes until the server has confirmed the key inside it. The login stamp
+  // is taken before the first wait and looked at after each one: a sign-out or another sign-in in between
+  // (this tab or another) means the key is not for whoever is signed in now.
+  const setMasterKeyFromPasskey = useCallback(async (
+    key: Uint8Array,
+    wrapKey: Uint8Array,
+    userId: string,
+    credentialId: string,
+  ): Promise<boolean> => {
+    const stamp = getAuthStamp()
+    let kept = false
     try {
-      return await recoveredKeyMatchesAccount(key, {
-        computeRecoveryCheckB64: async (k) => toBase64(await computeRecoveryCheck(k)),
-        verifyRecoveryCheck,
-      })
-    } catch {
-      return false
+      if (stamp.userId !== userId || !(await verifyUntaggedKey(key)) || !isCurrentAuthStamp(stamp)) return false
+      await wrapAndStoreWithPasskey(key, wrapKey, userId, credentialId)
+      if (!isCurrentAuthStamp(stamp)) {
+        await clearPasskeyVault()
+        return false
+      }
+      masterKeyRef.current = key
+      residentKeyUserIdRef.current = userId
+      kept = true
+    } finally {
+      if (!kept) zeroize(key)
     }
-  }, [])
+    setVaultExists(true)
+    setKeyPresent(true)
+    cacheKey(key, userId)
+    return true
+  }, [cacheKey, verifyUntaggedKey])
 
   const unlockVaultWithPasskey = useCallback(async (wrapKey: Uint8Array, userId: string): Promise<boolean> => {
+    const stamp = getAuthStamp()
+    if (stamp.userId !== userId) return false
     const result = await unwrapWithPasskey(wrapKey, userId)
     if (!result) return false
     if (result.untagged) {
@@ -553,6 +570,10 @@ export function KeyProvider({ children }: { children: ReactNode }) {
         return false
       }
       await tagPasskeyVaultEntry(userId)
+    }
+    if (!isCurrentAuthStamp(stamp)) {
+      zeroize(result.key)
+      return false
     }
     masterKeyRef.current = result.key
     residentKeyUserIdRef.current = userId

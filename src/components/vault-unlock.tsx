@@ -5,12 +5,10 @@ import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
-import { fromBase64 } from '../lib/crypto'
 import {
   listPasskeys,
   startPasskeyLogin,
   finishPasskeyLogin,
-  getVaultKeyEscrow,
   serverOptsToGetOptions,
   credentialToAuthenticationJSON,
   getEmail,
@@ -19,9 +17,9 @@ import {
 import {
   prfExtensionInputs,
   getVaultWrapKey,
-  decryptVaultBlob,
 } from '../lib/passkey-vault'
-import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
+import { openFilesWithPasskey } from '../lib/passkey-copy'
+import { PASSKEY_CANNOT_OPEN, passkeyLoginErrorMessage } from '../lib/passkey-errors'
 
 export function VaultUnlock() {
   const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey } = useKeys()
@@ -145,32 +143,16 @@ export function VaultUnlock() {
       }
       const authedUserId = finishResult.user_id
 
-      // Step 5: Retrieve and decrypt vault key
-      const credentialId = credential.id
+      // Step 5: open the files with the key this passkey gives
       const wrapKey = await getVaultWrapKey(credential)
-
-      if (!wrapKey) {
-        setError('Passkey verified, but no vault key is linked to it. Use your password.')
-        return
-      }
-
-      const localOk = await unlockVaultWithPasskey(wrapKey, authedUserId)
-      if (localOk) return
-
-      // Fall back to server escrow
-      const escrowBlob = await getVaultKeyEscrow(credentialId)
-      if (!escrowBlob) {
-        setError('Passkey verified, but no vault key found. Use your password.')
-        return
-      }
-
-      const masterKey = await decryptVaultBlob(wrapKey, fromBase64(escrowBlob))
-      if (!masterKey) {
-        setError('Failed to decrypt vault key. Use your password.')
-        return
-      }
-
-      await setMasterKeyFromPasskey(masterKey, wrapKey, authedUserId)
+      const opened = wrapKey
+        ? await openFilesWithPasskey(
+            { credentialId: credential.id, userId: authedUserId, wrapKey },
+            { unlockVaultWithPasskey, setMasterKeyFromPasskey },
+          )
+        : 'closed'
+      wrapKey?.fill(0)
+      if (opened !== 'opened') setError(PASSKEY_CANNOT_OPEN)
     } catch (err) {
       setError(passkeyLoginErrorMessage(err))
     } finally {
