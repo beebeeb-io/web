@@ -25,7 +25,6 @@ export type {
   AnotherDevice,
   ConfirmQuestion,
   Install,
-  MasterKeySource,
   OldMasterKeyQuestion,
   RawAnswer,
   RequestOptions,

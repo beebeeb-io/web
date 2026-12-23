@@ -218,9 +218,6 @@ await account.json('/api/v1/…', { method: 'DELETE', headers: { 'X-Confirm-Toke
 
 `home` leaves out rows that have no meaning in the app. The texts name only the apps in `ANNOUNCED_APPS` (`src/product.ts`).
 
-**Only for Drive and the account page:** with `masterKey` in the options, `password`, `email` and "Add a passkey" work in place. The source asks the
-person in its own way and gives the key for one call.
-
 ## What stands in the browser
 
 All names begin with `bb-account-<id>-`, or stand in the IndexedDB database `bb-account-<id>`.

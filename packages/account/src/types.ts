@@ -167,17 +167,10 @@ export type AccountPageName =
   | 'delete-account'
 
 /**
- * Pages that change what the master key protects: they need it, and only Drive and the account page have it. Elsewhere the package opens
- * them at the account page, in a new tab.
+ * Pages that change what the master key protects. An app does not have that key, so the package shows one sentence there and opens the
+ * account page in a new tab. Adding a passkey goes the same way.
  */
 export const PAGES_AT_THE_ACCOUNT_PAGE = ['password', 'email', 'approve-sign-in'] as const satisfies readonly AccountPageName[]
-
-/**
- * How Drive and the account page give the master key to the pages that need it. Null: the person stopped. The bytes are wiped when `use` ends.
- */
-export interface MasterKeySource {
-  withMasterKey<T>(title: string, use: (key: Uint8Array) => Promise<T>): Promise<T | null>
-}
 
 // ── The client ─────────────────────────────────────────────────────────
 
@@ -186,16 +179,12 @@ export interface AccountOptions {
   server: AccountServer
   /** Loads core. Called when it is first needed, once; again after it failed. */
   core: () => Promise<AccountCore>
-  /** Only Drive and the account page. */
-  masterKey?: MasterKeySource
 }
 
 /** The account in one tab. Made once with `createAccount`, before React. */
 export interface AccountClient {
   readonly product: Product
   readonly server: Required<AccountServer>
-  /** From the options; null in every app but Drive and the account page. */
-  readonly masterKey: MasterKeySource | null
 
   readonly state: AccountState
   readonly standing: AccountStanding
