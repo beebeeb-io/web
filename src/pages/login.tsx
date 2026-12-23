@@ -592,7 +592,7 @@ export function Login() {
     return (
       <AuthShell
         title="Two-factor authentication"
-        subtitle="Your account is protected with 2FA."
+        subtitle="Your account is protected with two-factor authentication."
       >
         <TwoFactorPrompt
           onVerify={handle2faVerify}

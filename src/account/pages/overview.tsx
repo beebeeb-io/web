@@ -75,7 +75,7 @@ export function Overview() {
             className="flex items-center gap-3 px-3 py-2.5 border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
           >
             <Icon name="shield" size={14} className={twoStep ? 'text-green-text shrink-0' : 'text-ink-3 shrink-0'} />
-            <span className="flex-1 text-[13px] text-ink">Two-step sign-in</span>
+            <span className="flex-1 text-[13px] text-ink">Two-factor authentication</span>
             {twoStep ? <BBChip variant="green">On</BBChip> : <BBChip>Off</BBChip>}
             <Icon name="chevron-right" size={14} className="text-ink-4 shrink-0" />
           </Link>

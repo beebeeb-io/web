@@ -107,7 +107,7 @@ export function WasmGuard({ children }: { children: ReactNode }) {
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="bg-amber text-on-amber font-medium text-sm px-lg py-sm rounded-md hover:brightness-95 transition-all"
+            className="bg-amber text-on-amber font-medium text-sm px-lg py-sm rounded-lg hover:brightness-95 transition-all"
           >
             Refresh page
           </button>

@@ -22,8 +22,8 @@ export function BBToggle({ on = false, onChange, disabled = false, 'aria-label':
       } ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
     >
       <span
-        className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-1 transition-transform ${
-          on ? 'translate-x-4' : 'translate-x-0.5'
+        className={`inline-block h-3.5 w-3.5 rounded-full shadow-1 transition-transform ${
+          on ? 'bg-on-amber translate-x-4' : 'bg-white translate-x-0.5'
         }`}
       />
     </button>

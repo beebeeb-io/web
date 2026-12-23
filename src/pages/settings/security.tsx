@@ -377,7 +377,7 @@ export function TotpSection() {
         setPanel('reauth')
         return
       }
-      showToast({ icon: 'x', title: 'Failed to start 2FA setup', danger: true })
+      showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
     }
   }, [runSetup, refreshUser, showToast])
 
@@ -404,7 +404,7 @@ export function TotpSection() {
       setPanel('none')
       setReauthCode('')
     } catch {
-      showToast({ icon: 'x', title: 'Failed to start 2FA setup', danger: true })
+      showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
     }
   }, [runSetup, showToast])
 
@@ -505,7 +505,7 @@ export function TotpSection() {
   if (step === 'backup') {
     const copyBackupCodes = async () => {
       const text = backupCodes.map((c, i) => `${String(i + 1).padStart(2, '0')}. ${c}`).join('\n')
-      const full = `Beebeeb — 2FA Backup Codes\n${'─'.repeat(30)}\n\n${text}\n\nEach code can only be used once.\nGenerated: ${new Date().toISOString()}`
+      const full = `Beebeeb — Two-factor backup codes\n${'─'.repeat(30)}\n\n${text}\n\nEach code can only be used once.\nGenerated: ${new Date().toISOString()}`
       await navigator.clipboard.writeText(full)
       // Auto-clear clipboard after 60s to limit exposure of backup codes
       setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60000)
@@ -571,7 +571,7 @@ export function TotpSection() {
           </div>
           {panel === 'disable' && (
             <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
-              <div className="text-[12.5px] text-ink-2">Enter your current authenticator code to turn off 2FA.</div>
+              <div className="text-[12.5px] text-ink-2">Enter your current authenticator code to turn off two-factor authentication.</div>
               <BBInput
                 value={disableCode}
                 onChange={(e) => setDisableCode(e.target.value)}
@@ -582,7 +582,7 @@ export function TotpSection() {
               {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
                 <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={disableCode.length < 6}>
-                  Turn off 2FA
+                  Turn off two-factor
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => { setPanel('none'); setDisableCode(''); setError('') }}>
                   Cancel

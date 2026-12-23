@@ -44,7 +44,7 @@ function OptionCard({ icon, title, description, cta, ctaVariant = 'default', onC
       </div>
       <button
         onClick={onClick}
-        className={`w-full text-[12.5px] font-medium py-1.5 px-3 rounded-md border transition-colors ${
+        className={`w-full text-[12.5px] font-medium py-1.5 px-3 rounded-lg border transition-colors ${
           ctaVariant === 'amber'
             ? 'bg-amber text-on-amber border-transparent hover:brightness-95'
             : 'bg-paper-2 border-line text-ink-2 hover:bg-paper-3'
