@@ -33,7 +33,7 @@ export function useShareMetaTags() {
   useEffect(() => {
     const prevTitle = document.title
     const title = 'Shared file — Beebeeb'
-    const description = 'End-to-end encrypted file. Only people with this link can read it.'
+    const description = 'End-to-end encrypted file.'
 
     document.title = title
     setMetaTag('description', description)

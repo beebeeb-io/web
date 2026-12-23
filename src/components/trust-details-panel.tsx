@@ -171,7 +171,7 @@ export function TrustDetailsPanel({
               {/* Honest copy */}
               <div className="px-xl py-lg border-b border-line">
                 <p className="text-[13px] text-ink-2 leading-snug">
-                  Encrypted before upload. We cannot read it.
+                  Encrypted before upload.
                 </p>
               </div>
             </>
