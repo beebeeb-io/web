@@ -61,7 +61,7 @@ import {
   type Subscription,
   type ZeroPriceActivation,
 } from '../lib/api'
-import { resolveAccountState, PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { resolveAccountState, PAID_CHECKOUT_PATH, payNowPath } from '../lib/account-state'
 import { resolveHasUsedTrial } from '../lib/trial-eligibility'
 import {
   clearPlanIntent,
@@ -202,7 +202,9 @@ export function ChoosePlan() {
         hasTrialIntent,
       })
       if (entry.kind === 'redirect') {
-        navigate(entry.to, { replace: true })
+        // Sent on to a normal purchase: the plan in the address goes along.
+        const picked = toTrialPlan(searchParams.get('plan'))
+        navigate(entry.to === PAID_CHECKOUT_PATH && picked ? payNowPath(picked, initialIntent?.cycle ?? 'monthly') : entry.to, { replace: true })
         return
       }
       setStep(entry.kind === 'reconcile' ? 'reconcile' : 'pick')
@@ -218,7 +220,7 @@ export function ChoosePlan() {
       (fresh) => decide(hasServerTrialEvidence(fresh)),
       () => decide(false),
     )
-  }, [sub, returned, fromBilling, navigate])
+  }, [sub, returned, fromBilling, navigate, searchParams, initialIntent])
 
   // ── Return reconcile ───────────────────────────────────────────────────
   const [reconcile, setReconcile] = useState<ReconcileState>({ kind: 'checking' })
@@ -434,7 +436,7 @@ export function ChoosePlan() {
           title: 'No free trial for this account',
           description: TRIAL_ALREADY_USED_COPY,
         })
-        navigate(PAID_CHECKOUT_PATH, { replace: true })
+        navigate(payNowPath(plan, cycle), { replace: true })
         return
       }
       if (kind === 'has_plan') {
@@ -841,7 +843,7 @@ export function ChoosePlan() {
           {mayBuy ? (
             <div className="border-t border-line pt-3.5 flex items-center justify-between gap-3 text-[12.5px] text-ink-3">
               <span>Ready to pay instead? Plans start with a normal checkout.</span>
-              <Link to={PAID_CHECKOUT_PATH} className="font-medium text-amber-deep hover:underline" data-testid="choose-plan-subscribe-now">
+              <Link to={payNowPath(plan, cycle)} className="font-medium text-amber-deep hover:underline" data-testid="choose-plan-subscribe-now">
                 Subscribe now
               </Link>
             </div>

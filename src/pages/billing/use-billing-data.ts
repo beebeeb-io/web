@@ -65,6 +65,7 @@ import {
 } from '../../lib/plan-pricing'
 import {
   cycleSwitchTargetTotalCents,
+  waitingCycleSwitch,
   type BillingCycle,
 } from '../../lib/cycle-switch-copy'
 import {
@@ -81,7 +82,9 @@ import {
 import { resolveHasUsedTrial, isTrialEligible } from '../../lib/trial-eligibility'
 import { parsePlanIntent, clearPlanIntent } from '../../lib/plan-intent'
 import { resolveAccountState } from '../../lib/account-state'
-import { billingPeriodLine } from '../../lib/billing-period-line'
+import { billingPeriodLine, type BillingPeriodLine } from '../../lib/billing-period-line'
+import { firstChargeAhead, periodIsTrial, subscribedInTrial } from '../../lib/first-charge'
+import { lowerPlanBlockedLine } from '../../lib/plan-change'
 import {
   cancelledCardCopy,
   isTrialCapped,
@@ -622,7 +625,16 @@ export function useBillingData() {
   // 'cancelled' | 'paused'`) already null out every case that should render
   // nothing, using the ACTUAL row shape rather than a value already
   // overwritten for an unrelated "No plan" display concern.
-  const periodLine = billingPeriodLine(sub ?? null)
+  // A paid plan that staff gave: no payment provider charges it, so nothing renews and the server
+  // refuses every change that would alter a charge.
+  const givenPlan =
+    sub?.is_mock === true && sub.status === 'active' && effectivePlan !== 'free' && purchaseAccess.kind === 'web' && noCardTrial === null
+  const rowPeriodLine = billingPeriodLine(sub ?? null)
+  const periodLine: BillingPeriodLine | null =
+    givenPlan && rowPeriodLine ? { ...rowPeriodLine, label: 'Runs until' } : rowPeriodLine
+  // Subscribed during the trial: 'active' already, while the first charge still has to come.
+  const subscribedTrial = subscribedInTrial(sub)
+  const firstChargeAt = firstChargeAhead(sub)
   // Task 1517 — authoritative trial-eligibility signal. `sub?.has_used_trial`
   // is the server truth (set the moment ANY trial was ever started, whether
   // it lapsed, converted, or is still running); `trialUsed` is the optimistic
@@ -655,8 +667,11 @@ export function useBillingData() {
     effectivePlan === 'free' &&
     sub?.status !== 'trialing' &&
     Boolean(planMeta[planIntent.plan])
+  // The person already said they want to pay now, so no trial is offered again.
+  const planIntentPayNow = searchParams.get('pay') === '1'
   const planIntentTrialEligible =
     planIntent !== null &&
+    !planIntentPayNow &&
     isTrialEligible({
       effectivePlan,
       subStatus: sub?.status,
@@ -855,6 +870,30 @@ export function useBillingData() {
     ? planMeta[sub.pending_downgrade_plan]?.label ?? sub.pending_downgrade_plan
     : null
   const renewalDue = renewalIsDue(waitingStorage?.effectiveAt ?? sub?.current_period_end)
+  // The other billing cycle that starts at the end of this period.
+  const cycleSwitch = billedByApple || givenPlan ? null : waitingCycleSwitch(sub)
+  // From the day of a charge until its payment is in, the server refuses every change to that charge.
+  const chargeDue =
+    renewalIsDue(sub?.current_period_end) &&
+    !givenPlan &&
+    (sub?.status === 'active' || (sub?.status === 'trialing' && sub.trial_auto_converts === true))
+  const lowerPlanBlocked = lowerPlanBlockedLine({
+    status: sub?.status,
+    given: givenPlan,
+    chargeDue,
+    firstCharge: periodIsTrial(sub),
+    planLabel: meta.label,
+    nextPlanLabel: pendingPlanLabel,
+  })
+  const canSwitchCycle =
+    (sub?.status === 'active' || sub?.status === 'trialing') &&
+    effectivePlan !== 'free' &&
+    !givenPlan &&
+    !chargeDue &&
+    !cycleSwitch &&
+    !sub.pending_downgrade_plan &&
+    !noCardTrial &&
+    !billedByApple
   const storageBlocked = storageBlockedLine({
     status: sub?.status,
     inTrial: !!sub?.trial_ends_at && new Date(sub.trial_ends_at).getTime() > Date.now(),
@@ -862,6 +901,7 @@ export function useBillingData() {
     nextPlanLabel: pendingPlanLabel,
     renewalDate: sub?.current_period_end ? formatDate(sub.current_period_end) : null,
     renewalDue,
+    cycleSwitch: cycleSwitch ? { to: cycleSwitch.to, dateLabel: formatDate(cycleSwitch.startsAt) } : null,
   })
   /** A plan's own price and size for the customer's cycle, from the catalogue the page loaded. */
   function planTotals(planId: string): { priceCents: number; storageBytes: number } {
@@ -1064,12 +1104,19 @@ export function useBillingData() {
     effectivePlan,
     meta,
     periodLine,
+    givenPlan,
+    subscribedTrial,
+    firstChargeAt,
+    cycleSwitch,
+    canSwitchCycle,
+    lowerPlanBlocked,
     hasUsedTrial,
     accountState,
     hasNoPlan,
     planIntent,
     hasPlanParam,
     showPlanIntent,
+    planIntentPayNow,
     planIntentTrialEligible,
     apiPlan,
     currentPriceMonthly,

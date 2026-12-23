@@ -25,6 +25,7 @@
  */
 
 import { chargesAutomatically, confirmPaymentBy } from './confirm-payment'
+import { periodIsTrial, subscribedInTrial } from './first-charge'
 
 export type BillingCycle = 'monthly' | 'yearly'
 
@@ -36,6 +37,10 @@ export interface CycleSwitchSubscription {
   confirm_payment_by?: string | null
   trial_ends_at?: string | null
   current_period_end?: string | null
+  is_mock?: boolean | null
+  billing_cycle?: string | null
+  /** The period end when the cycle was switched; absent on a server that does not send it. */
+  cycle_switched_period_end?: string | null
 }
 
 /** Is this subscription an in-flight free trial? */
@@ -43,9 +48,32 @@ export function isTrialing(status: string | null | undefined): boolean {
   return status === 'trialing'
 }
 
-/** Case (a) — a trialing row that already holds a Mollie mandate. */
+/** Nothing is charged today: a running trial, also for somebody who already subscribed during it. */
+export function switchesDuringTrial(sub: CycleSwitchSubscription | null | undefined): boolean {
+  return isTrialing(sub?.status) || subscribedInTrial(sub)
+}
+
+const DAY_MS = 86_400_000
+
+/**
+ * The other cycle was chosen and starts at the end of this period; the row already names it. Without
+ * the server's date only a monthly plan with more than a month left shows it (it is in a paid year).
+ */
+export function waitingCycleSwitch(
+  sub: CycleSwitchSubscription | null | undefined,
+  now: number = Date.now(),
+): { to: BillingCycle; startsAt: string } | null {
+  if (!sub?.current_period_end || sub.status !== 'active' || sub.is_mock === true || periodIsTrial(sub)) return null
+  const end = new Date(sub.current_period_end).getTime()
+  const switchedAt = sub.cycle_switched_period_end ? new Date(sub.cycle_switched_period_end).getTime() : null
+  const to: BillingCycle = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
+  const waits = (switchedAt !== null && end < switchedAt + 2 * DAY_MS) || (to === 'monthly' && end > now + 33 * DAY_MS)
+  return waits ? { to, startsAt: sub.current_period_end } : null
+}
+
+/** Case (a) — the first charge comes by itself when the trial ends. */
 export function isMandatedTrial(sub: CycleSwitchSubscription | null | undefined): boolean {
-  return chargesAutomatically(sub)
+  return chargesAutomatically(sub) || subscribedInTrial(sub)
 }
 
 /** Task 2106 — a trial held for the bank's confirmation: nothing is charged by itself. */
@@ -84,12 +112,7 @@ export function heldTrialCycleSwitchToast(trialEndLabel: string): string {
  */
 export function isCancelledTrial(sub: CycleSwitchSubscription | null | undefined): boolean {
   if (!sub) return false
-  return (
-    sub.status === 'cancelling' &&
-    !!sub.trial_ends_at &&
-    !!sub.current_period_end &&
-    sub.current_period_end <= sub.trial_ends_at
-  )
+  return sub.status === 'cancelling' && periodIsTrial(sub)
 }
 
 /** Case (c) copy — shown instead of the switch UI, and for a 409 `trial_cancelled` response. */

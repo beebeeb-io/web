@@ -33,7 +33,9 @@ export function BillingAddonDialog() {
     handleConfirmStorageAddon,
     handleStorageAddonInstantPay,
   } = useBillingModel()
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(addonPreview !== null)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(addonPreview !== null, () => {
+    if (!addonSaving && !addonInstantPayLoading) setAddonPreview(null)
+  })
   const yearly = addonPreview?.billing_cycle === 'yearly' || addonPreview?.billing_cycle === 'annual'
   const change = addonPreview
     ? previewedStorageChange(addonPreview, {

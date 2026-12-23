@@ -27,6 +27,8 @@
  *   - free / cancelled / paused → null (paused has its own panel)
  *   - trialing   → "Trial ends" / "Trial · first charge on"  trial_ends_at ?? current_period_end
  *   - cancelling → "Access until" current_period_end (+ "Files deleted on" data_deletion_at)
+ *   - subscribed during the trial, first charge ahead → "Trial · first charge on"
+ *   - past_due   → "Payment due since" past_due_since, or nothing: the renewal date has passed
  *   - otherwise  → "Renews"       current_period_end
  */
 
@@ -48,11 +50,22 @@ export interface BillingPeriodFields {
   confirm_payment_by?: string | null
   /** RFC3339 deletion date for a lapsed/lapsing account; null/absent otherwise (task 1037). */
   data_deletion_at?: string | null
+  /** RFC3339 since when a payment is open. */
+  past_due_since?: string | null
+  is_mock?: boolean | null
 }
 
 import { chargesAutomatically } from './confirm-payment'
+import { firstChargeAhead } from './first-charge'
 
-export type BillingPeriodLabel = 'Renews' | 'Trial ends' | 'Trial · first charge on' | 'Access until'
+export type BillingPeriodLabel =
+  | 'Renews'
+  | 'Trial ends'
+  | 'Trial · first charge on'
+  | 'Access until'
+  | 'Payment due since'
+  /** A plan that staff gave: nothing renews. Set by the billing page, which knows who pays. */
+  | 'Runs until'
 
 export interface BillingPeriodLine {
   label: BillingPeriodLabel
@@ -75,6 +88,12 @@ export function billingPeriodLine(sub: BillingPeriodFields | null | undefined): 
       ? { label: 'Trial · first charge on', dateIso }
       : { label: 'Trial ends', dateIso }
   }
+
+  if (status === 'past_due') {
+    return sub.past_due_since ? { label: 'Payment due since', dateIso: sub.past_due_since } : null
+  }
+  const firstCharge = firstChargeAhead(sub)
+  if (firstCharge) return { label: 'Trial · first charge on', dateIso: firstCharge }
 
   const dateIso = sub.current_period_end ?? null
   if (!dateIso) return null

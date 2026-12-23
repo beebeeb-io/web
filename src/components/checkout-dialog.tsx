@@ -3,6 +3,7 @@
  * storage prompt): the same billing details step the upgrade dialog and /choose-plan use, with
  * what is charged and when. It never talks to the checkout itself; `start` does.
  */
+import { useRef } from 'react'
 import { Icon, type Subscription } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { formatEuros } from '../lib/billing/money'
@@ -37,7 +38,18 @@ export function CheckoutDialog({
   onClose,
   start,
 }: CheckoutDialogProps) {
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(true)
+  const startingRef = useRef(false)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(true, () => {
+    if (!startingRef.current) onClose()
+  })
+  async function startOnce() {
+    startingRef.current = true
+    try {
+      await start()
+    } finally {
+      startingRef.current = false
+    }
+  }
   const unit = cycle === 'yearly' ? 'year' : 'month'
   const trialEnd = firstChargeAfterTrial(subscription)
   const note = [
@@ -81,12 +93,12 @@ export function CheckoutDialog({
             planName={planName}
             cycle={cycle}
             netCentsFallback={Math.round(price * 100)}
-            onProceed={start}
+            onProceed={startOnce}
             onBack={onClose}
             summaryNote={note}
             footnote={
               trialEnd
-                ? 'Next: confirm your payment method at Mollie. Nothing is charged today, apart from a €0.01 check if you use iDEAL.'
+                ? 'Next: confirm your card at Mollie. Nothing is charged today. Paying with iDEAL is possible when your trial has ended.'
                 : 'Next: choose your payment method at Mollie.'
             }
           />

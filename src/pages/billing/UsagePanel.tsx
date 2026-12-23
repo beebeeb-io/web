@@ -32,6 +32,8 @@ interface UsageProgressProps {
   readonly baseTb: number
   readonly canAddStorage: boolean
   readonly noCardTrial: boolean
+  /** The plan can hold extra storage, but not right now: why, and what to do. */
+  readonly storageBlockedLine?: string | null
   /** Set while a card trial still has its storage cap: what lifts it. */
   readonly trialCapLine?: string | null
 }
@@ -87,7 +89,7 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
 }
 
 /** Change-plan card: one animated bar, base/extra split, over-quota nudge. */
-function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial, trialCapLine }: UsageProgressProps) {
+function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial, storageBlockedLine, trialCapLine }: UsageProgressProps) {
   return (
     <div className="mb-4">
       <div className="flex items-baseline justify-between mb-2">
@@ -111,6 +113,8 @@ function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, bas
             ? trialCapLine
             : canAddStorage
             ? 'Storage almost full. Add more storage below.'
+            : storageBlockedLine
+            ? `Storage almost full. ${storageBlockedLine}`
             : 'Storage almost full. Delete files or choose a larger plan.'}
         </div>
       )}

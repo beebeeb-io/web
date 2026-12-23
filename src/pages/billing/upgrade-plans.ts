@@ -24,6 +24,9 @@ export type UpgradePlanCard = {
 /** In place of an amount: Apple sets its own price, which we do not have. */
 export const APPLE_PRICE_NOTE = 'Billed by Apple. Your price is on your iPhone or iPad under Subscriptions.'
 
+/** In place of an amount: staff gave this plan. */
+export const GIVEN_PLAN_NOTE = 'This plan was given to you. Nothing is charged.'
+
 export const fallbackUpgradePlanIds = ['basic', 'pro', 'business'] as const
 
 export function formatDate(iso: string | null): string {

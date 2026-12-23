@@ -24,6 +24,8 @@ import {
   type BillingResetNavigationState,
 } from '../lib/billing-reset'
 import { useCanBuy } from '../hooks/use-can-buy'
+import { useFocusTrap } from '../hooks/use-focus-trap'
+import { firstChargeAhead, subscribedInTrial } from '../lib/first-charge'
 import { formatEuros } from '../lib/billing/money'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
 import { PAY_OPEN_AMOUNT_PATH } from '../lib/checkout-same-plan'
@@ -128,7 +130,7 @@ export function effectiveUpgradeTarget(
 
 /** A trial that turns into a paid plan by itself: its storage only grows with the first payment. */
 function isCardTrial(sub: Subscription | null | undefined): boolean {
-  return sub?.status === 'trialing' && sub.trial_auto_converts === true
+  return (sub?.status === 'trialing' && sub.trial_auto_converts === true) || subscribedInTrial(sub)
 }
 
 /** What `handleUpgrade`'s catch block should do with a failed checkout,
@@ -230,7 +232,7 @@ export function UpgradeNudgeModal({
   const currentInfo = PLAN_INFO[currentPlan] ?? PLAN_INFO.free
   const nextInfo = nextSlug ? PLAN_INFO[nextSlug] : null
   // During a trial the server sells no extra storage.
-  const canAddAddonStorage = planCanAddStorage(currentPlan) && subscription?.status !== 'trialing'
+  const canAddAddonStorage = planCanAddStorage(currentPlan) && !cardTrial && subscription?.status !== 'trialing'
   // The same answer the pricing page uses, so the button says what it does. This prompt starts no trial.
   const action = nextSlug && nextInfo
     ? pricingAction({
@@ -243,7 +245,7 @@ export function UpgradeNudgeModal({
         free: nextInfo.priceYearly === 0,
       })
     : null
-  const trialEnd = firstChargeAfterTrial(subscription)
+  const trialEnd = firstChargeAfterTrial(subscription) ?? firstChargeAhead(subscription)
 
   const pctUsed = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0
 
@@ -251,6 +253,7 @@ export function UpgradeNudgeModal({
     try { sessionStorage.setItem(SESSION_KEY, '1') } catch { /* ignore */ }
     onClose()
   }, [onClose])
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(!buying, dismiss)
 
   const handleUpgrade = () => {
     if (!action || gate !== 'open') return
@@ -326,6 +329,7 @@ export function UpgradeNudgeModal({
 
       {/* Dialog */}
       <div
+        ref={focusTrapRef}
         className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
         role="dialog"
         aria-modal="true"
@@ -482,7 +486,7 @@ export function StorageFullBanner({ currentPlan, onUpgrade, subscription = null 
   const nextSlug = effectiveUpgradeTarget(currentPlan, subscription)
   const nextInfo = nextSlug ? PLAN_INFO[nextSlug] : null
   const cardTrial = isCardTrial(subscription)
-  const canAddAddon = planCanAddStorage(currentPlan) && subscription?.status !== 'trialing'
+  const canAddAddon = planCanAddStorage(currentPlan) && !cardTrial && subscription?.status !== 'trialing'
 
   return (
     <div

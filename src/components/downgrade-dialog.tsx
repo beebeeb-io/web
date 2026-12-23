@@ -48,7 +48,9 @@ export function DowngradeDialog({
 }: DowngradeDialogProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, () => {
+    if (!loading) onClose()
+  })
   const { showToast } = useToast()
   const navigate = useNavigate()
 
@@ -90,7 +92,7 @@ export function DowngradeDialog({
       <div className="absolute inset-0 bg-ink/40" onClick={onClose} />
 
       <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Switch to ${targetMeta.label}`}
-        className="relative w-[520px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
+        className="relative w-full max-w-[520px] mx-4 max-h-[90vh] bg-paper border border-line-2 rounded-xl shadow-3 overflow-y-auto">
 
         <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line">
           <h3 className="text-base font-bold">Switch to {targetMeta.label}</h3>

@@ -1,5 +1,5 @@
 // The upgrade dialog with plan selection and checkout entry.
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -98,7 +98,10 @@ export function UpgradeDialog({
   const [cycle, setCycle] = useState<BillingCycle>(initialCycle ?? 'yearly')
   const [step, setStep] = useState<Step>('cycle')
   const [error, setError] = useState<string | null>(null)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const startingRef = useRef(false)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, () => {
+    if (!startingRef.current) handleClose()
+  })
   const { showToast } = useToast()
   const { refreshPlanDetails } = useDriveData()
 
@@ -143,6 +146,7 @@ export function UpgradeDialog({
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
   const proceedToPayment = useCallback(async () => {
+    startingRef.current = true
     try {
       const res = await createCheckoutSession({
         plan: planId,
@@ -243,6 +247,8 @@ export function UpgradeDialog({
       // Re-throw so BillingInfoStep words the error inline and keeps its
       // submitting state from sticking.
       throw checkoutErr
+    } finally {
+      startingRef.current = false
     }
   }, [planId, cycle, handleClose, showToast, onBeforeRedirect, refreshPlanDetails, onSuccess, onStaleSnapshot])
 
@@ -284,7 +290,7 @@ export function UpgradeDialog({
               }
               footnote={
                 trialEndLabel
-                  ? 'Next: confirm your payment method at Mollie. Nothing is charged today, apart from a €0.01 check if you use iDEAL.'
+                  ? 'Next: confirm your card at Mollie. Nothing is charged today. Paying with iDEAL is possible when your trial has ended.'
                   : undefined
               }
             />
@@ -298,6 +304,7 @@ export function UpgradeDialog({
           <div className="grid grid-cols-2 gap-2.5 mb-[18px]">
             <button
               onClick={() => setCycle('monthly')}
+              aria-pressed={cycle === 'monthly'}
               className={`p-3 rounded-md text-left transition-all ${
                 cycle === 'monthly'
                   ? 'bg-paper border-[1.5px] border-ink'
@@ -322,6 +329,7 @@ export function UpgradeDialog({
             </button>
             <button
               onClick={() => setCycle('yearly')}
+              aria-pressed={cycle === 'yearly'}
               className={`p-3 rounded-md text-left transition-all ${
                 cycle === 'yearly'
                   ? 'bg-amber-bg border-[1.5px] border-amber-deep'
@@ -410,7 +418,7 @@ export function UpgradeDialog({
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
           <div className="text-[11px] text-ink-4 text-center mt-2">
-            Next: billing details, then {trialEndLabel ? 'confirm' : 'choose'} your payment method
+            Next: billing details, then {trialEndLabel ? 'confirm your card' : 'choose your payment method'}
           </div>
         </div>
         )}

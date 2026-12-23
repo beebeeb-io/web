@@ -77,7 +77,7 @@ export interface PlanCardProps {
   readonly badge: ReactNode
   readonly noCardTrial: NoCardTrialStatus | null
   readonly price: PlanCardPrice | null
-  /** Shown in place of the amount when somebody else sets the price (Apple). */
+  /** Shown in place of the amount when somebody else sets the price (Apple), or there is none (a given plan). */
   readonly priceNote?: string | null
   /** Free and plan-less: the "5 GB encrypted storage" line. */
   readonly isFreeWithoutPlan: boolean
@@ -156,7 +156,7 @@ export function PlanCard(props: PlanCardProps) {
             {!props.managedElsewhere && (
               <BBButton variant="amber" size="md" onClick={props.onChangePlan} data-testid="billing-choose-plan">
                 <Icon name="arrow-up" size={13} className="mr-1.5" />
-                {price === null ? 'Choose a plan' : 'Change plan'}
+                {price === null && !props.priceNote ? 'Choose a plan' : 'Change plan'}
               </BBButton>
             )}
             {props.canCancel && (

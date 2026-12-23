@@ -31,7 +31,7 @@ import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
 import {
-  isTrialing,
+  switchesDuringTrial,
   trialCancelledSwitchNote,
   trialCycleSwitchToastFor,
 } from '../../lib/cycle-switch-copy'
@@ -43,6 +43,7 @@ import {
   resolveResumeAction,
   isReactivation,
 } from '../../lib/pending-checkout'
+import { cancelOutcome } from '../../lib/first-charge'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
 import {
@@ -90,6 +91,7 @@ export function useBillingActions(data: BillingData) {
     trialDateLabel,
     billedByApple,
     purchase,
+    cycleSwitch,
   } = data
 
   const {
@@ -131,6 +133,13 @@ export function useBillingActions(data: BillingData) {
     setDowngradeTarget(plan)
   }
 
+  /** A payment is being processed, so this has to wait: the server's sentence, and nothing went wrong. */
+  function showedPaymentPending(err: unknown): boolean {
+    if (!(err instanceof ApiError) || err.code !== 'payment_pending') return false
+    showToast({ icon: 'clock', title: 'A payment is being processed', description: err.message })
+    return true
+  }
+
   /** Take a waiting lower plan back; nothing is charged. */
   async function handleKeepPlan() {
     setCancellingDowngrade(true)
@@ -140,6 +149,7 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (showedPaymentPending(err)) return
       showToast({
         icon: 'x',
         title: 'Could not keep your plan',
@@ -179,7 +189,8 @@ export function useBillingActions(data: BillingData) {
 
   async function handleCancelSubscription() {
     // What was cancelled, before the reload below changes it.
-    const wasTrial = isTrialing(sub?.status)
+    const outcome = cancelOutcome(sub)
+    const wasTrial = outcome === 'trial'
     const paidUntil = sub?.current_period_end ?? null
     setCancelLoading(true)
     setCancelConfirm(false)
@@ -190,12 +201,15 @@ export function useBillingActions(data: BillingData) {
         title: wasTrial ? 'Trial cancelled' : 'Plan cancelled',
         description: wasTrial
           ? 'Nothing will be charged. Uploads and new shares are paused; you can still view and download.'
-          : `Your plan stays active until ${paidUntil ? formatDate(paidUntil) : 'the end of the period you paid for'}.`,
+          : outcome !== 'at_period_end'
+            ? 'Your plan has ended. You can still view and download your files.'
+            : `Your plan stays active until ${paidUntil ? formatDate(paidUntil) : 'the end of the period you paid for'}.`,
       })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
       await loadData()
     } catch (err) {
+      if (showedPaymentPending(err)) return
       showToast({
         icon: 'x',
         // Task 1757: a trial without a card has no subscription (409 no_subscription_to_cancel):
@@ -386,6 +400,8 @@ export function useBillingActions(data: BillingData) {
 
   async function handleSwitchBillingCycle(cycle: 'monthly' | 'yearly') {
     setCycleSwitchLoading(true)
+    // Going back to the cycle that still runs takes the planned switch away.
+    const takesBack = cycleSwitch !== null && cycleSwitch.to !== cycle
     try {
       const result = await switchBillingCycle(cycle)
       setCycleSwitchConfirm(null)
@@ -398,8 +414,12 @@ export function useBillingActions(data: BillingData) {
       const newPriceLabel = targetCycleTotalLabel(cycle)
       showToast({
         icon: 'check',
-        title: cycle === 'yearly' ? 'Switched to annual billing' : 'Switched to monthly billing',
-        description: isTrialing(sub?.status)
+        title: takesBack
+          ? `You keep ${cycle === 'yearly' ? 'annual' : 'monthly'} billing`
+          : cycle === 'yearly' ? 'Switched to annual billing' : 'Switched to monthly billing',
+        description: takesBack
+          ? 'The planned switch is cancelled. Nothing is charged for this.'
+          : switchesDuringTrial(sub)
           ? trialCycleSwitchToastFor(sub, cycle, trialDateLabel(trialEnd), newPriceLabel)
           : result.annual_billing_start
             ? cycle === 'yearly'
@@ -422,6 +442,7 @@ export function useBillingActions(data: BillingData) {
         showToast({ icon: 'info', title: 'Subscription reset', description: resetMessage })
         return
       }
+      if (showedPaymentPending(e)) return
       // Task 1604 — a trial cancelled before its first charge (server #128)
       // answers 409 `trial_cancelled`, never the bare "not found" it used to.
       // Same copy as the pre-emptive UI gate (case c), in case of a race
@@ -611,6 +632,7 @@ export function useBillingActions(data: BillingData) {
           title: 'Your trial has ended',
           description: 'Choose a plan to keep your extra storage.',
         })
+        setView('change')
         await loadData()
         setConvertLoading(false)
         return

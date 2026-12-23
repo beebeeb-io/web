@@ -251,6 +251,11 @@ export function userFriendlyError(err: unknown): string {
       // `looksUserFriendly` applies to unknown messages, but it is the server's own sentence for
       // exactly this case, so it is trusted up to a sane bound.
       if (err.details?.is_trial_cap === true && err.message.length > 0 && err.message.length <= 200) {
+        // "Pay now" exists only in a trial that still runs, and this line cannot tell whether the
+        // person already subscribed. What lifts the limit is the same for both.
+        if (/pay now to unlock/i.test(err.message)) {
+          return err.message.replace(/pay now to unlock.*$/i, 'Your full plan storage starts with your first payment.')
+        }
         return err.message
       }
       return 'Storage full. Free up space or upgrade your plan to keep uploading.'

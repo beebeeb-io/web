@@ -32,7 +32,9 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
   if (isCurrentPlanCycle(sub, plan.id, cycle)) return { kind: 'current', label: 'Current plan' }
 
   const samePlan = sub?.plan === plan.id
-  if (sub?.status === 'past_due' && samePlan) return { kind: 'pay_open', label: 'Pay open amount' }
+  const lower = (PLAN_RANK[plan.id] ?? 0) < (PLAN_RANK[sub?.plan ?? 'free'] ?? 0)
+  // A lower plan can only be chosen once the open amount is paid.
+  if (sub?.status === 'past_due' && (samePlan || lower)) return { kind: 'pay_open', label: 'Pay open amount' }
 
   const running = !!sub && sub.plan !== 'free' && resolveAccountState(sub) === 'ok'
   if (running && sub.status === 'active' && samePlan) {
@@ -42,7 +44,10 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
   if (running && sub.status === 'cancelling' && samePlan && sub.billing_cycle === cycle && !isNeverPaidCancelledTrial(sub)) {
     return { kind: 'manage', label: `Reactivate ${plan.name}` }
   }
-  const lower = (PLAN_RANK[plan.id] ?? 0) < (PLAN_RANK[sub?.plan ?? 'free'] ?? 0)
+  // A cancelled plan still runs: the billing page says how to get to a lower one.
+  if (running && sub.status === 'cancelling' && lower && !isNeverPaidCancelledTrial(sub)) {
+    return { kind: 'manage', label: `Switch to ${plan.name}` }
+  }
   if (running && (sub.status === 'active' || sub.status === 'past_due')) {
     return lower
       ? { kind: 'manage', label: `Switch to ${plan.name}` }

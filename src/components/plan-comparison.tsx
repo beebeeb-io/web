@@ -15,6 +15,8 @@ interface PlanComparisonProps {
    * NEVER gated.
    */
   onDowngrade?: (plan: string) => void
+  /** Why no lower plan can be chosen right now; the buttons make way for this line. */
+  downgradeBlocked?: string | null
   /**
    * UPGRADE rate-limit eligibility (task 1057). When `false`, the UPGRADE CTA is
    * disabled with a "Next upgrade available {date}" tooltip — same gate as the
@@ -59,6 +61,7 @@ export function PlanComparisonTable({
   currentPlan,
   onUpgrade,
   onDowngrade,
+  downgradeBlocked = null,
   canUpgrade,
   upgradeNextAvailableLabel,
   ctaLabel = 'Upgrade',
@@ -67,6 +70,7 @@ export function PlanComparisonTable({
   const addonPrice = cycle === 'yearly'
     ? `${formatEuros(STORAGE_ADDON_EUR_PER_TB * 12)}/TB a year`
     : `${formatEuros(STORAGE_ADDON_EUR_PER_TB)}/TB a month`
+  const offersLower = plans.some((p) => !PLAN_META[p]?.comingSoon && (PLAN_RANK[p] ?? 0) < (PLAN_RANK[currentPlan] ?? 0))
   return (
     <div className="overflow-x-auto" data-testid="plan-comparison">
       <table className="w-full text-sm">
@@ -123,6 +127,7 @@ export function PlanComparisonTable({
               const currentRank = PLAN_RANK[currentPlan] ?? 0
               const isDowngrade = targetRank < currentRank
               if (isDowngrade) {
+                if (downgradeBlocked) return <td key={p} className="text-center py-3 px-3" />
                 // Task 1057 — downgrades are NEVER gated; always enabled.
                 return (
                   <td key={p} className="text-center py-3 px-3">
@@ -162,6 +167,13 @@ export function PlanComparisonTable({
               )
             })}
           </tr>
+          {downgradeBlocked && offersLower && (
+            <tr>
+              <td colSpan={plans.length + 1} className="pt-1 px-3 text-[12.5px] text-ink-2" data-testid="downgrade-blocked">
+                {downgradeBlocked}
+              </td>
+            </tr>
+          )}
         </tfoot>
       </table>
     </div>

@@ -646,6 +646,7 @@ export function Pricing() {
             <div className="inline-flex mt-5 p-[3px] bg-paper-2 border border-line rounded-full">
               <button
                 onClick={() => setCycle('monthly')}
+                aria-pressed={cycle === 'monthly'}
                 className={`px-3 sm:px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-all cursor-pointer ${
                   cycle === 'monthly'
                     ? 'bg-paper shadow-1 text-ink'
@@ -656,6 +657,7 @@ export function Pricing() {
               </button>
               <button
                 onClick={() => setCycle('yearly')}
+                aria-pressed={cycle === 'yearly'}
                 className={`px-3 sm:px-4 py-1.5 rounded-full text-[12.5px] flex items-center gap-1.5 transition-all cursor-pointer ${
                   cycle === 'yearly'
                     ? 'bg-paper shadow-1 text-ink font-semibold'

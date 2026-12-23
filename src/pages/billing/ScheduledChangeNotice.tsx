@@ -1,7 +1,7 @@
 /**
  * A change that waits for the renewal: what happens when, and the button that takes it back.
  *
- * Used for a lower plan and for less extra storage, on the first billing page and in the current
+ * Used for a lower plan, for less extra storage and for the other billing cycle, on the first billing page and in the current
  * plan card of the change view.
  *
  * Must not: own state or call the API.
@@ -71,8 +71,8 @@ export function WaitingPlanNotice() {
       text={text}
       keepLabel={`Keep ${meta.label}`}
       busy={cancellingDowngrade}
-      // The server takes it back only while the plan is active.
-      onKeep={sub.status === 'active' || sub.status === 'trialing' ? () => void handleKeepPlan() : undefined}
+      // The server takes it back only while the plan is active, and not once the renewal may be charged.
+      onKeep={!renewalDue && (sub.status === 'active' || sub.status === 'trialing') ? () => void handleKeepPlan() : undefined}
     />
   )
 }
@@ -81,15 +81,41 @@ function tooMuchStoredLine(usedBytes: number, limitBytes: number): string {
   return `You store ${formatSize(usedBytes)}. From that date uploads stop until you free up ${formatSize(usedBytes - limitBytes)}.`
 }
 
+/** The other billing cycle from the end of this period; nothing when no switch waits. */
+export function WaitingCycleNotice() {
+  const { cycleSwitch, renewalDue, cycleSwitchLoading, handleSwitchBillingCycle, basePriceCents, waitingStorage, pendingPlanLabel } = useBillingModel()
+  if (!cycleSwitch) return null
+  const yearly = cycleSwitch.to === 'yearly'
+  const now = yearly ? 'monthly' : 'annual'
+  // With another change planned too, that change names the new price.
+  const price = waitingStorage || pendingPlanLabel ? '' : ` Then you pay ${formatMoneyCents(basePriceCents)} / ${yearly ? 'year' : 'month'}.`
+  return (
+    <ScheduledChangeNotice
+      testId="waiting-cycle"
+      title={
+        renewalDue
+          ? `${yearly ? 'Annual' : 'Monthly'} billing starts as soon as your renewal payment is in`
+          : `${yearly ? 'Annual' : 'Monthly'} billing starts on ${formatDate(cycleSwitch.startsAt)}`
+      }
+      text={`Until then your ${now} period goes on${renewalDue ? '' : ' and nothing is charged'}.${price}`}
+      keepLabel={`Keep ${now} billing`}
+      busy={cycleSwitchLoading}
+      onKeep={renewalDue || pendingPlanLabel ? undefined : () => void handleSwitchBillingCycle(yearly ? 'monthly' : 'yearly')}
+    />
+  )
+}
+
 /** Less extra storage from the renewal; nothing when no lowering waits. */
 export function WaitingStorageNotice() {
   const {
-    waitingStorage, sub, billedByApple, storageBlocked, renewalDue, addonPending, usedBytes, keepingStorage, addonSaving, handleKeepStorage,
+    waitingStorage, sub, billedByApple, storageBlocked, renewalDue, addonPending, usedBytes, keepingStorage, addonSaving, handleKeepStorage, cycleSwitch,
   } = useBillingModel()
   // A purchase whose debit still runs replaces the lowering.
   if (!waitingStorage || billedByApple || addonPending) return null
   const { nowBytes, thenBytes, effectiveAt, amountCents } = waitingStorage
   const now = formatSize(nowBytes)
+  // A planned cycle switch stops new storage, not taking a lowering back.
+  const mayKeep = !storageBlocked || cycleSwitch !== null
   const tooMuch = usedBytes > thenBytes ? ` ${tooMuchStoredLine(usedBytes, thenBytes)}` : ''
   // The renewal payment decides from here on; the server refuses to take the lowering back.
   if (renewalDue) {
@@ -110,11 +136,11 @@ export function WaitingStorageNotice() {
         dateLabel: effectiveAt ? formatDate(effectiveAt) : null,
         priceLabel: amountCents !== null ? storagePriceLabel(amountCents, sub?.billing_cycle === 'yearly') : null,
       })}
-      text={`Nothing is charged for this now.${storageBlocked ? '' : ` Going back to ${now} before then is free.`}${tooMuch}`}
+      text={`Nothing is charged for this now.${!mayKeep ? '' : ` Going back to ${now} before then is free.`}${tooMuch}`}
       keepLabel={`Keep ${now}`}
       busy={keepingStorage}
       disabled={addonSaving}
-      onKeep={storageBlocked ? undefined : () => void handleKeepStorage()}
+      onKeep={!mayKeep ? undefined : () => void handleKeepStorage()}
     />
   )
 }

@@ -45,6 +45,7 @@ import { holdsWebPlan, purchaseGate } from '../lib/can-buy'
 import { persistTrialConvertIntent } from '../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../lib/trial-checkout'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { subscribedInTrial } from '../lib/first-charge'
 import { noCardTrialStatus, trialBillingRefusalCopy } from '../lib/no-card-trial'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
 import { NoCardTrialStatusCard } from './no-card-trial'
@@ -77,8 +78,10 @@ export function TrialBanner() {
 
   // Only show for an ACTIVE trial with a future end date. A lapsed trial has
   // status back to a non-trialing value (free/cancelled), so this is also the
-  // guard against a stale banner.
-  if (!sub || sub.status !== 'trialing' || !sub.trial_ends_at) return null
+  // guard against a stale banner. Somebody who subscribed during the trial is 'active'; their first
+  // charge still lies ahead.
+  const subscribed = subscribedInTrial(sub)
+  if (!sub || (sub.status !== 'trialing' && !subscribed) || !sub.trial_ends_at) return null
   const remaining = daysLeft(sub.trial_ends_at)
   if (remaining <= 0) return null
 
@@ -108,7 +111,7 @@ export function TrialBanner() {
   }
 
   // Task 1037 — mandate already captured: it converts on its own.
-  if (chargesAutomatically(sub)) {
+  if (chargesAutomatically(sub) || subscribed) {
     const amount = trialRenewalAmount(sub, planDetails.plan)
     const cycle = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
     return (

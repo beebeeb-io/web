@@ -99,11 +99,14 @@ export function waitingStorage(input: {
   }
 }
 
-/** Whether the renewal day (UTC, as the server counts) is here: its payment decides what comes next. */
+/**
+ * Whether the renewal day is here: its payment decides what comes next. The payment provider's day
+ * starts up to two hours before the UTC day, and the server counts from there too.
+ */
 export function renewalIsDue(renewalAt: string | null | undefined, now: Date = new Date()): boolean {
   if (!renewalAt) return false
   const at = new Date(renewalAt)
-  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) <= now.toISOString().slice(0, 10)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) <= new Date(now.getTime() + 2 * 60 * 60 * 1000).toISOString().slice(0, 10)
 }
 
 /** The least extra storage that still holds what is stored, from the server's present total. */
@@ -122,6 +125,8 @@ export function storageBlockedLine(input: {
   nextPlanLabel: string | null
   renewalDate: string | null
   renewalDue: boolean
+  /** Another billing cycle waits for the end of this period. */
+  cycleSwitch?: { to: 'monthly' | 'yearly'; dateLabel: string } | null
 }): string | null {
   const { status, planLabel } = input
   if (status === 'cancelling') return 'Reactivate your plan to change your storage.'
@@ -132,6 +137,10 @@ export function storageBlockedLine(input: {
     return `Your plan changes to ${input.nextPlanLabel} on ${input.renewalDate ?? 'your next renewal'} and your extra storage ends then. Keep ${planLabel} first if you want to change it.`
   }
   if (input.renewalDue) return 'Your renewal is being processed. You can change your storage when its payment is in.'
+  if (input.cycleSwitch) {
+    const { to, dateLabel } = input.cycleSwitch
+    return `Your billing changes to ${to} on ${dateLabel}. You can change your storage after that, or keep ${to === 'yearly' ? 'monthly' : 'yearly'} billing first.`
+  }
   return null
 }
 

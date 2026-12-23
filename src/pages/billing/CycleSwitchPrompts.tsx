@@ -3,16 +3,16 @@
  *
  * The two billing-cycle prompts of the change view: annual savings for a
  * monthly subscriber, and the switch-to-monthly card for an annual one. Each
- * owns its confirm sub-state through the page model's reducer. Hidden while a lower plan waits: the
- * price of the other cycle would be for a plan that is about to end.
+ * owns its confirm sub-state through the page model's reducer. `canSwitchCycle` holds the states in
+ * which the server takes a switch; a lower plan that waits hides both, because the price of the other
+ * cycle would be for a plan that is about to end.
  *
  * Must not: own state or call the API.
  */
 
 import { BBButton } from '@beebeeb/shared'
 import {
-  isTrialing,
-  isCancelledTrial,
+  switchesDuringTrial,
   trialCycleSwitchNoteFor,
 } from '../../lib/cycle-switch-copy'
 import { formatMoneyCents } from '../../lib/billing/money'
@@ -54,13 +54,11 @@ function NewPrice({ cycle, compare, className }: { cycle: 'monthly' | 'yearly'; 
 
 export function AnnualSwitchPrompt() {
   const {
-    noCardTrial,
-    billedByApple,
+    canSwitchCycle,
     sub,
     cycleSwitchConfirm,
     setCycleSwitchConfirm,
     cycleSwitchLoading,
-    effectivePlan,
     targetCycleTotalCents,
     targetCycleTotalLabel,
     trialDateLabel,
@@ -78,7 +76,7 @@ export function AnnualSwitchPrompt() {
               Task 1604 (c): a trial cancelled before its first charge has no
               cycle left to switch — the prompt (and its switch UI) is not
               offered at all for that row. */}
-          {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !isCancelledTrial(sub) && !sub.pending_downgrade_plan && !noCardTrial && !billedByApple && (
+          {canSwitchCycle && sub?.billing_cycle === 'monthly' && (
             <div className="border border-amber/30 bg-amber-bg/30 rounded-xl p-5">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
                 Save on your plan
@@ -102,7 +100,7 @@ export function AnnualSwitchPrompt() {
                     className="bg-paper-2"
                     compare={`That is ${formatMoneyCents(Math.round(yearlyCents / 12))}/mo instead of ${formatMoneyCents(monthlyCents)}/mo.`}
                   />
-                  {isTrialing(sub?.status) ? (
+                  {switchesDuringTrial(sub) ? (
                     <p className="text-xs text-ink-3" data-testid="cycle-switch-trial-note">
                       {trialCycleSwitchNoteFor(
                         sub,
@@ -154,13 +152,11 @@ export function AnnualSwitchPrompt() {
 
 export function MonthlySwitchPrompt() {
   const {
-    noCardTrial,
-    billedByApple,
+    canSwitchCycle,
     sub,
     cycleSwitchConfirm,
     setCycleSwitchConfirm,
     cycleSwitchLoading,
-    effectivePlan,
     targetCycleTotalCents,
     targetCycleTotalLabel,
     trialDateLabel,
@@ -173,7 +169,7 @@ export function MonthlySwitchPrompt() {
   return (
     <>
           {/* Monthly switch prompt — shown to yearly paid subscribers */}
-          {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && sub.status !== 'cancelling' && !sub.pending_downgrade_plan && !noCardTrial && !billedByApple && (
+          {canSwitchCycle && sub?.billing_cycle === 'yearly' && (
             <div className="border border-line rounded-xl p-5 bg-paper">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-4 mb-1">
                 Billing cycle
@@ -198,7 +194,7 @@ export function MonthlySwitchPrompt() {
                     className="bg-paper"
                     compare={`Annual cost: ${formatMoneyCents(monthlyCents * 12)}/yr instead of ${formatMoneyCents(yearlyCents)}/yr.`}
                   />
-                  {isTrialing(sub.status) ? (
+                  {switchesDuringTrial(sub) ? (
                     <p className="text-xs text-ink-3" data-testid="cycle-switch-trial-note">
                       {trialCycleSwitchNoteFor(
                         sub,

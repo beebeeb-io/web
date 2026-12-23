@@ -18,6 +18,7 @@ export function StorageAddonPanel() {
   const {
     navigate,
     noCardTrial,
+    givenPlan,
     purchase,
     sub,
     sliderTB,
@@ -57,7 +58,7 @@ export function StorageAddonPanel() {
   return (
     <>
         {/* ── Manage Storage slider ───────────────────── */}
-        {canAddStorage && effectivePlan !== 'free' && !noCardTrial && purchase === 'open' && (
+        {canAddStorage && effectivePlan !== 'free' && !noCardTrial && !givenPlan && purchase === 'open' && (
           <div className="border border-line rounded-xl overflow-hidden bg-paper">
             <div className="px-5 py-4 border-b border-line">
               <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-4 mb-1">

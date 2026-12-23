@@ -14,6 +14,8 @@ import { NoCardTrialPlanLines } from '../../components/no-card-trial'
 import { formatSize } from '../../lib/format'
 import { formatMoneyCents } from '../../lib/billing/money'
 import { UsagePanel } from './UsagePanel'
+import { cardTrialCancelCopy, NEVER_PAID_RETENTION_DAYS } from '../../lib/no-card-trial'
+import { cancelOutcome } from '../../lib/first-charge'
 import { trialTermsLine } from '../../lib/trial-checkout'
 import {
   cancelledCompactLine,
@@ -23,6 +25,7 @@ import {
 } from '../../lib/trial-limits-copy'
 import {
   APPLE_PRICE_NOTE,
+  GIVEN_PLAN_NOTE,
   formatDate,
   formatRemainingTime,
   orderedPaidPlans,
@@ -31,7 +34,7 @@ import {
   remainingDays,
 } from './upgrade-plans'
 import { SubscriptionStatusBadge } from './SubscriptionStatusBadge'
-import { WaitingPlanNotice, WaitingStorageNotice } from './ScheduledChangeNotice'
+import { WaitingCycleNotice, WaitingPlanNotice, WaitingStorageNotice } from './ScheduledChangeNotice'
 import { useBillingModel } from './model-context'
 
 export function CurrentPlanCard() {
@@ -88,11 +91,17 @@ export function CurrentPlanCard() {
     handleConvertTrial,
     payNowState,
     billedByApple,
+    givenPlan,
+    firstChargeAt,
+    lowerPlanBlocked,
     purchase,
   } = useBillingModel()
   const mayBuy = purchase === 'open'
 
   const upgradeBlocked = sub?.can_upgrade === false
+  // What a cancel would do now, and whether a plan that was cancelled has already ended.
+  const outcome = cancelOutcome(sub)
+  const cancelledPlanEnded = cancelCopy?.kind === 'paid_cancelling' && !!cancelCopy.accessUntilIso && remainingDays(cancelCopy.accessUntilIso) === 0
   return (
     <>
           {/* Current plan card */}
@@ -107,10 +116,10 @@ export function CurrentPlanCard() {
                   <span className="text-[28px] font-bold tracking-tight leading-none" data-testid="chooser-current-plan-name">
                     {currentPlanName({ accountStateLabel, hasNoPlan, planLabel: meta.label, noCardTrial: noCardTrial !== null })}
                   </span>
-                  {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && !noCardTrial && (
+                  {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && !noCardTrial && !givenPlan && (
                     <BBChip variant="amber">Yearly</BBChip>
                   )}
-                  {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !noCardTrial && (
+                  {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !noCardTrial && !givenPlan && (
                     <BBChip>Monthly</BBChip>
                   )}
                 </div>
@@ -122,7 +131,9 @@ export function CurrentPlanCard() {
                 {noCardTrial && <NoCardTrialPlanLines status={noCardTrial} testIdPrefix="chooser-current-plan" />}
                 {effectivePlan !== 'free' && !noCardTrial && (
                   <div className="mt-1.5 space-y-0.5">
-                    {billedByApple ? (
+                    {givenPlan ? (
+                      <div className="text-xs text-ink-3">{GIVEN_PLAN_NOTE}</div>
+                    ) : billedByApple ? (
                       <div className="text-xs text-ink-3">{APPLE_PRICE_NOTE}</div>
                     ) : currentExtraTB > 0 ? (
                       <>
@@ -152,11 +163,16 @@ export function CurrentPlanCard() {
               usedPercent={usedPercent}
               extraTb={currentExtraTB}
               baseTb={baseTB}
-              canAddStorage={canAddStorage && mayBuy && storageBlocked === null}
+              canAddStorage={canAddStorage && mayBuy && !givenPlan && storageBlocked === null}
+              storageBlockedLine={canAddStorage && mayBuy && !givenPlan ? storageBlocked : null}
               noCardTrial={noCardTrial !== null}
               trialCapLine={
                 trialCapped && sub?.trial_storage_cap_bytes != null
-                  ? `Your trial holds up to ${formatSize(sub.trial_storage_cap_bytes)}. Pay now to get your full ${meta.label} storage.`
+                  ? `Your trial holds up to ${formatSize(sub.trial_storage_cap_bytes)}. ${
+                      sub.status === 'trialing'
+                        ? `Pay now to get your full ${meta.label} storage.`
+                        : `Your full ${meta.label} storage starts with your first payment${firstChargeAt ? ` on ${formatDate(firstChargeAt)}` : ''}.`
+                    }`
                   : null
               }
             />
@@ -229,6 +245,8 @@ export function CurrentPlanCard() {
                       <span className="text-sm font-semibold text-ink" data-testid="cancelling-headline">
                         {cancelCopy.kind === 'never_paid_trial'
                           ? cancelledCompactLine(cancelCopy, formatDate)
+                          : cancelledPlanEnded
+                          ? 'Your plan has ended'
                           : (formatRemainingTime(cancelCopy.accessUntilIso) ?? 'Expires soon')}
                       </span>
                     </div>
@@ -252,6 +270,16 @@ export function CurrentPlanCard() {
                           We can&apos;t recover this after that date. Resume your trial to upload again.
                         </p>
                       </>
+                    ) : cancelledPlanEnded ? (
+                      <p className="text-xs text-ink-2 leading-relaxed">
+                        Your account is read-only: you can still view and download. Your files are permanently deleted{' '}
+                        {cancelCopy.deletionIso ? (
+                          <>on <strong className="font-mono text-ink">{formatDate(cancelCopy.deletionIso)}</strong></>
+                        ) : (
+                          '60 days after your plan ended'
+                        )}{' '}
+                        unless you subscribe again.
+                      </p>
                     ) : (
                       <>
                         <p className="text-xs text-ink-2 leading-relaxed">
@@ -264,7 +292,7 @@ export function CurrentPlanCard() {
                           .
                           {sub?.billing_cycle === 'yearly' &&
                             cancelCopy.accessUntilIso &&
-                            remainingDays(cancelCopy.accessUntilIso) > 30 && <> You have pre-paid for the full year.</>}
+                            remainingDays(cancelCopy.accessUntilIso) > 32 && <> You have pre-paid for the full year.</>}
                         </p>
                         {/* WP-B (task 1060): the true wipe model. Task 1605: only
                             claim a deletion date the server has actually
@@ -296,7 +324,7 @@ export function CurrentPlanCard() {
                       </>
                     )}
                   </div>
-                  {!billedByApple && (
+                  {!billedByApple && !cancelledPlanEnded && (
                     <BBButton
                       size="sm"
                       variant="amber"
@@ -337,7 +365,8 @@ export function CurrentPlanCard() {
                       </p>
                     )}
                   </div>
-                  {!heldUntil && (
+                  {/* Paying now is for a trial that still runs. After subscribing the first charge comes by itself. */}
+                  {!heldUntil && sub.status === 'trialing' && (
                     <BBButton
                       size="sm"
                       variant="amber"
@@ -356,10 +385,11 @@ export function CurrentPlanCard() {
               </div>
             )}
 
-            {/* A lower plan or less storage from the renewal; the model shows one of them at most. */}
-            <div className="mt-3 empty:hidden">
+            {/* What waits for the renewal: a lower plan, less storage, or the other billing cycle. */}
+            <div className="mt-3 space-y-3 empty:hidden">
               <WaitingPlanNotice />
               <WaitingStorageNotice />
+              <WaitingCycleNotice />
             </div>
 
             {/* Actions. Every one of them starts a purchase: none while the web may not sell to this
@@ -484,7 +514,7 @@ export function CurrentPlanCard() {
                   pause   → "Pause instead?" card with 30/60/90-day options
                   confirm → existing cancel-confirmation panel
             */}
-            {!billedByApple && effectivePlan !== 'free' && sub?.status !== 'cancelling' && sub?.status !== 'paused' && sub?.status !== 'trialing' && (
+            {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status !== 'cancelling' && sub?.status !== 'paused' && sub?.status !== 'trialing' && (
               cancelStep === 'pause' && pauseSupported ? (
                 <div className="mt-3 p-3.5 bg-paper-2 border border-line rounded-lg space-y-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
@@ -532,6 +562,23 @@ export function CurrentPlanCard() {
 
                   {/* Cancelling keeps full access until the end of the paid period. After that the
                       files stay read-only for 60 days and are then deleted, whatever their size. */}
+                  {outcome === 'trial' ? (
+                    <p className="text-[13px] text-ink-2 leading-relaxed" data-testid="cancel-before-first-charge">
+                      {cardTrialCancelCopy(formatDate(firstChargeAt))}
+                    </p>
+                  ) : outcome !== 'at_period_end' ? (
+                    <p className="text-[13px] text-ink-2 leading-relaxed" data-testid="cancel-ends-now">
+                      Cancelling ends your plan right away.{' '}
+                      <strong className="text-ink">
+                        Your account becomes read-only, and your files are permanently deleted{' '}
+                        {outcome === 'ends_now_unpaid' ? NEVER_PAID_RETENTION_DAYS : 60} days later unless you subscribe
+                        again.
+                      </strong>{' '}
+                      Until then you can still view and download them.
+                      {sub?.status === 'active' &&
+                        ' If a payment that is being processed still comes in, you get the period it pays for or your money back.'}
+                    </p>
+                  ) : (
                   <p className="text-[13px] text-ink-2 leading-relaxed">
                     Cancelling keeps {planMeta[effectivePlan]?.label ?? 'your plan'} until{' '}
                     <span className="font-mono text-ink">{formatDate(sub?.current_period_end ?? null)}</span>.{' '}
@@ -541,6 +588,7 @@ export function CurrentPlanCard() {
                     </strong>{' '}
                     Until then you can still view and download them.
                   </p>
+                  )}
 
                   {/* How to take everything along. Always shown: in the end every file goes. */}
                   <div className="bg-paper-2 border border-amber/40 rounded-md p-3.5 space-y-2">
@@ -564,10 +612,11 @@ export function CurrentPlanCard() {
                     </p>
                   </div>
 
-                  {/* Yearly pre-paid — honest reassurance, kept calm (mono amount) */}
-                  {sub?.billing_cycle === 'yearly' && sub.current_period_end && remainingDays(sub.current_period_end) > 0 && (
+                  {/* Yearly pre-paid — honest reassurance. With about a month left it stays away: the row
+                      then looks the same for a month that was paid before a switch to annual. */}
+                  {outcome === 'at_period_end' && sub?.billing_cycle === 'yearly' && remainingDays(sub.current_period_end) > 32 && (
                     <p className="text-[12px] text-ink-3 leading-relaxed">
-                      You&apos;ve pre-paid <span className="font-mono">{formatMoneyCents(basePriceCents)}</span> for the year. Full access stays until then.
+                      You&apos;ve paid for the whole year. Full access stays until then.
                     </p>
                   )}
 
@@ -577,6 +626,7 @@ export function CurrentPlanCard() {
                       offered as a retention downsell even though it's latent today
                       (it's the top rank, so it never satisfies "< currentRank" yet). */}
                   {(() => {
+                    if (lowerPlanBlocked) return null
                     const currentRank = planRank[effectivePlan] ?? 0
                     const lowerPlans = orderedPaidPlans
                       .filter((p) => (planRank[p] ?? 0) < currentRank && (planRank[p] ?? 0) > 0 && !planMeta[p]?.comingSoon)
