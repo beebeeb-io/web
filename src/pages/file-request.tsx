@@ -37,7 +37,7 @@ import {
   fromBase64,
   zeroize,
 } from '../lib/crypto'
-import { formatBytes } from '../lib/format'
+import { formatBytes, formatDocumentDate } from '../lib/format'
 
 // ─── Small helpers ──────────────────────────────────────────────────────────
 
@@ -517,7 +517,7 @@ export function FileRequestPage() {
                           {r.expires_at && (
                             <span>
                               {status === 'expired' ? 'expired ' : 'expires '}
-                              {new Date(r.expires_at).toLocaleDateString()}
+                              {formatDocumentDate(r.expires_at)}
                             </span>
                           )}
                         </div>

@@ -18,6 +18,7 @@ import {
   computeRecoveryCheck, deriveX25519Public, toBase64, fromBase64,
 } from '../../lib/crypto'
 import { useKeys } from '../../lib/key-context'
+import { formatDocumentDate } from '../../lib/format'
 
 export function SettingsProfile() {
   const { user, refreshUser } = useAuth()
@@ -269,7 +270,7 @@ export function SettingsProfile() {
 
       <SettingsRow label="Account created" hint="">
         <span className="text-sm text-ink-3 font-mono">
-          {user?.created_at ? new Date(user.created_at).toLocaleDateString() : '--'}
+          {user?.created_at ? formatDocumentDate(user.created_at) : '--'}
         </span>
       </SettingsRow>
 

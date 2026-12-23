@@ -38,13 +38,13 @@ export function formatExpiry(iso: string | null): string {
   return `Expires in ${days}d`
 }
 
-/** Returns a date string like "May 17" for use in expiry badges. */
+/** Returns a date string like "17 May" for use in expiry badges. */
 export function formatExpiryDate(iso: string | null): string {
   if (!iso) return 'No expiry'
   const d = new Date(iso)
   const now = new Date()
   if (d < now) return 'Expired'
-  return `Expires ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+  return `Expires ${d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })}`
 }
 
 export function isExpired(iso: string | null): boolean {

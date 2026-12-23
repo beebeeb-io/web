@@ -40,7 +40,7 @@ const SHORT_MESSAGE_MAX = 80
 /**
  * Task 1404 — exact brand-voice copy for the `account_deleted` 403 (task
  * 1403): say what happened, say it can't be undone. Both dates are
- * date-only (no time) in the viewer's locale. Pure formatter, called from
+ * date-only (no time), day first. Pure formatter, called from
  * app.tsx's central `registerAccountDeletedHandler` (the ONE place that
  * receives the raw `{deleted_at, shred_after}` body — see
  * `packages/shared/src/api/request.ts`'s `fireAccountDeleted`) right before
@@ -56,12 +56,12 @@ export function formatAccountDeletedMessage(
   return `This account was deleted on ${deleted}. Its encrypted data will be shredded on ${shredded}. We can't recover it.`
 }
 
-/** RFC3339 → date-only, locale-formatted ("September 13, 2026"). Null on anything unparseable. */
+/** RFC3339 → date-only, written out ("13 September 2026"). Null on anything unparseable. */
 function formatDateOnly(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return null
-  return d.toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
+  return d.toLocaleDateString('en-GB', { year: 'numeric', month: 'long', day: 'numeric' })
 }
 
 /**
@@ -273,6 +273,7 @@ export function userFriendlyError(err: unknown): string {
     }
     // Any other coded 409 is the server saying why it refused, in its own sentence: at any length.
     if (status === 409 && err.code && err.message) return err.message
+    if (err.message.startsWith('billing_profile_required')) return 'Add your billing details first.'
     if (status === 401) return 'Your session expired. Sign in again.'
     if (status === 403) return "You don't have permission to do that."
     if (status === 404) return 'Not found.'
