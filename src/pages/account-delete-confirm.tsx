@@ -3,10 +3,12 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref 
 import { useLocation, useNavigate } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { AuthShellFrame } from '../components/auth-shell-frame'
+import { StoreRenewalText } from '../components/store-renewal'
 import {
   cancelDeleteByLink,
   confirmDeleteByLink,
   DELETE_AFTER_CONFIRM,
+  STORE_RENEWAL_TEXT,
   type DeleteCancelResult,
   type DeleteConfirmResult,
   type DeleteLinkProblem,
@@ -33,8 +35,8 @@ export type DeleteConfirmView =
   /** The page cannot know whether this link was confirmed before, so it offers both ways. */
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; keep: KeepState; unsure: boolean }
-  | { kind: 'subscription'; apple?: true }
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: true; keep: KeepState; unsure: boolean }
+  | { kind: 'subscription' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
   | { kind: 'no-token' }
@@ -185,7 +187,7 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
-        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.`
+        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.${view.storeRenews ? ` ${STORE_RENEWAL_TEXT}` : ''}`
         : ''
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
@@ -277,6 +279,11 @@ function content(
               device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your account
               and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
+            {view.storeRenews && (
+              <p>
+                <StoreRenewalText />
+              </p>
+            )}
             <p>
               Changed your mind? You can keep your account until{' '}
               <span className="text-ink font-medium">{formatDue(view.cancelUntil)}</span>, here or by opening the same
@@ -293,20 +300,15 @@ function content(
         body: (
           <>
             <p>
-              {view.apple ? 'Your subscription runs through Apple' : 'You still have an active subscription'}, so your
-              account was not scheduled for deletion. Nothing changed.
+              You still have an active subscription, so your account was not scheduled for deletion. Nothing changed.
             </p>
             <p>
-              {view.apple
-                ? 'Cancel it in your Apple subscription settings.'
-                : 'Cancel the subscription on the billing page of the account you want to delete.'}{' '}
-              Then open the link in our email again. The same link keeps working until the time in that email.
+              Cancel the subscription on the billing page of the account you want to delete. Then open the link in our
+              email again. The same link keeps working until the time in that email.
             </p>
-            {!view.apple && (
-              <a href="/settings/billing" className={outcomeLinkClass} onClick={onLink} data-testid="account-delete-billing">
-                Go to billing
-              </a>
-            )}
+            <a href="/settings/billing" className={outcomeLinkClass} onClick={onLink} data-testid="account-delete-billing">
+              Go to billing
+            </a>
           </>
         ),
       }

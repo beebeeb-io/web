@@ -1,8 +1,17 @@
 // Pure helpers for asking to delete an account: the second-factor code, and what each refusal means.
 import { ApiError } from '@beebeeb/shared'
+import { STORE_RENEWAL_TEXT } from './account-delete-link'
 
 export function isPlausibleSecondFactorCode(code: string): boolean {
   return /^\d{6}$|^\d{8}$/.test(code.trim())
+}
+
+/** An authenticator code is taken for at least this long after it was typed. */
+const CODE_LASTS_MS = 30_000
+
+/** Whether a code typed at `typedAt` can still be sent. A backup code (8 digits) does not run out. */
+export function codeStillWorks(code: string, typedAt: number, now = Date.now()): boolean {
+  return code.trim().length === 8 || now - typedAt < CODE_LASTS_MS
 }
 
 export interface DeleteRefusal {
@@ -15,6 +24,8 @@ export interface DeleteRefusal {
   scheduled?: boolean
   /** A subscription is in the way that is cancelled on our billing page. */
   billing?: boolean
+  /** A plan renews through Apple: say so first. The person can go on, and nothing typed is spent. */
+  storeRenews?: boolean
 }
 
 /** What a request for the deletion email that did not succeed means, in words for the person. */
@@ -49,10 +60,8 @@ export function deleteRefusal(err: unknown): DeleteRefusal {
         message: 'You still have an active subscription, so no email was sent. Cancel your subscription first, then ask again.',
       }
     case 'managed_by_apple':
-      return {
-        message:
-          'Your subscription runs through Apple, so no email was sent. Cancel it in your Apple subscription settings, then ask again.',
-      }
+      // The message is for when the notice was already read and the answer stays the same.
+      return { storeRenews: true, message: `No email was sent. ${STORE_RENEWAL_TEXT} Stop it there first, then ask again.` }
     case 'delete_email_failed':
       return { message: 'We could not send the email. Nothing changed. Try again later.' }
     case 'impersonated_session_blocked':

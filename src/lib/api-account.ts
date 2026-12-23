@@ -149,14 +149,18 @@ export async function resetPassword(
 /**
  * `POST /api/v1/auth/account/delete-request`: asks for the email with the link that confirms the
  * deletion. It deletes and schedules nothing. Sent once: the confirm token is spent on the first
- * attempt. `code` is the second factor of an account that has one.
+ * attempt. `code` is the second factor of an account that has one. `storeRenewalKnown`: the person
+ * read that a plan paid through Apple goes on; without it the server answers `managed_by_apple`
+ * for such a plan, and that answer alone leaves the confirm token and the code unused.
  */
 export async function requestAccountDeletion(
   confirmToken: string,
   code?: string,
+  storeRenewalKnown = false,
   deps?: OnceDeps,
 ): Promise<{ linkExpiresAt: string | null }> {
-  const body = await postConfirmedOnce('/api/v1/auth/account/delete-request', code ? { code: code.trim() } : {}, confirmToken, deps)
+  const payload = { ...(code && { code: code.trim() }), ...(storeRenewalKnown && { store_renewal_known: true }) }
+  const body = await postConfirmedOnce('/api/v1/auth/account/delete-request', payload, confirmToken, deps)
   const answer = body as { email_link_sent?: unknown; link_expires_at?: unknown } | null
   if (answer?.email_link_sent !== true) throw new ApiError('Unexpected answer.', 0)
   return { linkExpiresAt: typeof answer.link_expires_at === 'string' ? answer.link_expires_at : null }

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { StepUpAuth } from './step-up-auth'
+import { StoreRenewalText } from './store-renewal'
 import { useToast } from './toast'
 import { cancelAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
@@ -69,6 +70,11 @@ export function ScheduledDeletionBanner() {
       <Icon name="trash" size={12} className="text-red-text shrink-0" />
       <span role="status" className="flex-1 min-w-[16rem] text-ink-2">
         {scheduledText(scheduled)}
+        {scheduled.storeRenews && (
+          <span className="block mt-1">
+            <StoreRenewalText />
+          </span>
+        )}
       </span>
       {canKeep(scheduled) && (
         <BBButton

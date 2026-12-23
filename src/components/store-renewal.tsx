@@ -1,0 +1,73 @@
+// A plan that renews through Apple does not stop with the account: the sentence that says so, and the notice before a deletion is asked for.
+import { BBButton, Icon } from '@beebeeb/shared'
+import { useFocusTrap } from '../hooks/use-focus-trap'
+import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT } from '../lib/account-delete-link'
+
+export function StoreRenewalText() {
+  return (
+    <>
+      {STORE_RENEWAL_TEXT}{' '}
+      <a
+        href={APPLE_SUBSCRIPTIONS_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-amber-deep font-medium hover:underline"
+        data-testid="store-renewal-link"
+      >
+        {STORE_RENEWAL_LINK}
+      </a>
+    </>
+  )
+}
+
+interface StoreRenewalNoticeProps {
+  open: boolean
+  onContinue: () => void
+  onClose: () => void
+}
+
+export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNoticeProps) {
+  const trapRef = useFocusTrap<HTMLDivElement>(open)
+  if (!open) return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+      <div className="absolute inset-0 bg-ink/20" />
+      <div
+        ref={trapRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="store-renewal-title"
+        aria-describedby="store-renewal-text"
+        onClick={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') onClose()
+        }}
+        className="relative w-full max-w-[420px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
+        data-testid="store-renewal-notice"
+      >
+        <div className="px-xl py-lg border-b border-line">
+          <div className="flex items-center gap-2.5">
+            <Icon name="trash" size={14} className="text-ink" />
+            <span id="store-renewal-title" className="text-sm font-semibold text-ink">
+              Before you delete your account
+            </span>
+          </div>
+        </div>
+        <div className="p-xl">
+          <p id="store-renewal-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-lg">
+            <StoreRenewalText />
+          </p>
+          <div className="flex justify-end gap-2">
+            <BBButton size="md" onClick={onClose}>
+              Cancel
+            </BBButton>
+            <BBButton size="md" variant="danger" onClick={onContinue}>
+              I know, go on
+            </BBButton>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}

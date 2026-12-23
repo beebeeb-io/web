@@ -13,6 +13,8 @@ const BEFORE = Date.parse('2027-01-10T00:00:00Z')
 describe('reading it', () => {
   test('maps every answer', () => {
     expect(parseDeletion(BODY)).toEqual(SCHEDULED)
+    expect(parseDeletion({ ...BODY, store_subscription_active: false })).toEqual(SCHEDULED)
+    expect(parseDeletion({ ...BODY, store_subscription_active: true })).toEqual({ ...SCHEDULED, storeRenews: true })
     expect(parseDeletion({ state: 'none' })).toBeNull()
     expect(parseDeletion({ state: 'requested', link_expires_at: BODY.cancel_until })).toBeNull()
     for (const unclear of [null, {}, { state: 'scheduled' }]) expect(parseDeletion(unclear)).toBeUndefined()
@@ -95,4 +97,6 @@ test('well past the day, the texts say it has not happened and what to do', () =
     expect(text).toContain('support@beebeeb.io')
     expect(text).not.toContain('is scheduled for deletion')
   }
+  // A server that names the Apple plan does not wait for it.
+  expect(scheduledText({ ...SCHEDULED, storeRenews: true }, late)).not.toContain('Apple')
 })

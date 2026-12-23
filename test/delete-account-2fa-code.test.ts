@@ -2,7 +2,8 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
 import { requestAccountDeletion } from '../src/lib/api-account'
-import { deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+import { STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
+import { codeStillWorks, deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
 
 function recorder(status: number, body: unknown) {
   const calls: Array<{ url: string; init: RequestInit }> = []
@@ -18,7 +19,7 @@ const SENT = { email_link_sent: true, link_expires_at: '2027-01-01T10:00:00Z', s
 describe('requestAccountDeletion', () => {
   test('posts to delete-request with the confirm token and the trimmed code', async () => {
     const { calls, deps } = recorder(200, SENT)
-    expect(await requestAccountDeletion('tok', ' 123456 ', deps)).toEqual({ linkExpiresAt: SENT.link_expires_at })
+    expect(await requestAccountDeletion('tok', ' 123456 ', false, deps)).toEqual({ linkExpiresAt: SENT.link_expires_at })
     expect(calls.length).toBe(1)
     expect(calls[0].url).toBe('http://test.local/api/v1/auth/account/delete-request')
     expect(calls[0].init.method).toBe('POST')
@@ -28,15 +29,25 @@ describe('requestAccountDeletion', () => {
 
   test('no code field without a second factor', async () => {
     const { calls, deps } = recorder(200, SENT)
-    await requestAccountDeletion('tok', undefined, deps)
+    await requestAccountDeletion('tok', undefined, false, deps)
     expect(JSON.parse(String(calls[0].init.body))).toEqual({})
+  })
+
+  test('says that the Apple renewal is known only once the person read it', async () => {
+    const { calls, deps } = recorder(200, SENT)
+    await requestAccountDeletion('tok', '123456', true, deps)
+    await requestAccountDeletion('tok', undefined, true, deps)
+    expect(calls.map((c) => JSON.parse(String(c.init.body)))).toEqual([
+      { code: '123456', store_renewal_known: true },
+      { store_renewal_known: true },
+    ])
   })
 
   test('a lost answer is not sent again, and an answer without the email is not a success', async () => {
     const lost = recorder(0, null)
-    await expect(requestAccountDeletion('tok', undefined, lost.deps)).rejects.toMatchObject({ status: 0 })
+    await expect(requestAccountDeletion('tok', undefined, false, lost.deps)).rejects.toMatchObject({ status: 0 })
     expect(lost.calls.length).toBe(1)
-    await expect(requestAccountDeletion('tok', undefined, recorder(200, {}).deps)).rejects.toMatchObject({ status: 0 })
+    await expect(requestAccountDeletion('tok', undefined, false, recorder(200, {}).deps)).rejects.toMatchObject({ status: 0 })
   })
 })
 
@@ -58,12 +69,24 @@ describe('deleteRefusal', () => {
     expect(of(409, 'delete_subscription_active')).toMatchObject({ billing: true })
     expect(of(409, 'delete_already_scheduled')).toMatchObject({ scheduled: true })
     expect(of(409, 'delete_already_scheduled').message).toContain('Keep my account')
-    expect(of(409, 'managed_by_apple').message).toContain('Apple subscription settings')
-    expect(of(409, 'managed_by_apple').billing).toBeUndefined()
     expect(of(429, 'delete_request_rate_limited').message).toContain('less than a minute ago')
     expect(of(429, 'too_many_requests').message).toContain('no email was sent')
     expect(of(502, 'delete_email_failed').message).toContain('Nothing changed')
     for (const r of [of(409, 'delete_subscription_active'), of(429, 'delete_request_rate_limited')]) expect(r.askAgain).toBeUndefined()
+  })
+
+  test('a plan through Apple shows the notice and does not start over', () => {
+    const refusal = of(409, 'managed_by_apple')
+    expect(refusal.storeRenews).toBe(true)
+    expect(refusal.askAgain).toBeUndefined()
+    expect(refusal.billing).toBeUndefined()
+    expect(refusal.message).toContain(STORE_RENEWAL_TEXT)
+  })
+
+  test('a code typed before the notice is sent again only while it works; a backup code always', () => {
+    expect(codeStillWorks('123456', 1000, 30_999)).toBe(true)
+    expect(codeStillWorks('123456', 1000, 31_000)).toBe(false)
+    expect(codeStillWorks('12345678', 1000, 600_000)).toBe(true)
   })
 
   test('no clear answer never claims that nothing was sent', () => {
