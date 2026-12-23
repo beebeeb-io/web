@@ -507,7 +507,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         // Show the dedup banner for this file, passing every other file, checked
         // or not, so both answers can still process them.
         const otherFiles = toCheck.filter((x) => x !== f)
-        setDedupWarning({ file: f, hash, existingName: existing.name, otherFiles })
+        setDedupWarning({ file: f, hash, existingName: existing.name, otherFiles, parentId: currentParentId })
         return
       }
       cleared.push(f)

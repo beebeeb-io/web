@@ -987,6 +987,7 @@ export function Drive() {
           loadError={loadError}
           onRetryLoad={fetchFiles}
           dedupWarning={dedupWarning}
+          openFolderId={currentParentId}
           onDedupUpload={() => {
             if (!dedupWarning) return
             const { file, hash, otherFiles } = dedupWarning

@@ -36,6 +36,7 @@ const banners: DriveBannersProps = {
   loadError: null,
   onRetryLoad: () => {},
   dedupWarning: null,
+  openFolderId: undefined,
   onDedupUpload: () => {},
   onDedupSkip: () => {},
   storageUsage: null,
@@ -97,10 +98,16 @@ describe('DriveBanners', () => {
     const out = html(
       <DriveBanners
         {...banners}
-        dedupWarning={{ file: new File([], 'a.txt'), hash: 'h', existingName: 'a (1).txt', otherFiles: [] }}
+        dedupWarning={{ file: new File([], 'a.txt'), hash: 'h', existingName: 'a (1).txt', otherFiles: [], parentId: undefined }}
       />,
     )
     expect(out).toContain('a (1).txt')
+  })
+
+  test('the dedup warning only asks in the folder the files were dropped in', () => {
+    const dedupWarning = { file: new File([], 'a.txt'), hash: 'h', existingName: 'a (1).txt', otherFiles: [], parentId: 'folder-a' }
+    expect(html(<DriveBanners {...banners} dedupWarning={dedupWarning} openFolderId="folder-b" />)).not.toContain('a (1).txt')
+    expect(html(<DriveBanners {...banners} dedupWarning={dedupWarning} openFolderId="folder-a" />)).toContain('a (1).txt')
   })
 
   test('the folder suggestion only appears at the root', () => {

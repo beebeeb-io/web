@@ -13,6 +13,8 @@ export interface DedupWarning {
   existingName: string
   /** Every other file of the same selection; they go on whichever answer is given */
   otherFiles: File[]
+  /** The folder they were dropped in. The question waits there: the answer uploads into the open folder. */
+  parentId: string | undefined
 }
 
 export type FolderSuggestion = { type: 'images'; count: number } | { type: 'pdfs'; count: number }
@@ -24,6 +26,7 @@ export interface DriveBannersProps {
   loadError: string | null
   onRetryLoad: () => void
   dedupWarning: DedupWarning | null
+  openFolderId: string | undefined
   onDedupUpload: () => void
   onDedupSkip: () => void
   storageUsage: StorageUsage | null
@@ -49,6 +52,7 @@ export function DriveBanners({
   loadError,
   onRetryLoad,
   dedupWarning,
+  openFolderId,
   onDedupUpload,
   onDedupSkip,
   storageUsage,
@@ -115,7 +119,7 @@ export function DriveBanners({
         )}
 
         {/* Duplicate file warning banner */}
-        {dedupWarning && (
+        {dedupWarning && dedupWarning.parentId === openFolderId && (
           <div className="px-5 py-2.5 border-b border-amber/40 bg-amber-bg/50 flex items-start gap-3 text-sm">
             <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
             <span className="flex-1 text-ink">
