@@ -140,7 +140,7 @@ export function NewDocumentDialog({ type, existingNames, namesReady, onClose, on
             />
           </div>
           {error ? (
-            <p id={errorId} role="alert" className="mt-1.5 text-[12px] text-red" data-testid="new-document-error">
+            <p id={errorId} role="alert" className="mt-1.5 text-[12px] text-red-text" data-testid="new-document-error">
               {error}
             </p>
           ) : !namesReady ? (

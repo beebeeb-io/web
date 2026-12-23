@@ -49,7 +49,7 @@ export function ServerError({
 
         {isDev && error && (
           <div className="mt-lg text-left bg-paper-2 border border-line rounded-md p-md">
-            <p className="text-[11px] font-mono text-red break-all leading-relaxed">
+            <p className="text-[11px] font-mono text-red-text break-all leading-relaxed">
               {error.message}
             </p>
           </div>

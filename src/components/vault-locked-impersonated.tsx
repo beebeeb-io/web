@@ -32,14 +32,14 @@ export function VaultLockedImpersonated() {
           <Icon name="lock" size={16} className="text-ink-4 shrink-0 mt-0.5" />
           <p>
             This support session cannot access vault contents. The user's files
-            are end-to-end encrypted, and the key exists only in the user's own
-            browser — never on the server, and not in this session.
+            are end-to-end encrypted, and the key is never on the server in a
+            form we can use, and not in this session.
           </p>
         </div>
         <p>
           Account details, file names as stored, quota, billing, and sessions
           are still visible. To open the vault, use the account owner's own
-          logged-in browser.
+          signed-in browser.
         </p>
       </div>
     </AuthShell>

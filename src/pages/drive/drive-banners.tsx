@@ -103,7 +103,7 @@ export function DriveBanners({
 
         {/* Inline failure + retry — the toast alone left the page empty. */}
         {loadError && (
-          <div className="px-5 py-2 border-b border-red/30 bg-red/5 flex items-center justify-between gap-3 text-[12px] text-red">
+          <div className="px-5 py-2 border-b border-red/30 bg-red/5 flex items-center justify-between gap-3 text-[12px] text-red-text">
             <div className="flex items-center gap-2 min-w-0">
               <Icon name="x" size={13} className="shrink-0" />
               <span className="truncate">Couldn't load files. {loadError}</span>
@@ -232,8 +232,8 @@ export function DriveBanners({
             <Icon name="folder" size={14} className="text-amber-deep shrink-0" />
             <span className="flex-1 text-ink">
               {folderSuggestion.type === 'images'
-                ? `You have ${folderSuggestion.count} images in your root folder. Create a Photos folder and move them there?`
-                : `You have ${folderSuggestion.count} PDFs in your root folder. Create a Documents folder and move them there?`}
+                ? `You have ${folderSuggestion.count} images in All files. Create a Photos folder and move them there?`
+                : `You have ${folderSuggestion.count} PDFs in All files. Create a Documents folder and move them there?`}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <BBButton

@@ -1029,7 +1029,7 @@ export function FileList({
 
       {/* Bulk action bar */}
       {hasBulkBar && selectedIds.size > 0 && (
-        <div className="relative z-[10000] px-3 md:px-5 py-2.5 border-t border-line bg-ink flex items-center gap-2 md:gap-3.5 animate-slide-in-up">
+        <div className="relative z-[10000] px-3 md:px-5 py-2.5 border-t border-line bg-ink [--color-amber-deep:var(--color-paper)] flex items-center gap-2 md:gap-3.5 animate-slide-in-up">
           <span className="text-sm font-medium text-paper">{selectedIds.size} selected</span>
           <button
             onClick={clearSelection}
@@ -1059,7 +1059,7 @@ export function FileList({
                   clearSelection()
                 }}
               >
-                <Icon name="trash" size={13} /> Trash
+                <Icon name="trash" size={13} /> Move to Trash
               </BBButton>
             )}
             {onBulkShare && (

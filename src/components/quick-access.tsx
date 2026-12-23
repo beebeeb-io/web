@@ -117,7 +117,7 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); onUnpin(folder.id) }}
         className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-amber-deep hover:text-ink z-10"
-        title="Unpin from Quick access"
+        title="Unpin from sidebar"
       >
         <Icon name="pin" size={10} />
       </button>
@@ -272,7 +272,7 @@ export function QuickAccess() {
         <div className="flex items-center gap-1.5 mb-1">
           <Icon name="pin" size={10} className="text-amber-deep shrink-0" />
           <div className="text-[10px] font-medium uppercase tracking-wider text-ink-3">
-            Quick access
+            Pinned
           </div>
         </div>
       </div>

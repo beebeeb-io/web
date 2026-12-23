@@ -211,7 +211,7 @@ export function TwoFactorSetup() {
           ))}
         </div>
 
-        {error && <p className="text-xs text-red mb-3">{error}</p>}
+        {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
         <div className="flex gap-2.5 mt-2">
           <BBButton

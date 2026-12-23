@@ -275,12 +275,12 @@ export function FileRow({
             </span>
           )}
 
-          {/* Pin badge — shown when folder is pinned to Quick access */}
+          {/* Pin badge — shown when folder is pinned to the sidebar */}
           {flags.isPinned && (
             <span
               className="inline-flex items-center text-amber-deep"
-              title="Pinned to Quick access"
-              aria-label="Pinned to Quick access"
+              title="Pinned to sidebar"
+              aria-label="Pinned to sidebar"
             >
               <Icon name="pin" size={10} />
             </span>

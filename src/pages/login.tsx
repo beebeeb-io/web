@@ -309,7 +309,7 @@ export function Login() {
       clearLegacyBearer()
 
       if (!verifyResult.user_id) {
-        setError('Could not confirm account identity. Try logging in again.')
+        setError('Could not confirm account identity. Try signing in again.')
         setPartialToken(null)
         return
       }
@@ -343,7 +343,7 @@ export function Login() {
       // Back to the password step (where `error` is rendered) rather than
       // blaming the code.
       setPartialToken(null)
-      setError('Could not unlock vault. Try logging in again.')
+      setError('Could not unlock vault. Try signing in again.')
     }
   }
 
@@ -615,7 +615,7 @@ export function Login() {
         <form onSubmit={handlePasskeyFallback}>
           {/* Success indicator */}
           <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
-            <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
+            <Icon name="check" size={14} className="text-green-text shrink-0 mt-px" />
             <p className="text-xs text-ink-2 leading-relaxed">
               Identity confirmed via passkey. Your vault still needs your password to unlock.
             </p>
@@ -648,8 +648,8 @@ export function Login() {
 
           {passkeyFallbackError && (
             <div className="flex items-start gap-2 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-              <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-              <p className="text-xs text-red leading-relaxed">{passkeyFallbackError}</p>
+              <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+              <p className="text-xs text-red-text leading-relaxed">{passkeyFallbackError}</p>
             </div>
           )}
 
@@ -662,7 +662,7 @@ export function Login() {
           >
             {passkeyFallbackSubmitting ? (
               <span className="flex items-center gap-2">
-                <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                 Unlocking vault...
               </span>
             ) : (
@@ -712,7 +712,7 @@ export function Login() {
           className="w-full mt-4 text-xs text-ink-3 hover:text-ink-2 transition-colors cursor-pointer"
           onClick={() => { setNeedsKsfMigration(false); setError('') }}
         >
-          Back to sign-in
+          Back to sign in
         </button>
       </AuthShell>
     )
@@ -791,8 +791,8 @@ export function Login() {
         {/* Error message */}
         {error && (
           <div className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-            <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-            <p className="text-xs text-red leading-relaxed">{error}</p>
+            <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+            <p className="text-xs text-red-text leading-relaxed">{error}</p>
           </div>
         )}
 
@@ -807,7 +807,7 @@ export function Login() {
             >
               {passkeyLoading ? (
                 <span className="flex items-center gap-2">
-                  <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                  <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                   Waiting for device...
                 </span>
               ) : (
@@ -837,7 +837,7 @@ export function Login() {
             >
               {submitting ? (
                 <span className="flex items-center gap-2">
-                  <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                  <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                   Unlocking vault...
                 </span>
               ) : (
@@ -855,7 +855,7 @@ export function Login() {
 
                 <button
                   type="button"
-                  className="w-full flex items-center justify-center gap-2.5 px-lg py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-deep focus-visible:ring-offset-2"
+                  className="w-full flex items-center justify-center gap-2.5 px-lg py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer"
                   onClick={() => {
                     setPasskeyMode(true)
                     setError('')

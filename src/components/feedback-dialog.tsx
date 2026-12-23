@@ -107,7 +107,7 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
             /* Success state */
             <div className="text-center py-2">
               <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-green/10 flex items-center justify-center">
-                <Icon name="check" size={18} className="text-green" />
+                <Icon name="check" size={18} className="text-green-text" />
               </div>
               <p className="text-sm font-medium text-ink mb-1">
                 Thanks for the feedback.
@@ -167,7 +167,7 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
                 onChange={(e) => setMessage(e.target.value)}
                 placeholder="Tell us what's going on..."
                 rows={3}
-                className="w-full border border-line rounded-md bg-paper px-3 py-2 text-[13px] text-ink outline-none placeholder:text-ink-4 resize-y transition-colors focus:border-line-2 mb-5"
+                className="w-full border border-line rounded-md bg-paper px-3 py-2 text-[13px] text-ink placeholder:text-ink-4 resize-y mb-5"
               />
 
               {/* Send button */}

@@ -359,7 +359,7 @@ export function UploadRequestPage() {
       <Shell>
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
           <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-            <Icon name="shield" size={24} className="text-red" />
+            <Icon name="shield" size={24} className="text-red-text" />
           </div>
           <h2 className="text-lg font-semibold text-ink mb-2">This link is incomplete</h2>
           <p className="text-sm text-ink-3 leading-relaxed">
@@ -378,7 +378,7 @@ export function UploadRequestPage() {
       <Shell>
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
           <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-            <Icon name="shield" size={24} className="text-red" />
+            <Icon name="shield" size={24} className="text-red-text" />
           </div>
           <h2 className="text-lg font-semibold text-ink mb-2">Link unavailable</h2>
           <p className="text-sm text-ink-3">
@@ -396,7 +396,7 @@ export function UploadRequestPage() {
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
           <div className="p-8 text-center">
             <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-green/10 flex items-center justify-center">
-              <Icon name="check" size={24} className="text-green" />
+              <Icon name="check" size={24} className="text-green-text" />
             </div>
             <h2 className="text-[18px] font-semibold text-ink mb-2">
               {deliveredCount === 1 ? 'File delivered securely' : `${deliveredCount} files delivered securely`}
@@ -509,7 +509,7 @@ export function UploadRequestPage() {
                         <Icon
                           name={it.status === 'done' ? 'check' : 'file'}
                           size={16}
-                          className={it.status === 'done' ? 'text-green' : 'text-amber-deep'}
+                          className={it.status === 'done' ? 'text-green-text' : 'text-amber-deep'}
                         />
                       </div>
                       <div className="min-w-0 flex-1">
@@ -520,7 +520,7 @@ export function UploadRequestPage() {
                           {it.status === 'uploading' && ' · sending…'}
                           {it.status === 'done' && ' · delivered'}
                           {(it.status === 'error' || it.status === 'unsure') && (
-                            <span className="text-red"> · {it.error ?? 'failed'}</span>
+                            <span className="text-red-text"> · {it.error ?? 'failed'}</span>
                           )}
                         </div>
                         {(it.status === 'encrypting' || it.status === 'uploading') && (
@@ -536,7 +536,7 @@ export function UploadRequestPage() {
                         <button
                           type="button"
                           onClick={() => removeItem(it.id)}
-                          className="text-[11px] text-ink-4 hover:text-red transition-colors cursor-pointer"
+                          className="text-[11px] text-ink-4 hover:text-red-text transition-colors cursor-pointer"
                         >
                           Remove
                         </button>
@@ -547,7 +547,7 @@ export function UploadRequestPage() {
               )}
 
               {(errorMsg ?? addNotice) && (
-                <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                   {errorMsg ? <p>{errorMsg}</p> : null}
                   {addNotice ? <p>{addNotice}</p> : null}
                 </div>

@@ -177,7 +177,7 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
             <span className="text-[12px] text-ink-3">Decoding {ext} for playback...</span>
           </div>
         ) : error ? (
-          <p className="text-center text-sm text-red">{error}</p>
+          <p className="text-center text-sm text-red-text">{error}</p>
         ) : (
           <>
             {/* Track name */}
@@ -217,7 +217,7 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
               <button
                 type="button"
                 onClick={togglePlay}
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-amber text-paper transition-transform hover:scale-105 active:scale-95"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-amber text-on-amber transition-transform hover:scale-105 active:scale-95"
               >
                 {playing ? (
                   <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor">

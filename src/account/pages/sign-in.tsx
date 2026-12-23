@@ -25,7 +25,7 @@ function signInError(err: unknown): string {
     }
     if (err.status === 429) return 'Too many attempts. Wait a minute and try again.'
     if (err.status === 0) return err.message
-    if (err.status === 401) return 'That e-mail and password do not match. Check them and try again.'
+    if (err.status === 401) return 'That email and password do not match. Check them and try again.'
   }
   return 'Could not sign in right now. Try again in a moment.'
 }
@@ -200,15 +200,15 @@ export function SignIn() {
 
         {error && (
           <div role="alert" className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-            <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-            <p className="text-xs text-red leading-relaxed">{error}</p>
+            <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+            <p className="text-xs text-red-text leading-relaxed">{error}</p>
           </div>
         )}
 
         <BBButton type="submit" variant="amber" size="lg" className="w-full mt-3" disabled={submitting}>
           {submitting ? (
             <span className="flex items-center gap-2">
-              <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+              <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
               Signing in...
             </span>
           ) : (
@@ -255,7 +255,7 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
       }
     >
       <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
-        <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
+        <Icon name="check" size={14} className="text-green-text shrink-0 mt-px" />
         <p className="text-xs text-ink-2 leading-relaxed">
           {isStation
             ? 'If this tab stays open, you can close it, or open Station here.'

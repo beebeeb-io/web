@@ -309,7 +309,7 @@ export function GuestUploadPanel(props: {
                 data-state={state.name}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green' : 'shrink-0 text-ink-3'} />
+                  <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green-text' : 'shrink-0 text-ink-3'} />
                   <span className="min-w-0 truncate">{task.relativePath ?? task.file.name}</span>
                 </span>
                 <span className={rejected ? 'shrink-0 text-ink-2' : 'shrink-0 font-mono text-[11px] tabular-nums text-ink-3'}>

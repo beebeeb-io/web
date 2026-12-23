@@ -34,6 +34,7 @@ test('Manage shares: a current share shows a WORKING Copy (owner-wrapped pair pr
   // No honest-note fallback while the key can be rebuilt…
   await expect(modal.getByText(/the key for this link isn't stored here/i)).toHaveCount(0)
   // …a real Copy that rebuilds a valid /s/<token>#key= link for THIS share…
+  await expect(modal.getByText(/copy locked with your master key/i)).toBeVisible()
   const copyBtn = modal.getByRole('button', { name: /copy link/i }).first()
   await expect(copyBtn).toBeVisible({ timeout: 15_000 })
   await copyBtn.click()
@@ -74,6 +75,6 @@ test('Manage shares: a LEGACY share (no owner-wrapped key) shows the honest note
   await expect(modal.getByText(/the key for this link isn't stored here/i)).toBeVisible({ timeout: 15_000 })
   await expect(modal.getByRole('button', { name: /copy link/i })).toHaveCount(0)
   await expect(modal.getByRole('button', { name: /revoke/i }).first()).toBeVisible()
-  await expect(modal.getByText(/never on our servers, and not here/i)).toBeVisible()
+  await expect(modal.getByText(/copy locked with your master key/i)).toHaveCount(0)
   await modal.screenshot({ path: 'test-results/0709-share-info-modal-legacy.png' })
 })

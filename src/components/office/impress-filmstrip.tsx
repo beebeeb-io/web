@@ -119,7 +119,7 @@ export function ImpressFilmstrip({ status, onSelect, onInsert, onDuplicate, onDe
           data-testid="impress-slide-delete"
           disabled={busy || !canDelete(count)}
           onClick={onDelete}
-          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-line text-ink-3 hover:bg-red-bg hover:text-red disabled:opacity-40"
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-md border border-line text-ink-3 hover:bg-red-bg hover:text-red-text disabled:opacity-40"
           title="Delete slide"
         >
           <Icon name="trash" size={12} />

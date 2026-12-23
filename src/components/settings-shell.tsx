@@ -150,7 +150,7 @@ export function SettingsRow({ label, hint, danger, children }: SettingsRowProps)
   return (
     <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-1 md:gap-5 px-4 md:px-7 py-4 border-b border-line">
       <div>
-        <div className={`text-[13px] font-medium ${danger ? 'text-red' : 'text-ink'}`}>{label}</div>
+        <div className={`text-[13px] font-medium ${danger ? 'text-red-text' : 'text-ink'}`}>{label}</div>
         {hint && (
           <div className="text-[11px] text-ink-3 mt-0.5 leading-relaxed">{hint}</div>
         )}

@@ -9,6 +9,7 @@ import { deletePasskey, disableTwoStep, enableTwoStep, getMySignIns, listPasskey
 import { PasswordStepUp } from '../password-step-up'
 import { useSession } from '../session'
 import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner } from '../shell'
+import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 
 /* ── Two-step sign-in ─────────────────────────────────────────────── */
 
@@ -163,7 +164,7 @@ function TwoStepRow() {
           )}
           <div className="flex flex-col gap-2">
             {codeInput}
-            {error && <div className="text-xs text-red">{error}</div>}
+            {error && <div className="text-xs text-red-text">{error}</div>}
           </div>
           <div className="flex gap-2">
             <BBButton size="sm" variant="amber" onClick={handleEnable} disabled={code.length < 6 || busy}>
@@ -241,7 +242,7 @@ function TwoStepRow() {
             <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
               <p className="text-[12.5px] text-ink-2">Type the current code from your authenticator app to turn two-step sign-in off.</p>
               {codeInput}
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
                 <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={code.length < 6 || busy}>
                   Turn off two-step
@@ -256,7 +257,7 @@ function TwoStepRow() {
                 Type the current code from your app to set it up again. This replaces your key and backup codes.
               </p>
               {codeInput}
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <button
                   type="button"
@@ -330,7 +331,7 @@ function PasskeysRow() {
                 <div className="flex-1 min-w-0">
                   <div className="text-[13px] font-medium text-ink truncate">{pk.name || 'Passkey'}</div>
                   <div className="text-[11px] font-mono text-ink-3">
-                    Added {pk.created_at ? new Date(pk.created_at).toLocaleDateString() : '—'}
+                    Added {pk.created_at ? formatDocumentDate(pk.created_at) : '—'}
                   </div>
                 </div>
                 <BBButton size="sm" variant="ghost" onClick={() => setRemoving(pk.id)}>Remove</BBButton>
@@ -397,14 +398,14 @@ function SignInsRow() {
                 <span className="flex-1 min-w-0">
                   <span className="block text-ink-2 truncate">{deviceLabel(s.user_agent)}</span>
                   <span className="block font-mono text-[11px] text-ink-3">
-                    {new Date(s.at).toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                    {formatDateTime(s.at)}
                     {s.country_code && <> · {s.country_code}</>}
                   </span>
                 </span>
                 {s.success ? (
                   <BBChip variant="green">Signed in</BBChip>
                 ) : (
-                  <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red">Failed</span>
+                  <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red-text">Failed</span>
                 )}
               </li>
             ))}

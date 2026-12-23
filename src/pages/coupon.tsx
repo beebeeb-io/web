@@ -247,7 +247,7 @@ export function Coupon() {
             <p className="text-xs text-ink-3 text-center mt-4">
               Already have an account?{' '}
               <button type="button" onClick={startLogin} data-testid="coupon-login" className="text-amber-deep font-medium hover:underline cursor-pointer">
-                Log in
+                Sign in
               </button>
             </p>
           </>

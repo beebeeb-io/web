@@ -150,7 +150,7 @@ export function Recent() {
     if (file.is_trashed) {
       showToast({
         icon: 'trash',
-        title: 'Moved to trash',
+        title: 'Moved to Trash',
         description: 'Open Trash to restore or permanently delete this item.',
       })
       navigate('/trash')
@@ -193,10 +193,10 @@ export function Recent() {
       case 'trash':
         try {
           await deleteFile(file.id)
-          showToast({ icon: 'trash', title: 'Moved to trash', description: displayName(file) })
+          showToast({ icon: 'trash', title: 'Moved to Trash', description: displayName(file) })
           setFiles((prev) => prev.filter((f) => f.id !== file.id))
         } catch (err) {
-          showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+          showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         }
         break
     }
@@ -214,7 +214,7 @@ export function Recent() {
       showToast(trashToast(outcome, (id) => decryptedNames[id]))
       if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
-      showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+      showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
     }
   }
 
@@ -264,7 +264,7 @@ export function Recent() {
           <div className="text-sm font-semibold text-ink">Recent</div>
           <div className="text-[11px] text-ink-3 font-mono tabular-nums">
             {files.length} item{files.length !== 1 ? 's' : ''}
-            {trashedCount > 0 ? ` · ${trashedCount} in trash` : ' · current files'}
+            {trashedCount > 0 ? ` · ${trashedCount} in Trash` : ' · current files'}
           </div>
         </div>
         <button

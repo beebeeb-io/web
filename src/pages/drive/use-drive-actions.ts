@@ -381,7 +381,7 @@ export function useDriveActions(params: DriveActionsParams) {
         } catch (err) {
           // A backup device or category folder in the batch: confirm the password, then once more.
           if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performBulkTrash(ids, token) })
-          else showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+          else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         } finally {
           setTrashingIds(new Set())
           resolve()

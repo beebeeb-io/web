@@ -69,7 +69,7 @@ describe('trashItems', () => {
     answer = () => ({ trashed: ['a'], already_trashed: ['b'], missing: ['c'] })
     const outcome = await trashItems(['a', 'b', 'c'])
     expect(outcome.done).toEqual(['a', 'b'])
-    expect(trashToast(outcome, nameOf)).toMatchObject({ title: '2 of 3 moved to trash', danger: true })
+    expect(trashToast(outcome, nameOf)).toMatchObject({ title: '2 of 3 moved to Trash', danger: true })
   })
 
   test('a refused first request throws; a later one fails only what was left', async () => {

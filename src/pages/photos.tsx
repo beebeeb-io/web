@@ -337,7 +337,7 @@ export function Photos() {
       return
     }
     if (!isUnlocked || !cryptoReady) {
-      showToast({ icon: 'lock', title: 'Vault is locked', description: 'Log in again to unlock encryption before uploading.', danger: true })
+      showToast({ icon: 'lock', title: 'Vault is locked', description: 'Sign in again to unlock encryption before uploading.', danger: true })
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadFilesRef.current.delete(uploadId)
       return
@@ -376,8 +376,8 @@ export function Photos() {
       } else {
         showToast({
           icon: 'info',
-          title: 'File saved to All Files',
-          description: `${file.name} is not a photo or video — it was uploaded to All Files.`,
+          title: 'File saved to All files',
+          description: `${file.name} is not a photo or video — it was uploaded to All files.`,
         })
       }
       fetchAllFiles()

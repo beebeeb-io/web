@@ -43,12 +43,12 @@ export function AcquisitionCTA({
     <div className="mt-6 text-center px-4">
       <p className="text-[12.5px] text-ink-4 mb-1">Liked how this worked?</p>
       <p className="text-[13px] text-ink-3 mb-4 leading-relaxed max-w-[320px] mx-auto">
-        This file was shared with end-to-end encryption — only you can read it.
+        This file was shared with end-to-end encryption. Only people with this link can read it. We cannot.
         {' '}Get the same for your own files.
       </p>
       <a
         href={signupUrl}
-        className="inline-flex items-center gap-2 px-5 py-2 bg-amber text-[oklch(0.22_0.01_70)] text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
+        className="inline-flex items-center gap-2 px-5 py-2 bg-amber text-on-amber text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
       >
         Start a 14-day free trial
       </a>

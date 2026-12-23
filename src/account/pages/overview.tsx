@@ -26,7 +26,7 @@ function AppMark({ mark }: { mark: App['mark'] }) {
 
 const IN_DRIVE: { label: string; what: string; path: string; icon: IconName }[] = [
   { label: 'Plan and billing', what: 'Your plan, invoices and payment method', path: '/settings/billing', icon: 'cloud' },
-  { label: 'Profile and e-mail', what: 'Your name and the e-mail you sign in with', path: '/settings/profile', icon: 'users' },
+  { label: 'Profile and email', what: 'Your name and the email you sign in with', path: '/settings/profile', icon: 'users' },
   { label: 'Password and master key', what: 'Change your password, or check your master key', path: '/settings/security', icon: 'key' },
   { label: 'Delete account', what: 'Remove your account and everything in it', path: '/settings/delete-account', icon: 'trash' },
 ]
@@ -74,7 +74,7 @@ export function Overview() {
             to="/security"
             className="flex items-center gap-3 px-3 py-2.5 border border-line rounded-md hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep"
           >
-            <Icon name="shield" size={14} className={twoStep ? 'text-green shrink-0' : 'text-ink-3 shrink-0'} />
+            <Icon name="shield" size={14} className={twoStep ? 'text-green-text shrink-0' : 'text-ink-3 shrink-0'} />
             <span className="flex-1 text-[13px] text-ink">Two-step sign-in</span>
             {twoStep ? <BBChip variant="green">On</BBChip> : <BBChip>Off</BBChip>}
             <Icon name="chevron-right" size={14} className="text-ink-4 shrink-0" />

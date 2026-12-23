@@ -203,7 +203,7 @@ export function UploadZone({ onFiles, onFolderFiles, children }: UploadZoneProps
                 animation: dragging ? 'upload-icon-bob 2.4s ease-in-out infinite' : 'none',
               }}
             >
-              <Icon name="shield" size={20} className="text-ink" />
+              <Icon name="shield" size={20} className="text-on-amber" />
             </div>
 
             <div

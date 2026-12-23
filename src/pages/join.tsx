@@ -53,7 +53,7 @@ export function JoinPage() {
           </div>
           <div>
             <div className="text-[13.5px] font-semibold text-ink mb-0.5">End-to-end encrypted</div>
-            <div className="text-[12.5px] text-ink-3">Files are encrypted on your device before upload. Your keys never leave your device.</div>
+            <div className="text-[12.5px] text-ink-3">Files are encrypted on your device before upload. We never hold your keys in a form we can use.</div>
           </div>
         </li>
         <li className="flex items-start gap-3">
@@ -110,7 +110,7 @@ export function JoinPage() {
         <p className="text-[12px] text-ink-4 text-center">
           Already have an account?{' '}
           <Link to="/login" className="text-amber-deep font-medium hover:underline">
-            Log in
+            Sign in
           </Link>
         </p>
 

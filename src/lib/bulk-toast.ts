@@ -50,9 +50,9 @@ export function trashToast(outcome: BulkOutcome, nameOf: (id: string) => string 
   const count = outcome.done.length
   return bulkToast(outcome, {
     icon: 'trash',
-    all: { title: 'Moved to trash', description: `${count} file${count !== 1 ? 's' : ''} moved to trash` },
-    none: 'Failed to trash',
-    did: 'moved to trash',
+    all: { title: 'Moved to Trash', description: `${count} file${count !== 1 ? 's' : ''} moved to Trash` },
+    none: 'Could not move to Trash',
+    did: 'moved to Trash',
     nameOf,
   })
 }

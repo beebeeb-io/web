@@ -56,7 +56,7 @@ export function VaultUnlock() {
         // (see key-context.tsx's unlockVault doc comment). VaultUnlock has
         // no in-place provisioning flow of its own; route the user through
         // logout → login, which does (login.tsx's needsProvision screen).
-        setError('This device’s saved vault doesn’t match your account. Log out and sign in again to set it up.')
+        setError('This device’s saved vault doesn’t match your account. Sign out and sign in again to set it up.')
       } else if (outcome !== 'unlocked') {
         setError('Wrong password. Try again.')
       }
@@ -213,7 +213,7 @@ export function VaultUnlock() {
           </div>
         </div>
 
-        {error && <p className="text-xs text-red mb-3">{error}</p>}
+        {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
         <BBButton
           type="submit"
@@ -235,7 +235,7 @@ export function VaultUnlock() {
 
             <button
               type="button"
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-deep focus-visible:ring-offset-2 disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer disabled:opacity-50"
               onClick={handlePasskeyUnlock}
               disabled={passkeyLoading}
             >
@@ -252,7 +252,7 @@ export function VaultUnlock() {
           onClick={logout}
           className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors"
         >
-          Log out and use a different account
+          Sign out and use a different account
         </button>
       </form>
     </AuthShell>

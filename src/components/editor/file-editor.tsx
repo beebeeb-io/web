@@ -43,6 +43,7 @@ import {
 import { CodeMirrorEditor, type CursorPosition } from './codemirror-editor'
 import { ConflictDialog } from './conflict-dialog'
 import { MarkdownSafeLink } from '../preview/markdown-safe-link'
+import { formatClock } from '../../lib/dates'
 
 interface ConflictState {
   latestVersionNumber: number
@@ -106,10 +107,6 @@ function languageLabel(isMarkdown: boolean, language: string | undefined): strin
   if (isMarkdown) return 'Markdown'
   if (!language) return 'Plain Text'
   return LANGUAGE_LABEL[language] ?? language.charAt(0).toUpperCase() + language.slice(1)
-}
-
-function formatClock(d: Date): string {
-  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
 /** True for the DOMException `encryptedUpload` throws when its AbortSignal
@@ -558,7 +555,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       {toolbarSlotEl && createPortal(toolbar, toolbarSlotEl)}
 
       {saveError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="editor-save-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="editor-save-error">
           {saveError}
         </div>
       )}

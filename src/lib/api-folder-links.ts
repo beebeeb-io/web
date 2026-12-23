@@ -7,11 +7,10 @@ import type { CreateFolderLinkRequest, FolderAccessLevel, FolderLink, FolderLink
 // Thin wrappers only: every decision (key custody, passphrase, copy) lives in
 // the link modules, not here.
 
-/** Owner: every live link on a folder they own. */
-export async function listFolderLinks(folderId: string): Promise<FolderLink[]> {
-  const body = await request<{ links: FolderLink[] }>(
-    `/api/v1/shares/folder-links?folder_id=${encodeURIComponent(folderId)}`,
-  )
+/** Owner: every live link on a folder they own, or on all their folders. */
+export async function listFolderLinks(folderId?: string): Promise<FolderLink[]> {
+  const query = folderId ? `?folder_id=${encodeURIComponent(folderId)}` : ''
+  const body = await request<{ links: FolderLink[] }>(`/api/v1/shares/folder-links${query}`)
   return body.links
 }
 

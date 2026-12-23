@@ -14,6 +14,7 @@ import {
 import { useKeys } from '../lib/key-context'
 import { removeVaultWrapKey } from '../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
+import { formatDocumentDate } from '../lib/dates'
 
 // ─── Device detection ──────────────────────────────
 
@@ -181,11 +182,11 @@ export function PasskeySetup() {
         </BBButton>
 
         {error && (
-          <p className="text-xs text-red mt-3">{error}</p>
+          <p className="text-xs text-red-text mt-3">{error}</p>
         )}
 
         {success && (
-          <p className="text-xs text-green mt-3">{success}</p>
+          <p className="text-xs text-green-text mt-3">{success}</p>
         )}
 
         <div className="text-center mt-3.5">
@@ -217,7 +218,7 @@ export function PasskeySetup() {
                     <BBChip variant="green" className="text-[9.5px]">Active</BBChip>
                   </div>
                   <div className="text-[11px] text-ink-3 mt-0.5 font-mono">
-                    Created {new Date(pk.created_at).toLocaleDateString()}
+                    Created {formatDocumentDate(pk.created_at)}
                   </div>
                 </div>
                 <BBButton

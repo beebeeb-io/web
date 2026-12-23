@@ -22,7 +22,9 @@ interface FileIconProps {
   size?: number
 }
 
-const colorMap: Record<FileType, string> = {
+/** The one palette for file types: the icon here and the extension tag in
+ *  lib/file-colors.ts. */
+export const FILE_COLORS: Record<FileType, string> = {
   folder: 'var(--color-amber)',
   pdf: '#dc2626',
   word: '#2563eb',
@@ -32,7 +34,7 @@ const colorMap: Record<FileType, string> = {
   video: '#9333ea',
   audio: '#db2777',
   code: '#0d9488',
-  archive: '#92400e',
+  archive: 'var(--color-file-archive)',
   data: 'var(--color-ink-3)',
   md: '#0f766e',
   fig: '#a855f7',
@@ -79,28 +81,28 @@ export function getFileType(name: string, isFolder: boolean): FileType {
 
   // Documents
   if (ext === 'pdf') return 'pdf'
-  if (['doc', 'docx', 'odt', 'rtf', 'txt', 'pages'].includes(ext)) return 'word'
-  if (['xls', 'xlsx', 'ods', 'numbers'].includes(ext)) return 'excel'
+  if (['doc', 'docx', 'odt', 'rtf', 'txt', 'pages', 'text'].includes(ext)) return 'word'
+  if (['xls', 'xlsx', 'ods', 'numbers', 'xlsm'].includes(ext)) return 'excel'
   if (['ppt', 'pptx', 'odp', 'key'].includes(ext)) return 'powerpoint'
-  if (['md', 'mdx'].includes(ext)) return 'md'
+  if (['md', 'mdx', 'markdown'].includes(ext)) return 'md'
 
   // Media
   if (['jpg', 'jpeg', 'png', 'gif', 'heic', 'heif', 'webp', 'svg', 'ico', 'bmp', 'tiff', 'tif', 'avif', 'dng', 'cr2', 'cr3', 'nef', 'arw', 'orf', 'rw2', 'raf'].includes(ext)) return 'image'
-  if (['mp4', 'mov', 'avi', 'mkv', 'webm', 'flv', 'wmv', 'm4v', 'hevc'].includes(ext)) return 'video'
-  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'wma', 'm4a', 'aiff', 'opus'].includes(ext)) return 'audio'
+  if (['mp4', 'mov', 'avi', 'mkv', 'webm', 'flv', 'wmv', 'm4v', 'hevc', 'm2ts', 'mts', 'mpg', 'mpeg', 'vob', 'ogv', '3gp'].includes(ext)) return 'video'
+  if (['mp3', 'wav', 'flac', 'aac', 'ogg', 'wma', 'm4a', 'aiff', 'opus', 'aif', 'oga', 'caf', 'mka', 'ac3', 'mp2', 'mid', 'midi'].includes(ext)) return 'audio'
 
   // Code
-  if (['js', 'jsx', 'ts', 'tsx', 'py', 'rs', 'go', 'rb', 'java', 'kt', 'swift', 'c', 'cpp', 'h', 'hpp', 'cs', 'php', 'sh', 'bash', 'zsh', 'lua', 'r', 'scala', 'zig', 'asm', 'sql', 'graphql', 'proto'].includes(ext)) return 'code'
+  if (['js', 'jsx', 'ts', 'tsx', 'py', 'rs', 'go', 'rb', 'java', 'kt', 'swift', 'c', 'cpp', 'h', 'hpp', 'cs', 'php', 'sh', 'bash', 'zsh', 'lua', 'r', 'scala', 'zig', 'asm', 'sql', 'graphql', 'proto', 'mjs', 'cjs', 'cts', 'pyw', 'ipynb', 'kts', 'cc', 'cxx', 'hh', 'dart', 'ex', 'exs', 'erl', 'hs', 'clj', 'ml', 'pl', 'groovy', 'fish', 'ps1', 'psm1', 'bat', 'cmd'].includes(ext)) return 'code'
   if (['html', 'htm', 'css', 'scss', 'sass', 'less', 'vue', 'svelte', 'astro'].includes(ext)) return 'code'
 
   // Archives
-  if (['zip', 'tar', 'gz', 'rar', '7z', 'bz2', 'xz', 'zst', 'lz', 'dmg', 'iso'].includes(ext)) return 'archive'
+  if (['zip', 'tar', 'gz', 'rar', '7z', 'bz2', 'xz', 'zst', 'lz', 'dmg', 'iso', 'tgz', 'img', 'vhd', 'vhdx'].includes(ext)) return 'archive'
 
   // Data / config
-  if (['json', 'csv', 'xml', 'yaml', 'yml', 'toml', 'ini', 'env', 'conf', 'cfg', 'tsv', 'ndjson', 'parquet'].includes(ext)) return 'data'
+  if (['json', 'csv', 'xml', 'yaml', 'yml', 'toml', 'ini', 'env', 'conf', 'cfg', 'tsv', 'ndjson', 'parquet', 'jsonc', 'properties', 'lock'].includes(ext)) return 'data'
 
   // Design
-  if (['fig', 'figma', 'sketch', 'xd', 'psd', 'ai'].includes(ext)) return 'fig'
+  if (['fig', 'figma', 'sketch', 'xd', 'psd', 'ai', 'xcf', 'afdesign', 'afphoto', 'obj', 'stl', 'fbx', 'glb', 'gltf', 'blend'].includes(ext)) return 'fig'
 
   return 'default'
 }
@@ -114,7 +116,7 @@ export function FileIcon({ type, size = 24 }: FileIconProps) {
         width: size,
         height: size,
         background: bgMap[type],
-        color: colorMap[type],
+        color: FILE_COLORS[type],
       }}
     >
       <Icon name={iconMap[type]} size={iconSize} />

@@ -488,7 +488,7 @@ export function ShareViewPage() {
                   <Icon
                     name={isExpired ? 'clock' : 'shield'}
                     size={26}
-                    className={isExpired ? 'text-amber-deep' : 'text-red'}
+                    className={isExpired ? 'text-amber-deep' : 'text-red-text'}
                   />
                 </div>
                 <h2 className="text-[17px] font-semibold text-ink mb-2">
@@ -501,7 +501,7 @@ export function ShareViewPage() {
                 </p>
                 <a
                   href="https://app.beebeeb.io/signup"
-                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-[oklch(0.22_0.01_70)] text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
+                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-on-amber text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
                 >
                   Try Beebeeb free for 14 days
                 </a>
@@ -529,7 +529,7 @@ export function ShareViewPage() {
             <BBLogo size={16} />
             <div className="mt-8 bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
               <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-                <Icon name="x" size={24} className="text-red" />
+                <Icon name="x" size={24} className="text-red-text" />
               </div>
               <h2 className="text-lg font-semibold text-ink mb-2">{errorTitle ?? 'Share not found'}</h2>
               <p className="text-sm text-ink-3">{error}</p>
@@ -575,7 +575,7 @@ export function ShareViewPage() {
                 />
               </div>
               {verifyError && (
-                <p className="text-xs text-red mb-3 flex items-center gap-1">
+                <p className="text-xs text-red-text mb-3 flex items-center gap-1">
                   <span>Incorrect password — try again</span>
                 </p>
               )}
@@ -761,7 +761,7 @@ export function ShareViewPage() {
               return (
                 <div className="border border-red/30 bg-red/5 rounded-lg p-4" role="alert">
                   <div className="flex items-center gap-2 mb-1.5">
-                    <Icon name="shield" size={14} className="text-red shrink-0" />
+                    <Icon name="shield" size={14} className="text-red-text shrink-0" />
                     <span className="text-sm font-semibold text-ink">{msg.title}</span>
                   </div>
                   <p className="text-xs text-ink-2 leading-relaxed">{msg.body}</p>
@@ -811,7 +811,7 @@ export function ShareViewPage() {
                   />
                 </div>
                 {unlockError && (
-                  <p className="text-xs text-red mb-3">{unlockError}</p>
+                  <p className="text-xs text-red-text mb-3">{unlockError}</p>
                 )}
                 <BBButton
                   variant="amber"
@@ -827,7 +827,7 @@ export function ShareViewPage() {
             )}
 
             {downloadError && (
-              <div className="mt-3 px-3 py-2 bg-red/10 border border-red/30 rounded-md text-xs text-red text-center">
+              <div className="mt-3 px-3 py-2 bg-red/10 border border-red/30 rounded-md text-xs text-red-text text-center">
                 {downloadError}
               </div>
             )}

@@ -71,7 +71,7 @@ export function PlanDowngrade({
       >
         {/* Header */}
         <div className="px-[22px] py-4 border-b border-line flex items-center gap-2.5">
-          <Icon name="shield" size={13} style={{ color: 'var(--color-red)' }} />
+          <Icon name="shield" size={13} style={{ color: 'var(--color-red-text)' }} />
           <span className="text-[14px] font-semibold">
             Downgrade to Free — a heads up
           </span>
@@ -106,7 +106,7 @@ export function PlanDowngrade({
                   style={{
                     color:
                       row.kind === 'danger'
-                        ? 'var(--color-red)'
+                        ? 'var(--color-red-text)'
                         : 'var(--color-ink-3)',
                   }}
                 >

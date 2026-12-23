@@ -5,6 +5,7 @@ import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
 import { fileStorageCountry } from '../lib/storage-regions'
 import { EncryptionProof } from './encryption-proof'
+import { formatDateTime } from '../lib/dates'
 
 export interface TrustFile {
   id: string
@@ -23,17 +24,6 @@ interface TrustDetailsPanelProps {
   file: TrustFile | null
   /** Optional: original File object to compare against ciphertext in the proof view */
   originalFile?: File | null
-}
-
-function formatTimestamp(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 }
 
 export function TrustDetailsPanel({
@@ -110,9 +100,7 @@ export function TrustDetailsPanel({
 
   const details: Array<{ label: string; value: string; mono?: boolean }> = [
     { label: 'Algorithm', value: cipher, mono: true },
-    { label: 'Key source', value: 'Derived from file ID' },
-    { label: 'Encrypted at', value: formatTimestamp(file.createdAt) },
-    { label: 'Encrypted by', value: 'This browser' },
+    { label: 'Encrypted at', value: formatDateTime(file.createdAt) },
     { label: 'Stored in', value: country ?? region },
     { label: 'File size', value: formatBytes(file.sizeBytes), mono: true },
   ]
@@ -183,10 +171,7 @@ export function TrustDetailsPanel({
               {/* Honest copy */}
               <div className="px-xl py-lg border-b border-line">
                 <p className="text-[13px] text-ink-2 leading-snug">
-                  Key never left your device.
-                </p>
-                <p className="text-[13px] text-ink-2 leading-snug mt-1.5">
-                  We store ciphertext. We can&rsquo;t read it.
+                  Encrypted before upload. We cannot read it.
                 </p>
               </div>
             </>

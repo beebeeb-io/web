@@ -203,7 +203,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
                 size="sm"
                 disabled={isProcessing}
                 onClick={() => handleDeny(invite)}
-                className="text-ink-3 hover:text-red"
+                className="text-ink-3 hover:text-red-text"
               >
                 Deny
               </BBButton>

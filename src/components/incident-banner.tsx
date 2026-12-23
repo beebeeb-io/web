@@ -216,7 +216,7 @@ export function IncidentBanner() {
       <Icon
         name="shield"
         size={12}
-        className={`shrink-0 ${isCritical ? 'text-red' : 'text-amber-deep'}`}
+        className={`shrink-0 ${isCritical ? 'text-red-text' : 'text-amber-deep'}`}
       />
 
       <span className="flex-1 text-ink-2">
@@ -230,7 +230,7 @@ export function IncidentBanner() {
         rel="noopener noreferrer"
         className={`shrink-0 px-2.5 py-1 rounded text-[12px] font-medium transition-all hover:brightness-105 ${
           isCritical
-            ? 'bg-red/15 text-red border border-red/30'
+            ? 'bg-red/15 text-red-text border border-red/30'
             : 'bg-amber/15 text-amber-deep border border-amber/30'
         }`}
       >

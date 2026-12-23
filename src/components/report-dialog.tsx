@@ -123,7 +123,7 @@ export function ReportDialog({ open, onClose, shareToken }: ReportDialogProps) {
             /* Success state */
             <div className="text-center py-2">
               <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-green/10 flex items-center justify-center">
-                <Icon name="check" size={18} className="text-green" />
+                <Icon name="check" size={18} className="text-green-text" />
               </div>
               <p className="text-sm font-medium text-ink mb-1">
                 Report submitted.
@@ -173,7 +173,7 @@ export function ReportDialog({ open, onClose, shareToken }: ReportDialogProps) {
                 placeholder="Describe the issue..."
                 rows={3}
                 maxLength={2000}
-                className="w-full border border-line rounded-md bg-paper px-3 py-2 text-[13px] text-ink outline-none placeholder:text-ink-4 resize-y transition-colors focus:border-line-2 mb-1"
+                className="w-full border border-line rounded-md bg-paper px-3 py-2 text-[13px] text-ink placeholder:text-ink-4 resize-y mb-1"
               />
               <div className="text-[11px] text-ink-4 mb-5 text-right">
                 {fullReason.length} / 2000

@@ -301,7 +301,7 @@ function ShareStep({ onOpenShare }: { onOpenShare: () => void }) {
     <div className="flex flex-col items-start gap-3">
       <div className="flex items-center gap-2">
         <div className="w-7 h-7 rounded-full bg-green/15 flex items-center justify-center">
-          <Icon name="check" size={13} className="text-green" />
+          <Icon name="check" size={13} className="text-green-text" />
         </div>
         <div className="text-[13.5px] font-semibold text-ink">
           Encrypted and uploaded.
@@ -399,7 +399,7 @@ function DoneStep({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex flex-col items-center text-center gap-3 py-2">
       <div className="w-12 h-12 rounded-full bg-green/15 flex items-center justify-center">
-        <Icon name="check" size={22} className="text-green" />
+        <Icon name="check" size={22} className="text-green-text" />
       </div>
       <div className="text-[15px] font-semibold text-ink">
         That's zero-knowledge encryption.
@@ -409,7 +409,7 @@ function DoneStep({ onClose }: { onClose: () => void }) {
         hand them over — because we never have them.
       </div>
       <BBButton size="md" variant="amber" onClick={onClose} className="mt-2">
-        Back to my files
+        Back to All files
       </BBButton>
     </div>
   )

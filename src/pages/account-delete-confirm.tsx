@@ -434,7 +434,7 @@ function KeepAccount({ state, unsure, disabled, onKeep }: KeepAccountProps) {
   return (
     <>
       {error && (
-        <p role="alert" className="text-red" data-testid="account-delete-keep-error">
+        <p role="alert" className="text-red-text" data-testid="account-delete-keep-error">
           {error}
         </p>
       )}

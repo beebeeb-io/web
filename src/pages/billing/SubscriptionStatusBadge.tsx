@@ -16,7 +16,7 @@ export function SubscriptionStatusBadge({ sub, effectivePlan }: { sub: Subscript
   const cfg =
     sub?.status === 'trialing'   ? { bg: 'bg-amber-bg', text: 'text-amber-deep', dot: 'bg-amber-deep', label: 'Trial' }      :
     sub?.status === 'cancelling' ? { bg: 'bg-amber-bg', text: 'text-amber-deep', dot: 'bg-amber-deep', label: 'Cancelling' } :
-    sub?.status === 'past_due'   ? { bg: 'bg-red/10',   text: 'text-red',        dot: 'bg-red',        label: 'Past due' }   :
+    sub?.status === 'past_due'   ? { bg: 'bg-red/10',   text: 'text-red-text',        dot: 'bg-red',        label: 'Past due' }   :
     sub?.status === 'paused'     ? { bg: 'bg-paper-3',  text: 'text-ink-2',      dot: 'bg-ink-3',      label: 'Paused' }     :
                                    // Active plan-state pill is AMBER (task 0942 — the encryption/primary accent),
                                    // distinct from the transaction status chips (Paid/Issued) which stay green.

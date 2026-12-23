@@ -54,7 +54,7 @@ describe('describeActivity', () => {
 
   test('deleted items say they are restorable and by whom', () => {
     const text = describeActivity({ kind: 'items_deleted', item_count: 3 }, null, 'Mum')
-    expect(text).toBe('3 items deleted by Mum — restorable from Trash for 30 days')
+    expect(text).toBe('3 items moved to Trash by Mum, restorable for 30 days')
   })
 
   test('renamed items count and name the actor', () => {

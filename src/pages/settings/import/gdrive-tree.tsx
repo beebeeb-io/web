@@ -132,12 +132,12 @@ export function GoogleDriveTree({
           <div className="text-[13px] font-semibold text-ink">Google Drive</div>
           {email && <div className="text-[11.5px] text-ink-3">Connected as {email}</div>}
         </div>
-        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green/10 border border-green/30 text-[10.5px] font-medium text-green">
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-green/10 border border-green/30 text-[10.5px] font-medium text-green-text">
           <span className="w-1.5 h-1.5 rounded-full bg-green" />
           Connected
         </span>
         <button type="button" onClick={onDisconnect}
-          className="text-[11.5px] text-ink-4 hover:text-red transition-colors cursor-pointer">
+          className="text-[11.5px] text-ink-4 hover:text-red-text transition-colors cursor-pointer">
           Disconnect
         </button>
       </div>

@@ -160,7 +160,7 @@ export async function memberTrash(
   item: DriveFile,
 ): Promise<void> {
   if (!memberPermissions(ctx.level).canDelete) {
-    throw new Error("This link can't delete files.")
+    throw new Error("This link can't move files to Trash.")
   }
   await deleteFile(item.id)
 }

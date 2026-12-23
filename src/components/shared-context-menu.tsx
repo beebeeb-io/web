@@ -17,7 +17,7 @@ interface SharedMenuItem {
 const WITH_ME_ITEMS: SharedMenuItem[] = [
   { id: 'download', label: 'Download', icon: 'download' },
   { id: 'save-copy', label: 'Save copy to my drive', icon: 'folder', dividerAfter: true },
-  { id: 'forward', label: 'Forward to...', icon: 'share', dividerAfter: true },
+  { id: 'forward', label: 'Forward to…', icon: 'share', dividerAfter: true },
   { id: 'remove-shared', label: 'Remove from shared', icon: 'x', danger: true },
 ]
 
@@ -159,7 +159,7 @@ export function SharedContextMenu({
               item.disabled
                 ? 'text-ink-4 cursor-default'
                 : item.danger
-                  ? 'text-red hover:bg-red/5'
+                  ? 'text-red-text hover:bg-red/5'
                   : 'text-ink hover:bg-paper-2'
             }`}
             onClick={() => {
@@ -175,7 +175,7 @@ export function SharedContextMenu({
                 item.disabled
                   ? 'text-ink-4'
                   : item.danger
-                    ? 'text-red'
+                    ? 'text-red-text'
                     : 'text-ink-3'
               }
             />

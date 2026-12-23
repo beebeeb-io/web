@@ -629,7 +629,7 @@ export function Shared() {
                 <BBButton
                   size="sm"
                   variant="ghost"
-                  className="text-red hover:text-red border-red/20 hover:border-red/40 text-[11px] gap-1"
+                  className="text-red-text hover:text-red-text border-red/20 hover:border-red/40 text-[11px] gap-1"
                   onClick={() => void handleRevokeAllShareLinks()}
                   disabled={revokingAll}
                 >
@@ -887,7 +887,7 @@ export function Shared() {
                     className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-semibold"
                     style={{
                       backgroundColor: 'var(--color-amber)',
-                      color: 'var(--color-ink)',
+                      color: 'var(--color-on-amber)',
                     }}
                   >
                     {badgeCount}
@@ -958,7 +958,7 @@ export function Shared() {
 
       {/* Bulk action bar */}
       {selectedIds.size > 0 && (
-        <div className="px-5 py-2.5 border-t border-line bg-ink flex items-center gap-3.5">
+        <div className="px-5 py-2.5 border-t border-line bg-ink [--color-amber-deep:var(--color-paper)] flex items-center gap-3.5">
           <span className="text-sm font-medium text-paper">{selectedIds.size} selected</span>
           <button onClick={() => setSelectedIds(new Set())} className="text-xs text-paper/60 hover:text-paper transition-colors cursor-pointer">Clear</button>
           <div className="ml-auto flex items-center gap-1.5">

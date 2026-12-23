@@ -45,7 +45,7 @@ export function OnboardingFrame({
 
 export function ErrorLine({ children, testId }: { children: ReactNode; testId?: string }) {
   return (
-    <p role="alert" className="text-xs text-red mb-3" data-testid={testId ?? 'onboarding-error'}>
+    <p role="alert" className="text-xs text-red-text mb-3" data-testid={testId ?? 'onboarding-error'}>
       {children}
     </p>
   )

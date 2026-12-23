@@ -70,7 +70,7 @@ export function WasmGuard({ children }: { children: ReactNode }) {
 
           {import.meta.env.DEV && (
             <div className="text-left bg-paper-2 border border-line rounded-md p-md">
-              <p className="text-[11px] font-mono text-red break-all leading-relaxed">
+              <p className="text-[11px] font-mono text-red-text break-all leading-relaxed">
                 {cryptoError}
               </p>
             </div>
@@ -96,7 +96,7 @@ export function WasmGuard({ children }: { children: ReactNode }) {
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="bg-amber text-ink font-medium text-sm px-lg py-sm rounded-md hover:bg-amber-deep transition-colors"
+            className="bg-amber text-on-amber font-medium text-sm px-lg py-sm rounded-md hover:brightness-95 transition-all"
           >
             Refresh page
           </button>

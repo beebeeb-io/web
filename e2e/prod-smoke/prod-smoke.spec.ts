@@ -204,7 +204,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
     await expect(overlay.getByText(fileName, { exact: false }).first()).toBeVisible({ timeout: 10_000 })
     // The trust line only renders once loadAndDecrypt actually succeeded —
     // proof the preview rendered real decrypted content, not an error card.
-    await expect(overlay.getByText(/decrypted locally/i).first()).toBeVisible({ timeout: 15_000 })
+    await expect(overlay.getByText(/decrypted on this device/i).first()).toBeVisible({ timeout: 15_000 })
 
     await page.keyboard.press('Escape')
     await overlay.waitFor({ state: 'hidden', timeout: 10_000 })
@@ -241,10 +241,10 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
   test('6. sign out, then sign in again', async () => {
     test.setTimeout(30_000)
     await page.locator('button[aria-haspopup="menu"]').first().click()
-    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
     await page.waitForURL(/\/login/, { timeout: 15_000 })
 
-    // Found the hard way (task 1495 notes): "Log out" is a FULL logout —
+    // Found the hard way (task 1495 notes): "Sign out" is a FULL logout —
     // key-context.tsx's fullLogout() explicitly wipes the IndexedDB vault
     // too ("the device should not retain wrapped keys" — intentional, not a
     // bug), so re-login on this same browser hits DeviceProvision exactly
@@ -379,7 +379,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
     await page.getByPlaceholder('Your password').fill(PASSWORD_CHANGED)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-    const errorBox = page.locator('p.text-red, p.text-xs.text-red').first()
+    const errorBox = page.locator('p.text-red-text').first()
     await expect(errorBox).toBeVisible({ timeout: 10_000 })
     await expect(page).toHaveURL(/\/login/)
 

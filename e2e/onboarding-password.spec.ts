@@ -51,7 +51,7 @@ test.describe('Onboarding password step', () => {
     await expect(strengthPanel).toBeVisible()
     await expect(strengthMessage).toContainText(/needs at least 12 characters/i)
     await expect(strengthMessage).toContainText(/7 more/i)
-    await expect(strengthMessage).toHaveClass(/text-red/)
+    await expect(strengthMessage).toHaveClass(/text-red-text/)
     await expect(createBtn).toBeDisabled()
 
     // --- Fair (12 chars, all lowercase, no number) — meets minimum but weak variety ---
@@ -69,7 +69,7 @@ test.describe('Onboarding password step', () => {
     // --- Strong (12+ chars, mixed case, digit) ---
     await passwordField.fill('SecurePass1234')
     await expect(strengthMessage).toHaveText('Strong.')
-    await expect(strengthMessage).toHaveClass(/text-green/)
+    await expect(strengthMessage).toHaveClass(/text-green-text/)
 
     // Button still disabled because confirm field is empty
     await expect(createBtn).toBeDisabled()

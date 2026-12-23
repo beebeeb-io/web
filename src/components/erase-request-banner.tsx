@@ -66,17 +66,17 @@ export function EraseRequestBannerView({
   } else if (card?.kind === 'pending' && card.request.due_at) {
     text =
       Date.parse(card.request.due_at) <= nowMs
-        ? 'Erase confirmed: every file and folder in this account moves to the trash shortly. Nothing has moved yet.'
-        : `Erase confirmed: every file and folder in this account moves to the trash on ${formatDue(card.request.due_at)}.`
+        ? 'Erase confirmed: every file and folder in this account moves to Trash shortly. Nothing has moved yet.'
+        : `Erase confirmed: every file and folder in this account moves to Trash on ${formatDue(card.request.due_at)}.`
   } else if (card?.kind === 'moving') {
-    text = 'Every file and folder in this account is moving to the trash now. Everything can be restored from Trash.'
+    text = 'Every file and folder in this account is moving to Trash now. Everything can be restored from Trash.'
   }
   return (
     <div
       className="flex flex-wrap items-center gap-3 px-4 py-2.5 border-b border-red/30 bg-red/5 text-[12.5px] text-ink"
       data-testid="erase-banner"
     >
-      <Icon name="trash" size={12} className="text-red shrink-0" />
+      <Icon name="trash" size={12} className="text-red-text shrink-0" />
       {text && <span className="flex-1 min-w-[16rem] text-ink-2">{text}</span>}
       {card && card.kind !== 'moving' && (
         <BBButton type="button" variant="default" size="sm" onClick={onCancel} disabled={busy} data-testid="erase-banner-cancel">
@@ -94,7 +94,7 @@ export function EraseRequestBannerView({
         {note}
       </p>
       {error && (
-        <p ref={errorRef} tabIndex={-1} role="alert" className="basis-full text-red outline-none" data-testid="erase-banner-error">
+        <p ref={errorRef} tabIndex={-1} role="alert" className="basis-full text-red-text outline-none" data-testid="erase-banner-error">
           {error}
         </p>
       )}

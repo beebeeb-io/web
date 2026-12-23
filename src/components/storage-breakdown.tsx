@@ -119,14 +119,14 @@ export function StorageBreakdown({
           {onUpgrade ? (
             <button
               onClick={onUpgrade}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-ink hover:brightness-105 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-on-amber hover:brightness-105 transition-all"
             >
               Upgrade
             </button>
           ) : (
             <a
               href="/pricing"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-ink hover:brightness-105 transition-all no-underline"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-on-amber hover:brightness-105 transition-all no-underline"
             >
               Upgrade
             </a>

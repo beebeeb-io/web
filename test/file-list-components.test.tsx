@@ -163,7 +163,7 @@ describe('FileRow rendering per kind', () => {
       />,
     )
     expect(flagged).toContain('Manage 2 active shares')
-    expect(flagged).toContain('Pinned to Quick access')
+    expect(flagged).toContain('Pinned to sidebar')
     expect(flagged).toContain('Unstar')
   })
 

@@ -158,7 +158,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
   // "encrypting" line until the file exists, then navigates to the editor.
   function handleCreateDocument(type: NewDocumentType, name: string): Promise<void> {
     if (!isUnlocked || !cryptoReady) {
-      return Promise.reject(new Error('Your vault is locked. Log in again to unlock encryption, then try again.'))
+      return Promise.reject(new Error('Your vault is locked. Sign in again to unlock encryption, then try again.'))
     }
     if (type.editor === 'office' && !FEATURE_OFFICE_EDITOR) {
       return Promise.reject(new Error('The Office editor is not enabled on this device.'))
@@ -372,7 +372,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
         // L15: a trashed item loses its deferred publish on this client.
         const queue = localStorageQueue()
         if (queue) dropDeferredForItems(queue, [file.id])
-        showToast({ icon: 'trash', title: 'Moved to trash', description: trashName })
+        showToast({ icon: 'trash', title: 'Moved to Trash', description: trashName })
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
@@ -380,7 +380,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
       } catch (err) {
         // A backup device or category folder: confirm the password, then try once more.
         if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => performSingleTrash(file, token))
-        else showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+        else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
       } finally {
         setTrashingIds((prev) => { const next = new Set(prev); next.delete(file.id); return next })
       }
