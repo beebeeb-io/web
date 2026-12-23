@@ -1,7 +1,7 @@
 /**
  * The link in the account deletion email: `<APP_URL>/account/delete/confirm#t=<token>`.
  *
- * The link is the credential, so both calls work without a session. Same rules as
+ * The link is the credential, so every call works without a session. Same rules as
  * `erase-request-link.ts`: the token travels in a JSON body only, a plain `fetch` without cookies
  * or referrer, and no import of `./api` (which pulls in the crypto worker). Each call sends one
  * request: a confirm is never repeated without a new press.
@@ -13,6 +13,8 @@ import { rateLimitPauseMs } from './rate-limit-backoff'
 /** A plan that renews through Apple goes on after the account is gone. The same words on every page that names a deletion. */
 export const STORE_RENEWAL_TEXT =
   "Your plan is paid through Apple, and deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you."
+/** The same where the deletion is still to be asked for or confirmed. */
+export const STORE_RENEWAL_TEXT_BEFORE = `Your account is not deleted yet. ${STORE_RENEWAL_TEXT}`
 export const STORE_RENEWAL_LINK = 'Open App Store subscriptions'
 export const APPLE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions'
 
@@ -40,7 +42,7 @@ type Answer = { status: number; body: Record<string, unknown> } | DeleteLinkProb
 /** A call without an answer by then counts as `no-answer`, so the page never waits without end. */
 const ANSWER_TIMEOUT_MS = 20_000
 
-async function post(action: 'delete-confirm' | 'delete-cancel', token: string, deps: DeleteLinkDeps): Promise<Answer> {
+async function post(action: 'delete-check' | 'delete-confirm' | 'delete-cancel', token: string, deps: DeleteLinkDeps): Promise<Answer> {
   // Checked before sending, so "you are offline" also means that nothing went out.
   if (!(deps.online ?? navigator.onLine)) return 'offline'
   // The app holds every request during this pause: a press would wait here and look like a lost answer.
@@ -67,6 +69,16 @@ async function post(action: 'delete-confirm' | 'delete-cancel', token: string, d
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Asked once when the page opens: does the plan still renew through Apple? It changes nothing and
+ * does not spend the link. Any answer but a clear yes (an older server, too many tries, offline)
+ * counts as no. Never throws.
+ */
+export async function storeRenewsByLink(token: string, deps: DeleteLinkDeps = {}): Promise<boolean> {
+  const answer = await post('delete-check', token, deps)
+  return typeof answer !== 'string' && answer.status === 200 && answer.body.store_subscription_active === true
 }
 
 /** Never throws. */

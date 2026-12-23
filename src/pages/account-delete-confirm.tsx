@@ -8,6 +8,8 @@ import {
   cancelDeleteByLink,
   confirmDeleteByLink,
   STORE_RENEWAL_TEXT,
+  STORE_RENEWAL_TEXT_BEFORE,
+  storeRenewsByLink,
   type DeleteCancelResult,
   type DeleteConfirmResult,
   type DeleteLinkProblem,
@@ -22,7 +24,8 @@ import { readCancelToken } from '../lib/erase-request-link'
  *
  * The token is read from the fragment, taken out of the address bar and the history entry, and
  * kept in memory only. Opening the page changes nothing (mail scanners open links and run their
- * JavaScript): the confirm goes out on the press of the button.
+ * JavaScript): it only asks whether the plan renews through Apple, and the confirm goes out on the
+ * press of the button.
  */
 export type KeepState = 'idle' | 'working' | 'invalid' | DeleteLinkProblem
 
@@ -48,7 +51,7 @@ export type DeleteConfirmView =
  */
 export const PAUSE_AFTER_ANSWER_MS = 1000
 
-/** Lets one press through at a time, and none in the pause after its answer. */
+/** Lets one press through at a time, and none in the pause after the buttons moved. */
 export function createPressGate(now: () => number = () => performance.now()) {
   let waiting = false
   let closedUntil = -Infinity
@@ -61,6 +64,10 @@ export function createPressGate(now: () => number = () => performance.now()) {
     },
     answered() {
       waiting = false
+      closedUntil = now() + PAUSE_AFTER_ANSWER_MS
+    },
+    /** Something else moved the buttons: the same pause as after an answer. */
+    pause() {
       closedUntil = now() + PAUSE_AFTER_ANSWER_MS
     },
     isWaiting: () => waiting,
@@ -96,6 +103,20 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const acted = useRef(false)
   const [gate] = useState(() => createPressGate())
+  const [storeRenews, setStoreRenews] = useState(false)
+  const checked = useRef(false)
+
+  // Once per opened link: the call shares its limit with Delete and Keep. The buttons never wait for it.
+  useEffect(() => {
+    if (!token || checked.current) return
+    checked.current = true
+    void storeRenewsByLink(token).then((renews) => {
+      if (!renews) return
+      // The notice pushes Delete down to where Keep was.
+      gate.pause()
+      setStoreRenews(true)
+    })
+  }, [token, gate])
 
   // After an action, the result's heading takes the focus.
   useEffect(() => {
@@ -122,7 +143,16 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
     setView(viewAfterKeep(view, result))
   }
 
-  return <DeleteConfirmContent view={view} onConfirm={() => void confirm()} onKeep={() => void keep()} isPaused={gate.isPaused} titleRef={titleRef} />
+  return (
+    <DeleteConfirmContent
+      view={view}
+      storeRenews={storeRenews}
+      onConfirm={() => void confirm()}
+      onKeep={() => void keep()}
+      isPaused={gate.isPaused}
+      titleRef={titleRef}
+    />
+  )
 }
 
 /** What the page shows after an answer to Delete. `unsure`: whether it was unsure before this press. */
@@ -157,6 +187,8 @@ export function viewAfterKeep(
 
 export interface DeleteConfirmContentProps {
   view: DeleteConfirmView
+  /** The plan renews through Apple: said above every Delete button. A scheduled view carries its own answer. */
+  storeRenews?: boolean
   onConfirm: () => void
   onKeep: () => void
   isPaused?: () => boolean
@@ -164,8 +196,8 @@ export interface DeleteConfirmContentProps {
 }
 
 /** Pure presentation of every state. */
-export function DeleteConfirmContent({ view, onConfirm, onKeep, isPaused, titleRef }: DeleteConfirmContentProps) {
-  const { title, body } = content(view, onConfirm, onKeep, (e) => {
+export function DeleteConfirmContent({ view, storeRenews = false, onConfirm, onKeep, isPaused, titleRef }: DeleteConfirmContentProps) {
+  const { title, body } = content(view, storeRenews, onConfirm, onKeep, (e) => {
     if (isPaused?.()) e.preventDefault()
   })
   return (
@@ -175,14 +207,17 @@ export function DeleteConfirmContent({ view, onConfirm, onKeep, isPaused, titleR
       </div>
       {/* One live region for the outcome, mounted in every state so the change is announced. */}
       <p role="status" aria-live="polite" className="sr-only" data-testid="account-delete-live">
-        {deleteConfirmAnnouncement(view)}
+        {deleteConfirmAnnouncement(view, storeRenews)}
       </p>
     </AuthShellFrame>
   )
 }
 
-/** The sentence the live region announces after an action. Problems announce themselves (role="alert"). */
-export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
+/**
+ * The sentence the live region announces after an action, or when the notice about Apple appears.
+ * Problems announce themselves (role="alert").
+ */
+export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews = false): string {
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
@@ -195,6 +230,11 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
       return `${USED_TITLE}. ${view.unsure ? UNSURE : 'Nothing changed just now.'}`
     case 'kept':
       return 'Deletion cancelled. Your account stays.'
+    // The same words in all three, so they are read once.
+    case 'ready':
+    case 'working':
+    case 'problem':
+      return storeRenews ? STORE_RENEWAL_TEXT_BEFORE : ''
     default:
       return ''
   }
@@ -215,10 +255,16 @@ const outcomeLinkClass = `${linkClass} self-start`
 
 function content(
   view: DeleteConfirmView,
+  storeRenews: boolean,
   onConfirm: () => void,
   onKeep: () => void,
   onLink: (e: MouseEvent) => void,
 ): { title: string; body: ReactNode } {
+  const storeNotice = storeRenews && (
+    <p>
+      <StoreRenewalText before />
+    </p>
+  )
   switch (view.kind) {
     case 'ready':
     case 'working':
@@ -241,6 +287,7 @@ function content(
                 ? 'Change your password, because someone else knows it.'
                 : 'Press Keep my account in case it was already confirmed. Then change your password, because someone else knows it.'}
             </p>
+            {storeNotice}
             <BBButton
               type="button"
               variant="danger"
@@ -388,6 +435,7 @@ function content(
             )}
             {view.keep !== 'invalid' && <p>If you changed your mind, press Keep my account.</p>}
             <p>If you still want to delete your account, press Delete my account.</p>
+            {storeNotice}
             <BBButton
               type="button"
               variant="danger"
