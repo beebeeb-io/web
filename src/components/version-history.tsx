@@ -152,6 +152,7 @@ export function VersionHistory({
         version,
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
+        getFileKeyForFile,
       })
       showToast({ icon: 'check', title: `Restored to version ${version.version_number}` })
       fetchVersions()

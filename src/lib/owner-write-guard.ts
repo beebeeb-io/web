@@ -24,10 +24,10 @@
 // `GET /files/:id`, never the listing row.
 
 import { getFile, listVersions, restoreVersion, type DriveFile, type FileVersion } from './api'
-import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRestoreName } from './crypto'
+import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRestoreName, wrapOwnerFileKey } from './crypto'
 import { parseHeaderInt, requestEncryptedBody } from './encrypted-download'
 import { versionRefusalCopy } from './user-friendly-error'
-import { isRequestUpload } from './request-row'
+import { contentKeyBytes, isRequestUpload, type ContentKey } from './request-row'
 import { ownedItem } from './owned-item'
 import {
   OWNER_REPAIR_READ_ONLY,
@@ -411,11 +411,20 @@ export async function restoreOwnerVersion(args: {
   masterKey: Uint8Array | undefined
   /** The account the resident key belongs to (`useKeys().getResidentUserId()`). */
   residentUserId: string | null
+  /** Opens a file a guest or member added (`useKeys().getFileKeyForFile`). */
+  getFileKeyForFile: (file: DriveFile) => Promise<ContentKey>
 }): Promise<{ message: string; version_number: number }> {
   await assertRestoreWritable(args.file, args.version, args.masterKey, { viewerId: args.residentUserId })
   const { file, version, masterKey } = args
-  // A row that is not the owner's own (a member's, a request upload) has no write target here: as before, no body.
-  if (!masterKey || file.is_folder || !(await isOwnerContentRow(file, args.residentUserId))) {
+  let nameEncrypted = file.name_encrypted
+  let ownerWrap: Uint8Array | null = null
+  if (masterKey && !file.is_folder && !isRequestUpload(file) && (await isForeignId(file.id))) {
+    // A file a guest or member added keeps its own key: core gets it as an owner wrap and checks it on the name.
+    const fresh = await getFile(file.id)
+    nameEncrypted = fresh.name_encrypted
+    ownerWrap = await wrapOwnerFileKey(masterKey, file.id, contentKeyBytes(await args.getFileKeyForFile(fresh)))
+  } else if (!masterKey || file.is_folder || !(await isOwnerContentRow(file, args.residentUserId))) {
+    // A request upload has no write target here: no body.
     return restoreVersion(file.id, version.id)
   }
   // Core decides the counter and the pin; nothing is posted when it refuses (VersionUnreadableError).
@@ -426,7 +435,8 @@ export async function restoreOwnerVersion(args: {
     masterKey,
     itemId: file.id,
     kind: 1,
-    nameEncrypted: file.name_encrypted,
+    nameEncrypted,
+    ownerWrap,
   })
   let sealed: string | undefined
   try {

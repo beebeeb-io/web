@@ -551,6 +551,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         version,
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
+        getFileKeyForFile,
       })
       // After restore: refetch versions, refresh the file the caller holds (its size and sealed name
       // are the restored version's now), then snap back to live.
@@ -567,7 +568,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     } catch (err) {
       setError(ownerWriteRefusal(err) ?? 'Restore failed. The version may have been deleted.')
     }
-  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, onVersionRestored])
+  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, getFileKeyForFile, onVersionRestored])
 
   // ── Text/markdown/code editor (task 1563) ─────────────────────────────────
   // Editing is only offered for the LIVE version — editing a historical
