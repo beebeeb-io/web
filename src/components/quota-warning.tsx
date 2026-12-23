@@ -51,14 +51,19 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
   const cardTrial = (subscription?.status === 'trialing' && subscription.trial_auto_converts === true) || subscribedInTrial(subscription)
   const noCardTrial = !cardTrial && subscription?.status === 'trialing'
   const firstCharge = firstChargeAhead(subscription)
-  const addsStorage = !cardTrial && !noCardTrial && !!planSlug && planCanAddStorage(planSlug)
+  const storagePlan = !cardTrial && !noCardTrial && !!planSlug && planCanAddStorage(planSlug)
+  // The billing page sells storage only to a running plan that is paid here; `is_mock` is one that
+  // Apple bills or that we gave.
+  const addsStorage = storagePlan && subscription?.status === 'active' && subscription.is_mock !== true
   const fullLine = cardTrial
     ? `Storage full. Your full storage starts with your first payment${firstCharge ? ` on ${formatDocumentDate(firstCharge)}` : ''}.`
     : noCardTrial
       ? 'Storage full. Choose a plan to continue uploading.'
       : addsStorage
         ? 'Storage full. Add storage to continue uploading.'
-        : 'Storage full. Upgrade your plan to continue uploading.'
+        : storagePlan
+          ? 'Storage full. Free up space to continue uploading.'
+          : 'Storage full. Upgrade your plan to continue uploading.'
 
   function handleDismiss() {
     setDismissed(true)
@@ -110,7 +115,7 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
             : 'bg-amber text-ink hover:bg-amber/90'
         }`}
       >
-        {cardTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : 'Upgrade'}
+        {cardTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : storagePlan ? 'Plan and billing' : 'Upgrade'}
       </Link>
 
       {/* Dismiss button -- not shown when storage is full */}

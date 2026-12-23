@@ -78,7 +78,7 @@ import {
   reflectsUpgrade as reflectsUpgradeCore,
   reflectsUpgradeNoIntent,
   reconcileSignalOutcome,
-  paidWithoutPlan,
+  paidWithoutChange,
 } from '../../lib/checkout-reconcile'
 import { resolveHasUsedTrial, isTrialEligible } from '../../lib/trial-eligibility'
 import { parsePlanIntent, clearPlanIntent } from '../../lib/plan-intent'
@@ -382,10 +382,10 @@ export function useBillingData() {
       if (Date.now() >= deadline) {
         if (!showUpgraded) return
         let refunded = false
-        if (intent?.paymentId && intent.kind !== 'storage' && intent.kind !== 'trial') {
+        if (intent?.paymentId && intent.kind !== 'trial') {
           try {
             const payment = await getPaymentStatus(intent.paymentId)
-            refunded = paidWithoutPlan(payment, await getSubscription())
+            refunded = paidWithoutChange(payment, intent, await getSubscription())
           } catch { /* not known: keep the neutral text */ }
           if (cancelled) return
         }

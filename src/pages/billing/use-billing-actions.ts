@@ -125,7 +125,7 @@ export function useBillingActions(data: BillingData) {
    */
   function resumeReactivates(pending: PendingCheckout): boolean {
     if (sub?.status !== 'cancelling' || pending.kind !== 'plan') return false
-    return isReactivation(pending) || mustReactivateFirst(sub, pending.plan)
+    return isReactivation(pending) || mustReactivateFirst(sub, pending.plan, pending.cycle)
   }
 
   /** Whether "Continue" on an unfinished checkout can work: a reactivation is no first purchase. */
@@ -148,10 +148,10 @@ export function useBillingActions(data: BillingData) {
     setDowngradeTarget(plan)
   }
 
-  /** A payment is being processed, so this has to wait: the server's sentence, and nothing went wrong. */
+  /** A payment is being processed or its page is still open, so this has to wait: the server's sentence, and nothing went wrong. */
   function showedPaymentPending(err: unknown): boolean {
     if (!(err instanceof ApiError) || err.code !== 'payment_pending') return false
-    showToast({ icon: 'clock', title: 'A payment is being processed', description: err.message })
+    showToast({ icon: 'clock', title: 'A payment is not finished yet', description: err.message })
     return true
   }
 

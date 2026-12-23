@@ -36,7 +36,7 @@ import { formatDocumentDate, formatSize } from '../lib/format'
 import { noCardTrialStatus } from '../lib/no-card-trial'
 import { PurchaseGateNotice } from './billing/purchase-gate-notice'
 import { planCanAddStorage } from '../lib/plan-pricing'
-import { REACTIVATE_FIRST_CODE, isCurrentPlanCycle, isSamePlanActiveError, reactivateFirstMessage, samePlanConflictMessage } from '../lib/checkout-same-plan'
+import { isCurrentPlanCycle, isReactivateFirstCode, isSamePlanActiveError, reactivateFirstMessage, samePlanConflictMessage } from '../lib/checkout-same-plan'
 import {
   PLAN_META,
   UPGRADE_CHAIN,
@@ -186,7 +186,7 @@ export async function resolveUpgradeCheckoutFailure(
   // Every other 409 stays on the modal too, or the server's sentence would never be read.
   if (err instanceof ApiError && err.status === 409) {
     // A plan that was cancelled elsewhere: read it again, so the buttons fit.
-    if (err.code === REACTIVATE_FIRST_CODE) {
+    if (isReactivateFirstCode(err.code)) {
       options.refreshPlanDetails()
       return { navigateTo: null, localError: reactivateFirstMessage(err) }
     }

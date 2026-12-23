@@ -297,7 +297,7 @@ export function UpgradeDialog({
               netCentsFallback={netCentsFallback}
               onProceed={proceedToPayment}
               onBack={() => setStep('cycle')}
-              proceedLabel={trialEndLabel ? 'Continue to confirm your card' : undefined}
+              proceedLabel={trialEndLabel ? 'Confirm your card' : undefined}
               summaryNote={
                 trialEndLabel
                   ? `Nothing is taken today. First charged on ${trialEndLabel}, when your trial ends, then every ${unit} until you cancel.`

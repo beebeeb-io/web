@@ -48,14 +48,22 @@ export function paymentOverdueMessage(err: ApiError): string {
 export const REACTIVATE_FIRST_CODE = 'reactivate_first'
 
 /**
- * True when `err` refuses the other cycle or a lower plan because the cancelled plan still runs, or
- * the very same plan and cycle (`subscription_cancelling`): the way on is the same.
+ * True for the code that refuses the other cycle or a lower plan because the cancelled plan still runs,
+ * and for the one about the very same plan and cycle (`subscription_cancelling`): the way on is the same.
  */
+export function isReactivateFirstCode(code: string | undefined): boolean {
+  return code === REACTIVATE_FIRST_CODE || code === 'subscription_cancelling'
+}
+
+/** True when `err` refuses the purchase because the cancelled plan has to come back first. */
 export function isReactivateFirstError(err: unknown): err is ApiError {
-  return err instanceof ApiError && err.status === 409 && (err.code === REACTIVATE_FIRST_CODE || err.code === 'subscription_cancelling')
+  return err instanceof ApiError && err.status === 409 && isReactivateFirstCode(err.code)
 }
 
 export function reactivateFirstMessage(err: ApiError): string {
+  if (err.code !== REACTIVATE_FIRST_CODE) {
+    return 'Your plan is cancelled. Reactivate it on the Billing page; you do not have to buy it again.'
+  }
   return err.message || 'Your plan is cancelled but still runs. Reactivate it on the Billing page first, then change the cycle or plan.'
 }
 

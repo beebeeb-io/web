@@ -95,7 +95,7 @@ export function CheckoutDialog({
             netCentsFallback={Math.round(price * 100)}
             onProceed={startOnce}
             onBack={onClose}
-            proceedLabel={trialEnd ? 'Continue to confirm your card' : undefined}
+            proceedLabel={trialEnd ? 'Confirm your card' : undefined}
             summaryNote={note}
             footnote={
               trialEnd

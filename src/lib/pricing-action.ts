@@ -28,16 +28,37 @@ export interface PricingActionInput {
 
 const TRIAL_LABEL = 'Start 14-day trial'
 
+/** Cancelled before the first charge, with the payment method still saved: the trial itself still runs. */
+function cancelledTrialWithMandate(
+  sub: Pick<Subscription, 'status' | 'uploads_blocked_at' | 'mandate_method'> | null | undefined,
+): boolean {
+  return isNeverPaidCancelledTrial(sub) && !!sub?.mandate_method
+}
+
 /**
  * A cancelled plan of ours that still has paid time comes back first: until then the server sells only
- * a higher plan, never the other cycle or a lower one.
+ * a higher plan, never the other cycle or a lower one. After a trial that was cancelled before its first
+ * charge only the very same plan and cycle comes back; the rest is sold.
  */
 export function mustReactivateFirst(
-  sub: Pick<Subscription, 'plan' | 'status' | 'account_state' | 'uploads_blocked_at'> | null | undefined,
+  sub:
+    | Pick<
+        Subscription,
+        'plan' | 'billing_cycle' | 'status' | 'account_state' | 'uploads_blocked_at' | 'mandate_method' | 'current_period_end'
+      >
+    | null
+    | undefined,
   planId: string,
+  cycle: string,
+  now: number = Date.now(),
 ): boolean {
   if (!sub || sub.plan === 'free' || sub.status !== 'cancelling') return false
-  if (resolveAccountState(sub) !== 'ok' || isNeverPaidCancelledTrial(sub)) return false
+  if (resolveAccountState(sub) !== 'ok') return false
+  // Ended, though the server has not closed it yet: it is bought again.
+  if (!sub.current_period_end || new Date(sub.current_period_end).getTime() <= now) return false
+  if (isNeverPaidCancelledTrial(sub)) {
+    return cancelledTrialWithMandate(sub) && sub.plan === planId && sub.billing_cycle === cycle
+  }
   return (PLAN_RANK[planId] ?? 0) <= (PLAN_RANK[sub.plan] ?? 0)
 }
 
@@ -55,7 +76,7 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
     // The cycle switch keeps extra storage and charges nothing twice; it lives on the billing page.
     return { kind: 'manage', label: cycle === 'yearly' ? 'Switch to yearly' : 'Switch to monthly' }
   }
-  if (sub && mustReactivateFirst(sub, plan.id)) {
+  if (sub && mustReactivateFirst(sub, plan.id, cycle)) {
     return { kind: 'manage', label: `Reactivate ${samePlan ? plan.name : PLAN_LABELS[sub.plan] ?? 'your plan'}` }
   }
   if (running && (sub.status === 'active' || sub.status === 'past_due')) {
@@ -71,17 +92,28 @@ export function pricingAction({ signedIn, sub, trialClosed, plan, cycle, promo, 
 
 /**
  * The end of a running trial when it still lies ahead: a purchase then is first charged on that day.
- * A higher plan for somebody who already subscribed during the trial keeps that same day.
+ * A higher plan for somebody who already subscribed during the trial keeps that same day, and so does
+ * a new plan after a cancel before the first charge.
  */
 export function firstChargeAfterTrial(
   sub:
-    | Pick<Subscription, 'status' | 'trial_ends_at' | 'current_period_end' | 'trial_auto_converts' | 'confirm_payment_by' | 'is_mock'>
+    | Pick<
+        Subscription,
+        | 'status'
+        | 'trial_ends_at'
+        | 'current_period_end'
+        | 'trial_auto_converts'
+        | 'confirm_payment_by'
+        | 'is_mock'
+        | 'uploads_blocked_at'
+        | 'mandate_method'
+      >
     | null
     | undefined,
   now: number = Date.now(),
 ): string | null {
   if (subscribedInTrial(sub)) return firstChargeAhead(sub, now)
-  const end = sub?.status === 'trialing' ? sub.trial_ends_at : null
+  const end = sub?.status === 'trialing' || cancelledTrialWithMandate(sub) ? sub?.trial_ends_at : null
   if (!end) return null
   return new Date(end).getTime() > now ? end : null
 }

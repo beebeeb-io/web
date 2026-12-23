@@ -268,9 +268,13 @@ export function BillingNotices() {
           <div role="alert" className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
-                <h2 className="text-lg font-bold text-ink leading-snug mb-1">This payment could not start a plan</h2>
+                <h2 className="text-lg font-bold text-ink leading-snug mb-1">
+                  {intentRef.current?.kind === 'storage'
+                    ? 'This payment could not add storage'
+                    : effectivePlan === 'free' ? 'This payment could not start a plan' : 'This payment could not change your plan'}
+                </h2>
                 <p className="text-[13.5px] text-ink-2 leading-relaxed">
-                  Your payment will be refunded. You can choose a plan again on this page.
+                  Your payment will be refunded.{effectivePlan === 'free' && ' You can choose a plan again on this page.'}
                 </p>
               </div>
               <button
@@ -314,11 +318,11 @@ export function BillingNotices() {
         {/* Checkout watchdog: a hosted payment page was opened and nothing confirmed the payment yet,
             so nothing here says money was taken. Offers to go on; plan and storage get their own words. */}
         {pendingCheckout && !showUpgraded && (
-          <div className="flex items-center gap-3 p-3.5 bg-amber-bg border border-amber/30 rounded-lg text-sm">
+          <div className="flex flex-wrap items-center gap-3 p-3.5 bg-amber-bg border border-amber/30 rounded-lg text-sm">
             <Icon name="clock" size={14} className="text-amber-deep shrink-0" />
-            <span className="flex-1 text-ink-2">
+            <span className="flex-1 min-w-[16rem] text-ink-2">
               {pendingCheckout.kind === 'storage' ? (
-                <>You started adding storage but didn't complete checkout.</>
+                <>You started adding storage but didn't complete checkout. To finish it, choose the same amount again under Manage storage.</>
               ) : pendingCheckout.kind === 'trial' ? (
                 <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
               ) : isReactivation(pendingCheckout) ? (

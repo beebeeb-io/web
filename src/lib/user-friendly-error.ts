@@ -15,7 +15,7 @@ import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
-import { REACTIVATE_FIRST_CODE, reactivateFirstMessage } from './checkout-same-plan'
+import { isReactivateFirstCode, reactivateFirstMessage } from './checkout-same-plan'
 import { strictRefusalMessage } from './storage-regions'
 import { shareRefusalCopy, startTrialErrorCopy, trialBillingRefusalCopy } from './no-card-trial'
 
@@ -264,7 +264,7 @@ export function userFriendlyError(err: unknown): string {
       // exact amount and target tier.
       return looksUserFriendly(err.message) ? err.message : 'Free up storage before switching to this plan.'
     }
-    if (err.code === REACTIVATE_FIRST_CODE) return reactivateFirstMessage(err)
+    if (isReactivateFirstCode(err.code)) return reactivateFirstMessage(err)
     if (err.code === 'already_subscribed') {
       // Task 1707 — the same-plan re-purchase guard: the server refused a
       // checkout for the exact plan+cycle the user already has active. The

@@ -100,6 +100,27 @@ export function paidWithoutPlan(
   return s.plan === 'free' || s.status === 'cancelled' || resolveAccountState(s) !== 'ok'
 }
 
+/**
+ * The payment of this checkout is paid and the server is done with it, yet the account did not get what
+ * it was for, also when another plan still runs: the money goes back. Read the subscription after the
+ * payment. Storage is compared by amount alone: it is also given to a plan that is cancelled or overdue.
+ */
+export function paidWithoutChange(
+  payment: { status: string; converged?: boolean } | null,
+  intent: PendingCheckout,
+  s: Subscription,
+): boolean {
+  if (payment?.status !== 'paid' || payment.converged !== true) return false
+  if (intent.kind === 'storage') {
+    return (
+      (s.extra_storage_tb ?? 0) <= intent.pre.extraStorageTb &&
+      (s.storage_tb_quantity ?? 0) <= intent.pre.storageTbQuantity
+    )
+  }
+  if (paidWithoutPlan(payment, s)) return true
+  return s.plan !== intent.plan || s.billing_cycle !== intent.cycle || s.status === 'cancelling'
+}
+
 /** What `upgradeConfirm` (billing.tsx's own banner state) may hold. */
 export type UpgradeConfirmState = 'finalizing' | 'complete' | 'unconfirmed' | 'failed' | 'refunded'
 
