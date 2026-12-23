@@ -7,8 +7,9 @@
  * convert, AND storage instant-pay. It carries two things:
  *
  * - `pre`: the subscription state captured *before* the redirect (plan, cycle,
- *   status, extra_storage_tb, storage_tb_quantity, current_period_end,
- *   mandate_method). This is the ground truth the reconcile-on-load in
+ *   status, extra_storage_tb, storage_tb_quantity, current_period_end). No payment
+ *   method: every saved intent precedes a hosted payment page, never a charge on a
+ *   mandate, so nothing here can say that money was taken. This is the ground truth the reconcile-on-load in
  *   billing.tsx compares a fresh subscription against — NOT a post-reload
  *   baseline (which would already be the upgraded value if the grant landed
  *   before the reload). Comparing to `pre` is what makes confirmation survive a
@@ -49,7 +50,6 @@ export interface CheckoutPreState {
   periodEnd: string | null | undefined
   extraStorageTb: number
   storageTbQuantity: number
-  mandateMethod: 'creditcard' | 'directdebit' | null | undefined
 }
 
 export interface PendingCheckout {
@@ -75,7 +75,6 @@ export function makePreState(sub: Subscription | null | undefined): CheckoutPreS
     periodEnd: sub?.current_period_end,
     extraStorageTb: sub?.extra_storage_tb ?? 0,
     storageTbQuantity: sub?.storage_tb_quantity ?? 0,
-    mandateMethod: sub?.mandate_method,
   }
 }
 
@@ -129,13 +128,18 @@ export function persistTrialConvertIntent(
  * Continue handler called `switchBillingCycle` unconditionally and never
  * read `pending.plan` at all, so resuming a Starter/Pro purchase silently
  * switched the cycle of whatever plan the user was ALREADY on (or failed
- * outright on a free current plan, which has no cycle to switch).
+ * outright on a free current plan, which has no cycle to switch). A purchase that
+ * started while the plan was not active (a trial, an overdue plan) is a purchase
+ * too, also of the same plan: a cycle switch there buys nothing.
  *
  * Pure so it's unit-testable without rendering billing.tsx — the handler
  * there is wired through it.
  */
 export function resolveResumeAction(
-  pending: Pick<PendingCheckout, 'plan' | 'cycle'> & { kind?: PendingCheckout['kind'] },
+  pending: Pick<PendingCheckout, 'plan' | 'cycle'> & {
+    kind?: PendingCheckout['kind']
+    pre?: Pick<CheckoutPreState, 'status'>
+  },
   currentPlan: string,
 ):
   | { kind: 'checkout'; plan: string; cycle: string }
@@ -147,10 +151,15 @@ export function resolveResumeAction(
   if (pending.kind === 'trial') {
     return { kind: 'trial', plan: pending.plan, cycle: pending.cycle === 'yearly' ? 'yearly' : 'monthly' }
   }
-  if (pending.plan !== currentPlan) {
+  if (pending.plan !== currentPlan || !startedFromActivePlan(pending)) {
     return { kind: 'checkout', plan: pending.plan, cycle: pending.cycle }
   }
   return { kind: 'switch-cycle', cycle: pending.cycle === 'yearly' ? 'yearly' : 'monthly' }
+}
+
+/** Whether the plan was active when the checkout started; a record without a status counts as active. */
+export function startedFromActivePlan(pending: { pre?: Pick<CheckoutPreState, 'status'> }): boolean {
+  return (pending.pre?.status ?? 'active') === 'active'
 }
 
 /** True when the saved checkout buys the cancelled plan again: the same plan and cycle, while cancelling. */

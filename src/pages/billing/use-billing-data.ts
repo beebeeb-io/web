@@ -153,6 +153,7 @@ export function useBillingData() {
   const [error, setError] = useState<string | null>(null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [upgradePlan, setUpgradePlan] = useState<string>('pro')
+  const [upgradeCycle, setUpgradeCycle] = useState<BillingCycle | null>(null)
   const [portalLoading, setPortalLoading] = useState(false)
   const [payOverdueLoading, setPayOverdueLoading] = useState(false)
   // The page's small UI state machines — the cancel flow, the trial-cancel
@@ -223,9 +224,6 @@ export function useBillingData() {
     intentReadRef.current = true
     intentRef.current = getPendingCheckout()
   }
-  // The intent's mandate method drives SEPA-aware copy from the very first frame
-  // (before any subscription refetch lands). directdebit = settles over days.
-  const intentMandate = intentRef.current?.pre.mandateMethod ?? null
   // Pinned like the intent: the return card still needs it after the intent is resolved.
   const [returnIsReactivation] = useState(() => intentRef.current !== null && isReactivation(intentRef.current))
   // Checkout watchdog — detects abandoned checkouts
@@ -940,6 +938,8 @@ export function useBillingData() {
     setUpgradeOpen,
     upgradePlan,
     setUpgradePlan,
+    upgradeCycle,
+    setUpgradeCycle,
     portalLoading,
     setPortalLoading,
     payOverdueLoading,
@@ -975,7 +975,6 @@ export function useBillingData() {
     upgradedDismissTimer,
     intentRef,
     intentReadRef,
-    intentMandate,
     returnIsReactivation,
     pendingCheckout,
     setPendingCheckoutState,

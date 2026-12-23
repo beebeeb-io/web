@@ -25,6 +25,7 @@ import {
   ApiError,
 } from '../../lib/api'
 import { purchaseGateLine } from '../../lib/can-buy'
+import { isPaymentOverdueError, paymentOverdueMessage } from '../../lib/checkout-same-plan'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
@@ -61,6 +62,7 @@ export function useBillingActions(data: BillingData) {
     sub,
     setUpgradeOpen,
     setUpgradePlan,
+    setUpgradeCycle,
     setPortalLoading,
     setCancelStep,
     setCancelConfirm,
@@ -111,9 +113,11 @@ export function useBillingActions(data: BillingData) {
     return isReactivation(pending) && sub?.status === 'cancelling' ? !billedByApple : purchase === 'open'
   }
 
-  function openUpgrade(plan: string) {
+  /** `cycle`: the one the person already picked; the dialog starts on yearly without it. */
+  function openUpgrade(plan: string, cycle: 'monthly' | 'yearly' | null = null) {
     if (!mayBuy()) return
     setUpgradePlan(plan)
+    setUpgradeCycle(cycle)
     setUpgradeOpen(true)
   }
 
@@ -151,14 +155,19 @@ export function useBillingActions(data: BillingData) {
   }
 
   async function handleCancelSubscription() {
+    // What was cancelled, before the reload below changes it.
+    const wasTrial = isTrialing(sub?.status)
+    const paidUntil = sub?.current_period_end ?? null
     setCancelLoading(true)
     setCancelConfirm(false)
     try {
       await cancelSubscription()
       showToast({
         icon: 'check',
-        title: 'Plan cancelled',
-        description: 'Your plan remains active until the end of the billing period.',
+        title: wasTrial ? 'Trial cancelled' : 'Plan cancelled',
+        description: wasTrial
+          ? 'Nothing will be charged. Uploads and new shares are paused; you can still view and download.'
+          : `Your plan stays active until ${paidUntil ? formatDate(paidUntil) : 'the end of the period you paid for'}.`,
       })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
@@ -242,12 +251,11 @@ export function useBillingActions(data: BillingData) {
         // this file that skipped it. Same pattern as every other checkout
         // call site: snapshot pre-state + target before leaving the page.
         // The row's plan, not `effectivePlan`: that reads 'free' once the paid period has elapsed.
-        // No mandate method: this is a new payment, not a charge on the old mandate.
         setPendingCheckout(
           'plan',
           sub?.plan ?? effectivePlan,
           sub?.billing_cycle ?? 'monthly',
-          { ...makePreState(sub), mandateMethod: null },
+          makePreState(sub),
           result.payment_id,
         )
         window.location.href = result.url
@@ -371,7 +379,9 @@ export function useBillingActions(data: BillingData) {
         description: isTrialing(sub?.status)
           ? trialCycleSwitchToastFor(sub, cycle, trialDateLabel(trialEnd), newPriceLabel)
           : result.annual_billing_start
-            ? `Your annual billing starts on ${formatDate(result.annual_billing_start)}.`
+            ? cycle === 'yearly'
+              ? `Your annual billing starts on ${formatDate(result.annual_billing_start)}.`
+              : `Your monthly billing starts on ${formatDate(result.annual_billing_start)}. Your paid year stays active until then.`
             : 'The change takes effect at the start of your next billing period.',
       })
       refreshPlanDetails()
@@ -416,7 +426,8 @@ export function useBillingActions(data: BillingData) {
    *   and re-persist the intent exactly like `startPlanCheckout` does, so
    *   the reconcile-on-load still has a `pre` baseline after the new
    *   redirect.
-   * - the saved plan MATCHES the current plan → this genuinely is an
+   *   Also for the same plan when it was not active then (a trial): that was a purchase.
+   * - the saved plan MATCHES the current, active plan → this genuinely is an
    *   in-place cycle switch; `handleSwitchBillingCycle` is correct as-is.
    */
   async function handleResumeCheckout(pending: PendingCheckout) {
@@ -488,6 +499,15 @@ export function useBillingActions(data: BillingData) {
           title: 'Subscription reset',
           description: resetMessage,
         })
+        setResumeCheckoutLoading(false)
+        return
+      }
+      // The open amount comes first, and this page is where it is paid: nothing left to resume.
+      if (isPaymentOverdueError(err)) {
+        clearPendingCheckout()
+        setPendingCheckoutState(null)
+        showToast({ icon: 'info', title: 'A payment is still open', description: paymentOverdueMessage(err) })
+        await loadData()
         setResumeCheckoutLoading(false)
         return
       }
