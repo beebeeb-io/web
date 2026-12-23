@@ -78,6 +78,7 @@ import {
   reflectsUpgrade as reflectsUpgradeCore,
   reflectsUpgradeNoIntent,
   reconcileSignalOutcome,
+  paidWithoutPlan,
 } from '../../lib/checkout-reconcile'
 import { resolveHasUsedTrial, isTrialEligible } from '../../lib/trial-eligibility'
 import { parsePlanIntent, clearPlanIntent } from '../../lib/plan-intent'
@@ -379,7 +380,18 @@ export function useBillingData() {
       // reconcile (intent but no ?upgraded) just runs one immediate check and
       // a short poll, never forcing an `unconfirmed` banner.
       if (Date.now() >= deadline) {
-        if (showUpgraded) setUpgradeConfirm('unconfirmed')
+        if (!showUpgraded) return
+        let refunded = false
+        if (intent?.paymentId && intent.kind !== 'storage' && intent.kind !== 'trial') {
+          try {
+            const payment = await getPaymentStatus(intent.paymentId)
+            refunded = paidWithoutPlan(payment, await getSubscription())
+          } catch { /* not known: keep the neutral text */ }
+          if (cancelled) return
+        }
+        // A signal may have confirmed the plan while this last check ran.
+        if (!intentRef.current && intent) return
+        setUpgradeConfirm(refunded ? 'refunded' : 'unconfirmed')
         return
       }
       attempt += 1

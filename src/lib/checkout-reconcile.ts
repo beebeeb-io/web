@@ -18,6 +18,7 @@
 
 import type { Subscription } from '@beebeeb/shared'
 import type { PendingCheckout } from './pending-checkout'
+import { resolveAccountState } from './account-state'
 
 const ACTIVE_STATUSES = new Set(['active', 'trialing'])
 
@@ -87,8 +88,20 @@ export function reflectsUpgradeNoIntent(s: Subscription): boolean {
   return s.plan !== 'free' && s.status === 'active'
 }
 
+/**
+ * The payment is paid and the server is done with it, yet no plan runs: the server pays it back.
+ * `converged: false` means it is still being checked, so that is never a refund.
+ */
+export function paidWithoutPlan(
+  payment: { status: string; converged?: boolean } | null,
+  s: Pick<Subscription, 'plan' | 'status' | 'account_state'> | null,
+): boolean {
+  if (payment?.status !== 'paid' || payment.converged !== true || !s) return false
+  return s.plan === 'free' || s.status === 'cancelled' || resolveAccountState(s) !== 'ok'
+}
+
 /** What `upgradeConfirm` (billing.tsx's own banner state) may hold. */
-export type UpgradeConfirmState = 'finalizing' | 'complete' | 'unconfirmed' | 'failed'
+export type UpgradeConfirmState = 'finalizing' | 'complete' | 'unconfirmed' | 'failed' | 'refunded'
 
 export interface ReconcileSignalOutcome {
   /** Clear the persisted pending-checkout intent AND the watchdog UI state

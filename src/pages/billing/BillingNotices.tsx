@@ -263,6 +263,26 @@ export function BillingNotices() {
           </div>
         )}
 
+        {showUpgraded && upgradeConfirm === 'refunded' && (
+          <div role="alert" className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1">
+                <h2 className="text-lg font-bold text-ink leading-snug mb-1">This payment could not start a plan</h2>
+                <p className="text-[13.5px] text-ink-2 leading-relaxed">
+                  Your payment will be refunded. You can choose a plan again on this page.
+                </p>
+              </div>
+              <button
+                onClick={dismissUpgraded}
+                className="text-ink-3 hover:text-ink transition-colors mt-0.5 shrink-0"
+                aria-label="Dismiss"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {showUpgraded && upgradeConfirm === 'unconfirmed' && (
           <div className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
             <div className="flex items-start justify-between gap-4">
