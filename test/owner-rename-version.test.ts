@@ -80,7 +80,7 @@ async function rename(row: Row, file: DriveFile, newName: string, deps: RenameDe
     viewerId: null,
     getFileKey: async () => row.fileKey,
     getFileKeyForFile: async () => row.fileKey,
-    readName: async () => {},
+    readName: async (key, name) => content.readFileMetadata(key, name),
     newName,
     masterKey: MASTER,
     residentUserId: null,
@@ -127,6 +127,17 @@ describe('renameOwnerRow carries the version commitment', () => {
     await rename(row, fileOf(row), 'plan.txt', deps)
     expect(patches).toHaveLength(1)
     expect(content.readNameMetadata(new Uint8Array(32).fill(9), patches[0].body.name_encrypted as string).name).toBe('plan.txt')
+  })
+
+  test("a member's file keeps its type under a new name without an extension", async () => {
+    const itemId = wasm.newForeignItemId(MASTER).idText
+    const fileKey = new Uint8Array(32).fill(9)
+    const row: Row = { itemId, fileKey, nameEncrypted: wasm.encrypt_name_for(fileKey, 'photo.jpg', 'image/jpeg', 0) }
+    const { deps, patches } = harness()
+    await rename(row, fileOf(row), 'Holiday', deps)
+    const meta = content.readNameMetadata(new Uint8Array(32).fill(9), patches[0].body.name_encrypted as string)
+    expect(meta.name).toBe('Holiday')
+    expect(meta.mimeType).toBe('image/jpeg')
   })
 
   test('the write target is released after the rename', async () => {

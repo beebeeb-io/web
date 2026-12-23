@@ -52,7 +52,7 @@ export interface RenameKeyArgs {
   getFileKey: (fileId: string) => Promise<Uint8Array>
   getFileKeyForFile: (file: DriveFile) => Promise<ContentKey>
   /** Opens a stored name with a key; throws when it does not open. */
-  readName: (fileKey: Uint8Array, nameEncrypted: string) => Promise<unknown>
+  readName: (fileKey: Uint8Array, nameEncrypted: string) => Promise<{ mimeType: string | null } | void>
   /**
    * §15: seal a request row's new name through core (`sealRequestRename`), the
    * only path that exists — it derives the string-convention key from the id
@@ -68,21 +68,24 @@ async function hasOwnKey(file: DriveFile, viewerId: string | null): Promise<bool
 }
 
 export async function renameKeyFor(args: RenameKeyArgs): Promise<Uint8Array> {
-  const { file } = args
-  if (!file) return args.getFileKey(args.fileId)
+  return args.file ? (await openRow(args, args.file)).key : args.getFileKey(args.fileId)
+}
+
+/** The row's key and, for a row sealed under its own key, the file type its current name carries. */
+async function openRow(args: RenameKeyArgs, file: DriveFile): Promise<{ key: Uint8Array; mime?: string }> {
   // SF-0002 review: an OWNER row is renamed under the key that authenticated
   // its name (the resolved key), not the plain string derivation. A binary-
   // convention row therefore stays on its binary key and no mixed-key row is
   // created. Foreign rows keep the proven-name check below.
   const key = contentKeyBytes(await args.getFileKeyForFile(file))
-  if (!(await hasOwnKey(file, args.viewerId))) return key
+  if (!(await hasOwnKey(file, args.viewerId))) return { key }
   try {
-    await args.readName(key, file.name_encrypted)
+    const current = await args.readName(key, file.name_encrypted)
+    return { key, mime: current?.mimeType ?? undefined }
   } catch {
     key.fill(0)
     throw new Error(RENAME_KEY_UNAVAILABLE)
   }
-  return key
 }
 
 /**
@@ -122,9 +125,9 @@ export async function renameOwnerRow(
   }
   // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
   if (await hasOwnKey(file, args.viewerId)) {
-    const fileKey = await renameKeyFor({ ...args, file })
+    const { key: fileKey, mime } = await openRow(args, file)
     try {
-      const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName)
+      const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName, mime)
       await deps.updateFile(args.fileId, { name_encrypted: sealed })
     } finally {
       fileKey.fill(0)

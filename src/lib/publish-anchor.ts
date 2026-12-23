@@ -25,8 +25,10 @@ export interface DeferredPublish {
   id: string
   /** The destination the user created it under, pinned at enqueue. */
   parentId: string
-  /** The shared root proven at enqueue; a pre-L15 row has none. */
+  /** The shared root proven at enqueue; a pre-L15 row has none. Empty when it could not be looked up then. */
   rootId: string
+  /** With an empty `rootId`: the click path at the drop. Only a root on it may be used later. */
+  trail?: readonly string[]
   /** When the deferral was made (7-day bound). */
   at: number
   /** This client's own create, not a server report. */
@@ -90,17 +92,12 @@ export function navigationSettled(): boolean {
 }
 
 /**
- * May a publish happen for an item created under `folderId`, whose proven root
- * is `rootId`? Only when the tab's current click path ends at the destination
- * and contains R itself. R anywhere earlier in the tab's history is not an
- * anchor: the user has since navigated away, and the server's parent walk can
- * place any folder under R, so seeing D says nothing about R.
+ * The click path when it ends at `folderId`, where the user now is; otherwise
+ * empty. An item created there may be published only to a root R on this path.
+ * R anywhere earlier in the tab's history is not an anchor: the user has since
+ * navigated away, and the server's parent walk can place any folder under R,
+ * so seeing D says nothing about R.
  */
-export function canPublishAnchored(folderId: string, rootId: string): boolean {
-  return anchorTrail(folderId).includes(rootId)
-}
-
-/** The click path when it ends at `folderId`, where the user now is; otherwise empty. */
 function anchorTrail(folderId: string): readonly string[] {
   if (!navigationSettled() || path[path.length - 1] !== folderId) return []
   return [...path]
@@ -116,10 +113,12 @@ export interface DropAnchor {
   trail: readonly string[]
   /** The destinations already proven inside a root ("root/folder"), so each is proven once per drop. */
   proven: Set<string>
+  /** The person was told that others can't open what they dropped: once per drop. */
+  told: boolean
 }
 
 export function dropAnchor(folderId: string | undefined): DropAnchor {
-  return { trail: folderId ? anchorTrail(folderId) : [], proven: new Set() }
+  return { trail: folderId ? anchorTrail(folderId) : [], proven: new Set(), told: false }
 }
 
 export function resetAnchorsForTests(): void {
@@ -146,7 +145,8 @@ export function readDeferredPublishes(store: Store, now = Date.now()): DeferredP
       typeof row.id === 'string' &&
       typeof row.parentId === 'string' &&
       typeof row.rootId === 'string' &&
-      row.rootId.length > 0 && // pre-L15 rows carried rootId:null and are dropped
+      // pre-L15 rows carried rootId:null and are dropped
+      (row.rootId.length > 0 || (Array.isArray(row.trail) && row.trail.length > 0)) &&
       row.own === true &&
       now - row.at < PUBLISH_QUEUE_TTL_MS,
   )

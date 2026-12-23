@@ -20,7 +20,7 @@ import { computeFingerprint, findByFingerprint, planResume, pausedRowCheckFailed
 import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
 import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
 import { encryptedDownload } from '../../lib/encrypted-download'
-import { publishOrDeferOwnerUpload } from '../../lib/owner-upload-key'
+import { publishForMembers } from '../../lib/owner-upload-key'
 import { dropAnchor, type DropAnchor } from '../../lib/publish-anchor'
 import { createImportFolderTree } from '../../lib/import-folders'
 import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
@@ -190,6 +190,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
         continue
       }
 
+      // A paused new version names its own row; a paused new file in somebody else's folder has an id of the same kind.
+      const isVersion = match.replace_pin_file_id === match.fileId
+      const anchor = dropAnchor(match.parentId ?? undefined)
       const uploadId = `resume-${Date.now()}-${match.fileId.slice(0, 8)}`
       setUploads((prev) => [
         ...prev,
@@ -213,13 +216,25 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // a fresh id. Its row is not abandoned file-wide (that could end another
       // device's live upload); the server's lease sweep ends the stale session.
       try {
-        const recordKey = await getFileKey(match.fileId)
+        // A file a guest or member added is not sealed under a key of its id.
+        const foreignVersion = isVersion && (await ownedItem.isForeign(match.fileId).catch(() => false))
+        const recordKey = foreignVersion
+          ? contentKeyBytes(await getFileKeyForFile(await getFile(match.fileId)))
+          : await getFileKey(match.fileId)
         let plan: Awaited<ReturnType<typeof planResume>>
+        let replaceOf: { nameEncrypted: string } | undefined
         try {
           plan = await planResume(match, {
             mintId: () => ownedItem.mint(getMasterKey(), 'owner'),
             lookupRow: (id) => lookupOwnRow(id, recordKey),
           })
+          if (plan.kind === 'restart-version') replaceOf = plan.replaceOf
+          else if (foreignVersion && plan.kind === 'resume') {
+            // Core cannot derive this file's key: it writes through the row's current name.
+            const row = await lookupOwnRow(match.fileId, recordKey)
+            if (row.state === 'live') replaceOf = { nameEncrypted: row.nameEncrypted }
+            else plan = { kind: 'refuse', fileId: match.fileId, resumeFileId: undefined, reason: row.state }
+          }
         } catch (err) {
           // The row check could not answer (401 / 403 / 410, no connection, a
           // crypto worker error). Nothing was uploaded and the record is KEPT:
@@ -268,7 +283,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         }
         const fileKey = plan.fileId === match.fileId ? recordKey : await getFileKey(plan.fileId)
         let resumeStartedAt: number | undefined
-        await encryptedUpload(
+        const uploaded = await encryptedUpload(
           file,
           plan.fileId,
           fileKey,
@@ -306,12 +321,21 @@ export function useDriveUploads(params: DriveUploadsParams) {
           undefined,
           // A version restart sends the row's own stored name, byte for byte;
           // a fresh-id restart carries the core-minted tag of the id it uses.
-          plan.kind === 'restart-version'
-            ? { replaceOf: plan.replaceOf }
+          replaceOf
+            ? { replaceOf }
             : plan.kind === 'restart-new' && plan.newItemId
               ? { newItemId: plan.newItemId }
               : undefined,
         )
+        if (match.parentId && !isVersion && !sharedFolderContext) {
+          await publishForMembers({
+            parentId: match.parentId,
+            fileId: uploaded.id,
+            keys: async () => ({ masterKey: getMasterKey(), fileKey: await getFileKey(uploaded.id) }),
+            anchor,
+            say: showToast,
+          })
+        }
         setUploads((prev) => prev.filter((u) => u.id !== uploadId))
         showToast({ icon: 'check', title: plan.kind === 'resume' ? 'Upload resumed' : 'Uploaded', description: file.name })
         fetchFiles()
@@ -743,13 +767,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // and nothing is queued (the item stays owner-only). Only an anchored
       // create whose destination is not yet proven is deferred.
       if (!replaceFileId && parentId) {
-        await publishOrDeferOwnerUpload({
-          masterKey: getMasterKey(),
+        await publishForMembers({
           parentId,
           fileId,
-          fileKey,
+          keys: async () => ({ masterKey: getMasterKey(), fileKey }),
           anchor,
-        }).catch(() => {})
+          say: showToast,
+        })
       }
 
       indexFile(fileId, {
@@ -1109,9 +1133,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
     if (parentId) {
       // The file is in; what goes wrong here must not send it again.
       const id = fileId
-      await getFileKey(id)
-        .then((fileKey) => publishOrDeferOwnerUpload({ masterKey: getMasterKey(), parentId, fileId: id, fileKey, anchor: upload.anchor }))
-        .catch(() => {})
+      await publishForMembers({
+        parentId,
+        fileId: id,
+        keys: async () => ({ masterKey: getMasterKey(), fileKey: await getFileKey(id) }),
+        anchor: upload.anchor,
+        say: showToast,
+      })
     }
     indexFile(fileId, {
       name: ff.file.name,
