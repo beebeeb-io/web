@@ -196,6 +196,17 @@ export function conflictIsOurOwnOrStale(
   return !!ownSessionId && d.upload_session_id === ownSessionId
 }
 
+/** What the person reads when the file got another version or name after this upload read it. */
+export const FILE_CHANGED_SINCE_COPY =
+  'This file was changed or renamed in the meantime, so nothing was replaced. Try again.'
+
+/** The server refused a new version because the file is no longer the one it was meant to replace. */
+export function fileChangedSince(err: unknown): boolean {
+  const e = err as { status?: number; code?: string; message?: string } | null | undefined
+  if (e?.status !== 409) return false
+  return e.code === 'file_changed_during_upload' || /stale base version/i.test(e.message ?? '')
+}
+
 /**
  * Run `init`; on a 409 abandon (file-wide) and retry ONLY when the 409 proves the open session is ours
  * or stale. Any other 409 is another client's live upload: it is left alone and the person is told.
@@ -209,7 +220,7 @@ export async function initOverOwnSession(
     await init()
   } catch (err) {
     const e = err as { status?: number; details?: Record<string, unknown> }
-    if (e?.status !== 409) throw err
+    if (e?.status !== 409 || fileChangedSince(err)) throw err
     if (!conflictIsOurOwnOrStale(e, ownSessionId)) throw new FileChangedElsewhereError()
     await abandon()
     await init()

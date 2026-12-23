@@ -6,8 +6,10 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
-import { listAllFiles, restoreFile, bulkPermanentDelete, confirmAction, ApiError, type DriveFile } from '../lib/api'
+import { listAllFiles, restoreFile, bulkPermanentDelete, confirmAction, ApiError, type DriveFile, type RestoreFileResult } from '../lib/api'
 import { useToast } from '../components/toast'
+import { runEach, type BulkFailure, type BulkOutcome } from '../lib/bulk-outcome'
+import { bulkToast } from '../lib/bulk-toast'
 import { useKeys } from '../lib/key-context'
 import { TrashRowSkeleton } from '@beebeeb/shared'
 import { readNameMetadata } from '../lib/crypto'
@@ -235,6 +237,7 @@ export function Trash() {
   function displayName(file: DriveFile): string {
     return decryptedNames[file.id] ?? 'Encrypted file'
   }
+  const nameOf = (id: string) => decryptedNames[id]
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -336,48 +339,49 @@ export function Trash() {
     setLoading(true)
     erasingRef.current = true
 
-    const erased = new Set<string>()
+    // Erased now, or already gone: a folder in an earlier batch takes its contents along.
+    const gone = new Set<string>()
+    const failed: BulkFailure[] = []
     try {
       for (let c = 0; c < chunks.length; c++) {
         const chunk = chunks[c]
         // First chunk reuses the modal's token; subsequent chunks mint a fresh
         // single-use token (the X-Confirm-Token is consumed per request).
         const token = c === 0 ? confirmToken : (await confirmAction(password)).confirmation_token
-        await bulkPermanentDelete(chunk, token)
-        chunk.forEach((id) => erased.add(id))
-        setDeleteProgress({ current: erased.size, total: ids.length })
+        const answer = await bulkPermanentDelete(chunk, token)
+        for (const id of [...answer.deleted, ...answer.missing]) gone.add(id)
+        for (const item of answer.skipped_not_trashed) failed.push({ item, reason: 'No longer in the trash.' })
+        for (const item of answer.kept) {
+          failed.push({ item, reason: 'It still holds items that are not in the trash. Restore it to see what is inside.' })
+        }
+        for (const item of answer.cycles) {
+          failed.push({ item, reason: 'It sits in a loop of folders. Move it into another folder first.' })
+        }
+        setDeleteProgress({ current: gone.size, total: ids.length })
       }
+    } catch (error) {
+      const reason = error instanceof ApiError && (error.status === 403 || error.status === 401)
+        ? 'Re-authentication expired — please try again.'
+        : undefined
+      const answered = new Set(failed.map((f) => f.item))
+      for (const item of ids) if (!gone.has(item) && !answered.has(item)) failed.push({ item, error, reason })
+    }
 
-      setFiles((prev) => prev.filter((f) => !erased.has(f.id)))
-      setSelected((prev) => {
-        const next = new Set(prev)
-        erased.forEach((id) => next.delete(id))
-        return next
-      })
-      showToast({
+    try {
+      setFiles((prev) => prev.filter((f) => !gone.has(f.id)))
+      setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
+      showToast(bulkToast({ done: [...gone], failed }, {
         icon: 'trash',
-        title: `Permanently deleted ${erased.size} file${erased.size !== 1 ? 's' : ''}`,
-        description: 'Vault keys destroyed. Data is unrecoverable.',
-      })
-    } catch (err) {
-      const message =
-        err instanceof ApiError && (err.status === 403 || err.status === 401)
-          ? 'Re-authentication expired — please try again.'
-          : err instanceof Error
-            ? err.message
-            : 'Unknown error'
-      // Some chunks may have succeeded before the failure — report partial progress.
-      showToast({
-        icon: 'x',
-        title:
-          erased.size > 0
-            ? `Deleted ${erased.size} of ${ids.length} — then failed`
-            : 'Permanent delete failed',
-        description: message,
-        danger: true,
-      })
-      // Some batches may have been erased: resync from the server.
-      refreshAfterEraseRef.current = true
+        all: {
+          title: `Permanently deleted ${gone.size} file${gone.size !== 1 ? 's' : ''}`,
+          description: 'Vault keys destroyed. Data is unrecoverable.',
+        },
+        none: 'Permanent delete failed',
+        did: 'permanently deleted',
+        nameOf,
+      }))
+      // The list may differ from what the server holds: read it again.
+      if (failed.length > 0) refreshAfterEraseRef.current = true
     } finally {
       trashChanged()
       erasingRef.current = false
@@ -391,32 +395,34 @@ export function Trash() {
   }
 
   /**
-   * Restore every id, bounding concurrency to waves of WAVE_SIZE so restoring
-   * thousands of trashed rows doesn't fire thousands of parallel requests at
-   * once. Throws on the first wave that fails (the caller refetches to resync
-   * after partial progress). Task 1918 round 4b: returns which ids came back now
-   * and which are large folders the server restores in the background (202).
+   * Restore every id, at most WAVE_SIZE at a time so restoring thousands of
+   * trashed rows doesn't fire thousands of parallel requests at once. Returns
+   * which ids came back now, which are large folders the server restores in the
+   * background (202), and which failed.
    */
-  const restoreInWaves = async (ids: string[]): Promise<{ done: string[]; background: string[] }> => {
+  const restoreInWaves = async (ids: string[]): Promise<BulkOutcome & { background: string[] }> => {
     const WAVE_SIZE = 20
-    const done: string[] = []
-    const background: string[] = []
-    for (let i = 0; i < ids.length; i += WAVE_SIZE) {
-      const wave = ids.slice(i, i + WAVE_SIZE)
-      const results = await Promise.all(wave.map((id) => restoreFile(id)))
-      const split = splitRestored(wave, results)
-      done.push(...split.done)
-      background.push(...split.background)
-    }
-    return { done, background }
+    const results = new Map<string, RestoreFileResult>()
+    const { done, failed } = await runEach(ids, async (id) => results.set(id, await restoreFile(id)), WAVE_SIZE)
+    return { ...splitRestored(done, done.map((id) => results.get(id)!)), failed }
   }
 
   /** Rows that came back leave the list; large folders restoring in the background stay. */
-  const applyBulkRestore = (outcome: { done: string[]; background: string[] }) => {
+  const applyBulkRestore = (outcome: BulkOutcome & { background: string[] }) => {
     const gone = new Set(outcome.done)
     setFiles((prev) => prev.filter((f) => !gone.has(f.id)))
     setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
-    showToast({ icon: 'check', ...restoreToast(outcome.done.length, outcome.background.length) })
+    const { done, background, failed } = outcome
+    showToast(bulkToast(outcome, {
+      icon: 'check',
+      all: restoreToast(done.length, background.length),
+      none: 'Restore failed',
+      did: 'restored',
+      nameOf,
+      total: done.length + background.length + failed.length,
+      note: background.length > 0 ? `${restoreToast(0, background.length).title}.` : undefined,
+    }))
+    if (failed.length > 0) fetchTrash()
   }
 
   const handleRestoreSelected = async () => {
@@ -425,9 +431,6 @@ export function Trash() {
     setLoading(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
-    } catch (err) {
-      showToast({ icon: 'x', title: 'Restore failed', description: err instanceof Error ? err.message : 'Some files could not be restored', danger: true })
-      fetchTrash()
     } finally {
       trashChanged()
       setLoading(false)
@@ -440,9 +443,6 @@ export function Trash() {
     setLoading(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
-    } catch (err) {
-      showToast({ icon: 'x', title: 'Restore all failed', description: err instanceof Error ? err.message : 'Some files could not be restored', danger: true })
-      fetchTrash()
     } finally {
       trashChanged()
       setLoading(false)

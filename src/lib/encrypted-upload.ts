@@ -131,6 +131,10 @@ interface EncryptedUploadOptions {
    * seal — and the content is sealed through core's `forNewItem`.
    */
   newItemId?: { idText: string; tag: Uint8Array }
+  /** With `replaceOf`: the number of the version this one replaces, when the caller read it. */
+  baseVersionNumber?: number
+  /** Called for every session this upload opens, before its first chunk. */
+  onSession?: (session: { sessionId: string; versionId: string }) => void
 }
 
 /**
@@ -464,6 +468,9 @@ async function uploadFileWith(
         parent_id: parentId ?? null,
         is_media: isMedia,
         conflict_created: options.conflictCreated ?? false,
+        ...(options.replaceOf && options.baseVersionNumber !== undefined
+          ? { base_version_number: options.baseVersionNumber }
+          : {}),
       }, signal), signal)
     } catch (err) {
       // The session the init may have opened is abandoned under the id this
@@ -487,6 +494,7 @@ async function uploadFileWith(
 
     uploadSessionId = init.upload_session_id
     objectVersionId = init.object_version_id
+    options.onSession?.({ sessionId: init.upload_session_id, versionId: init.object_version_id })
     chunkBytes = init.chunk_size_bytes
     region = init.region
     // Frame 0 is sealed before init at the client's chunk size: a server plan that differs would
@@ -1010,21 +1018,25 @@ async function uploadFileWith(
     }], await folderKeyId(sharedFolderContext.folderKey), wireWrapFormat(sharedFolderContext.format))
   }
 
-  // Generate and upload encrypted thumbnails for image files (medium + large)
+  await uploadThumbnails(serverFileId, file, activeFileKey)
+
+  onProgress?.({ stage: 'Done', progress: 100 })
+  return fileMeta
+}
+
+/** Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort. */
+export async function uploadThumbnails(fileId: string, file: File, fileKey: Uint8Array): Promise<void> {
   try {
     const { generateThumbnail, encryptAndUploadThumbnail, generateLargeThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
     const thumbBlob = await generateThumbnail(file)
     const largeThumbPromise = generateLargeThumbnail(file).then(async (largeBlob) => {
-      if (largeBlob) await encryptAndUploadLargeThumbnail(serverFileId, largeBlob, activeFileKey)
+      if (largeBlob) await encryptAndUploadLargeThumbnail(fileId, largeBlob, fileKey)
     }).catch(() => {})
     if (thumbBlob) {
-      await encryptAndUploadThumbnail(serverFileId, thumbBlob, activeFileKey)
+      await encryptAndUploadThumbnail(fileId, thumbBlob, fileKey)
     }
     await largeThumbPromise
   } catch {
     // Thumbnail generation is best-effort
   }
-
-  onProgress?.({ stage: 'Done', progress: 100 })
-  return fileMeta
 }

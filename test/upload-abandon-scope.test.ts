@@ -57,6 +57,13 @@ describe('init over a stored session of ours', () => {
     expect(s.log).toEqual(['init', 'abandon', 'init'])
   })
 
+  test('a 409 about the replaced version keeps its own reason, nothing abandoned', async () => {
+    const s = server(null)
+    const stale = async () => { throw new ApiError('stale base version for replacement upload', 409) }
+    await expect(initOverOwnSession(stale, s.abandon, 'MINE')).rejects.toThrow('stale base version')
+    expect(s.log).toEqual([])
+  })
+
   test('a non-409 error passes through untouched', async () => {
     const s = server(null)
     const boom = async () => { throw new ApiError('nope', 500) }

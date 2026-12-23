@@ -148,6 +148,22 @@ describe('E1: an import creates its folders under ids this run mints', () => {
     expectSubstitutionAbort(failed[0].error)
   })
 
+  test('a retry tries stopped folders again and keeps the ones that exist; the tree hangs under its root', async () => {
+    const { createImportFolderTree } = await import('../src/lib/import-folders')
+    const { ApiError } = await import('../src/lib/api')
+    const folders = createImportFolderTree(() => MK, { rootParentId: 'here' })
+    const top = await folders.ensure('Trip')
+    expect(cap.createdFolders[0].parentId).toBe('here')
+    echo.createFolder = () => { throw new ApiError('Not allowed here.', 403) }
+    expect(await caught(() => folders.ensure('Trip/2024'))).toBeInstanceOf(ApiError)
+    echo.createFolder = (requested) => requested ?? ''
+    expect(await caught(() => folders.ensure('Trip/2024'))).toBeInstanceOf(ApiError)
+    folders.retryStopped()
+    await folders.ensure('Trip/2024')
+    expect(await folders.ensure('Trip')).toBe(top)
+    expect(cap.createdFolders.filter((f) => f.parentId === 'here')).toHaveLength(1)
+  })
+
   // Round 3 (R3-3): a TRANSIENT failure no longer stops the subtree (see
   // below); a refusal still does, like the changed-id abort.
   test('a refused create (403) stops the subtree the same way; other folders still import', async () => {

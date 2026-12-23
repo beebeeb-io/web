@@ -4,6 +4,7 @@ import type { NavigateFunction } from 'react-router-dom'
 import type { DriveFile } from '../../lib/api'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { FolderSuggestion } from './drive-banners'
+import type { PendingUpload } from './use-drive-uploads'
 import type { UploadItem } from '../../components/upload-progress'
 import type { NewDocumentType } from '../../lib/new-document'
 import type { useKeys } from '../../lib/key-context'
@@ -16,6 +17,7 @@ import type { useOnboarding } from '../../lib/onboarding-context'
 import type { useToast } from '../../components/toast'
 import { timeAgo } from '../../components/file-list'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../../lib/new-folder'
+import { moveToast } from '../../lib/bulk-toast'
 import { createOwnerFolder, moveOwnerItems } from '../../lib/owner-upload-key'
 import { ownedItem } from '../../lib/owned-item'
 import { foldName, NewDocumentNameClashError } from '../../lib/new-document'
@@ -61,7 +63,7 @@ export interface DriveCommandsParams {
   setStarPulseId: Dispatch<SetStateAction<string | null>>
   setUploads: Dispatch<SetStateAction<UploadItem[]>>
   uploadAbortRef: MutableRefObject<Map<string, AbortController>>
-  uploadFilesRef: MutableRefObject<Map<string, File>>
+  uploadFilesRef: MutableRefObject<Map<string, PendingUpload>>
 }
 
 export function useDriveCommands(params: DriveCommandsParams) {
@@ -275,6 +277,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
       : files.filter((f) => !f.is_folder && f.mime_type === 'application/pdf')
 
     setSuggestionCreating(true)
+    let created: DriveFile | null = null
     try {
       const folderNewItemId = await ownedItem.mint(getMasterKey(), 'owner')
       const folderId = folderNewItemId.idText
@@ -282,27 +285,33 @@ export function useDriveCommands(params: DriveCommandsParams) {
       const enc = await encryptFileMetadata(folderKey, folderName)
       const nameEncrypted = await serializeEncryptedBlob(enc.nonce, enc.ciphertext)
       const result = await createOwnerFolder({ nameEncrypted, folderId, masterKey: getMasterKey(), newItemId: folderNewItemId })
+      created = result
 
       // Move all matching files into it
       // A folder created for the suggestion is not a picker answer for a
       // shared root: no answer, so no wraps are published (L15 (b)3).
-      await moveOwnerItems({ ids: filesToMove.map((f) => f.id), destinationId: result.id, rows: filesToMove, masterKey: getMasterKey(), viewerId: user?.user_id ?? null, pickerRootId: null })
+      const outcome = await moveOwnerItems({ ids: filesToMove.map((f) => f.id), destinationId: result.id, rows: filesToMove, masterKey: getMasterKey(), viewerId: user?.user_id ?? null, pickerRootId: null })
 
-      showToast({
-        icon: 'folder',
-        title: `${folderName} folder created`,
-        description: `${filesToMove.length} file${filesToMove.length !== 1 ? 's' : ''} moved.`,
-      })
-      setFolderSuggestion(null)
-      fetchFiles()
+      showToast(moveToast(outcome, {
+        all: {
+          title: `${folderName} folder created`,
+          description: `${filesToMove.length} file${filesToMove.length !== 1 ? 's' : ''} moved.`,
+        },
+        nameOf: (id) => externalDecryptedNames[id],
+      }))
     } catch (err) {
       showToast({
         icon: 'x',
-        title: 'Could not create folder',
+        title: created ? 'Move failed' : 'Could not create folder',
         description: userFriendlyError(err),
         danger: true,
       })
     } finally {
+      // The folder exists, whatever happened to the move.
+      if (created) {
+        setFolderSuggestion(null)
+        fetchFiles()
+      }
       setSuggestionCreating(false)
     }
   }

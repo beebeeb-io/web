@@ -11,88 +11,64 @@ export interface FolderFile {
   relativePath: string
 }
 
-/** Recursively read all files from a FileSystemDirectoryEntry. */
-function readDirectoryEntry(entry: FileSystemDirectoryEntry): Promise<FolderFile[]> {
-  return new Promise((resolve) => {
-    const reader = entry.createReader()
-    const allEntries: FileSystemEntry[] = []
-
-    // readEntries may return partial results — keep reading until empty
-    function readBatch() {
-      reader.readEntries((entries) => {
-        if (entries.length === 0) {
-          // All entries collected, now recurse
-          processEntries(allEntries).then(resolve)
-        } else {
-          allEntries.push(...entries)
-          readBatch()
-        }
-      })
-    }
-
-    readBatch()
-  })
+/** What a drop held: its files, and the paths this browser could not read. */
+export interface DroppedFolderFiles {
+  folderFiles: FolderFile[]
+  unreadable: string[]
 }
 
-async function processEntries(entries: FileSystemEntry[]): Promise<FolderFile[]> {
-  const results: FolderFile[] = []
-  for (const entry of entries) {
-    if (entry.isFile) {
-      const fileEntry = entry as FileSystemFileEntry
-      const file = await new Promise<File>((resolve) => fileEntry.file(resolve))
-      results.push({ file, relativePath: entry.fullPath.replace(/^\//, '') })
-    } else if (entry.isDirectory) {
-      const children = await readDirectoryEntry(entry as FileSystemDirectoryEntry)
-      results.push(...children)
+const entryPath = (entry: FileSystemEntry) => entry.fullPath.replace(/^\//, '')
+
+/** Everything in a folder. `readEntries` gives a part at a time; an empty part is the end. */
+async function readFolder(entry: FileSystemDirectoryEntry, into: DroppedFolderFiles): Promise<void> {
+  const reader = entry.createReader()
+  const children: FileSystemEntry[] = []
+  try {
+    for (;;) {
+      const part = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject))
+      if (part.length === 0) break
+      children.push(...part)
     }
+  } catch {
+    // What was read before the error still counts; the folder itself is named.
+    into.unreadable.push(entryPath(entry))
   }
-  return results
+  await readEntriesInto(children, into)
 }
 
-/** Traverse DataTransferItems to detect folders and extract all files with paths. */
-export async function extractDroppedItems(
-  dataTransfer: DataTransfer,
-): Promise<{ files: File[]; folderFiles: FolderFile[] } | null> {
-  const items = Array.from(dataTransfer.items)
-  const entries = items
-    .map((item) => item.webkitGetAsEntry?.())
-    .filter((e): e is FileSystemEntry => e != null)
-
-  // Check if any dropped item is a directory
-  const hasDirectory = entries.some((e) => e.isDirectory)
-
-  if (!hasDirectory) {
-    // Plain file drop — no folder structure
-    return null
-  }
-
-  // At least one folder was dropped — traverse everything
-  const folderFiles: FolderFile[] = []
+async function readEntriesInto(entries: FileSystemEntry[], into: DroppedFolderFiles): Promise<void> {
   for (const entry of entries) {
     if (entry.isDirectory) {
-      const children = await readDirectoryEntry(entry as FileSystemDirectoryEntry)
-      // Prefix with the root folder name
-      folderFiles.push(
-        ...children.map((f) => ({
-          ...f,
-          relativePath: f.relativePath,
-        })),
-      )
+      await readFolder(entry as FileSystemDirectoryEntry, into)
     } else if (entry.isFile) {
-      const fileEntry = entry as FileSystemFileEntry
-      const file = await new Promise<File>((resolve) => fileEntry.file(resolve))
-      folderFiles.push({ file, relativePath: file.name })
+      try {
+        const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
+        into.folderFiles.push({ file, relativePath: entryPath(entry) })
+      } catch {
+        into.unreadable.push(entryPath(entry))
+      }
     }
   }
+}
 
-  return { files: [], folderFiles }
+/** Reads a drop that holds a folder, with every file's path; null when it holds only files. */
+export async function extractDroppedItems(dataTransfer: DataTransfer): Promise<DroppedFolderFiles | null> {
+  const entries = Array.from(dataTransfer.items)
+    .map((item) => item.webkitGetAsEntry?.())
+    .filter((e): e is FileSystemEntry => e != null)
+  if (!entries.some((e) => e.isDirectory)) return null
+
+  const dropped: DroppedFolderFiles = { folderFiles: [], unreadable: [] }
+  await readEntriesInto(entries, dropped)
+  return dropped
 }
 
 // ─── UploadZone ───────────────────────────────────
 
 interface UploadZoneProps {
   onFiles: (files: File[]) => void
-  onFolderFiles?: (folderFiles: FolderFile[]) => void
+  /** Also called when nothing in the dropped folder could be read, or it was empty. */
+  onFolderFiles?: (folderFiles: FolderFile[], unreadable: string[]) => void
   children: ReactNode
 }
 
@@ -142,17 +118,19 @@ export function UploadZone({ onFiles, onFolderFiles, children }: UploadZoneProps
       dragCounter.current = 0
       setDragging(false)
 
+      // Read before the first await: the browser empties the drop after it.
+      const files = Array.from(e.dataTransfer.files)
+
       // Try folder-aware extraction first
       if (onFolderFiles) {
         const result = await extractDroppedItems(e.dataTransfer)
-        if (result && result.folderFiles.length > 0) {
-          onFolderFiles(result.folderFiles)
+        if (result) {
+          onFolderFiles(result.folderFiles, result.unreadable)
           return
         }
       }
 
       // Plain file drop fallback
-      const files = Array.from(e.dataTransfer.files)
       if (files.length > 0) onFiles(files)
     },
     [onFiles, onFolderFiles],

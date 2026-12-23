@@ -17,6 +17,7 @@ import {
   type GuestUploadTask,
 } from '../../lib/guest-upload'
 import { readActorName, readActorNameCiphertext, storeActorName, storeActorNameSkipped } from '../../lib/guest-actor-name'
+import { listNames, UNREADABLE_FILE } from '../../lib/bulk-outcome'
 import { useLeaveWarning } from '../../hooks/use-leave-warning'
 import { ActorNamePrompt } from './actor-name-prompt'
 
@@ -82,7 +83,7 @@ export function GuestUploadPanel(props: {
   queue: GuestUploadTask[]
   setQueue: (tasks: GuestUploadTask[]) => void
   /** Files dropped anywhere on the page; each new `seq` starts one batch. */
-  dropped?: { seq: number; tasks: GuestUploadTask[] } | null
+  dropped?: { seq: number; tasks: GuestUploadTask[]; unreadable?: string[] } | null
 }) {
   const visible = panelVisible(props.level)
   // Per task, not per name: one batch can hold two files with the same name.
@@ -99,6 +100,8 @@ export function GuestUploadPanel(props: {
   const encryptedNameRef = useRef<string | null>(null)
   const askedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  /** Dropped items this browser could not read; they are in no row below. */
+  const [unreadable, setUnreadable] = useState<string[]>([])
   // Read by `start`, which a drop can reach before `busy` has rendered.
   const busyRef = useRef(false)
 
@@ -203,13 +206,20 @@ export function GuestUploadPanel(props: {
   const dropSeq = props.dropped?.seq
   useEffect(() => {
     if (dropSeq === undefined || !props.dropped) return
+    setUnreadable(props.dropped.unreadable ?? [])
     startRef.current(props.dropped.tasks)
     // Only a new drop (a new seq) starts a batch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dropSeq])
 
-  const nameBrowse = useBrowseFiles((files) => start(tasksFromFiles(files)))
-  const folderBrowse = useBrowseFolders((entries) => start(tasksFromFolderFiles(entries)))
+  const nameBrowse = useBrowseFiles((files) => {
+    setUnreadable([])
+    start(tasksFromFiles(files))
+  })
+  const folderBrowse = useBrowseFolders((entries) => {
+    setUnreadable([])
+    start(tasksFromFolderFiles(entries))
+  })
 
   const queue = props.queue
   if (!visible) return null
@@ -278,6 +288,12 @@ export function GuestUploadPanel(props: {
       {error ? (
         <p role="alert" className="text-[13px] text-ink-3">
           {error}
+        </p>
+      ) : null}
+
+      {unreadable.length > 0 ? (
+        <p role="alert" className="text-[13px] text-ink-3">
+          {`Not uploaded: ${listNames(unreadable)}. ${UNREADABLE_FILE}`}
         </p>
       ) : null}
 

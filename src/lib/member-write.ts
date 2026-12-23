@@ -15,7 +15,7 @@
  */
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
-import { ApiError, bulkTrashFiles, updateFile } from './api'
+import { ApiError, deleteFile, updateFile } from './api'
 import { sealRenameNameWithKey } from './crypto'
 import { encryptedUpload, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
@@ -151,13 +151,16 @@ export async function memberRename(
   return deps.update(item.id, { name_encrypted: sealed })
 }
 
+/**
+ * One item, through the route that knows a member's level: the bulk route only
+ * takes the caller's own items and answers `missing` for the owner's.
+ */
 export async function memberTrash(
   ctx: MemberContext,
   item: DriveFile,
-): Promise<{ trashed: number }> {
+): Promise<void> {
   if (!memberPermissions(ctx.level).canDelete) {
     throw new Error("This link can't delete files.")
   }
-  const result = await bulkTrashFiles([item.id])
-  return { trashed: result.trashed.length }
+  await deleteFile(item.id)
 }

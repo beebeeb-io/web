@@ -32,6 +32,8 @@ import {
 import { useKeys } from '../lib/key-context'
 import { buildShareLink, canRebuildShareLink } from '../lib/share-link'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { runEach } from '../lib/bulk-outcome'
+import { bulkToast } from '../lib/bulk-toast'
 import { readNameMetadata, decryptFileMetadata, decryptChunk, fromBase64, x25519SharedSecret, deriveShareKey, deriveX25519Private, zeroize } from '../lib/crypto'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { encryptedUpload } from '../lib/encrypted-upload'
@@ -445,41 +447,44 @@ export function Shared() {
     }
   }, [withMeInvites, sentApproved, sentInvited, ctxMenu.x, ctxMenu.y, showToast, fetchAll, handleCancelInvite])
 
+  /** One request per selected row; what failed stays selected, and the lists are read again. */
+  async function runOnSelected(
+    run: (id: string) => Promise<unknown>,
+    copy: Omit<Parameters<typeof bulkToast<string>>[1], 'icon' | 'all'> & { all: (count: number) => { title: string; description: string } },
+  ) {
+    const outcome = await runEach(Array.from(selectedIds), run)
+    showToast(bulkToast(outcome, { ...copy, icon: 'check', all: copy.all(outcome.done.length) }))
+    setSelectedIds(new Set(outcome.failed.map((f) => f.item)))
+    fetchAll()
+  }
+
   async function handleBulkRevoke() {
-    const ids = Array.from(selectedIds)
-    if (!confirm(`Revoke access for ${ids.length} recipient${ids.length !== 1 ? 's' : ''}?`)) return
-    try {
-      await Promise.all(ids.map((id) => cancelInvite(id)))
-      showToast({ icon: 'check', title: 'Access revoked', description: `${ids.length} share${ids.length !== 1 ? 's' : ''} revoked.` })
-      setSelectedIds(new Set())
-      fetchAll()
-    } catch (e) {
-      showToast({ icon: 'x', title: 'Bulk revoke failed', description: userFriendlyError(e), danger: true })
-    }
+    const count = selectedIds.size
+    if (!confirm(`Revoke access for ${count} recipient${count !== 1 ? 's' : ''}?`)) return
+    await runOnSelected(cancelInvite, {
+      all: (n) => ({ title: 'Access revoked', description: `${n} share${n !== 1 ? 's' : ''} revoked.` }),
+      none: 'Bulk revoke failed',
+      did: 'revoked',
+      nameOf: (id) => sentApproved.find((i) => i.id === id)?.recipient_email,
+    })
   }
 
   async function handleBulkRemove() {
-    const ids = Array.from(selectedIds)
-    try {
-      await Promise.all(ids.map((id) => hideInvite(id)))
-      showToast({ icon: 'check', title: 'Removed', description: `${ids.length} item${ids.length !== 1 ? 's' : ''} removed.` })
-      setSelectedIds(new Set())
-      fetchAll()
-    } catch (e) {
-      showToast({ icon: 'x', title: 'Bulk remove failed', description: userFriendlyError(e), danger: true })
-    }
+    await runOnSelected(hideInvite, {
+      all: (n) => ({ title: 'Removed', description: `${n} item${n !== 1 ? 's' : ''} removed.` }),
+      none: 'Bulk remove failed',
+      did: 'removed',
+      nameOf: (id) => decryptedNames[id],
+    })
   }
 
   async function handleBulkCancelInvites() {
-    const ids = Array.from(selectedIds)
-    try {
-      await Promise.all(ids.map((id) => cancelInvite(id)))
-      showToast({ icon: 'check', title: 'Invites cancelled', description: `${ids.length} invite${ids.length !== 1 ? 's' : ''} cancelled.` })
-      setSelectedIds(new Set())
-      fetchAll()
-    } catch (e) {
-      showToast({ icon: 'x', title: 'Bulk cancel failed', description: userFriendlyError(e), danger: true })
-    }
+    await runOnSelected(cancelInvite, {
+      all: (n) => ({ title: 'Invites cancelled', description: `${n} invite${n !== 1 ? 's' : ''} cancelled.` }),
+      none: 'Bulk cancel failed',
+      did: 'cancelled',
+      nameOf: (id) => sentInvited.find((i) => i.id === id)?.recipient_email,
+    })
   }
 
   // ─── Map invite to DriveFile-like object ──────
@@ -560,22 +565,17 @@ export function Shared() {
     )
     if (!confirmed) return
     setRevokingAll(true)
-    const results = await Promise.allSettled(myShareLinks.map((s) => revokeShare(s.id)))
-    const failed = results.filter((r) => r.status === 'rejected').length
-    const succeeded = count - failed
-    setMyShareLinks([])
+    const outcome = await runEach(myShareLinks.map((s) => s.id), revokeShare)
+    setMyShareLinks((prev) => prev.filter((s) => !outcome.done.includes(s.id)))
     setExpandedShareId(null)
-    if (failed === 0) {
-      showToast({ icon: 'check', title: `All ${count} share link${count !== 1 ? 's' : ''} revoked` })
-    } else {
-      showToast({
-        icon: 'x',
-        title: `${succeeded} revoked, ${failed} failed`,
-        description: 'Some links could not be revoked. Refresh to see current state.',
-        danger: true,
-      })
-      fetchAll()
-    }
+    showToast(bulkToast(outcome, {
+      icon: 'check',
+      all: { title: `All ${count} share link${count !== 1 ? 's' : ''} revoked` },
+      none: 'Failed to revoke',
+      did: 'revoked',
+      nameOf: (id) => shareLinksDecryptedNames[id],
+    }))
+    if (outcome.failed.length > 0) fetchAll()
     setRevokingAll(false)
   }
 
