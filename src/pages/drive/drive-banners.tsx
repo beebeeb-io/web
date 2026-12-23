@@ -24,6 +24,8 @@ export interface DriveBannersProps {
   onDismissPaused: () => void
   loadError: string | null
   onRetryLoad: () => void
+  /** How many selected files are still being compared with what is there. */
+  checking: number
   dedupWarnings: DedupWarning[]
   onDedupAnswer: (warning: DedupWarning, upload: boolean) => void
   storageUsage: StorageUsage | null
@@ -48,6 +50,7 @@ export function DriveBanners({
   onDismissPaused,
   loadError,
   onRetryLoad,
+  checking,
   dedupWarnings,
   onDedupAnswer,
   storageUsage,
@@ -113,6 +116,12 @@ export function DriveBanners({
           </div>
         )}
 
+        {checking > 0 && (
+          <div role="status" className="px-5 py-2 border-b border-line bg-paper-2 text-[12px] text-ink-3">
+            {checking === 1 ? 'Checking 1 file before it uploads…' : `Checking ${checking} files before they upload…`}
+          </div>
+        )}
+
         {/* Duplicate file questions, in every folder: each names the folder it uploads to */}
         {dedupWarnings.length > 0 && (
           <div className="max-h-[40vh] overflow-y-auto shrink-0">
@@ -129,18 +138,19 @@ export function DriveBanners({
                   )}
                   . Upload it to &apos;{warning.folderName}&apos; anyway?
                 </span>
+                {/* After an answer the next question moves under the pointer: the second click of a double-click is not for it. */}
                 <div className="flex items-center gap-1.5 shrink-0">
                   <BBButton
                     size="sm"
                     variant="amber"
-                    onClick={() => onDedupAnswer(warning, true)}
+                    onClick={(e) => { if (e.detail < 2) onDedupAnswer(warning, true) }}
                   >
                     Upload
                   </BBButton>
                   <BBButton
                     size="sm"
                     variant="ghost"
-                    onClick={() => onDedupAnswer(warning, false)}
+                    onClick={(e) => { if (e.detail < 2) onDedupAnswer(warning, false) }}
                   >
                     Skip
                   </BBButton>
