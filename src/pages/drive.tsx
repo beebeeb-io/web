@@ -70,6 +70,7 @@ import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
 import {getActiveUploads, removeUploadState, type UploadState} from '../lib/upload-resume'
 import {decryptFileMetadata} from '../lib/crypto'
+import {incomingInviteAbove} from '../lib/shared-parent-context'
 
 
 
@@ -717,28 +718,52 @@ export function Drive() {
   })
 
 
+  // A folder that is not in this person's own tree may be somebody else's: that one opens on the shared
+  // folder's own page, which seals what is added for its owner. Until that is known nothing is added here.
+  const [ownFolderId, setOwnFolderId] = useState<string | null>(null)
+  const openFolderIsOwn = !currentParentId || ownFolderId === currentParentId || sync.getNode(currentParentId) !== undefined
+  const checkOpenFolder = useCallback(() => {
+    if (!currentParentId) return
+    incomingInviteAbove(currentParentId).then((invite) => {
+      if (currentParentIdRef.current !== currentParentId) return
+      if (invite) navigate(`/shared-folder/${invite.file_id}?invite=${invite.id}`, { replace: true })
+      else setOwnFolderId(currentParentId)
+    }).catch(() => {})
+  }, [currentParentId, currentParentIdRef, navigate])
+  useEffect(() => {
+    if (!openFolderIsOwn) checkOpenFolder()
+  }, [openFolderIsOwn, checkOpenFolder])
+
   // LD-0113: nothing new is created under the Backups root (core's app rule: read-only).
-  const refuseCreateInBackups = useCallback((): boolean => {
+  const refuseCreateHere = useCallback((): boolean => {
+    if (!openFolderIsOwn) {
+      checkOpenFolder()
+      showToast({ icon: 'lock', title: 'Nothing was added', description: "We couldn't check yet whether this folder is yours. Try again in a moment.", danger: true })
+      return true
+    }
     if ((backupsDepth(currentParentId ?? null, sync.getNode) ?? -1) < 0) return false
     showToast({ icon: 'lock', title: 'Backups are read-only', description: BACKUPS_READ_ONLY, danger: true })
     return true
-  }, [currentParentId, sync, showToast])
+  }, [currentParentId, sync, showToast, openFolderIsOwn, checkOpenFolder])
+  const openNewDocument = useCallback((type: NewDocumentType | null) => {
+    if (!type || !refuseCreateHere()) setNewDocType(type)
+  }, [refuseCreateHere])
   const guardedFilesSelected = useCallback((list: File[]) => {
-    if (refuseCreateInBackups()) return
+    if (refuseCreateHere()) return
     return handleFilesSelected(list)
-  }, [refuseCreateInBackups, handleFilesSelected])
+  }, [refuseCreateHere, handleFilesSelected])
   const guardedFolderFilesSelected: typeof handleFolderFilesSelected = useCallback((...args: Parameters<typeof handleFolderFilesSelected>) => {
-    if (refuseCreateInBackups()) return undefined as unknown as ReturnType<typeof handleFolderFilesSelected>
+    if (refuseCreateHere()) return undefined as unknown as ReturnType<typeof handleFolderFilesSelected>
     return handleFolderFilesSelected(...args)
-  }, [refuseCreateInBackups, handleFolderFilesSelected])
+  }, [refuseCreateHere, handleFolderFilesSelected])
 
   // Browse files hook
   const { browse, HiddenInput } = useBrowseFiles(guardedFilesSelected)
   const { browseFolder, HiddenFolderInput } = useBrowseFolders(guardedFolderFilesSelected)
   const openNewFolderDialog = useCallback(() => {
-    if (refuseCreateInBackups()) return
+    if (refuseCreateHere()) return
     setFolderDialogOpen(true)
-  }, [refuseCreateInBackups])
+  }, [refuseCreateHere])
 
   // LD-0113: a backup delete the server holds for a fresh password.
   const [stepUpRetry, setStepUpRetry] = useState<((token: string) => void) | null>(null)
@@ -760,8 +785,7 @@ export function Drive() {
       }
       if (t.editor === 'office' && !FEATURE_OFFICE_EDITOR) return
       e.preventDefault() // tells the palette Drive handled it
-      if (refuseCreateInBackups()) return
-      setNewDocType(t)
+      openNewDocument(t)
     }
     window.addEventListener('beebeeb:upload-trigger', handleUploadTrigger)
     window.addEventListener('beebeeb:new-folder-trigger', handleNewFolderTrigger)
@@ -771,7 +795,7 @@ export function Drive() {
       window.removeEventListener('beebeeb:new-folder-trigger', handleNewFolderTrigger)
       window.removeEventListener('beebeeb:new-document-trigger', handleNewDocumentTrigger)
     }
-  }, [browse, openNewFolderDialog])
+  }, [browse, openNewFolderDialog, openNewDocument])
 
   // Resume upload handler
   const {
@@ -948,7 +972,7 @@ export function Drive() {
         uploadMenuOpen={uploadMenuOpen}
         onToggleUploadMenu={() => setUploadMenuOpen((v) => !v)}
         onNewFolder={openNewFolderDialog}
-        onNewDocument={setNewDocType}
+        onNewDocument={openNewDocument}
         onUpload={browse}
         onUploadFolder={browseFolder}
       />
@@ -1008,7 +1032,7 @@ export function Drive() {
           onFiles={guardedFilesSelected}
           onFolderFiles={guardedFolderFilesSelected}
           onNewFolder={openNewFolderDialog}
-          onNewDocument={setNewDocType}
+          onNewDocument={openNewDocument}
           onNavigateFolder={handleFolderOpen}
           selectedFileId={selectedFileId}
           onSelectFile={(file) => file && setSelectedFileId(file.id)}

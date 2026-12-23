@@ -17,7 +17,7 @@
  *   (`SharedParentKeyUnavailableError`). The caller then uploads NOTHING:
  *   never an unwrapped file in a shared folder.
  */
-import { getFile, getFolderKeys, getIncomingInvites } from './api'
+import { getFile, getFolderKeys, getIncomingInvites, type ShareInvite } from './api'
 import { memberFolderCustody, type FolderWrapFormat } from './folder-share-crypto'
 import { resolveRecipientFolderKey } from './recipient-folder-key'
 import { markCustodySeen } from './custody-memory'
@@ -80,42 +80,48 @@ const REAL_PORTS: SharedParentPorts = {
 /** A folder tree is never this deep; a longer chain is a loop or a bad answer. */
 const MAX_DEPTH = 64
 
-export async function resolveParentUploadContext(
-  parentId: string | null | undefined,
-  masterKey: Uint8Array,
-  ports: SharedParentPorts = REAL_PORTS,
-): Promise<ParentUploadContext> {
-  if (!parentId) return { kind: 'own' }
-
+/**
+ * The approved invite of the folder shared TO this user that `folderId` is or
+ * lies in, or null for a folder of their own. Throws when it cannot answer.
+ */
+export async function incomingInviteAbove(
+  folderId: string,
+  ports: Pick<SharedParentPorts, 'getIncomingInvites' | 'getFile'> = REAL_PORTS,
+): Promise<ShareInvite | null> {
   let invites
   try {
     invites = (await ports.getIncomingInvites()).filter((i) => i.is_folder_share && i.status === 'approved')
   } catch (err) {
     throw new SharedParentCheckFailedError(err)
   }
-  if (invites.length === 0) return { kind: 'own' }
+  if (invites.length === 0) return null
   const byRoot = new Map(invites.map((i) => [i.file_id, i]))
 
   // Walk up from the parent to the first folder shared with this user. An
   // own folder's chain ends at its root (parent null) without a match. A
   // failed lookup is no answer: it is never read as "own".
-  let current: string | null = parentId
-  let root: string | null = null
+  let current: string | null = folderId
   for (let depth = 0; current && depth < MAX_DEPTH; depth++) {
-    if (byRoot.has(current)) {
-      root = current
-      break
-    }
+    const invite = byRoot.get(current)
+    if (invite) return invite
     try {
       current = (await ports.getFile(current)).parent_id ?? null
     } catch (err) {
       throw new SharedParentCheckFailedError(err)
     }
   }
-  if (current && !root) throw new SharedParentCheckFailedError(new Error('folder chain too deep'))
-  if (!root) return { kind: 'own' }
+  if (current) throw new SharedParentCheckFailedError(new Error('folder chain too deep'))
+  return null
+}
 
-  const invite = byRoot.get(root)!
+export async function resolveParentUploadContext(
+  parentId: string | null | undefined,
+  masterKey: Uint8Array,
+  ports: SharedParentPorts = REAL_PORTS,
+): Promise<ParentUploadContext> {
+  const invite = parentId ? await incomingInviteAbove(parentId, ports) : null
+  if (!parentId || !invite) return { kind: 'own' }
+  const root = invite.file_id
   let format: FolderWrapFormat
   let folderKeys
   try {
