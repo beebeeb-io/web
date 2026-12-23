@@ -41,7 +41,7 @@ import { inferMimeFromName } from '../../lib/mime-from-name'
 import { getRemainingBytes } from '../../components/quota-warning'
 
 /** Where an upload goes. Kept with it: a retry can come after the person opened another folder. */
-interface UploadPlace {
+export interface UploadPlace {
   parentId: string | undefined
   /** The path the search index stores for it, "/" for the root. */
   path: string
@@ -54,8 +54,8 @@ export interface ResolvedUpload {
   conflictCreated?: boolean
   /** The version the person saw, when it was read from the server; else the listed one. */
   replaces?: ReplacedVersion
-  /** Where it goes, when that is not the open folder. */
-  place?: UploadPlace
+  /** Where it goes: the folder of the drop, not the one open when it is queued. */
+  place: UploadPlace
 }
 
 export interface FileUpload extends UploadPlace {
@@ -91,11 +91,10 @@ export interface FolderUpload extends UploadPlace {
 export type PendingUpload = FileUpload | FolderUpload
 
 export interface PendingConflictUpload {
-  /** `place` and `replaces` are set when an upload that was already queued asks again. */
-  conflicts: (ConflictItem & { place?: UploadPlace; replaces?: ReplacedVersion })[]
+  /** `replaces` is set when an upload that was already queued asks again. */
+  conflicts: (ConflictItem & { place: UploadPlace; replaces?: ReplacedVersion })[]
   autoVersioned: ResolvedUpload[]
-  nonConflicting: File[]
-  allFiles: File[]
+  nonConflicting: ResolvedUpload[]
 }
 
 export interface DriveUploadsParams {
@@ -113,7 +112,7 @@ export interface DriveUploadsParams {
   quotaLedgerRef: MutableRefObject<UploadQuotaLedger>
   pendingConflict: PendingConflictUpload | null
   setPendingConflict: Dispatch<SetStateAction<PendingConflictUpload | null>>
-  setDedupWarning: Dispatch<SetStateAction<DedupWarning | null>>
+  setDedupWarnings: Dispatch<SetStateAction<DedupWarning[]>>
   setRecentlyUploaded: Dispatch<SetStateAction<Set<string>>>
   markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   fetchFiles: () => Promise<void>
@@ -139,7 +138,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     quotaLedgerRef,
     pendingConflict,
     setPendingConflict,
-    setDedupWarning,
+    setDedupWarnings,
     setRecentlyUploaded,
     markTourStepDone,
     fetchFiles,
@@ -393,9 +392,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
     //
     // Checked against the ledger, not the raw exceedsQuota — storageUsage
     // is React state that only updates after a fetch/refresh completes, so
-    // a SECOND call to this function (e.g. the dedup-warning banner's
-    // "Upload anyway", which queues the confirmed file directly and routes
-    // the rest through handleFilesSelected moments later) would otherwise
+    // a SECOND call to this function (e.g. the "Upload" of a duplicate-file
+    // question, moments after the rest of its selection was queued) would otherwise
     // check against the exact same stale snapshot as the first call and
     // both could pass independently while together exceeding quota
     // (finding 2a). requiredQuotaBytes/the ledger's reserve() also clamp
@@ -466,7 +464,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         replaceFileId: r.replaceFileId,
         replaces: r.replaces ?? (listed && listedVersion(listed, externalDecryptedNames[listed.id])),
         conflictCreated: r.conflictCreated === true,
-        ...(r.place ?? currentPlace()),
+        ...r.place,
       }
       uploadFilesRef.current.set(uploadId, upload)
       void doEncryptedUpload(uploadId, upload)
@@ -482,36 +480,23 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
     // ─── Smart duplicate detection (session-based, pre-encryption) ────────
     // Hash each file with SHA-256 and check against files already uploaded
-    // this session. We check one duplicate at a time — if the user hits
-    // "Skip", we continue checking the rest. "Upload anyway" proceeds for
-    // that file and records the hash.
-    const toCheck = [...selectedFiles]
+    // this session. Only a duplicate waits for an answer; the rest goes on.
+    // Hashing takes a while and another folder can be opened meanwhile, so
+    // everything below keeps the place of the drop.
+    const place = currentPlace()
+    const folderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? 'All files'
     const cleared: File[] = []
-    for (const f of toCheck) {
-      let hash: string | null
-      try {
-        hash = await hashFile(f)
-      } catch {
-        // Hash failed (memory, permissions) — pass through without a check
-        cleared.push(f)
-        continue
-      }
-      if (hash === null) {
-        // File exceeds DEDUP_HASH_MAX_BYTES — skip the dedup check rather
-        // than buffer the whole file into memory (task 1544 finding 4).
-        cleared.push(f)
-        continue
-      }
-      const existing = checkDuplicate(hash)
-      if (existing) {
-        // Show the dedup banner for this file, passing every other file, checked
-        // or not, so both answers can still process them.
-        const otherFiles = toCheck.filter((x) => x !== f)
-        setDedupWarning({ file: f, hash, existingName: existing.name, otherFiles, parentId: currentParentId })
-        return
-      }
-      cleared.push(f)
+    const duplicates: DedupWarning[] = []
+    for (const f of selectedFiles) {
+      // No check when hashing fails (memory, permissions) or the file exceeds
+      // DEDUP_HASH_MAX_BYTES (null): never buffer a huge file whole (task 1544
+      // finding 4).
+      const hash = await hashFile(f).catch(() => null)
+      const existing = hash === null ? null : checkDuplicate(hash)
+      if (existing) duplicates.push({ file: f, existingName: existing.name, place, folderName })
+      else cleared.push(f)
     }
+    if (duplicates.length > 0) setDedupWarnings((prev) => [...prev, ...duplicates])
 
     // ─── Conflict detection ───────────────────────
     // Run whenever the vault is unlocked. buildNameToFileMap() only includes
@@ -520,46 +505,55 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // correct safe default; false conflicts are worse than missed conflicts here).
     if (isUnlocked) {
       const nameToFile = buildNameToFileMap()
-      const conflicts: ConflictItem[] = []
+      const conflicts: PendingConflictUpload['conflicts'] = []
       const autoVersioned: ResolvedUpload[] = []
-      const nonConflicting: File[] = []
+      const nonConflicting: ResolvedUpload[] = []
 
       for (const f of cleared) {
         const existing = nameToFile.get(f.name.toLowerCase())
         if (existing) {
           if (shouldAutoVersionUpload(existing, f)) {
-            autoVersioned.push({ file: f, replaceFileId: existing.id })
+            autoVersioned.push({ file: f, replaceFileId: existing.id, place })
           } else {
             const existingName = externalDecryptedNames[existing.id] ?? f.name
             conflicts.push({
               newFile: f,
               existingFileId: existing.id,
               existingName: existingName ?? f.name,
+              place,
             })
           }
         } else {
-          nonConflicting.push(f)
+          nonConflicting.push({ file: f, place })
         }
       }
 
       if (conflicts.length > 0) {
         // Pause only unresolved conflicts. Same-name, same-type changed files
         // are already resolved as version uploads.
-        setPendingConflict({ conflicts, autoVersioned, nonConflicting, allFiles: cleared })
+        // An earlier selection can still be waiting for its answer: add to it.
+        setPendingConflict((prev) => ({
+          conflicts: [...(prev?.conflicts ?? []), ...conflicts],
+          autoVersioned: [...(prev?.autoVersioned ?? []), ...autoVersioned],
+          nonConflicting: [...(prev?.nonConflicting ?? []), ...nonConflicting],
+        }))
         return
       }
 
       if (autoVersioned.length > 0) {
-        queueResolvedUploads([
-          ...nonConflicting.map((f) => ({ file: f })),
-          ...autoVersioned,
-        ])
+        queueResolvedUploads([...nonConflicting, ...autoVersioned])
         return
       }
     }
 
     // ─── No conflicts — queue immediately ─────────
-    queueResolvedUploads(cleared.map((f) => ({ file: f })))
+    queueResolvedUploads(cleared.map((f) => ({ file: f, place })))
+  }
+
+  /** The answer to one duplicate-file question; the others keep waiting. */
+  function handleDedupAnswer(warning: DedupWarning, upload: boolean) {
+    setDedupWarnings((prev) => prev.filter((w) => w !== warning))
+    if (upload) queueResolvedUploads([{ file: warning.file, place: warning.place }])
   }
 
   // ─── Conflict dialog resolution ──────────────────
@@ -569,7 +563,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     const { conflicts, autoVersioned, nonConflicting } = pendingConflict
     setPendingConflict(null)
     queueResolvedUploads([
-      ...nonConflicting.map((f) => ({ file: f })),
+      ...nonConflicting,
       ...autoVersioned,
       ...conflicts.map((c) => ({
         file: c.newFile,
@@ -595,13 +589,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
         .filter(Boolean)
         .map((n) => (n as string).toLowerCase()),
     )
-    // An upload that asks again can belong to a folder that is not open now.
-    for (const c of conflicts) if (c.replaces) existingNames.add(c.existingName.toLowerCase())
+    // The files can belong to a folder that is not open now.
+    for (const c of conflicts) existingNames.add(c.existingName.toLowerCase())
     // Track names already assigned in this batch to prevent duplicates.
     const usedInBatch = new Set<string>()
 
     const resolved = [
-      ...nonConflicting.map((f) => ({ file: f })),
+      ...nonConflicting,
       ...autoVersioned,
       ...conflicts.map((c) => {
         const finalName = getUniqueName(c.newFile.name, existingNames, usedInBatch)
@@ -632,7 +626,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
     setPendingConflict((prev) => prev
       ? { ...prev, conflicts: [...prev.conflicts, conflict] }
-      : { conflicts: [conflict], autoVersioned: [], nonConflicting: [], allFiles: [file] })
+      : { conflicts: [conflict], autoVersioned: [], nonConflicting: [] })
     showToast({
       icon: 'upload',
       title: 'Not uploaded yet',
@@ -1164,7 +1158,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     handleConflictReplace,
     handleConflictKeepBoth,
     handleConflictCancel,
-    queueResolvedUploads,
+    handleDedupAnswer,
     handleFileDownload,
   }
 }

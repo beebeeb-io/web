@@ -78,7 +78,6 @@ import {useSearchIndex} from '../hooks/use-search-index'
 
 
 
-import {recordUpload} from '../lib/upload-dedup'
 
 
 
@@ -293,8 +292,8 @@ export function Drive() {
   const [showShortcuts, setShowShortcuts] = useState(false)
 
   // ─── Dedup banner state ──────────────────────────────
-  // Shows when a file whose hash was already uploaded this session is selected.
-  const [dedupWarning, setDedupWarning] = useState<DedupWarning | null>(null)
+  // One question per selected file whose hash was already uploaded this session.
+  const [dedupWarnings, setDedupWarnings] = useState<DedupWarning[]>([])
 
   // ─── Storage quota state (from shared DriveDataContext) ──────────────────
   const storageUsage: StorageUsage | null = driveUsage
@@ -555,17 +554,17 @@ export function Drive() {
     }
   }, [storageUsage])
 
-  // Warn before leaving if uploads are still in flight
+  // Warn before leaving if uploads are still in flight or wait for an answer
   useEffect(() => {
     const hasActive = uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')
-    if (!hasActive) return
+    if (!hasActive && dedupWarnings.length === 0 && !pendingConflict) return
     const handler = (e: BeforeUnloadEvent) => {
       e.preventDefault()
       e.returnValue = ''
     }
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
-  }, [uploads])
+  }, [uploads, dedupWarnings, pendingConflict])
 
   // Check for pending admin approvals on mount (incoming invites come from context)
   useEffect(() => {
@@ -686,7 +685,7 @@ export function Drive() {
     handleConflictReplace,
     handleConflictKeepBoth,
     handleConflictCancel,
-    queueResolvedUploads,
+    handleDedupAnswer,
     handleFileDownload,
   } = useDriveUploads({
     keys,
@@ -703,7 +702,7 @@ export function Drive() {
     quotaLedgerRef,
     pendingConflict,
     setPendingConflict,
-    setDedupWarning,
+    setDedupWarnings,
     setRecentlyUploaded,
     markTourStepDone,
     // An upload can end after another folder was opened: refresh that one.
@@ -986,26 +985,8 @@ export function Drive() {
           }}
           loadError={loadError}
           onRetryLoad={fetchFiles}
-          dedupWarning={dedupWarning}
-          openFolderId={currentParentId}
-          onDedupUpload={() => {
-            if (!dedupWarning) return
-            const { file, hash, otherFiles } = dedupWarning
-            setDedupWarning(null)
-            // Mark as already-acknowledged so it won't re-trigger
-            recordUpload(hash, file.name)
-            // Queue this file directly (skip dedup for it — already confirmed)
-            queueResolvedUploads([{ file }])
-            // Check remaining files through the normal pipeline
-            if (otherFiles.length > 0) void guardedFilesSelected(otherFiles)
-          }}
-          onDedupSkip={() => {
-            if (!dedupWarning) return
-            const { otherFiles } = dedupWarning
-            setDedupWarning(null)
-            // Skip this file and continue with remaining
-            if (otherFiles.length > 0) void guardedFilesSelected(otherFiles)
-          }}
+          dedupWarnings={dedupWarnings}
+          onDedupAnswer={handleDedupAnswer}
           storageUsage={storageUsage}
           accountState={driveAccountDocument?.account?.state}
           subscription={drivePlanDetails.subscription}

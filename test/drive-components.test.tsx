@@ -35,10 +35,8 @@ const banners: DriveBannersProps = {
   onDismissPaused: () => {},
   loadError: null,
   onRetryLoad: () => {},
-  dedupWarning: null,
-  openFolderId: undefined,
-  onDedupUpload: () => {},
-  onDedupSkip: () => {},
+  dedupWarnings: [],
+  onDedupAnswer: () => {},
   storageUsage: null,
   accountState: 'ok',
   subscription: null,
@@ -98,16 +96,18 @@ describe('DriveBanners', () => {
     const out = html(
       <DriveBanners
         {...banners}
-        dedupWarning={{ file: new File([], 'a.txt'), hash: 'h', existingName: 'a (1).txt', otherFiles: [], parentId: undefined }}
+        dedupWarnings={[{ file: new File([], 'a.txt'), existingName: 'a (1).txt', place: { parentId: undefined, path: '/' }, folderName: 'All files' }]}
       />,
     )
     expect(out).toContain('a (1).txt')
   })
 
-  test('the dedup warning only asks in the folder the files were dropped in', () => {
-    const dedupWarning = { file: new File([], 'a.txt'), hash: 'h', existingName: 'a (1).txt', otherFiles: [], parentId: 'folder-a' }
-    expect(html(<DriveBanners {...banners} dedupWarning={dedupWarning} openFolderId="folder-b" />)).not.toContain('a (1).txt')
-    expect(html(<DriveBanners {...banners} dedupWarning={dedupWarning} openFolderId="folder-a" />)).toContain('a (1).txt')
+  test('every waiting dedup question is shown, with the folder its file goes to', () => {
+    const question = (name: string, folderName: string) => ({
+      file: new File([], name), existingName: name, place: { parentId: folderName, path: `/${folderName}` }, folderName,
+    })
+    const out = html(<DriveBanners {...banners} dedupWarnings={[question('a.txt', 'Holiday'), question('b.txt', 'Work')]} />)
+    for (const text of ['a.txt', 'Holiday', 'b.txt', 'Work']) expect(out).toContain(text)
   })
 
   test('the folder suggestion only appears at the root', () => {

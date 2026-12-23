@@ -6,10 +6,10 @@ import { requiredQuotaBytes, exceedsQuota, UploadQuotaLedger, type QuotaCheckIte
 // isolation against a single stale snapshot of `storageUsage`:
 //
 // (2a) The check runs PER INVOCATION against storageUsage, which only
-// updates after a fetch/refresh completes. The dedup-warning banner's
-// "Upload anyway" path calls queueResolvedUploads TWICE for one selection
-// (queueResolvedUploads([{file}]) for the confirmed file, then
-// handleFilesSelected(otherFiles) for the rest) — both calls can each
+// updates after a fetch/refresh completes. A selection with a duplicate
+// in it calls queueResolvedUploads TWICE (once for the files that are no
+// duplicate, once when the duplicate-file question is answered with
+// "Upload") — both calls can each
 // independently pass their own check against the SAME stale baseline, and
 // together exceed the real remaining quota. Fix: a local "reserved bytes"
 // ledger that persists across invocations until each upload settles.
@@ -112,20 +112,20 @@ describe('UploadQuotaLedger — reservations persist across invocations (finding
     expect(ledger.reservedBytes).toBe(100)
   })
 
-  // The exact finding-2a repro: dedup banner's "Upload anyway" queues one
-  // file directly, then routes the rest through handleFilesSelected --
+  // The exact finding-2a repro: the files that are no duplicate are
+  // queued at once, the duplicate when its question is answered with "Upload" --
   // TWO separate queueResolvedUploads calls, both checked against the same
   // stale `remaining` before either upload has settled.
   test('a second call sees the first call\'s still-in-flight reservation and is correctly blocked', () => {
     const ledger = new UploadQuotaLedger()
     const remaining = 150
 
-    // First call: confirmed dedup file, 100 bytes. Fits alone.
+    // First call: the files that are no duplicate, 100 bytes. Fits alone.
     const firstBatch: QuotaCheckItem[] = [{ sizeBytes: 100 }]
     expect(ledger.wouldExceed(firstBatch, remaining)).toBe(false)
     ledger.reserve('upload-1', firstBatch[0])
 
-    // Second call: the "rest" of the selection, arrives before the first
+    // Second call: the confirmed duplicate, arrives before the first
     // upload has settled (storageUsage is still the SAME stale snapshot).
     // 100 (already reserved) + 80 (this batch) = 180 > 150 remaining.
     const secondBatch: QuotaCheckItem[] = [{ sizeBytes: 80 }]

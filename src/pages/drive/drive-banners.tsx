@@ -3,18 +3,17 @@ import { BBButton, Icon } from '@beebeeb/shared'
 import type { StorageUsage, Subscription } from '../../lib/api'
 import { StorageFullBanner } from '../../components/upgrade-nudge-modal'
 import type { UploadState } from '../../lib/upload-resume'
+import type { UploadPlace } from './use-drive-uploads'
 
 export interface DedupWarning {
   /** The file that looks like a duplicate */
   file: File
-  /** Hash used to look it up */
-  hash: string
   /** Name of the previously uploaded file */
   existingName: string
-  /** Every other file of the same selection; they go on whichever answer is given */
-  otherFiles: File[]
-  /** The folder they were dropped in. The question waits there: the answer uploads into the open folder. */
-  parentId: string | undefined
+  /** Where it was dropped: it uploads there, whichever folder is open at the answer. */
+  place: UploadPlace
+  /** Name of that folder, for the question. */
+  folderName: string
 }
 
 export type FolderSuggestion = { type: 'images'; count: number } | { type: 'pdfs'; count: number }
@@ -25,10 +24,8 @@ export interface DriveBannersProps {
   onDismissPaused: () => void
   loadError: string | null
   onRetryLoad: () => void
-  dedupWarning: DedupWarning | null
-  openFolderId: string | undefined
-  onDedupUpload: () => void
-  onDedupSkip: () => void
+  dedupWarnings: DedupWarning[]
+  onDedupAnswer: (warning: DedupWarning, upload: boolean) => void
   storageUsage: StorageUsage | null
   accountState: string | undefined
   subscription: Subscription | null | undefined
@@ -51,10 +48,8 @@ export function DriveBanners({
   onDismissPaused,
   loadError,
   onRetryLoad,
-  dedupWarning,
-  openFolderId,
-  onDedupUpload,
-  onDedupSkip,
+  dedupWarnings,
+  onDedupAnswer,
   storageUsage,
   accountState,
   subscription,
@@ -118,36 +113,40 @@ export function DriveBanners({
           </div>
         )}
 
-        {/* Duplicate file warning banner */}
-        {dedupWarning && dedupWarning.parentId === openFolderId && (
-          <div className="px-5 py-2.5 border-b border-amber/40 bg-amber-bg/50 flex items-start gap-3 text-sm">
-            <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
-            <span className="flex-1 text-ink">
-              <span className="font-medium">
-                &apos;{dedupWarning.file.name}&apos;
-              </span>{' '}
-              looks like a file you already uploaded
-              {dedupWarning.existingName !== dedupWarning.file.name && (
-                <> (as &apos;{dedupWarning.existingName}&apos;)</>
-              )}
-              . Upload anyway?
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <BBButton
-                size="sm"
-                variant="amber"
-                onClick={onDedupUpload}
-              >
-                Upload
-              </BBButton>
-              <BBButton
-                size="sm"
-                variant="ghost"
-                onClick={onDedupSkip}
-              >
-                Skip
-              </BBButton>
-            </div>
+        {/* Duplicate file questions, in every folder: each names the folder it uploads to */}
+        {dedupWarnings.length > 0 && (
+          <div className="max-h-[40vh] overflow-y-auto shrink-0">
+            {dedupWarnings.map((warning, i) => (
+              <div key={i} className="px-5 py-2.5 border-b border-amber/40 bg-amber-bg/50 flex items-start gap-3 text-sm">
+                <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
+                <span className="flex-1 text-ink">
+                  <span className="font-medium">
+                    &apos;{warning.file.name}&apos;
+                  </span>{' '}
+                  looks like a file you already uploaded
+                  {warning.existingName !== warning.file.name && (
+                    <> (as &apos;{warning.existingName}&apos;)</>
+                  )}
+                  . Upload it to &apos;{warning.folderName}&apos; anyway?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <BBButton
+                    size="sm"
+                    variant="amber"
+                    onClick={() => onDedupAnswer(warning, true)}
+                  >
+                    Upload
+                  </BBButton>
+                  <BBButton
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => onDedupAnswer(warning, false)}
+                  >
+                    Skip
+                  </BBButton>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
