@@ -1,0 +1,97 @@
+/**
+ * The last step before the payment page when somebody buys outside the billing page (pricing, the
+ * storage prompt): the same billing details step the upgrade dialog and /choose-plan use, with
+ * what is charged and when. It never talks to the checkout itself; `start` does.
+ */
+import { Icon, type Subscription } from '@beebeeb/shared'
+import { useFocusTrap } from '../hooks/use-focus-trap'
+import { formatEuros } from '../lib/billing/money'
+import { formatDocumentDate } from '../lib/format'
+import { firstChargeAfterTrial, replacesPaidPlan } from '../lib/pricing-action'
+import { BillingInfoStep } from './billing/BillingInfoStep'
+
+interface CheckoutDialogProps {
+  /** Names the purchase, like the button that opened it: "Upgrade to Pro". */
+  title: string
+  planId: string
+  planName: string
+  cycle: 'monthly' | 'yearly'
+  /** Catalogue price for the whole cycle, in euros. */
+  price: number
+  subscription: Subscription | null
+  /** What an applied promo code does to the price, in the server's words. */
+  promoSchedule?: string
+  onClose: () => void
+  /** Runs once the billing details are saved. What it throws is shown under the form. */
+  start: () => Promise<void>
+}
+
+export function CheckoutDialog({
+  title,
+  planId,
+  planName,
+  cycle,
+  price,
+  subscription,
+  promoSchedule,
+  onClose,
+  start,
+}: CheckoutDialogProps) {
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(true)
+  const unit = cycle === 'yearly' ? 'year' : 'month'
+  const trialEnd = firstChargeAfterTrial(subscription)
+  const note = [
+    promoSchedule ? `With your code: ${promoSchedule.replace(/\.$/, '')}.` : '',
+    trialEnd
+      ? `First charged on ${formatDocumentDate(trialEnd)}, when your trial ends, then every ${unit} until you cancel.`
+      : `Charged today, then every ${unit} until you cancel.`,
+    !trialEnd && replacesPaidPlan(subscription)
+      ? 'A new period starts today. Time left on your current plan is not credited.'
+      : '',
+  ].filter(Boolean).join(' ')
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center">
+      <div className="absolute inset-0 bg-ink/40" onClick={onClose} />
+      <div
+        ref={focusTrapRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        data-testid="checkout-dialog"
+        className="relative w-full max-w-[600px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 max-h-[90vh] overflow-y-auto"
+      >
+        <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line sticky top-0 bg-paper z-10">
+          <h3 className="text-base font-bold">{title}</h3>
+          <span className="font-mono text-[12px] text-ink-3">
+            {formatEuros(price)} / {unit}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="ml-auto text-ink-3 hover:text-ink transition-colors"
+          >
+            <Icon name="x" size={16} />
+          </button>
+        </div>
+        <div className="p-[22px]">
+          <BillingInfoStep
+            planId={planId}
+            planName={planName}
+            cycle={cycle}
+            netCentsFallback={Math.round(price * 100)}
+            onProceed={start}
+            onBack={onClose}
+            summaryNote={note}
+            footnote={
+              trialEnd
+                ? 'Next: confirm your payment method at Mollie. Nothing is charged today, apart from a €0.01 check if you use iDEAL.'
+                : 'Next: choose your payment method at Mollie.'
+            }
+          />
+        </div>
+      </div>
+    </div>
+  )
+}

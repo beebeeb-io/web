@@ -29,6 +29,21 @@ export function isSamePlanActiveError(err: unknown): err is ApiError {
   return err instanceof ApiError && err.status === 409 && err.code === SAME_PLAN_ACTIVE_CODE
 }
 
+/** The server's code when the plan being bought is the one with an open amount. Nothing was charged. */
+export const PAYMENT_OVERDUE_CODE = 'payment_overdue'
+
+/** Where an open amount is paid: the billing page starts the payment itself. */
+export const PAY_OPEN_AMOUNT_PATH = '/billing?confirm_payment=1'
+
+/** True when `err` refuses the purchase because an earlier payment is still open. */
+export function isPaymentOverdueError(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.status === 409 && err.code === PAYMENT_OVERDUE_CODE
+}
+
+export function paymentOverdueMessage(err: ApiError): string {
+  return err.message || 'Your last payment did not go through. Pay the open amount on the Billing page.'
+}
+
 /**
  * Grounded copy for the same-plan 409. The server's own message already names
  * the exact plan + cycle and where to manage it — that IS the friendly copy,
@@ -43,17 +58,24 @@ export function samePlanConflictMessage(err: ApiError): string {
  * `status='active'` — i.e. the checkout this CTA would start is the exact
  * purchase the server guard refuses. Strict slug equality both sides (the
  * legacy `personal` alias never matches a `basic` card, mirroring the
- * server's raw-slug comparison). Only `active` matches: a trialing or
- * cancelled row must keep its checkout CTA (the server passes those through).
+ * server's raw-slug comparison). `active` matches, and so does a trial that
+ * turns into this plan by itself: there is nothing left to buy. Any other
+ * trialing or cancelled row keeps its checkout CTA (the server passes those through).
  */
 export function isCurrentPlanCycle(
-  subscription: Pick<Subscription, 'plan' | 'billing_cycle' | 'status'> | null | undefined,
+  subscription:
+    | (Pick<Subscription, 'plan' | 'billing_cycle' | 'status'> & Partial<Pick<Subscription, 'trial_auto_converts'>>)
+    | null
+    | undefined,
   planId: string,
   cycle: string,
 ): boolean {
+  const running =
+    subscription?.status === 'active' ||
+    (subscription?.status === 'trialing' && subscription.trial_auto_converts === true)
   return (
-    subscription?.status === 'active' &&
-    subscription.plan === planId &&
+    running &&
+    subscription?.plan === planId &&
     subscription.billing_cycle === cycle
   )
 }

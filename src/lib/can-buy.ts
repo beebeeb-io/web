@@ -34,14 +34,16 @@ type HeldPlanFields = Pick<Subscription, 'plan' | 'status' | 'account_state' | '
 
 /**
  * Whether the account already holds a running plan paid here, so buying is a change to it. A trial
- * without a payment method counts as held only when the server says the web bills it.
+ * without a payment method counts as held only when the server says the web bills it. A loaded
+ * subscription on Free that the server calls ours is a Free plan we granted: a purchase replaces it.
  */
 export function holdsWebPlan(
   sub: HeldPlanFields | null | undefined,
   access: PurchaseAccess,
   noCardTrial = false,
 ): boolean {
-  if (!sub || noCardTrial || (sub.plan ?? 'free') === 'free') return false
+  if (!sub || noCardTrial) return false
+  if ((sub.plan ?? 'free') === 'free') return access.kind === 'web'
   if (sub.status === 'cancelled' || resolveAccountState(sub) !== 'ok') return false
   const trialWithoutMandate = sub.status === 'trialing' && sub.trial_auto_converts !== true
   return !trialWithoutMandate || access.kind === 'web'

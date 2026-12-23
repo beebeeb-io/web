@@ -205,10 +205,13 @@ export interface PricingPlanDef {
   priceMonthly: number
   /** Monthly equivalent price when billed yearly (annual total / 12) */
   priceYearly: number
+  /** What is charged once a year when billed yearly */
+  yearlyTotal: number
   seat: string | null
   note: string
   storage: string
   perTb?: string
+  /** The button for a visitor. A signed-in account gets its own (`lib/pricing-action.ts`). */
   cta: string
   ctaVariant: 'amber' | 'default' | 'ghost'
   highlight?: boolean
@@ -228,8 +231,9 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
     name: PLANS.starter.label,
     priceMonthly: PLANS.starter.priceMonthly,
     priceYearly: Math.round((PLANS.starter.priceYearly / 12) * 100) / 100,
+    yearlyTotal: PLANS.starter.priceYearly,
     seat: '/ month',
-    note: '100 GB · 14-day free trial',
+    note: '100 GB',
     storage: '100 GB',
     cta: 'Start 14-day trial',
     ctaVariant: 'default',
@@ -249,8 +253,9 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
     name: PLANS.basic.label,
     priceMonthly: PLANS.basic.priceMonthly,
     priceYearly: Math.round((PLANS.basic.priceYearly / 12) * 100) / 100,
+    yearlyTotal: PLANS.basic.priceYearly,
     seat: '/ month',
-    note: '200 GB · 14-day free trial',
+    note: '200 GB',
     storage: '200 GB',
     cta: 'Start 14-day trial',
     ctaVariant: 'default',
@@ -270,6 +275,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
     name: PLANS.pro.label,
     priceMonthly: PLANS.pro.priceMonthly,
     priceYearly: Math.round((PLANS.pro.priceYearly / 12) * 100) / 100,
+    yearlyTotal: PLANS.pro.priceYearly,
     seat: '/ month',
     // Pro is a 1 TB base; storage is add-on driven at a FLAT €10.99/TB (not
     // base/5 — pricing v2 dropped the 5 TB base). Since the 2026-09-29
@@ -301,6 +307,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
     name: PLANS.business.label,
     priceMonthly: PLANS.business.priceMonthly,
     priceYearly: Math.round((PLANS.business.priceYearly / 12) * 100) / 100,
+    yearlyTotal: PLANS.business.priceYearly,
     seat: '/ month',
     note: '5 TB · 2 seats included',
     storage: '5 TB',
@@ -317,6 +324,7 @@ export const PRICING_PAGE_PLANS: PricingPlanDef[] = [
       { label: `Add seats at €${USER_ADDON_EUR_PER_SEAT}/user` },
       { label: 'Shared folders · team management' },
       { label: 'Beebeeb Pass, synced' },
+      { label: 'Priority support' },
     ],
   },
 ]

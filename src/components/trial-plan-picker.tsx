@@ -9,7 +9,9 @@
 
 import { Icon } from '@beebeeb/shared'
 import type { BillingCycle } from '../lib/plan-intent'
+import { formatEuros } from '../lib/billing/money'
 import {
+  CARD_TRIAL_CAP_LABEL,
   TRIAL_METHOD_COPY,
   formatEur,
   type TrialMethod,
@@ -53,13 +55,13 @@ export function CycleToggle({
             aria-checked={active}
             data-testid={`trial-cycle-${c}`}
             onClick={() => onChange(c)}
-            className={`px-3.5 py-1 rounded-full text-[12px] flex items-center gap-1.5 transition-all cursor-pointer ${
+            className={`px-2.5 sm:px-3.5 py-1 rounded-full text-[12px] whitespace-nowrap flex items-center gap-1.5 transition-all cursor-pointer ${
               active ? 'bg-paper shadow-1 text-ink font-semibold' : 'text-ink-3 hover:text-ink-2 font-medium'
             }`}
           >
             {c === 'monthly' ? 'Monthly' : 'Yearly'}
             {c === 'yearly' && (
-              <span className="inline-flex items-center px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
+              <span className="inline-flex items-center whitespace-nowrap px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
                 2 months free
               </span>
             )}
@@ -93,7 +95,7 @@ export function TrialPlanPicker({
 }) {
   return (
     <div data-testid="trial-plan-picker">
-      <div className="flex items-center justify-between gap-3 mb-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-2">
         <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">{label}</div>
         <CycleToggle cycle={cycle} onChange={onCycleChange} />
       </div>
@@ -101,7 +103,7 @@ export function TrialPlanPicker({
         {options.map((o) => {
           const active = o.id === plan
           const price = cycle === 'yearly' ? o.priceYearly : o.priceMonthly
-          const saved = Math.round(o.priceMonthly * 12 - o.priceYearly)
+          const saved = o.priceMonthly * 12 - o.priceYearly
           return (
             <button
               key={o.id}
@@ -130,9 +132,11 @@ export function TrialPlanPicker({
                 <span className="block text-[11px] text-ink-3 mt-0.5">
                   {noCard
                     ? `Try it for ${o.trialDays} days. Nothing is billed.`
-                    : `${o.trialDays} days free, then billed ${cycle === 'yearly' ? 'yearly' : 'monthly'}`}
-                  {cycle === 'yearly' && saved > 0 && (
-                    <span className="text-amber-deep font-medium"> · save {formatEur(saved)}/year</span>
+                    : price === 0
+                      ? 'Free right now, no trial needed.'
+                      : `${o.trialDays} days free, up to ${CARD_TRIAL_CAP_LABEL}, then billed ${cycle === 'yearly' ? 'yearly' : 'monthly'}`}
+                  {cycle === 'yearly' && saved >= 0.01 && (
+                    <span className="text-amber-deep font-medium"> · save {formatEuros(saved)}/year</span>
                   )}
                 </span>
               </span>

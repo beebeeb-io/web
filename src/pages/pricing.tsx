@@ -16,19 +16,29 @@ import {
   type Plan,
   type PromoQuote,
 } from '../lib/api'
+import { CheckoutDialog } from '../components/checkout-dialog'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
 import { useDriveData } from '../lib/drive-data-context'
 import { handleBillingResetTestMode } from '../lib/billing-reset'
-import { isSamePlanActiveError, samePlanConflictMessage, isCurrentPlanCycle } from '../lib/checkout-same-plan'
+import {
+  PAY_OPEN_AMOUNT_PATH,
+  isPaymentOverdueError,
+  isSamePlanActiveError,
+  paymentOverdueMessage,
+  samePlanConflictMessage,
+} from '../lib/checkout-same-plan'
 import { setPendingCheckout, makePreState } from '../lib/pending-checkout'
-import { PRICING_PAGE_PLANS, MARKETED_PLAN_SLUGS, type PricingPlanDef } from '../lib/plan-constants'
+import { PRICING_PAGE_PLANS, MARKETED_PLAN_SLUGS, STORAGE_ADDON_EUR_PER_TB, type PricingPlanDef } from '../lib/plan-constants'
 import { ensureWasm, deriveAddonAwarePriceDisplay } from '../lib/plan-pricing'
 import { choosePlanPath, isTrialPlanSlug } from '../lib/trial-checkout'
-import { resolveAccountState } from '../lib/account-state'
+import { PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { formatEuros } from '../lib/billing/money'
+import { pricingAction, type PricingAction } from '../lib/pricing-action'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
 import { useCanBuy } from '../hooks/use-can-buy'
 import { holdsWebPlan, purchaseGate, type PurchaseGate } from '../lib/can-buy'
-import { noCardTrialStatus } from '../lib/no-card-trial'
+import { cardTrialView, noCardTrialStatus, trialOfferView } from '../lib/no-card-trial'
 
 type BillingCycle = 'monthly' | 'yearly'
 
@@ -57,11 +67,11 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Can I switch plans or cancel at any time?',
-    a: 'Yes. Upgrades take effect immediately with pro-rated billing. Downgrades apply at the end of your current period. Cancel anytime from Settings — no retention calls, no dark patterns.',
+    a: 'Yes. An upgrade starts right away: you pay the full price of the new plan and a new period begins. Time left on your old plan is not credited. A downgrade starts at the end of your current period. You can cancel any time from Settings. When a paid plan ends, your files stay read-only for 60 days before they are deleted.',
   },
   {
     q: 'What happens to my files if I downgrade?',
-    a: 'Your files stay encrypted and accessible. If you exceed the storage limit of your new plan, you can still download everything — you just cannot upload new files until you are under the limit.',
+    a: 'Your files stay as they are. If you store more than the new plan holds, free up space first; then you can switch. We never delete files to make a switch fit.',
   },
   {
     q: 'Where is my data stored?',
@@ -85,10 +95,10 @@ const faqItems: FaqItem[] = [
   },
 ]
 
-/** Annual saving vs paying monthly. priceYearly is the per-month equivalent. */
+/** Annual saving vs paying monthly. */
 function yearlySavings(plan: PlanDef): number {
-  if (plan.priceMonthly === 0 || plan.priceYearly === 0) return 0
-  return Math.round((plan.priceMonthly - plan.priceYearly) * 12)
+  if (plan.priceMonthly === 0 || plan.yearlyTotal === 0) return 0
+  return plan.priceMonthly * 12 - plan.yearlyTotal
 }
 
 function formatEur(n: number): string {
@@ -149,29 +159,28 @@ function PlanCard({
   cycle,
   onSelect,
   promoSchedule,
-  isCurrentPlan = false,
+  action,
   gate,
 }: {
   plan: PlanDef
   cycle: BillingCycle
-  onSelect: (id: string) => void
+  onSelect: (plan: PlanDef, action: PricingAction) => void
   /** Ready-to-display promo schedule sentence for this specific plan, if an applied code applies here. */
   promoSchedule?: string
-  /** Task 1707 — the signed-in user's subscription snapshot already IS this
-   * plan on THIS cycle (status='active'): the checkout this CTA would start is
-   * exactly what the server's same-plan guard refuses, so label it honestly
-   * instead of letting the server bounce the click. Flips back to a normal CTA
-   * when the cycle toggle moves off the user's current cycle. */
-  isCurrentPlan?: boolean
+  /** What the button does for this account on this cycle; its label says so. */
+  action: PricingAction
   /** Whether this account may buy here. A visitor is 'open': their button goes to sign-up. */
   gate: PurchaseGate
 }) {
-  // A label ("Current plan", "Notify me") is no purchase and always shows.
-  const sells = !plan.comingSoon && !isCurrentPlan
-  const checking = sells && gate === 'checking'
+  // A label ("Current plan", "Notify me") is no purchase and always shows. Neither is paying what
+  // is still open, unless Apple bills the account.
+  const label = plan.comingSoon || action.kind === 'current'
+  const checking = !label && gate === 'checking'
+  const usable = !label && (gate === 'open' || (action.kind === 'pay_open' && (gate === 'has_plan' || gate === 'unknown')))
+  const trialNote = !plan.comingSoon && !plan.perTb && (action.kind === 'signup' || action.kind === 'trial')
 
   const displayPrice =
-    cycle === 'yearly' && plan.priceYearly > 0
+    cycle === 'yearly' && plan.yearlyTotal > 0
       ? formatEur(plan.priceYearly)
       : formatEur(plan.priceMonthly)
 
@@ -211,11 +220,19 @@ function PlanCard({
             <span className="font-mono text-[11px] text-ink-3">{plan.seat}</span>
           )}
         </div>
-        <div data-testid="plan-note" className="text-[11px] text-ink-3 mt-1">{plan.note}</div>
-        {cycle === 'yearly' && saved > 0 && (
+        <div data-testid="plan-note" className="text-[11px] text-ink-3 mt-1">
+          {plan.note}{trialNote ? ' · 14-day free trial' : ''}
+        </div>
+        {cycle === 'yearly' && plan.yearlyTotal > 0 && !plan.comingSoon && (
+          <div data-testid="plan-yearly-total" className="text-[11px] text-ink-2 mt-1">
+            {formatEuros(plan.yearlyTotal)} billed once a year.
+            {plan.perTb && ` Extra storage ${formatEuros(STORAGE_ADDON_EUR_PER_TB * 12)} per TB a year.`}
+          </div>
+        )}
+        {cycle === 'yearly' && saved >= 0.01 && (
           <div className="mt-1.5">
             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-amber-bg text-amber-deep text-[10px] font-semibold font-mono">
-              Save €{saved} / year
+              Save {formatEuros(saved)} / year
             </span>
           </div>
         )}
@@ -237,7 +254,7 @@ function PlanCard({
         <Icon name="cloud" size={13} className="text-amber-deep" />
         <span className="font-mono text-xs font-medium">{plan.storage}</span>
         {plan.perTb && (
-          <span data-testid="plan-per-tb" className="ml-auto font-mono text-[10px] text-ink-4">{plan.perTb}</span>
+          <span data-testid="plan-per-tb" className="ml-auto font-mono text-[10px] text-ink-3">{plan.perTb} a month</span>
         )}
       </div>
 
@@ -259,15 +276,15 @@ function PlanCard({
       </div>
 
       <div className="mt-auto pt-2">
-        {(!sells || gate === 'open' || checking) && (
+        {(label || usable || checking) && (
           <BBButton
             variant={plan.ctaVariant}
             size="lg"
             className="w-full justify-center"
-            onClick={() => sells && gate === 'open' && onSelect(plan.id)}
-            disabled={!sells || checking}
+            onClick={() => usable && onSelect(plan, action)}
+            disabled={!usable}
           >
-            {isCurrentPlan ? 'Current plan' : checking ? 'Checking...' : plan.cta}
+            {action.kind !== 'current' && plan.comingSoon ? plan.cta : checking ? 'Checking...' : action.label}
           </BBButton>
         )}
       </div>
@@ -375,12 +392,17 @@ export function Pricing() {
     access,
     holdsWebPlan(heldSubscription, access, noCardTrialStatus(accountDocument) !== null),
   )
-  const subscriptionDecides = accountGate === 'has_plan' || accountGate === 'unknown'
+  // What a button does depends on the subscription too, so nothing sells before that is read.
   const gate: PurchaseGate = !isLoggedIn
     ? 'open'
-    : subscriptionDecides && !heldSubscription && !subscriptionSettled
+    : !heldSubscription && !subscriptionSettled
       ? 'checking'
       : accountGate
+  // The server's own word on trials wins: when it starts none for this account, no button offers one.
+  const trialOffer = trialOfferView(accountDocument)
+  const trialClosed =
+    trialOffer?.kind === 'unavailable' && trialOffer.reason !== 'email_unverified' && !cardTrialView(accountDocument)
+  const [checkout, setCheckout] = useState<{ plan: PlanDef; title: string } | null>(null)
   function recheckPurchase() {
     recheck()
     loadSubscription()
@@ -417,6 +439,7 @@ export function Pricing() {
       return {
         ...fp,
         ...display,
+        yearlyTotal: ap.price_yearly_eur,
       }
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps -- wasmVersion is a
@@ -489,47 +512,57 @@ export function Pricing() {
     if (promoInvalid) setPromoInvalid(false)
   }
 
-  async function handleSelect(planId: string) {
+  // Gate on the PER-PLAN quote, not just "some code is applied" — a promo
+  // code can be plan-restricted (see applyPromo above), and /promo/validate
+  // deliberately can't tell us why a code didn't quote for a given plan
+  // (anti-enumeration). If this specific plan never got a valid quote, treat
+  // checkout exactly like "no code applied" rather than forwarding a code
+  // the server would reject for a plan-mismatch reason.
+  const promoCodeFor = (planId: string) => (promoQuotes[planId] ? promoAppliedCode : null)
+  const priceFor = (plan: PlanDef) => (cycle === 'yearly' ? plan.yearlyTotal : plan.priceMonthly)
+  /** Nothing is charged for this plan now: its price is 0, or the code covers the first payments. */
+  const costsNothing = (plan: PlanDef) => priceFor(plan) === 0 || promoQuotes[plan.id]?.first_charge_cents === 0
+
+  function handleSelect(plan: PlanDef, action: PricingAction) {
     // Task 1471 — while the auth boot effect is still resolving, `user` (and
     // therefore `isLoggedIn`) is null regardless of what it will settle to,
-    // so neither branch below is trustworthy yet. Ignore the click rather
+    // so the action is not trustworthy yet. Ignore the click rather
     // than risk bouncing an about-to-be-recognized signed-in visitor to
-    // /signup — the exact bug this task fixes — for the sake of a window
-    // that's a single `getMe()` round trip at page load.
+    // /signup, for the sake of a window that's a single `getMe()` round trip.
     if (authLoading) return
-    if (planId === 'free') {
-      navigate(isLoggedIn ? '/' : '/signup')
-      return
+    switch (action.kind) {
+      case 'signup':
+        navigate(`/signup?plan=${plan.id}&cycle=${cycle}`)
+        return
+      case 'trial':
+        // Task 1037 — a trial starts in the chooser, never as a paid checkout.
+        if (isTrialPlanSlug(plan.id)) navigate(choosePlanPath({ plan: plan.id, cycle }, { fromBilling: true }))
+        return
+      case 'pay_open':
+        navigate(PAY_OPEN_AMOUNT_PATH)
+        return
+      case 'manage':
+        // Switching down, switching cycle and reactivating have their own steps there.
+        navigate(PAID_CHECKOUT_PATH)
+        return
+      case 'current':
+        return
+      case 'checkout':
+        if (costsNothing(plan)) {
+          // No payment, so no billing details to ask for.
+          void buy(plan).catch((err) => {
+            showToast({ icon: 'x', title: 'Could not activate the plan', description: userFriendlyError(err), danger: true })
+          })
+          return
+        }
+        setCheckout({ plan, title: action.label })
     }
-    if (!isLoggedIn) {
-      navigate(`/signup?plan=${planId}&cycle=${cycle}`)
-      return
-    }
-    if (gate !== 'open') return
-    // Gate on the PER-PLAN quote, not just "some code is applied" — a promo
-    // code can be plan-restricted (see applyPromo above), and /promo/validate
-    // deliberately can't tell us why a code didn't quote for a given plan
-    // (anti-enumeration). If this specific plan never got a valid quote, treat
-    // checkout exactly like "no code applied" rather than forwarding a code
-    // the server would reject for a plan-mismatch reason — that mismatch could
-    // otherwise surface as a differentiated error out of the catch below.
-    const promoCodeForThisPlan = promoQuotes[planId] ? promoAppliedCode : null
-    // Task 1037 — "Start 14-day trial" for a signed-in account that can still
-    // trial (never used one, not on a plan) goes through the trial-with-mandate
-    // chooser, not straight to a paid checkout. A promo code keeps the checkout
-    // path (the server may turn it into an extended trial itself).
-    if (
-      !promoCodeForThisPlan &&
-      isTrialPlanSlug(planId) &&
-      (heldSubscription?.status === 'cancelled' || (heldSubscription?.plan ?? 'free') === 'free' || resolveAccountState(heldSubscription) !== 'ok') &&
-      heldSubscription?.status !== 'trialing' &&
-      heldSubscription?.has_used_trial !== true
-    ) {
-      navigate(choosePlanPath({ plan: planId, cycle }, { fromBilling: true }))
-      return
-    }
+  }
+
+  /** Starts the purchase. What it throws is for the caller to show; every other end is handled here. */
+  async function buy(plan: PlanDef) {
     try {
-      const result = await startPlanCheckout(planId, cycle, promoCodeForThisPlan, heldSubscription)
+      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription)
       if ('trial' in result) {
         showToast({
           icon: 'check',
@@ -561,6 +594,8 @@ export function Pricing() {
       // showing "Checkout failed" for a subscription that no longer exists.
       const resetMessage = await handleBillingResetTestMode(err, { refreshPlanDetails })
       if (resetMessage) {
+        setCheckout(null)
+        loadSubscription()
         showToast({
           icon: 'info',
           title: 'Subscription reset',
@@ -568,35 +603,22 @@ export function Pricing() {
         })
         return
       }
-      // Task 1707 — the server refused a checkout for the exact plan+cycle the
-      // user already has active (same-plan re-purchase guard). Say so plainly
-      // instead of a generic "Checkout failed"; the plan card itself is
-      // already labelled/disabled as "Current plan" for this plan+cycle (see
-      // PlanCard below), so this only fires when the loaded subscription
-      // snapshot was stale or the user raced the state.
-      if (isSamePlanActiveError(err)) {
+      // Tasks 1707 — the server refused because this plan is already running, or has an amount
+      // open. Both mean the loaded snapshot was stale: say so plainly and read it again, so the
+      // card shows the right button for the rest of the visit.
+      const overdue = isPaymentOverdueError(err)
+      if (overdue || isSamePlanActiveError(err)) {
+        setCheckout(null)
         showToast({
           icon: 'info',
-          title: 'Already subscribed',
-          description: samePlanConflictMessage(err),
+          title: overdue ? 'You have an open amount' : 'Already subscribed',
+          description: overdue ? paymentOverdueMessage(err) : samePlanConflictMessage(err),
         })
-        // Task 1707 review #133-B — the 409 proves the loaded snapshot was
-        // stale: re-fetch the subscription so the Current-plan predicate
-        // disables the card for the rest of the visit, and refresh the shared
-        // plan details the same way the billing-reset path does. Best-effort —
-        // a failed refetch leaves the previous snapshot (the toast above has
-        // already said what happened).
-        getSubscription().then(setSubscription).catch(() => {})
+        loadSubscription()
         refreshPlanDetails()
         return
       }
-      showToast({
-        icon: 'x',
-        title: 'Checkout failed',
-        description:
-          err instanceof Error ? err.message : 'Could not start checkout',
-        danger: true,
-      })
+      throw err
     }
   }
 
@@ -626,7 +648,7 @@ export function Pricing() {
             <div className="inline-flex mt-5 p-[3px] bg-paper-2 border border-line rounded-full">
               <button
                 onClick={() => setCycle('monthly')}
-                className={`px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-all cursor-pointer ${
+                className={`px-3 sm:px-4 py-1.5 rounded-full text-[12.5px] font-semibold transition-all cursor-pointer ${
                   cycle === 'monthly'
                     ? 'bg-paper shadow-1 text-ink'
                     : 'text-ink-3 hover:text-ink-2'
@@ -636,14 +658,14 @@ export function Pricing() {
               </button>
               <button
                 onClick={() => setCycle('yearly')}
-                className={`px-4 py-1.5 rounded-full text-[12.5px] flex items-center gap-1.5 transition-all cursor-pointer ${
+                className={`px-3 sm:px-4 py-1.5 rounded-full text-[12.5px] flex items-center gap-1.5 transition-all cursor-pointer ${
                   cycle === 'yearly'
                     ? 'bg-paper shadow-1 text-ink font-semibold'
                     : 'text-ink-3 hover:text-ink-2'
                 }`}
               >
                 Yearly
-                <span className="inline-flex items-center px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
+                <span className="inline-flex items-center whitespace-nowrap px-1.5 py-px rounded-sm bg-amber-bg text-amber-deep text-[10px] font-bold font-mono tracking-wide">
                   2 months free
                 </span>
               </button>
@@ -710,7 +732,15 @@ export function Pricing() {
                   cycle={cycle}
                   onSelect={handleSelect}
                   promoSchedule={promoQuotes[p.id]?.description_schedule}
-                  isCurrentPlan={isCurrentPlanCycle(heldSubscription, p.id, cycle)}
+                  action={pricingAction({
+                    signedIn: isLoggedIn,
+                    sub: heldSubscription,
+                    trialClosed,
+                    plan: p,
+                    cycle,
+                    promo: !!promoCodeFor(p.id),
+                    free: costsNothing(p),
+                  })}
                   gate={gate}
                 />
               ))}
@@ -780,13 +810,26 @@ export function Pricing() {
 
         {/* Bottom CTA */}
         <div className="text-center pb-4">
-          <p className="text-[11.5px] text-ink-4">
+          <p className="text-[11.5px] text-ink-3">
             14-day free trial on Starter, Basic and Pro: without a card (10 GB, nothing is ever charged),
             or with a card or iDEAL (up to 25 GB, charged on day 15 unless you cancel).
             Operated by Initlabs B.V., Wijchen, Netherlands.
           </p>
         </div>
       </div>
+      {checkout && gate === 'open' && (
+        <CheckoutDialog
+          title={checkout.title}
+          planId={checkout.plan.id}
+          planName={checkout.plan.name}
+          cycle={cycle}
+          price={priceFor(checkout.plan)}
+          subscription={heldSubscription}
+          promoSchedule={promoQuotes[checkout.plan.id]?.description_schedule}
+          onClose={() => setCheckout(null)}
+          start={() => buy(checkout.plan)}
+        />
+      )}
     </div>
   )
 }

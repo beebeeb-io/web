@@ -4,6 +4,8 @@
  *
  * A failed request, an answer that takes too long, or an older server without `can_buy` ends as
  * 'unknown': no first purchase, a plain line and `recheck`. Show `PurchaseGateNotice` for those.
+ * That holds for the first answer only: when a later check fails, the last known answer stays, so
+ * an open purchase does not close under somebody's hands. The server refuses what it must.
  * Signed out there is nobody to ask for: the answer stays 'checking'.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -40,12 +42,18 @@ export function useCanBuy(): CanBuy {
       setAccess(next)
       setChecking(false)
     }
+    const failed = () => {
+      if (seq !== seqRef.current) return
+      if (timerRef.current) clearTimeout(timerRef.current)
+      setAccess((last) => (last.kind === 'checking' ? { kind: 'unknown' } : last))
+      setChecking(false)
+    }
     setChecking(true)
     if (timerRef.current) clearTimeout(timerRef.current)
-    timerRef.current = setTimeout(() => settle({ kind: 'unknown' }), ANSWER_TIMEOUT_MS)
+    timerRef.current = setTimeout(failed, ANSWER_TIMEOUT_MS)
     getAccountPlan().then(
       (plan) => settle(purchaseAccess(plan)),
-      () => settle({ kind: 'unknown' }),
+      failed,
     )
   }, [userId])
 
