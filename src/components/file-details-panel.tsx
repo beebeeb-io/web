@@ -196,25 +196,26 @@ function VersionsTab({
 
 // ─── Encrypted note section (server-synced, E2EE) ────────────────────────────
 
+const NOTE_NOT_OPENED = "This note could not be opened, so you can't change it now. Close these details and open them again."
+
 function EncryptedNoteSection({
   fileId,
   nameEncrypted,
-  noteEncrypted,
   writeTarget,
   getFileKey,
-  onNoteUpdated,
 }: {
   fileId: string
   /** The file's current `name_encrypted`: its pin decides how the note is sealed (task 1943). */
   nameEncrypted: string
-  noteEncrypted: string | null | undefined
   /** The row the note belongs to, for the write-time read-only check (SF-0002). */
   writeTarget: WriteTarget
   getFileKey: (id: string) => Promise<Uint8Array>
-  onNoteUpdated?: (fileId: string, noteEncrypted: string | null) => void
 }) {
   const { getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const [text, setText] = useState('')
+  /** The note as it is stored; null while it is not open. Only a change to it is saved. */
+  const [stored, setStored] = useState<string | null>(null)
+  const [openFailed, setOpenFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [refused, setRefused] = useState(false)
@@ -222,28 +223,29 @@ function EncryptedNoteSection({
   const [writeRefusal, setWriteRefusal] = useState<string | null>(null)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Decrypt the note on mount / when the file changes
+  const getFileKeyRef = useRef(getFileKey)
+  useEffect(() => { getFileKeyRef.current = getFileKey }, [getFileKey])
+
+  // The note comes from the server's row: a row built from the sync tree carries none.
   useEffect(() => {
-    setText('')
-    setSaved(false)
-    setRefused(false)
-    setWriteRefusal(null)
-    if (!noteEncrypted) return
     let cancelled = false
-    getFileKey(fileId)
-      .then(async (fileKey) => {
-        try {
-          // Core's note reader: the note subkey, then the legacy raw key, so
-          // notes stored before task 1943 keep opening.
-          const plain = await openFileNote(fileKey, noteEncrypted)
-          if (!cancelled) setText(plain)
-        } catch {
-          // Decryption failed — leave blank
-        }
-      })
-      .catch(() => { /* key not available */ })
+    setOpenFailed(false)
+    const open = async () => {
+      const { note_encrypted: sealed } = await getFile(fileId)
+      // Core's note reader: the note subkey, then the legacy raw key, so
+      // notes stored before task 1943 keep opening.
+      return sealed ? openFileNote(await getFileKeyRef.current(fileId), sealed) : ''
+    }
+    open().then(
+      (plain) => {
+        if (cancelled) return
+        setText(plain)
+        setStored(plain)
+      },
+      () => { if (!cancelled) setOpenFailed(true) },
+    )
     return () => { cancelled = true }
-  }, [fileId, noteEncrypted, getFileKey])
+  }, [fileId])
 
   // Clean up saved timer on unmount
   useEffect(() => {
@@ -253,14 +255,14 @@ function EncryptedNoteSection({
   }, [])
 
   const handleBlur = useCallback(async () => {
-    if (saving) return
+    if (saving || stored === null || text === stored) return
     setSaving(true)
     setRefused(false)
     setWriteRefusal(null)
     try {
       // SF-0002 round 2 (W4): the write-time read-only check runs before the
       // note is sealed or cleared (lib/file-note.ts writeFileNote).
-      const stored = await writeFileNote({
+      await writeFileNote({
         target: writeTarget,
         text,
         owner: { nameEncrypted },
@@ -268,7 +270,7 @@ function EncryptedNoteSection({
         residentUserId: getResidentUserId(),
         getFileKey,
       })
-      onNoteUpdated?.(fileId, stored)
+      setStored(text)
       setSaved(true)
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
       savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
@@ -281,7 +283,7 @@ function EncryptedNoteSection({
     } finally {
       setSaving(false)
     }
-  }, [fileId, nameEncrypted, text, saving, writeTarget, isUnlocked, getMasterKey, getResidentUserId, getFileKey, onNoteUpdated])
+  }, [nameEncrypted, text, stored, saving, writeTarget, isUnlocked, getMasterKey, getResidentUserId, getFileKey])
 
   return (
     <div className="px-xl pt-lg pb-lg border-b border-line">
@@ -293,9 +295,10 @@ function EncryptedNoteSection({
           rows={3}
           value={text}
           maxLength={254}
+          readOnly={stored === null}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => { void handleBlur() }}
-          placeholder="Add a note..."
+          placeholder={stored !== null ? 'Add a note...' : openFailed ? '' : 'Opening note...'}
           className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4"
           style={{ lineHeight: 1.5 }}
         />
@@ -311,6 +314,11 @@ function EncryptedNoteSection({
         <Icon name="lock" size={9} />
         {saving ? 'Saving...' : 'Encrypted · synced across devices'}
       </div>
+      {openFailed && (
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text">
+          {NOTE_NOT_OPENED}
+        </div>
+      )}
       {refused && (
         <div role="alert" className="mt-1.5 text-[10px] text-red-text">
           {UNVERIFIED_NOTE_OWNER_COPY}
@@ -342,7 +350,6 @@ export interface FileDetailsMeta {
   region?: string
   /** The file's (or folder's) current `name_encrypted`; the note writer reads its pin from it. */
   nameEncrypted: string
-  noteEncrypted?: string | null
   /** The listed row: a note write runs the SF-0002 write-time read-only check on it. */
   writeTarget: WriteTarget
 }
@@ -366,7 +373,6 @@ interface FileDetailsPanelProps {
   onVersionHistory?: () => void
   onPreview?: () => void
   isStarred?: boolean
-  onNoteUpdated?: (fileId: string, noteEncrypted: string | null) => void
 }
 
 function typeLabel(ext: string, mime: string | null): string {
@@ -426,7 +432,6 @@ export function FileDetailsPanel({
   onVersionHistory,
   onPreview,
   isStarred = false,
-  onNoteUpdated,
 }: FileDetailsPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState<'info' | 'versions'>('info')
@@ -808,12 +813,11 @@ export function FileDetailsPanel({
 
               {/* Encrypted note — synced server-side, decrypted with file key */}
               <EncryptedNoteSection
+                key={file.id}
                 fileId={file.id}
                 nameEncrypted={file.nameEncrypted}
-                noteEncrypted={file.noteEncrypted}
                 writeTarget={file.writeTarget}
                 getFileKey={getFileKey}
-                onNoteUpdated={onNoteUpdated}
               />
             </>
           )}

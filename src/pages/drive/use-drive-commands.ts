@@ -544,7 +544,6 @@ export function useDriveCommands(params: DriveCommandsParams) {
       region: undefined,
       nameEncrypted: file.name_encrypted,
       writeTarget: file,
-      noteEncrypted: file.note_encrypted ?? null,
     }
   }
 

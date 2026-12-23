@@ -1125,11 +1125,6 @@ export function Drive() {
           openPreview(file)
           setSelectedFileId(null)
         }}
-        onNoteUpdated={(fileId, encrypted) => {
-          setFiles((prev) =>
-            prev.map((f) => (f.id === fileId ? { ...f, note_encrypted: encrypted } : f)),
-          )
-        }}
         previewFile={previewFile}
         externalDecryptedNames={externalDecryptedNames}
         previewEditFileId={previewEditFileId}

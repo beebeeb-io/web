@@ -30,7 +30,6 @@ export interface DriveFileOverlaysProps {
   onTrashSelected: (file: DriveFile) => void
   onVersionHistorySelected: (file: DriveFile) => void
   onPreviewSelected: (file: DriveFile) => void
-  onNoteUpdated: (fileId: string, encrypted: string | null) => void
   previewFile: DriveFile | null
   externalDecryptedNames: Record<string, string | null>
   previewEditFileId: string | null
@@ -84,7 +83,6 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
     onTrashSelected,
     onVersionHistorySelected,
     onPreviewSelected,
-    onNoteUpdated,
     previewFile,
     externalDecryptedNames,
     previewEditFileId,
@@ -139,7 +137,6 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
         onTrash={() => selectedFile && onTrashSelected(selectedFile)}
         onVersionHistory={() => selectedFile && onVersionHistorySelected(selectedFile)}
         onPreview={() => selectedFile && onPreviewSelected(selectedFile)}
-        onNoteUpdated={onNoteUpdated}
       />
 
       {/* Full-screen file preview overlay */}
