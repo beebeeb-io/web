@@ -408,7 +408,7 @@ export function StorageFullBanner({ currentPlan, onUpgrade, subscription = null 
 
   return (
     <div
-      className="px-5 py-2.5 border-b border-amber/40 bg-amber flex items-center gap-3"
+      className="px-5 py-2.5 border-b border-amber/40 bg-amber [--color-amber-deep:var(--color-on-amber)] flex items-center gap-3"
       role="alert"
     >
       <Icon name="upload" size={13} className="text-on-amber shrink-0" />

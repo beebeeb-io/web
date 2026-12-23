@@ -851,7 +851,7 @@ export function ChoosePlan() {
         <div className="p-3.5 bg-ink text-paper rounded-md" data-testid="choose-plan-summary">
           <div className="flex items-baseline mb-0.5">
             <span className="text-[13px] opacity-70">Today</span>
-            <span className="font-mono text-base font-semibold text-amber ml-auto">{todayLabel}</span>
+            <span className="font-mono text-base font-semibold text-paper ml-auto">{todayLabel}</span>
           </div>
           <div className="text-[11px] opacity-60 mb-2">{todayCaption}</div>
           <div className="flex items-baseline border-t border-paper/15 pt-2">
