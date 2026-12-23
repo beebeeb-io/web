@@ -1,7 +1,16 @@
 // Pure helpers for the account-delete second-factor step.
+import { ApiError } from '@beebeeb/shared'
 
 export function isPlausibleSecondFactorCode(code: string): boolean {
   return /^\d{6}$|^\d{8}$/.test(code.trim())
+}
+
+/**
+ * A plan renews through Apple and the person can go on after reading so. A server that does not send
+ * `can_continue` refuses such a delete for good: its own message is shown then.
+ */
+export function storeRenewalAsksFirst(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'managed_by_apple' && err.details?.can_continue === true
 }
 
 /** What a refused delete means for the flow: ask for the code again, or start over with the password. */

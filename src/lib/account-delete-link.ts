@@ -10,12 +10,19 @@ import { getApiUrl } from '@beebeeb/shared'
 import type { LinkDeps } from './erase-request-link'
 import { rateLimitPauseMs } from './rate-limit-backoff'
 
+/** A plan that renews through Apple goes on after the account is gone. The same words on every page that names a deletion. */
+export const STORE_RENEWAL_TEXT =
+  "Your plan is paid through Apple, and deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you."
+export const STORE_RENEWAL_LINK = 'Open App Store subscriptions'
+export const APPLE_SUBSCRIPTIONS_URL = 'https://apps.apple.com/account/subscriptions'
+
 /** Why a call did not get through. `no-answer`: it may have arrived, so the outcome is unknown. */
 export type DeleteLinkProblem = 'offline' | 'rate-limited' | 'no-answer'
 
 export type DeleteConfirmResult =
-  /** Scheduled: the account works as usual until `shredAfter` and can be kept until `cancelUntil`. */
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string }
+  /** Scheduled: the account works as usual until `shredAfter` and can be kept until `cancelUntil`.
+   *  `storeRenews`: a plan still renews through Apple, which the deletion does not stop. */
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: true }
   /** A live subscription refuses it. Nothing changed and the link stays valid. */
   | { kind: 'subscription' }
   /** Used, replaced, expired or never valid: the server says one thing for all. */
@@ -68,7 +75,12 @@ export async function confirmDeleteByLink(token: string, deps: DeleteLinkDeps = 
   if (typeof answer === 'string') return { kind: 'problem', problem: answer }
   const { status, body } = answer
   if (status === 200 && isDate(body.shred_after) && isDate(body.cancel_until)) {
-    return { kind: 'scheduled', shredAfter: body.shred_after, cancelUntil: body.cancel_until }
+    return {
+      kind: 'scheduled',
+      shredAfter: body.shred_after,
+      cancelUntil: body.cancel_until,
+      ...(body.store_subscription_active === true && { storeRenews: true as const }),
+    }
   }
   if (status === 409 && body.error === 'delete_subscription_active') return { kind: 'subscription' }
   if (status === 404 && body.error === 'delete_link_invalid') return { kind: 'invalid' }

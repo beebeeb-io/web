@@ -8,7 +8,8 @@ import { RestoreFromErase } from './restore-from-erase'
 import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteCodePrompt } from './delete-code-prompt'
-import { classifyDeleteError } from '../lib/delete-second-factor'
+import { StoreRenewalNotice } from './store-renewal'
+import { classifyDeleteError, storeRenewalAsksFirst } from '../lib/delete-second-factor'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { DeviceProvision } from './device-provision'
@@ -374,31 +375,52 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
 
   const [pendingDeleteToken, setPendingDeleteToken] = useState<string | null>(null)
   const [deleteCodeError, setDeleteCodeError] = useState<string | null>(null)
+  /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string } | null>(null)
+  const storeRenewalKnown = useRef(false)
 
   const runAccountDeletion = useCallback(async (token: string, code?: string) => {
     setAccountState('working')
     setAccountError('')
     setDeleteCodeError(null)
     try {
-      await deleteAccountPermanently('DELETE', token, code)
+      await deleteAccountPermanently('DELETE', token, code, storeRenewalKnown.current)
       // Same sign-out routine as the settings delete-account page: the
       // account is gone server-side; clear the client session/key state and
       // leave. Ends logged-out, exactly as the ruling requires.
       await logout()
       navigate('/login', { replace: true })
     } catch (e) {
+      if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
+        setPendingDeleteToken(null)
+        setStoreNotice({ token, code })
+        setAccountState('idle')
+        return
+      }
       const verdict = classifyDeleteError(
         e instanceof ApiError ? e.status : undefined,
         e instanceof ApiError ? e.code : undefined,
         e instanceof Error ? e.message : 'Deleting the account failed. Try again.',
         code !== undefined,
       )
-      if (verdict.restartStepUp) setPendingDeleteToken(null)
+      if (verdict.restartStepUp) {
+        setPendingDeleteToken(null)
+        if (storeRenewalKnown.current) setStepUpKind('account')
+      }
       if (!verdict.restartStepUp && code !== undefined) setDeleteCodeError(verdict.message)
       else setAccountError(verdict.message)
       setAccountState('error')
     }
   }, [logout, navigate])
+
+  const goOnWithStorePlan = () => {
+    if (!storeNotice) return
+    storeRenewalKnown.current = true
+    setStoreNotice(null)
+    // A refusal of a request with a code is shown in the code prompt.
+    if (storeNotice.code) setPendingDeleteToken(storeNotice.token)
+    void runAccountDeletion(storeNotice.token, storeNotice.code)
+  }
 
   const handleStepUpConfirmed = useCallback((token: string) => {
     const kind = stepUpKind
@@ -598,7 +620,10 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
                 type="button"
                 variant="danger"
                 size="sm"
-                onClick={() => setStepUpKind('account')}
+                onClick={() => {
+                  storeRenewalKnown.current = false
+                  setStepUpKind('account')
+                }}
                 disabled={!canDeleteAccount}
               >
                 {accountState === 'working' ? 'Deleting…' : 'Delete permanently'}
@@ -616,6 +641,8 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
         onSubmit={(code) => pendingDeleteToken && void runAccountDeletion(pendingDeleteToken, code)}
         onClose={() => setPendingDeleteToken(null)}
       />
+
+      <StoreRenewalNotice open={storeNotice !== null} onContinue={goOnWithStorePlan} onClose={() => setStoreNotice(null)} />
 
       <StepUpAuth
         open={stepUpKind !== null}

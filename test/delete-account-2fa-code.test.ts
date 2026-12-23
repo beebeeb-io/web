@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { ApiError } from '@beebeeb/shared'
 import { deleteAccountPermanently } from '../src/lib/api-account'
-import { classifyDeleteError, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+import { classifyDeleteError, isPlausibleSecondFactorCode, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -33,6 +34,29 @@ describe('deleteAccountPermanently request body', () => {
     await deleteAccountPermanently('DELETE', 'tok')
     expect(seen.bodies.length).toBe(1)
     expect(JSON.parse(seen.bodies[0])).toEqual({ confirmation: 'DELETE' })
+  })
+})
+
+describe('a plan that renews through Apple', () => {
+  test('the request says that it is known only when told to', async () => {
+    const seen = captureBody()
+    await deleteAccountPermanently('DELETE', 'tok', '123456', true)
+    await deleteAccountPermanently('DELETE', 'tok', undefined, true)
+    expect(seen.bodies.map((b) => JSON.parse(b))).toEqual([
+      { confirmation: 'DELETE', code: '123456', store_renewal_known: true },
+      { confirmation: 'DELETE', store_renewal_known: true },
+    ])
+  })
+
+  test('the notice comes only when the server lets the person go on', async () => {
+    const refused = async (body: object) => {
+      globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 409 })) as unknown as typeof fetch
+      return deleteAccountPermanently('DELETE', 'tok').catch((e: unknown) => e)
+    }
+    const apple = { error: 'managed_by_apple', message: 'x', store_subscription_active: true }
+    expect(storeRenewalAsksFirst(await refused({ ...apple, can_continue: true }))).toBe(true)
+    expect(storeRenewalAsksFirst(await refused(apple))).toBe(false)
+    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'delete_subscription_active'))).toBe(false)
   })
 })
 

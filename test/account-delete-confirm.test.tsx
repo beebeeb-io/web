@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { cancelDeleteByLink, confirmDeleteByLink } from '../src/lib/account-delete-link'
+import { APPLE_SUBSCRIPTIONS_URL, cancelDeleteByLink, confirmDeleteByLink, STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
 import { formatDay } from '../src/lib/coupon'
 import { formatDue } from '../src/lib/erase-request'
 import { isVaultFreePath } from '../src/lib/vault-free-paths'
@@ -78,7 +78,10 @@ describe('the two calls of the link', () => {
   test('confirm maps every answer', async () => {
     const answer = async (status: number, body: unknown) => confirmDeleteByLink(TOKEN, recorder(status, body).deps)
     expect(await answer(200, SCHEDULED)).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await answer(200, { ...SCHEDULED, store_subscription_active: false })).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await answer(200, { ...SCHEDULED, store_subscription_active: true })).toMatchObject({ kind: 'scheduled', storeRenews: true })
     expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(409, { error: 'managed_by_apple' })).toEqual({ kind: 'problem', problem: 'no-answer' })
     expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
     expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
     expect(await answer(500, { error: 'internal' })).toEqual({ kind: 'problem', problem: 'no-answer' })
@@ -196,6 +199,17 @@ describe('every state says what is true', () => {
     expect(html).toContain('The same link keeps working')
     expect(html).toContain('href="/settings/billing"')
     expect(buttons(html)).toBe(0)
+  })
+
+  test('scheduled with a plan that renews through Apple: says so, with the link, and only then', () => {
+    const view = { kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL } as const
+    const renews = viewAfterConfirm({ ...view, storeRenews: true }, false)
+    expect(render(renews)).toContain(STORE_RENEWAL_TEXT)
+    expect(render(renews)).toContain(`href="${APPLE_SUBSCRIPTIONS_URL}"`)
+    expect(deleteConfirmAnnouncement(renews)).toContain(STORE_RENEWAL_TEXT)
+    const plain = viewAfterConfirm(view, false)
+    expect(render(plain)).not.toContain('Apple')
+    expect(deleteConfirmAnnouncement(plain)).not.toContain('Apple')
   })
 
   test('invalid: why, how to keep the account, and how to ask again', () => {

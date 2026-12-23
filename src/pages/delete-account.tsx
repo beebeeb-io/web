@@ -1,5 +1,5 @@
 // The /delete-account route: erase-request confirmation and status.
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
@@ -7,7 +7,8 @@ import { BBInput } from '@beebeeb/shared'
 import { BBCheckbox } from '@beebeeb/shared'
 import { StepUpAuth } from '../components/step-up-auth'
 import { DeleteCodePrompt } from '../components/delete-code-prompt'
-import { classifyDeleteError } from '../lib/delete-second-factor'
+import { StoreRenewalNotice } from '../components/store-renewal'
+import { classifyDeleteError, storeRenewalAsksFirst } from '../lib/delete-second-factor'
 import { deleteAccountPermanently, ApiError } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 
@@ -28,12 +29,16 @@ export function DeleteAccount() {
   const [pwPromptOpen, setPwPromptOpen] = useState(false)
   const [pendingToken, setPendingToken] = useState<string | null>(null)
   const [codeError, setCodeError] = useState<string | null>(null)
+  /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string } | null>(null)
+  const storeRenewalKnown = useRef(false)
 
   const canDelete = confirmation === 'DELETE' && understood && !loading
 
   const handleDelete = useCallback(() => {
     if (!canDelete) return
     setError(null)
+    storeRenewalKnown.current = false
     setPwPromptOpen(true)
   }, [canDelete])
 
@@ -44,7 +49,7 @@ export function DeleteAccount() {
       setError(null)
       setCodeError(null)
       try {
-        await deleteAccountPermanently(confirmation, token, code)
+        await deleteAccountPermanently(confirmation, token, code, storeRenewalKnown.current)
         // Clear AuthContext's `user`, KeyContext's `isUnlocked`, and the
         // vault/session storage via the same sign-out routine every other
         // logout path uses (task 1407) — the account is already gone
@@ -55,6 +60,12 @@ export function DeleteAccount() {
         await logout()
         navigate('/login', { replace: true })
       } catch (e) {
+        if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
+          setPendingToken(null)
+          setStoreNotice({ token, code })
+          setLoading(false)
+          return
+        }
         const raw = e instanceof Error ? e.message : 'Failed to delete account'
         const verdict = classifyDeleteError(
           e instanceof ApiError ? e.status : undefined,
@@ -66,7 +77,7 @@ export function DeleteAccount() {
           // The step-up token is spent: drop it and start over from the password.
           setPendingToken(null)
           setError(verdict.serverMessage ? `${verdict.serverMessage} ${verdict.message}` : verdict.message)
-          if (verdict.serverMessage) setPwPromptOpen(true)
+          if (verdict.serverMessage || storeRenewalKnown.current) setPwPromptOpen(true)
         } else if (code !== undefined) {
           setCodeError(verdict.message)
         } else {
@@ -91,6 +102,15 @@ export function DeleteAccount() {
     [runDelete, user?.totp_enabled],
   )
 
+  const goOn = () => {
+    if (!storeNotice) return
+    storeRenewalKnown.current = true
+    setStoreNotice(null)
+    // A refusal of a request with a code is shown in the code prompt.
+    if (storeNotice.code) setPendingToken(storeNotice.token)
+    void runDelete(storeNotice.token, storeNotice.code)
+  }
+
   return (
     <div className="min-h-screen flex items-center justify-center bg-paper p-xl">
       <StepUpAuth
@@ -107,6 +127,7 @@ export function DeleteAccount() {
         onSubmit={(code) => pendingToken && void runDelete(pendingToken, code)}
         onClose={() => setPendingToken(null)}
       />
+      <StoreRenewalNotice open={storeNotice !== null} onContinue={goOn} onClose={() => setStoreNotice(null)} />
       <div className="w-full max-w-[480px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
         {/* Header */}
         <div className="px-xl py-lg border-b border-line">

@@ -3,9 +3,11 @@ import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type Ref 
 import { useLocation, useNavigate } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { AuthShellFrame } from '../components/auth-shell-frame'
+import { StoreRenewalText } from '../components/store-renewal'
 import {
   cancelDeleteByLink,
   confirmDeleteByLink,
+  STORE_RENEWAL_TEXT,
   type DeleteCancelResult,
   type DeleteConfirmResult,
   type DeleteLinkProblem,
@@ -32,7 +34,7 @@ export type DeleteConfirmView =
   /** The page cannot know whether this link was confirmed before, so it offers both ways. */
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; keep: KeepState; unsure: boolean }
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: true; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
@@ -184,7 +186,7 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView): string {
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
-        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.`
+        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.${view.storeRenews ? ` ${STORE_RENEWAL_TEXT}` : ''}`
         : ''
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
@@ -280,6 +282,11 @@ function content(
               device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your account
               and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
+            {view.storeRenews && (
+              <p>
+                <StoreRenewalText />
+              </p>
+            )}
             <p>
               Changed your mind? You can keep your account until{' '}
               <span className="text-ink font-medium">{formatDue(view.cancelUntil)}</span>, here or by opening the same
