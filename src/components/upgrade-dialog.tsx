@@ -122,7 +122,7 @@ export function UpgradeDialog({
   const trialEnd = firstChargeAfterTrial(subscription)
   const trialEndLabel = trialEnd ? formatDocumentDate(trialEnd) : null
   const replaces = replacesPaidPlan(subscription)
-  const title = replaces ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
+  const title = replaces || subscription?.status === 'past_due' ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
 
   // Every opening starts at the cycle the person came with, not at the one of an earlier opening.
   const [wasOpen, setWasOpen] = useState(open)

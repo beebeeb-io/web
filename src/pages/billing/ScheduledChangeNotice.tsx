@@ -71,7 +71,8 @@ export function WaitingPlanNotice() {
       text={text}
       keepLabel={`Keep ${meta.label}`}
       busy={cancellingDowngrade}
-      onKeep={() => void handleKeepPlan()}
+      // The server takes it back only while the plan is active.
+      onKeep={sub.status === 'active' || sub.status === 'trialing' ? () => void handleKeepPlan() : undefined}
     />
   )
 }
@@ -83,7 +84,7 @@ function tooMuchStoredLine(usedBytes: number, limitBytes: number): string {
 /** Less extra storage from the renewal; nothing when no lowering waits. */
 export function WaitingStorageNotice() {
   const {
-    waitingStorage, sub, billedByApple, renewalDue, addonPending, usedBytes, keepingStorage, addonSaving, handleKeepStorage,
+    waitingStorage, sub, billedByApple, storageBlocked, renewalDue, addonPending, usedBytes, keepingStorage, addonSaving, handleKeepStorage,
   } = useBillingModel()
   // A purchase whose debit still runs replaces the lowering.
   if (!waitingStorage || billedByApple || addonPending) return null
@@ -109,11 +110,11 @@ export function WaitingStorageNotice() {
         dateLabel: effectiveAt ? formatDate(effectiveAt) : null,
         priceLabel: amountCents !== null ? storagePriceLabel(amountCents, sub?.billing_cycle === 'yearly') : null,
       })}
-      text={`Nothing is charged now. Going back to ${now} before then is free.${tooMuch}`}
+      text={`Nothing is charged for this now.${storageBlocked ? '' : ` Going back to ${now} before then is free.`}${tooMuch}`}
       keepLabel={`Keep ${now}`}
       busy={keepingStorage}
       disabled={addonSaving}
-      onKeep={() => void handleKeepStorage()}
+      onKeep={storageBlocked ? undefined : () => void handleKeepStorage()}
     />
   )
 }
