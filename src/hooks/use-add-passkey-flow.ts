@@ -110,7 +110,9 @@ export function useAddPasskeyFlow({
               const credentialId = credential.id
               const extensionResults = credential.getClientExtensionResults()
               const prfOutput = extractPrfOutput(extensionResults)
-              const wrapKey = await getVaultWrapKey(credentialId, prfOutput, true)
+              // Only a key the passkey itself gives may lock the server copy. One made in this browser would leave
+              // a copy that no other sign-in opens, and that takes the place of a good one.
+              const wrapKey = prfOutput ? await getVaultWrapKey(credentialId, prfOutput, false) : null
 
               if (wrapKey) {
                 const masterKey = getMasterKey()
