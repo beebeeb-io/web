@@ -104,7 +104,7 @@ What an answer of the server does, for every request of this client:
 | Answer | State | What the app kept |
 |---|---|---|
 | 401 `device_revoked`: this browser was signed out from another device | `onForget`, then `signedOut`, `signed-out-elsewhere` | gone |
-| 401 `unauthorized`, after signing out in another Beebeeb web app here | `onForget`, then `signedOut` | gone |
+| 401 `unauthorized`, after signing out in another Beebeeb web app here (the server left the cookie `bb_signed_out=1`) | `onForget`, then `signedOut` | gone |
 | 401 `unauthorized`, any other time | `signedOut`, `session-ended` | stays; opens again for the same account |
 | 403 `account_suspended` | `signedOut`, `account-suspended` | stays |
 | 403 `account_deleted` | `onForget`, then `signedOut`, `account-deleted` | gone |
@@ -152,7 +152,8 @@ the table above. `json` and `fetch` try once more after a lost connection when t
 - At each start, and once a day while a tab is open, the session gets its next 30 days.
 - Without `BroadcastChannel` or Web Locks every tab does it for itself.
 
-Another web app of ours in the same browser has its own keys and its own store. It notices a sign-out when it is looked at again.
+Another web app of ours in the same browser has its own keys and its own store. It notices a sign-out when it is looked at again, and clears then: the
+server leaves a cookie `bb_signed_out=1` that every page of ours can read, and takes it away at the next sign-in. There is nothing else in it.
 
 ## This browser as a device, and signals
 
@@ -249,7 +250,7 @@ that one tab until it is closed, except the trip to the account page: signing in
 
 | | |
 |---|---|
-| `src/session/` | the client: sign-in, state, keys in the browser, tabs, requests, signals, install |
+| `src/session/` | the client: sign-in, state, keys in the browser, tabs, requests, signals, install; `inner.ts` is what these files give each other |
 | `src/gate/` | `AccountGate` with its screens, the sheets of `confirm` and `askOldMasterKey`, `useAccount` |
 | `src/pages/` | one file per page, and `AccountPage`, `AccountRow`, `AccountBanner` |
 | `src/api/` | the calls of the pages, with their types |
