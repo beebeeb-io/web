@@ -1,7 +1,24 @@
 // Pure helpers for the account-delete second-factor step.
+import { ApiError } from '@beebeeb/shared'
 
 export function isPlausibleSecondFactorCode(code: string): boolean {
   return /^\d{6}$|^\d{8}$/.test(code.trim())
+}
+
+/** An authenticator code is taken for 30 seconds after it was typed, at least; the rest is for the way there. */
+const CODE_LASTS_MS = 25_000
+
+/** Whether a code typed at `typedAt` can still be sent. A backup code (8 digits) does not run out. */
+export function codeStillWorks(code: string, typedAt: number, now = Date.now()): boolean {
+  return code.trim().length === 8 || now - typedAt < CODE_LASTS_MS
+}
+
+/**
+ * A plan renews through Apple and the person can go on after reading so. A server that does not send
+ * `can_continue` refuses such a delete for good: its own message is shown then.
+ */
+export function storeRenewalAsksFirst(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'managed_by_apple' && err.details?.can_continue === true
 }
 
 /** What a refused delete means for the flow: ask for the code again, or start over with the password. */

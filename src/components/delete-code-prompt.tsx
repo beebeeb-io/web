@@ -10,11 +10,13 @@ interface DeleteCodePromptProps {
   busy: boolean
   /** The server's refusal of the last code, shown under the field; null when there is none. */
   error: string | null
+  /** The code typed before ran out while the person was reading. */
+  ranOut?: boolean
   onSubmit: (code: string) => void
   onClose: () => void
 }
 
-export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: DeleteCodePromptProps) {
+export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose }: DeleteCodePromptProps) {
   const [code, setCode] = useState('')
   const trapRef = useFocusTrap<HTMLDivElement>(open)
 
@@ -52,6 +54,7 @@ export function DeleteCodePrompt({ open, busy, error, onSubmit, onClose }: Delet
         </div>
         <div className="p-xl">
           <p className="text-[12.5px] text-ink-2 leading-relaxed mb-md">
+            {ranOut && 'The code you typed has run out. '}
             Enter the 6-digit code from your authenticator app, or an 8-digit backup code. A backup
             code works once.
           </p>
