@@ -70,7 +70,7 @@ afterEach(() => {
   restoreDom = null
 })
 
-async function renderProvisionBranch(opts: { marker?: boolean; staleVault?: boolean } = {}): Promise<string> {
+async function renderProvisionBranch(opts: { marker?: boolean; staleVault?: boolean; passkeyCopy?: boolean } = {}): Promise<string> {
   const storage = new PersistentSessionStorage()
   if (opts.marker) {
     const { POST_RESET_LOCK_KEY, MARKER_VALUE } = await import('../src/lib/post-reset-lock')
@@ -135,6 +135,7 @@ async function renderProvisionBranch(opts: { marker?: boolean; staleVault?: bool
       email?: string
       onProvisioned: () => void
       staleVault?: boolean
+      passkeyCopy?: boolean
     }>
   }
   const rr = (await import('react-router-dom')) as unknown as { MemoryRouter: React.FC<{ children?: React.ReactNode }> }
@@ -152,6 +153,7 @@ async function renderProvisionBranch(opts: { marker?: boolean; staleVault?: bool
         email: 'target@example.com',
         onProvisioned: () => {},
         staleVault: opts.staleVault,
+        passkeyCopy: opts.passkeyCopy,
       }),
     ),
   )
@@ -202,5 +204,20 @@ describe('task 1713 FIX B / task 1810: post-login provisioning is the phrase scr
     expect(html).not.toContain("I've lost my master key")
     expect(html).not.toContain('Cancel subscription')
     expect(html).not.toContain('Vault locked')
+  })
+})
+
+describe('the 12 words after a passkey sign-in', () => {
+  const WHY = 'Enter your 12 words once more, so this passkey can open your files too.'
+
+  test('says why it asks when the passkey gets its copy here, next to any other notice', async () => {
+    expect(await renderProvisionBranch({ passkeyCopy: true })).toContain(WHY)
+    const both = await renderProvisionBranch({ passkeyCopy: true, staleVault: true })
+    expect(both).toContain(WHY)
+    expect(both).toContain('sealed under your previous password')
+  })
+
+  test('says nothing about the passkey otherwise', async () => {
+    expect(await renderProvisionBranch()).not.toContain(WHY)
   })
 })

@@ -74,7 +74,7 @@ import {
 } from './request-row-resolver'
 import { fetchOwnerFirstChunkFrames } from './owner-write-guard'
 import { backfillRecoveryCheckIfAbsent } from './recovery-validation'
-import { keyIsThisAccounts } from './passkey-copy'
+import { keyIsThisAccounts, storePasskeyCopy, type PasskeyProof } from './passkey-copy'
 import { getAuthStamp, isCurrentAuthStamp, setExpectedUserProvider, registerAccountMismatchHandler } from '@beebeeb/shared'
 
 /**
@@ -144,6 +144,10 @@ interface KeyState {
    *  Only when the server says it is this account's key and the same sign-in is still current; otherwise it
    *  wipes the key, uses nothing and resolves false. */
   setMasterKeyFromPasskey: (key: Uint8Array, wrapKey: Uint8Array, userId: string, credentialId: string) => Promise<boolean>
+  /** Keep the key of a passkey that has no copy of the master key yet, in memory only. The moment the files
+   *  are open for exactly the account that passkey proved (now, or later with the password or the 12 words),
+   *  the copy is made and the key is wiped. `null` wipes it at once: call that when the person leaves. */
+  holdPasskeyProof: (proof: PasskeyProof | null) => void
   /** Unwrap the master key from IndexedDB using password. See
    *  {@link VaultUnlockOutcome} — 'needs_provisioning' means the password
    *  was right but the entry could not be proven to belong to `userId`. */
@@ -468,6 +472,29 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
+  const heldProofRef = useRef<PasskeyProof | null>(null)
+
+  // Called by every setter below that opens the files with a proven key, in the same step in which the key
+  // becomes resident: the sign-in page can be gone a moment later. In the background; a failure is tried
+  // again at the next sign-in with that passkey. A proof of another account is wiped, never used.
+  const copyForHeldPasskey = useCallback((key: Uint8Array, userId: string) => {
+    const proof = heldProofRef.current
+    if (!proof) return
+    heldProofRef.current = null
+    if (proof.userId === userId && getAuthStamp().userId === userId) {
+      void storePasskeyCopy(proof.credentialId, proof.wrapKey, key)
+    }
+    zeroize(proof.wrapKey) // storePasskeyCopy took its own
+  }, [])
+
+  const holdPasskeyProof = useCallback((proof: PasskeyProof | null) => {
+    if (heldProofRef.current) zeroize(heldProofRef.current.wrapKey)
+    heldProofRef.current = proof && { ...proof, wrapKey: new Uint8Array(proof.wrapKey) }
+    if (proof && masterKeyRef.current && residentKeyUserIdRef.current === proof.userId) {
+      copyForHeldPasskey(masterKeyRef.current, proof.userId)
+    }
+  }, [copyForHeldPasskey])
+
   const unlock = useCallback(async (password: string, salt: Uint8Array, userId: string) => {
     const { masterKey } = await deriveKeys(password, salt)
     masterKeyRef.current = masterKey
@@ -495,7 +522,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     setKeyPresent(true)
     cacheKey(key, userId)
     backfillRecoveryCheck(key, password)
-  }, [cacheKey, backfillRecoveryCheck])
+    copyForHeldPasskey(key, userId)
+  }, [cacheKey, backfillRecoveryCheck, copyForHeldPasskey])
 
   // Set the master key directly without password wrapping.
   // Used by passkey vault unlock where the key comes from server escrow,
@@ -511,7 +539,8 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     setKeyPresent(true)
     void cacheKeySessionOnly(key, userId)
     backfillRecoveryCheck(key)
-  }, [backfillRecoveryCheck])
+    copyForHeldPasskey(key, userId)
+  }, [backfillRecoveryCheck, copyForHeldPasskey])
 
   // Task 1531/1534 (P0 continuation, web PR #85, crypto-security-reviewer):
   // the SERVER-SIDE proof an UNTAGGED local unwrap (password/keyCheck, or
@@ -607,8 +636,9 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     setKeyPresent(true)
     cacheKey(result.key, userId)
     backfillRecoveryCheck(result.key, password)
+    copyForHeldPasskey(result.key, userId)
     return 'unlocked'
-  }, [cacheKey, backfillRecoveryCheck, verifyUntaggedKey])
+  }, [cacheKey, backfillRecoveryCheck, verifyUntaggedKey, copyForHeldPasskey])
 
   // Task 1531/1534 (P0 continuation, web PR #85, crypto-security-reviewer
   // P1): every key accessor below refuses an UNBOUND key. `expectedUserId`
@@ -949,6 +979,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   useEffect(() => { void clearThumbnailCache() }, [])
 
   const fullLogout = useCallback(async () => {
+    holdPasskeyProof(null)
     if (masterKeyRef.current) {
       zeroize(masterKeyRef.current)
       masterKeyRef.current = null
@@ -965,7 +996,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     await Promise.all([clearOfflineCaches(), clearThumbnailCache(), clearVault()])
     setVaultExists(false)
     setKeyPresent(false)
-  }, [clearCachedKey])
+  }, [clearCachedKey, holdPasskeyProof])
 
   // Full clear on explicit logout — wipe in-memory key AND IndexedDB vault.
   // The user chose to log out, so the device should not retain wrapped keys.
@@ -1012,13 +1043,14 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   // while nothing is resident, is a no-op (nothing to protect against).
   useEffect(() => {
     registerLoginBroadcastCallback((incomingUserId) => {
+      if (heldProofRef.current?.userId !== incomingUserId) holdPasskeyProof(null)
       if (residentKeyUserIdRef.current && residentKeyUserIdRef.current !== incomingUserId) {
         lock()
         if (typeof window !== 'undefined') window.location.reload()
       }
     })
     return () => registerLoginBroadcastCallback(() => {})
-  }, [lock])
+  }, [lock, holdPasskeyProof])
 
   const value = useMemo<KeyState>(
     () => ({
@@ -1031,6 +1063,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       setMasterKey,
       setMasterKeyDirect,
       setMasterKeyFromPasskey,
+      holdPasskeyProof,
       unlockVault,
       unlockVaultWithPasskey,
       unlock,
@@ -1047,7 +1080,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       lock,
       fullLogout,
     }),
-    [cryptoReady, cryptoLoading, cryptoError, isUnlocked, vaultExists, vaultChecked, setMasterKey, setMasterKeyDirect, setMasterKeyFromPasskey, unlockVault, unlockVaultWithPasskey, unlock, isUnlockedFor, getResidentUserId, getFileKey, getFileKeyForFile, getRequestRow, sealRequestRename, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, discardStalePasswordVault, lock, fullLogout],
+    [cryptoReady, cryptoLoading, cryptoError, isUnlocked, vaultExists, vaultChecked, setMasterKey, setMasterKeyDirect, setMasterKeyFromPasskey, holdPasskeyProof, unlockVault, unlockVaultWithPasskey, unlock, isUnlockedFor, getResidentUserId, getFileKey, getFileKeyForFile, getRequestRow, sealRequestRename, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, discardStalePasswordVault, lock, fullLogout],
   )
 
   return <KeyContext.Provider value={value}>{children}</KeyContext.Provider>
