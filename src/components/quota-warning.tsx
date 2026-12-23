@@ -87,7 +87,7 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
 
       <Link
         to="/billing"
-        className={`shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
           isFull
             ? 'bg-red-fill text-on-red hover:brightness-95'
             : 'bg-amber text-on-amber hover:bg-amber/90'

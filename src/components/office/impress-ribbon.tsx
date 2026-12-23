@@ -142,7 +142,7 @@ export function ImpressRibbonContent({ activeTab, states, busy, onCommand, onSli
           onClick={onPresent}
           disabled={slideCount < 1}
           title={`${PRESENT_COMMAND.label} (${PRESENT_COMMAND.shortcut})`}
-          className="ml-auto flex h-[30px] shrink-0 items-center gap-1.5 rounded-md bg-amber px-3 text-[12.5px] font-semibold text-on-amber disabled:opacity-40"
+          className="ml-auto flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg bg-amber px-3 text-[12.5px] font-semibold text-on-amber disabled:opacity-40"
         >
           <Icon name="play" size={12} />
           Present

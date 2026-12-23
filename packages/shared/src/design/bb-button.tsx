@@ -25,8 +25,8 @@ const activeClasses: Record<Variant, string> = {
 }
 
 const sizeClasses: Record<Size, string> = {
-  sm: 'px-sm py-xs text-sm rounded-sm',
-  md: 'px-md py-sm text-sm rounded-md',
+  sm: 'px-sm py-xs text-sm rounded-lg',
+  md: 'px-md py-sm text-sm rounded-lg',
   lg: 'px-lg py-md text-base rounded-lg',
 }
 

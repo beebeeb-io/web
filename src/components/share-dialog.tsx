@@ -1057,7 +1057,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                             className="peer sr-only"
                           />
                           <div className={`w-9 h-5 rounded-full outline-offset-2 outline-amber-deep peer-focus-visible:outline-2 transition-colors ${passwordEnabled ? 'bg-amber' : 'bg-line-2'}`} />
-                          <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-paper shadow-sm transition-transform ${passwordEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
+                          <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${passwordEnabled ? 'bg-on-amber translate-x-4' : 'bg-paper translate-x-0'}`} />
                         </div>
                         <span className="text-[13px] font-medium text-ink">Require password</span>
                       </label>
