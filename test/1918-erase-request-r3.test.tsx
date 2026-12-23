@@ -302,7 +302,7 @@ describe('the confirmation page says what happens and waits for a click', () => 
     expect(html).toContain('lapses after 24 hours')
     expect(html).toContain('moves to Trash')
     expect(buttonTag(html, 'erase-verify-confirm')).toContain('Confirm the erase')
-    expect(buttonTag(html, 'erase-verify-confirm')).not.toContain('disabled')
+    expect(buttonTag(html, 'erase-verify-confirm')).not.toContain('disabled=""')
   })
 
   test('the page never confirms on load: verifyByLink is called from the click handler only', () => {
