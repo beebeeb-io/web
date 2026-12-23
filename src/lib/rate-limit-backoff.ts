@@ -135,7 +135,7 @@ async function waitForPause(clock: Clock, signal?: AbortSignal | null): Promise<
   }
 }
 
-function isApiRequest(input: RequestInfo | URL, apiOrigin: string): boolean {
+export function isApiRequest(input: RequestInfo | URL, apiOrigin: string): boolean {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   try {
     return new URL(url, globalThis.location?.href ?? apiOrigin).origin === apiOrigin

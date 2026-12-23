@@ -15,6 +15,7 @@ import {
   type AuthUser,
   type LoginResult,
   clearToken,
+  getEmail,
   getMe,
   getToken,
   login as apiLogin,
@@ -25,6 +26,7 @@ import {
   bumpAuthGeneration,
   clearSessionConfirmed,
   getAuthStamp,
+  isCurrentAuthStamp,
   registerAccountSuspendedHandler,
   setAuthIdentity,
 } from '@beebeeb/shared'
@@ -32,7 +34,10 @@ import {
   type AccountInactiveBroadcast,
   clearSignedOutInactive,
   createInactiveLoginGuard,
+  markSignedOut,
+  signOutLocally,
 } from './account-inactive'
+import { registerDeviceRevokedHandler } from './device-revoked'
 import { clearHeldCoupon } from './coupon'
 import { clearAllDismissed } from './onboarding/notice-dismissal'
 import { resetRegionStore } from './use-region-choices'
@@ -111,6 +116,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // web#169 review (Codex P1): only for the login the refusal was about. The guard
   // ignores a 403 of a request issued under an earlier login (its stamp is stale)
   // and a broadcast about any account other than this tab's current one.
+  const signOutDeps = useMemo(
+    () => ({
+      clearToken,
+      clearSessionConfirmed,
+      clearAccountLocalState: () => {
+        clearHeldCoupon()
+        clearAllDismissed()
+        resetRegionStore()
+      },
+      logoutCleanup: () => onLogoutCallback?.(),
+      clearUser: () => setUser(null),
+    }),
+    [setUser],
+  )
   const inactiveGuard = useMemo(
     () =>
       createInactiveLoginGuard({
@@ -120,19 +139,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             channelRef.current?.postMessage(msg satisfies AuthBroadcastMessage)
           } catch { /* channel may already be closed during teardown */ }
         },
-        signOutDeps: {
-          clearToken,
-          clearSessionConfirmed,
-          clearAccountLocalState: () => {
-            clearHeldCoupon()
-            clearAllDismissed()
-            resetRegionStore()
-          },
-          logoutCleanup: () => onLogoutCallback?.(),
-          clearUser: () => setUser(null),
-        },
+        signOutDeps,
       }),
-    [setUser],
+    [signOutDeps],
   )
 
   useEffect(() => {
@@ -141,6 +150,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     return () => registerAccountSuspendedHandler(null)
   }, [inactiveGuard])
+
+  // Another device signed this one out: clear the login, the keys and the local vault here.
+  // Other tabs hear it on their own next call, so each one says it itself.
+  useEffect(() => {
+    registerDeviceRevokedHandler((stamp) => {
+      if (!isCurrentAuthStamp(stamp)) return // about an earlier login than the current one
+      bumpAuthGeneration()
+      // The ended cookie stays in the browser, so every later page load hears this again. Say it
+      // only while there is something to sign out; the cleanup below removes the email.
+      if (stamp.userId || getEmail()) markSignedOut('device_revoked')
+      void signOutLocally(signOutDeps)
+    })
+    return () => registerDeviceRevokedHandler(null)
+  }, [signOutDeps])
 
   useEffect(() => {
     // task 0447 — session-cookie migration.

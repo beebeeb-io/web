@@ -31,6 +31,7 @@ const mockFetch = (async () =>
 
 const {
   request,
+  bumpAuthGeneration,
   registerSessionExpiredHandler,
   registerAccountDeletedHandler,
   markSessionConfirmed,
@@ -81,6 +82,18 @@ describe('request() 401 → session-expiry gate (0741)', () => {
   })
 
   test('401 after a confirmed session DOES fire session-expired (expiry preserved)', async () => {
+    markSessionConfirmed()
+    await expect(request('/api/v1/auth/me')).rejects.toThrow()
+    expect(fired).toBe(1)
+  })
+
+  test('401 device_revoked: no second sign-out once the app acted on it; an app that does not, expires', async () => {
+    response = { status: 401, body: { error: 'device_revoked' } }
+    markSessionConfirmed()
+    const pending = request('/api/v1/auth/me')
+    bumpAuthGeneration() // what the app does when it signs this device out
+    await expect(pending).rejects.toMatchObject({ status: 401, code: 'device_revoked' })
+    expect(fired).toBe(0)
     markSessionConfirmed()
     await expect(request('/api/v1/auth/me')).rejects.toThrow()
     expect(fired).toBe(1)

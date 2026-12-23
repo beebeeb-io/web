@@ -6,8 +6,10 @@ import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
+import { SignedOutInactiveNotice } from '../../components/account-inactive'
 import { TwoFactorPrompt } from '../../components/two-factor-prompt'
 import { opaqueLoginStart as wasmLoginStart, opaqueLoginFinish as wasmLoginFinish, toBase64, zeroize } from '../../lib/crypto'
+import { DEVICE_REVOKED_ACCOUNT_NOTICE } from '../../lib/device-revoked'
 import { opaqueLoginFinish, opaqueLoginStart, verifyTwoStep } from '../api'
 import { readReturn, type ReturnTarget } from '../return'
 import { useSession } from '../session'
@@ -153,6 +155,7 @@ export function SignIn() {
           : 'The sign-in Drive and Station share. Manage your two-step and sessions here.'
       }
     >
+      <SignedOutInactiveNotice deviceRevokedCopy={DEVICE_REVOKED_ACCOUNT_NOTICE} />
       <form onSubmit={handleSubmit}>
         <BBInput
           id="sign-in-email"
