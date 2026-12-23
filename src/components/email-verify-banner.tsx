@@ -136,7 +136,7 @@ export function EmailVerifyBanner() {
           <button
             type="submit"
             disabled={verifying || code.trim().length < 4}
-            className="px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-105 transition-all cursor-pointer"
+            className="px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
           >
             {verifying ? 'Verifying…' : 'Verify'}
           </button>
@@ -153,7 +153,7 @@ export function EmailVerifyBanner() {
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            className="px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium hover:brightness-105 transition-all cursor-pointer"
+            className="px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
           >
             Enter code
           </button>

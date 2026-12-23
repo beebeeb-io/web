@@ -79,7 +79,7 @@ export async function createShareLink(
   if (opts.passphrase) {
     // The toggle's checkbox is sr-only (the visible control is the label) —
     // force past the visibility check; React's onChange still fires.
-    await page.getByRole('checkbox', { name: /require password/i }).check({ force: true })
+    await page.getByRole('switch', { name: /require password/i }).check()
     await page.locator('#share-passphrase').fill(opts.passphrase)
   }
   await page.getByRole('button', { name: /generate encrypted link/i }).click()

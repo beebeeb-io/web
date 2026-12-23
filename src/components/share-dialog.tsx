@@ -4,6 +4,7 @@ import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
 import { BBChip } from '@beebeeb/shared'
+import { BBToggle } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { FeedbackDialog } from './feedback-dialog'
 import {
@@ -1046,19 +1047,14 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                     {/* Password protection toggle */}
                     <div className="mb-[18px]">
                       <label className="flex items-center gap-3 cursor-pointer mb-2">
-                        <div className="relative shrink-0">
-                          <input
-                            type="checkbox"
-                            checked={passwordEnabled}
-                            onChange={(e) => {
-                              setPasswordEnabled(e.target.checked)
-                              if (!e.target.checked) { setPassphrase(''); setError(null) }
-                            }}
-                            className="peer sr-only"
-                          />
-                          <div className={`w-9 h-5 rounded-full outline-offset-2 outline-amber-deep peer-focus-visible:outline-2 transition-colors ${passwordEnabled ? 'bg-amber' : 'bg-line-2'}`} />
-                          <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full shadow-sm transition-transform ${passwordEnabled ? 'bg-on-amber translate-x-4' : 'bg-paper translate-x-0'}`} />
-                        </div>
+                        <BBToggle
+                          on={passwordEnabled}
+                          aria-label="Require password"
+                          onChange={(on) => {
+                            setPasswordEnabled(on)
+                            if (!on) { setPassphrase(''); setError(null) }
+                          }}
+                        />
                         <span className="text-[13px] font-medium text-ink">Require password</span>
                       </label>
                       {passwordEnabled && (

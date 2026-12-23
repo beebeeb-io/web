@@ -126,7 +126,7 @@ export function SharedLinkCard({
               </button>
             </div>
           ) : (
-            <div className="flex items-start gap-1.5 mb-3 text-[11.5px] text-ink-4 leading-snug">
+            <div className="flex items-start gap-1.5 mb-3 text-[11.5px] text-ink-3 leading-snug">
               <Icon name="lock" size={11} className="text-ink-4 shrink-0 mt-0.5" />
               <span>
                 The key for this link isn&apos;t stored here. Use the full link from

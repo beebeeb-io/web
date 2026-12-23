@@ -501,7 +501,7 @@ export function ShareViewPage() {
                 </p>
                 <a
                   href="https://app.beebeeb.io/signup"
-                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-on-amber text-[13px] font-semibold rounded-lg hover:brightness-105 transition-all no-underline"
+                  className="mt-6 inline-flex items-center gap-2 px-5 py-2 bg-amber text-on-amber text-[13px] font-semibold rounded-lg hover:brightness-95 active:brightness-90 transition-all no-underline"
                 >
                   Try Beebeeb free for 14 days
                 </a>

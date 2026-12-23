@@ -279,7 +279,7 @@ function _SettingsReferralsFull() {
           )}
         </div>
 
-        <div className="text-[12px] text-ink-4 flex items-start gap-2 pt-1">
+        <div className="text-[12px] text-ink-3 flex items-start gap-2 pt-1">
           <Icon name="shield" size={12} className="text-ink-4 shrink-0 mt-0.5" />
           <span>
             +10 GB per successful referral (friend verifies email and stays active for 7 days).

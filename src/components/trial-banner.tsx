@@ -100,7 +100,7 @@ export function TrialBanner() {
         <Link
           to={CONFIRM_PAYMENT_TRIAL_PATH}
           data-testid="trial-banner-confirm-cta"
-          className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium hover:brightness-105 transition-all"
+          className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium hover:brightness-95 active:brightness-90 transition-all"
         >
           {CONFIRM_PAYMENT_CTA}
         </Link>
@@ -254,7 +254,7 @@ export function TrialBanner() {
         type="button"
         onClick={handleConvert}
         disabled={converting}
-        className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-105 transition-all cursor-pointer"
+        className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
       >
         {converting ? 'Redirecting…' : 'Add payment method'}
       </button>

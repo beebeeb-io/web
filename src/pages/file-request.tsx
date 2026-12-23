@@ -404,7 +404,7 @@ export function FileRequestPage() {
                 <div className="mt-1">
                   <FolderPicker value={folderPath} onChange={setFolderPath} />
                 </div>
-                <p className="text-[11px] text-ink-4 mt-1">
+                <p className="text-[11px] text-ink-3 mt-1">
                   Uploads land in <span className="font-medium text-ink-3">{folderPath[folderPath.length - 1].name}</span>.
                   Open a subfolder above to change it.
                 </p>

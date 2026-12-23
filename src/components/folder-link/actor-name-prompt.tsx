@@ -49,7 +49,7 @@ export function ActorNamePrompt(props: {
         />
         <button
           type="submit"
-          className="rounded-lg bg-amber px-3 py-2 text-sm font-semibold text-on-amber"
+          className="rounded-lg bg-amber hover:brightness-95 active:brightness-90 px-3 py-2 text-sm font-semibold text-on-amber"
         >
           Continue
         </button>

@@ -754,7 +754,7 @@ export function ChoosePlan() {
                 <Icon name="chevron-right" size={13} className="ml-1" />
               </BBButton>
               {!zeroPrice && (
-                <p className="text-[11px] text-ink-4 text-center -mt-2">
+                <p className="text-[11px] text-ink-3 text-center -mt-2">
                   Next: billing details, then {method === 'ideal' ? 'iDEAL' : 'your card'} at Mollie.
                 </p>
               )}
@@ -851,7 +851,7 @@ export function ChoosePlan() {
         <div className="p-3.5 bg-ink text-paper rounded-md" data-testid="choose-plan-summary">
           <div className="flex items-baseline mb-0.5">
             <span className="text-[13px] opacity-70">Today</span>
-            <span className="font-mono text-base font-semibold text-amber ml-auto">{todayLabel}</span>
+            <span className="font-mono text-base font-semibold text-paper ml-auto">{todayLabel}</span>
           </div>
           <div className="text-[11px] opacity-60 mb-2">{todayCaption}</div>
           <div className="flex items-baseline border-t border-paper/15 pt-2">
@@ -895,7 +895,7 @@ export function ChoosePlan() {
           {zeroPrice ? 'Activate plan' : 'Continue'}
           <Icon name="chevron-right" size={13} className="ml-1" />
         </BBButton>
-        <p className="text-[11px] text-ink-4 text-center -mt-2.5">
+        <p className="text-[11px] text-ink-3 text-center -mt-2.5">
           {zeroPrice
             ? 'Next: nothing else — this plan is free right now.'
             : `Next: billing details, then ${method === 'ideal' ? 'iDEAL' : 'your card'} at Mollie.`}

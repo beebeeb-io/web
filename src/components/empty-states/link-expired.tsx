@@ -81,7 +81,7 @@ export function LinkExpired({
               </BBButton>
             )}
 
-            <p className="text-[11px] text-ink-4 mt-3">
+            <p className="text-[11px] text-ink-3 mt-3">
               Beebeeb never saw the file&apos;s contents. We can&apos;t
               re-open expired links for you.
             </p>

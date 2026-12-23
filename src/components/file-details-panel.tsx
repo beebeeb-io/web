@@ -4,6 +4,7 @@ import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
+import { FILE_COLORS, getFileType } from './file-icon'
 import { getFile, listVersions, type VersionListItem } from '../lib/api'
 import { canDeleteVersion, versionContentBytes, versionDeleteCopy } from '../lib/version-delete-copy'
 import { useVersionDelete, VersionDeleteConfirm } from './version-delete'
@@ -395,22 +396,6 @@ function typeLabel(ext: string, mime: string | null): string {
   return map[ext.toLowerCase()] ?? mime ?? 'File'
 }
 
-function extColor(ext: string): string {
-  const colors: Record<string, string> = {
-    pdf: '#e85a4f',
-    md: '#6b7280',
-    zip: '#f59e0b',
-    m4a: '#8b5cf6',
-    mp3: '#8b5cf6',
-    mp4: '#3b82f6',
-    mov: '#3b82f6',
-    png: '#10b981',
-    jpg: '#10b981',
-    jpeg: '#10b981',
-  }
-  return colors[ext.toLowerCase()] ?? 'var(--color-ink-3)'
-}
-
 const accessColors = [
   'oklch(0.7 0.1 55)',
   'oklch(0.7 0.1 220)',
@@ -503,7 +488,7 @@ export function FileDetailsPanel({
 
   const accessList = access?.fileId === file.id ? access.entries : null
   const ext = file.extension.toUpperCase()
-  const color = extColor(file.extension)
+  const color = FILE_COLORS[getFileType(file.name, file.isFolder)]
 
   const details: [string, string][] = [
     ['Type', typeLabel(file.extension, file.mimeType)],
@@ -773,10 +758,6 @@ export function FileDetailsPanel({
                     <span>{file.cipher}</span>
                     <Icon name="chevron-right" size={9} className="text-ink-4" />
                     <span className="text-amber-deep font-medium">sealed</span>
-                  </div>
-                  <div className="flex items-center gap-1.5 mt-2 text-[11px] text-ink-3">
-                    <Icon name="shield" size={11} className="text-amber-deep" />
-                    MAC verified — ciphertext integrity confirmed
                   </div>
                 </div>
               )}

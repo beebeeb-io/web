@@ -209,7 +209,7 @@ export function VersionHistory({
           ) : versions.length === 0 ? (
             <div className="px-xl py-12 text-center">
               <div className="text-sm text-ink-3">No previous versions</div>
-              <div className="text-[11px] text-ink-4 mt-1">
+              <div className="text-[11px] text-ink-3 mt-1">
                 Versions are created when you re-upload a file with the same name
               </div>
             </div>

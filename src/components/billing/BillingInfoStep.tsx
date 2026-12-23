@@ -510,7 +510,7 @@ export function BillingInfoStep({
           </div>
         )}
         {country !== '' && (preview == null && !previewLoading) && (
-          <div className="text-[11px] text-ink-4 pt-0.5">
+          <div className="text-[11px] text-ink-3 pt-0.5">
             VAT is calculated at checkout based on your billing country.
           </div>
         )}
@@ -542,7 +542,7 @@ export function BillingInfoStep({
           {!submitting && <Icon name="chevron-right" size={13} className="ml-1" />}
         </BBButton>
       </div>
-      <p className="text-[11px] text-ink-4 text-center -mt-1">
+      <p className="text-[11px] text-ink-3 text-center -mt-1">
         {footnote}
       </p>
     </div>

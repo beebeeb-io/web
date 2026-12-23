@@ -221,7 +221,7 @@ export function ServerViewPanel({
                   <pre className="font-mono text-[10px] text-ink-3 leading-relaxed whitespace-pre overflow-x-auto bg-paper-3 rounded-md p-2 max-w-full">
                     {hexDump}
                   </pre>
-                  <p className="text-[10px] text-ink-4 mt-1.5 italic">
+                  <p className="text-[10px] text-ink-3 mt-1.5 italic">
                     AES-256-GCM ciphertext — meaningless without your key
                   </p>
                 </>
@@ -239,7 +239,7 @@ export function ServerViewPanel({
                   {decryptedName ?? 'Decrypting…'}
                 </span>
               </div>
-              <p className="text-[10px] text-ink-4 mt-1.5 italic">
+              <p className="text-[10px] text-ink-3 mt-1.5 italic">
                 Decrypted in your browser via WebAssembly
               </p>
             </div>

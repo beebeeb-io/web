@@ -275,7 +275,7 @@ function OnboardingResetSection() {
           Mark all steps done
         </BBButton>
       </div>
-      <p className="text-[11px] text-ink-4 mt-2">
+      <p className="text-[11px] text-ink-3 mt-2">
         "Restart" calls <code className="font-mono">/dev/reset-onboarding</code> then clears localStorage.
         Only works on dev builds where the endpoint is available.
       </p>
@@ -422,7 +422,7 @@ function _SettingsDeveloperFull() {
           <WebhooksSection />
         </div>
         {import.meta.env.DEV && <OnboardingResetSection />}
-        <div className="text-[12px] text-ink-4 flex items-start gap-2 pt-2">
+        <div className="text-[12px] text-ink-3 flex items-start gap-2 pt-2">
           <Icon name="shield" size={13} className="text-ink-4 shrink-0 mt-0.5" />
           <span>
             Treat tokens like passwords — don't commit them to source control.

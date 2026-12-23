@@ -310,7 +310,7 @@ export function UpgradeDialog({
           <div className="p-3.5 bg-ink text-paper rounded-md mb-3">
             <div className="flex items-baseline mb-0.5">
               <span className="text-[13px] opacity-70">Due today</span>
-              <span className="font-mono text-base font-semibold text-amber ml-auto">
+              <span className="font-mono text-base font-semibold text-paper ml-auto">
                 EUR {cycle === 'yearly' ? yearlyTotal.toFixed(2) : monthlyTotal.toFixed(2)}
               </span>
             </div>
@@ -342,7 +342,7 @@ export function UpgradeDialog({
             be an honest-voice violation. Guus to confirm the enabled method set,
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
-          <div className="text-[11px] text-ink-4 text-center mt-2">
+          <div className="text-[11px] text-ink-3 text-center mt-2">
             Next: billing details, then choose your payment method
           </div>
         </div>

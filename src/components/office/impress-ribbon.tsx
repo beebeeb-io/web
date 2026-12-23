@@ -142,7 +142,7 @@ export function ImpressRibbonContent({ activeTab, states, busy, onCommand, onSli
           onClick={onPresent}
           disabled={slideCount < 1}
           title={`${PRESENT_COMMAND.label} (${PRESENT_COMMAND.shortcut})`}
-          className="ml-auto flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg bg-amber px-3 text-[12.5px] font-semibold text-on-amber disabled:opacity-40"
+          className="ml-auto flex h-[30px] shrink-0 items-center gap-1.5 rounded-lg bg-amber hover:brightness-95 active:brightness-90 px-3 text-[12.5px] font-semibold text-on-amber disabled:opacity-40"
         >
           <Icon name="play" size={12} />
           Present
@@ -192,7 +192,7 @@ export function ImpressRibbonContent({ activeTab, states, busy, onCommand, onSli
   // file's header comment: no bridge call exists yet to set a slide
   // transition, so nothing here would actually do anything if drawn).
   return (
-    <div className="flex min-w-0 flex-1 items-center text-[12px] text-ink-4">
+    <div className="flex min-w-0 flex-1 items-center text-[12px] text-ink-3">
       Slide transitions aren&apos;t wired up yet — coming in a later update.
     </div>
   )

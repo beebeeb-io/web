@@ -181,7 +181,7 @@ export function Cookies() {
         </div>
 
         {/* Footer */}
-        <div className="border-t border-line pt-6 text-[12px] text-ink-4 space-y-1.5">
+        <div className="border-t border-line pt-6 text-[12px] text-ink-3 space-y-1.5">
           <p>
             We do not use Google Analytics, Meta Pixel, or any other advertising or tracking service.
           </p>

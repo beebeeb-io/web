@@ -83,7 +83,7 @@ export function CookieBanner() {
           <button
             type="button"
             onClick={accept}
-            className="px-3 py-1.5 rounded-lg bg-amber hover:brightness-105 border border-amber-deep/20 text-[12px] font-medium text-on-amber transition-colors cursor-pointer whitespace-nowrap"
+            className="px-3 py-1.5 rounded-lg bg-amber hover:brightness-95 active:brightness-90 text-[12px] font-medium text-on-amber transition-all cursor-pointer whitespace-nowrap"
           >
             Accept all
           </button>

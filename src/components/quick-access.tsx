@@ -290,7 +290,7 @@ export function QuickAccess({ sharedFolders }: {
         </div>
       </div>
       {folders.length === 0 ? (
-        <div className="px-4 pb-2 text-[11px] text-ink-4 leading-relaxed">
+        <div className="px-4 pb-2 text-[11px] text-ink-3 leading-relaxed">
           Drag a folder here to pin it
         </div>
       ) : (
