@@ -7,6 +7,7 @@ import { BBInput } from '@beebeeb/shared'
 import { BBCheckbox } from '@beebeeb/shared'
 import { DeleteRequestSent, useDeleteRequest } from '../components/delete-request'
 import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
+import { alreadyScheduledText } from '../lib/account-deletion'
 
 const deletionItems: [string, string][] = [
   ['All files and versions', 'Encrypted blobs shredded from all regions'],
@@ -19,7 +20,7 @@ export function DeleteAccount() {
   const navigate = useNavigate()
   const [confirmation, setConfirmation] = useState('')
   const [understood, setUnderstood] = useState(false)
-  const { ask, sending, sent, error, dialogs } = useDeleteRequest()
+  const { ask, sending, sent, error, scheduled, dialogs } = useDeleteRequest()
 
   const canAsk = confirmation === 'DELETE' && understood && !sending
 
@@ -33,14 +34,18 @@ export function DeleteAccount() {
             <Icon name="trash" size={14} className="text-red" />
             <h2 className="text-lg font-bold text-ink">Delete your account</h2>
           </div>
-          <p className="text-[13px] text-ink-3 mt-1">
-            We email you a link to confirm. Nothing is deleted until you confirm with that link.
-          </p>
+          {!scheduled && (
+            <p className="text-[13px] text-ink-3 mt-1">
+              We email you a link to confirm. Nothing is deleted until you confirm with that link.
+            </p>
+          )}
         </div>
 
         {/* Body */}
         <div className="p-xl">
-          {sent ? (
+          {scheduled ? (
+            <p className="mb-lg text-[13px] text-ink-2 leading-relaxed">{alreadyScheduledText(scheduled)}</p>
+          ) : sent ? (
             <div className="mb-lg">
               <DeleteRequestSent linkExpiresAt={sent.linkExpiresAt} />
             </div>
@@ -114,9 +119,9 @@ export function DeleteAccount() {
           {/* Buttons */}
           <div className="flex gap-2.5">
             <BBButton size="lg" className="flex-1 justify-center" onClick={() => navigate(-1)}>
-              {sent ? 'Back' : 'Cancel'}
+              {sent || scheduled ? 'Back' : 'Cancel'}
             </BBButton>
-            {sent ? (
+            {scheduled ? null : sent ? (
               <BBButton size="lg" className="flex-1 justify-center" onClick={ask} disabled={sending}>
                 {sending ? 'Sending...' : 'Ask for a new link'}
               </BBButton>

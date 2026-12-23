@@ -1,0 +1,86 @@
+/** The scheduled deletion the app shows: what the server's answer means, whose it is, and how it is stopped. */
+import { describe, expect, test } from 'bun:test'
+import { ApiError } from '@beebeeb/shared'
+import { cancelAccountDeletion } from '../src/lib/api-account'
+import { alreadyScheduledText, createDeletionStore, keepRefusal, parseDeletion, scheduledText } from '../src/lib/account-deletion'
+import { formatDay } from '../src/lib/coupon'
+import { formatDue } from '../src/lib/erase-request'
+
+const BODY = { state: 'scheduled', shred_after: '2027-01-21T14:05:00Z', cancel_until: '2027-01-21T13:05:00Z' }
+const SCHEDULED = { shredAfter: BODY.shred_after, cancelUntil: BODY.cancel_until }
+const BEFORE = Date.parse('2027-01-10T00:00:00Z')
+
+describe('reading it', () => {
+  test('maps every answer', () => {
+    expect(parseDeletion(BODY)).toEqual(SCHEDULED)
+    expect(parseDeletion({ state: 'none' })).toBeNull()
+    expect(parseDeletion({ state: 'requested', link_expires_at: BODY.cancel_until })).toBeNull()
+    for (const unclear of [null, {}, { state: 'scheduled' }]) expect(parseDeletion(unclear)).toBeUndefined()
+  })
+
+  test('belongs to one account, and a failed read keeps what was known', async () => {
+    let answer: () => Promise<unknown> = async () => BODY
+    const store = createDeletionStore(() => answer())
+    await store.refresh('a')
+    expect(store.get('a')).toEqual(SCHEDULED)
+    expect(store.get('b')).toBeNull()
+    expect(store.get(undefined)).toBeNull()
+    answer = async () => {
+      throw new TypeError('network')
+    }
+    expect(await store.refresh('a')).toBeUndefined()
+    expect(store.get('a')).toEqual(SCHEDULED)
+  })
+
+  test('a read from before a keep does not bring the notice back', async () => {
+    let settle: (body: unknown) => void = () => {}
+    const store = createDeletionStore(() => new Promise((resolve) => (settle = resolve)))
+    const late = store.refresh('a')
+    store.kept('a')
+    settle(BODY)
+    expect(await late).toBeUndefined()
+    expect(store.get('a')).toBeNull()
+  })
+})
+
+describe('stopping it', () => {
+  const answering = (status: number, body: unknown) => {
+    const calls: Array<{ url: string; init: RequestInit }> = []
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(JSON.stringify(body), { status })
+    }) as unknown as typeof fetch
+    return { calls, deps: { fetchImpl, apiUrl: 'http://test.local', token: null, extraHeaders: {}, afterAuthFailure: async () => {} } }
+  }
+
+  test('one POST with the confirm token and no link token', async () => {
+    const { calls, deps } = answering(200, { cancelled: true, not_restored: [] })
+    await cancelAccountDeletion('tok', deps)
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('http://test.local/api/v1/auth/account/delete-cancel')
+    expect((calls[0].init.headers as Record<string, string>)['X-Confirm-Token']).toBe('tok')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({})
+  })
+
+  test('an answer that does not say it is cancelled is not a success', async () => {
+    await expect(cancelAccountDeletion('tok', answering(200, {}).deps)).rejects.toMatchObject({ status: 0 })
+  })
+
+  test('every refusal has its words, and a lost answer claims nothing', () => {
+    expect(keepRefusal(new ApiError('x', 403, 'confirmation_required')).askAgain).toBe(true)
+    expect(keepRefusal(new ApiError('x', 404, 'delete_not_scheduled')).message).toContain('support@beebeeb.io')
+    expect(keepRefusal(new ApiError('x', 429)).message).toContain('nothing changed')
+    for (const err of [new ApiError('x', 0), new ApiError('x', 502), new Error('x')]) {
+      expect(keepRefusal(err).message).toContain('we do not know whether the deletion was stopped')
+    }
+  })
+})
+
+test('the texts name both dates, and offer to keep the account only while that works', () => {
+  expect(scheduledText(SCHEDULED, BEFORE)).toContain(formatDay(SCHEDULED.shredAfter))
+  expect(scheduledText(SCHEDULED, BEFORE)).toContain(formatDue(SCHEDULED.cancelUntil))
+  expect(alreadyScheduledText(SCHEDULED, BEFORE)).toContain('Press Keep my account')
+  const after = Date.parse(SCHEDULED.cancelUntil)
+  expect(scheduledText(SCHEDULED, after)).toContain('The time to keep it has passed')
+  expect(alreadyScheduledText(SCHEDULED, after)).not.toContain('Keep my account')
+})

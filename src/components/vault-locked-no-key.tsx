@@ -9,6 +9,7 @@ import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteRequestSent, useDeleteRequest } from './delete-request'
 import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
+import { alreadyScheduledText } from '../lib/account-deletion'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { DeviceProvision } from './device-provision'
@@ -529,7 +530,9 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
             <Icon name="users" size={13} className="text-ink-3 shrink-0" />
             <span className="text-[13px] font-medium text-ink">Delete account</span>
           </div>
-          {deletion.sent ? (
+          {deletion.scheduled ? (
+            <p className="text-[12px] text-ink-3 leading-relaxed">{alreadyScheduledText(deletion.scheduled)}</p>
+          ) : deletion.sent ? (
             <>
               <div className="mb-2.5">
                 <DeleteRequestSent linkExpiresAt={deletion.sent.linkExpiresAt} />

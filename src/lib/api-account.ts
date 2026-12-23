@@ -162,6 +162,20 @@ export async function requestAccountDeletion(
   return { linkExpiresAt: typeof answer.link_expires_at === 'string' ? answer.link_expires_at : null }
 }
 
+/** `GET /api/v1/auth/account/deletion`: whether a deletion is asked for or scheduled (parsed in `account-deletion.ts`). */
+export async function getAccountDeletion(): Promise<unknown> {
+  return request<unknown>('/api/v1/auth/account/deletion')
+}
+
+/**
+ * `POST /api/v1/auth/account/delete-cancel` without a link token: the signed-in person keeps the
+ * account. Sent once, like the request above.
+ */
+export async function cancelAccountDeletion(confirmToken: string, deps?: OnceDeps): Promise<void> {
+  const body = await postConfirmedOnce('/api/v1/auth/account/delete-cancel', {}, confirmToken, deps)
+  if ((body as { cancelled?: unknown } | null)?.cancelled !== true) throw new ApiError('Unexpected answer.', 0)
+}
+
 // Task 1918: "Erase all files" from the locked screen is a server-side request with a
 // cooldown that only ever moves files to the trash (pure logic: `./erase-request.ts`).
 

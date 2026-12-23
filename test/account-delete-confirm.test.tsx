@@ -79,6 +79,7 @@ describe('the two calls of the link', () => {
     const answer = async (status: number, body: unknown) => confirmDeleteByLink(TOKEN, recorder(status, body).deps)
     expect(await answer(200, SCHEDULED)).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
     expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(409, { error: 'managed_by_apple' })).toEqual({ kind: 'subscription', apple: true })
     expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
     expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
     expect(await answer(500, { error: 'internal' })).toEqual({ kind: 'problem', problem: 'no-answer' })
@@ -196,6 +197,14 @@ describe('every state says what is true', () => {
     expect(html).toContain('The same link keeps working')
     expect(html).toContain('href="/settings/billing"')
     expect(buttons(html)).toBe(0)
+  })
+
+  test('a subscription through Apple points to Apple, not to our billing page', () => {
+    const html = render({ kind: 'subscription', apple: true })
+    expect(html).toContain('Nothing changed')
+    expect(html).toContain('Apple subscription settings')
+    expect(html).toContain('The same link keeps working')
+    expect(html).not.toContain('/settings/billing')
   })
 
   test('invalid: why, how to keep the account, and how to ask again', () => {
