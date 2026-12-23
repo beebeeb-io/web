@@ -1,8 +1,8 @@
 /**
  * `/account/delete/confirm#t=<token>`: the page the account deletion email links to.
  *
- *  1. both calls post the token in the body, once, without credentials, and map every answer;
- *  2. opening the page sends nothing and offers both ways, delete and keep; the token never reaches the markup;
+ *  1. every call posts the token in the body, once, without credentials, and maps every answer;
+ *  2. opening the page changes nothing (it only asks about a plan through Apple) and offers both ways, delete and keep; the token never reaches the markup;
  *  3. every state says what is true (nothing deleted yet, the dates, how to keep the account);
  *  4. the page is public and vault-free: no guard, locked vault or redirect sits in front of it.
  */
@@ -11,14 +11,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
-import { cancelDeleteByLink, confirmDeleteByLink } from '../src/lib/account-delete-link'
+import { APPLE_SUBSCRIPTIONS_URL, cancelDeleteByLink, confirmDeleteByLink, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE, storeRenewsByLink } from '../src/lib/account-delete-link'
 import { formatDay } from '../src/lib/coupon'
 import { formatDue } from '../src/lib/erase-request'
+import { createPressGate, PAUSE_AFTER_ANSWER_MS } from '../src/lib/press-gate'
 import { isVaultFreePath } from '../src/lib/vault-free-paths'
 import {
   AccountDeleteConfirmPage,
-  PAUSE_AFTER_ANSWER_MS,
-  createPressGate,
   DeleteConfirmContent,
   deleteConfirmAnnouncement,
   viewAfterConfirm,
@@ -59,8 +58,9 @@ function render(view: DeleteConfirmView): string {
 
 const buttons = (html: string) => html.match(/<button/g)?.length ?? 0
 
-describe('the two calls of the link', () => {
+describe('the calls of the link', () => {
   test.each([
+    ['delete-check', storeRenewsByLink, { valid: true, scheduled: false, store_subscription_active: true }],
     ['delete-confirm', confirmDeleteByLink, SCHEDULED],
     ['delete-cancel', cancelDeleteByLink, { cancelled: true, not_restored: [] }],
   ] as const)('%s: one POST, the token in the body only, no cookies, no referrer', async (action, call, body) => {
@@ -75,10 +75,26 @@ describe('the two calls of the link', () => {
     expect(JSON.parse(String(calls[0].init.body))).toEqual({ token: TOKEN })
   })
 
+  test('check: only a clear yes counts, every other answer leaves the page as it is', async () => {
+    const answer = async (status: number, body: unknown) => storeRenewsByLink(TOKEN, recorder(status, body).deps)
+    expect(await answer(200, { valid: true, store_subscription_active: true })).toEqual({ renews: true, scheduled: false })
+    expect(await answer(200, { valid: true, scheduled: true, store_subscription_active: true })).toEqual({ renews: true, scheduled: true })
+    expect(await answer(200, { valid: true, store_subscription_active: false })).toEqual({ renews: false, scheduled: false })
+    expect(await answer(200, { valid: true })).toEqual({ renews: false, scheduled: false })
+    expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ renews: false, scheduled: false })
+    expect(await answer(404, '')).toEqual({ renews: false, scheduled: false })
+    expect(await answer(429, {})).toEqual({ renews: false, scheduled: false })
+    expect(await answer(500, { store_subscription_active: true })).toEqual({ renews: false, scheduled: false })
+    expect(await storeRenewsByLink(TOKEN, down)).toEqual({ renews: false, scheduled: false })
+  })
+
   test('confirm maps every answer', async () => {
     const answer = async (status: number, body: unknown) => confirmDeleteByLink(TOKEN, recorder(status, body).deps)
     expect(await answer(200, SCHEDULED)).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await answer(200, { ...SCHEDULED, store_subscription_active: false })).toEqual({ kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await answer(200, { ...SCHEDULED, store_subscription_active: true })).toMatchObject({ kind: 'scheduled', storeRenews: true })
     expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(409, { error: 'managed_by_apple' })).toEqual({ kind: 'problem', problem: 'no-answer' })
     expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
     expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
     expect(await answer(500, { error: 'internal' })).toEqual({ kind: 'problem', problem: 'no-answer' })
@@ -103,6 +119,7 @@ describe('the two calls of the link', () => {
     const { calls, deps } = recorder(200, SCHEDULED)
     expect(await confirmDeleteByLink(TOKEN, { ...deps, online: false })).toEqual({ kind: 'problem', problem: 'offline' })
     expect(await cancelDeleteByLink(TOKEN, { ...deps, online: false })).toEqual({ kind: 'problem', problem: 'offline' })
+    expect(await storeRenewsByLink(TOKEN, { ...deps, online: false })).toEqual({ renews: false, scheduled: false })
     expect(calls).toHaveLength(0)
   })
 })
@@ -136,11 +153,15 @@ describe('opening the page', () => {
     expect(buttons(html)).toBe(0)
   })
 
-  test('the calls sit in the press handlers only, and the token is never stored', () => {
+  test('delete and keep sit in the press handlers only, the check runs once on opening, and the token is never stored', () => {
     const src = readFileSync(path.join(SRC, 'pages/account-delete-confirm.tsx'), 'utf8')
     const effects = [...src.matchAll(/useEffect\(\(\) => \{([\s\S]*?)\}, \[/g)].map((m) => m[1])
     expect(effects.length).toBeGreaterThan(0)
-    for (const body of effects) expect(body).not.toMatch(/ByLink|confirm\(|keep\(/)
+    for (const body of effects) expect(body).not.toMatch(/(confirmDelete|cancelDelete)ByLink|confirm\(|keep\(/)
+    expect(src.match(/storeRenewsByLink\(/g)).toHaveLength(1)
+    const check = effects.find((body) => body.includes('storeRenewsByLink(token)'))
+    expect(check).toContain('if (!token || checked.current) return')
+    expect(check).toMatch(/gate\.pause\(\)\n\s+setStore\(answer\)/)
     expect(src.match(/confirmDeleteByLink\(/g)).toHaveLength(1)
     expect(src).toContain('navigate(location.pathname, { replace: true })')
     for (const file of ['pages/account-delete-confirm.tsx', 'lib/account-delete-link.ts']) {
@@ -163,6 +184,20 @@ describe('a double press', () => {
     expect(gate.press()).toBe(false)
     time += 1
     expect(gate.press()).toBe(true)
+  })
+
+  test('the notice about Apple moves the buttons, so it starts the same pause and never ends a running call', () => {
+    let time = 0
+    const gate = createPressGate(() => time)
+    gate.pause()
+    expect(gate.isPaused()).toBe(true)
+    expect(gate.press()).toBe(false)
+    time = PAUSE_AFTER_ANSWER_MS
+    expect(gate.press()).toBe(true)
+    gate.pause()
+    time += PAUSE_AFTER_ANSWER_MS
+    expect(gate.isWaiting()).toBe(true)
+    expect(gate.press()).toBe(false)
   })
 
   test('both buttons go through the same gate', () => {
@@ -196,6 +231,54 @@ describe('every state says what is true', () => {
     expect(html).toContain('The same link keeps working')
     expect(html).toContain('href="/settings/billing"')
     expect(buttons(html)).toBe(0)
+  })
+
+  test('a plan that renews through Apple is said above the Delete button, before and after a press', () => {
+    const views: DeleteConfirmView[] = [
+      { kind: 'ready', keep: 'idle', unsure: false },
+      { kind: 'ready', keep: 'invalid', unsure: false },
+      { kind: 'working' },
+      { kind: 'problem', problem: 'offline', keep: 'idle', unsure: false },
+      { kind: 'problem', problem: 'no-answer', keep: 'invalid', unsure: true },
+    ]
+    for (const view of views) {
+      const html = decode(
+        renderToStaticMarkup(<DeleteConfirmContent view={view} storeRenews onConfirm={() => {}} onKeep={() => {}} />),
+      )
+      const said = html.indexOf(STORE_RENEWAL_TEXT_BEFORE)
+      expect(said).toBeGreaterThan(-1)
+      expect(said).toBeLessThan(html.indexOf('<button'))
+      expect(html).toContain(`href="${APPLE_SUBSCRIPTIONS_URL}"`)
+      expect(buttons(html)).toBe(buttons(render(view)))
+      expect(deleteConfirmAnnouncement(view, true)).toBe(STORE_RENEWAL_TEXT_BEFORE)
+      expect(render(view)).not.toContain('Apple')
+      expect(deleteConfirmAnnouncement(view)).toBe('')
+    }
+  })
+
+  test('the link opened again after the confirm: the notice no longer says "not deleted yet", also read aloud', () => {
+    const view = { kind: 'ready', keep: 'idle', unsure: false } as const
+    const html = decode(
+      renderToStaticMarkup(
+        <DeleteConfirmContent view={view} storeRenews alreadyScheduled onConfirm={() => {}} onKeep={() => {}} />,
+      ),
+    )
+    expect(html.split(STORE_RENEWAL_TEXT)).toHaveLength(3)
+    expect(html).not.toContain(STORE_RENEWAL_TEXT_BEFORE)
+    expect(deleteConfirmAnnouncement(view, true, true)).toBe(STORE_RENEWAL_TEXT)
+    expect(deleteConfirmAnnouncement(view, false, true)).toBe('')
+  })
+
+  test('scheduled with a plan that renews through Apple: says so, with the link, and only then', () => {
+    const view = { kind: 'scheduled', shredAfter: SHRED, cancelUntil: CANCEL } as const
+    const renews = viewAfterConfirm({ ...view, storeRenews: true }, false)
+    expect(render(renews)).toContain(STORE_RENEWAL_TEXT)
+    expect(render(renews)).not.toContain(STORE_RENEWAL_TEXT_BEFORE)
+    expect(render(renews)).toContain(`href="${APPLE_SUBSCRIPTIONS_URL}"`)
+    expect(deleteConfirmAnnouncement(renews)).toContain(STORE_RENEWAL_TEXT)
+    const plain = viewAfterConfirm(view, false)
+    expect(render(plain)).not.toContain('Apple')
+    expect(deleteConfirmAnnouncement(plain)).not.toContain('Apple')
   })
 
   test('invalid: why, how to keep the account, and how to ask again', () => {

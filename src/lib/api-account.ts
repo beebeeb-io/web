@@ -146,10 +146,15 @@ export async function resetPassword(
   return data
 }
 
+/**
+ * `storeRenewalKnown`: the person read that a plan paid through Apple goes on. Without it the server
+ * answers `managed_by_apple` for such a plan, and leaves the confirm token and the code unused.
+ */
 export async function deleteAccountPermanently(
   confirmation: string,
   confirmToken?: string,
   code?: string,
+  storeRenewalKnown = false,
 ): Promise<{ message: string; shred_after: string }> {
   const trimmed = code?.trim()
   const data = await request<{ message: string; shred_after: string }>(
@@ -157,7 +162,11 @@ export async function deleteAccountPermanently(
     {
       method: 'DELETE',
       headers: confirmToken ? { 'X-Confirm-Token': confirmToken } : undefined,
-      body: JSON.stringify(trimmed ? { confirmation, code: trimmed } : { confirmation }),
+      body: JSON.stringify({
+        confirmation,
+        ...(trimmed && { code: trimmed }),
+        ...(storeRenewalKnown && { store_renewal_known: true }),
+      }),
     },
   )
   clearToken()

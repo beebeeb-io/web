@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
+import { ApiError } from '@beebeeb/shared'
 import { deleteAccountPermanently } from '../src/lib/api-account'
-import { classifyDeleteError, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, isPlausibleSecondFactorCode, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -36,7 +37,36 @@ describe('deleteAccountPermanently request body', () => {
   })
 })
 
+describe('a plan that renews through Apple', () => {
+  test('the request says that it is known only when told to', async () => {
+    const seen = captureBody()
+    await deleteAccountPermanently('DELETE', 'tok', '123456', true)
+    await deleteAccountPermanently('DELETE', 'tok', undefined, true)
+    expect(seen.bodies.map((b) => JSON.parse(b))).toEqual([
+      { confirmation: 'DELETE', code: '123456', store_renewal_known: true },
+      { confirmation: 'DELETE', store_renewal_known: true },
+    ])
+  })
+
+  test('the notice comes only when the server lets the person go on', async () => {
+    const refused = async (body: object) => {
+      globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 409 })) as unknown as typeof fetch
+      return deleteAccountPermanently('DELETE', 'tok').catch((e: unknown) => e)
+    }
+    const apple = { error: 'managed_by_apple', message: 'x', store_subscription_active: true }
+    expect(storeRenewalAsksFirst(await refused({ ...apple, can_continue: true }))).toBe(true)
+    expect(storeRenewalAsksFirst(await refused(apple))).toBe(false)
+    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'delete_subscription_active'))).toBe(false)
+  })
+})
+
 describe('delete error handling', () => {
+  test('a code typed before the notice is sent again only while it works; a backup code always', () => {
+    expect(codeStillWorks('123456', 1000, 25_999)).toBe(true)
+    expect(codeStillWorks('123456', 1000, 26_000)).toBe(false)
+    expect(codeStillWorks('12345678', 1000, 600_000)).toBe(true)
+  })
+
   test('accepts 6 and 8 digit codes only', () => {
     const accepted = ['123456', '12345678', ' 123456 '].filter(isPlausibleSecondFactorCode)
     const refused = ['', '12345', '1234567', 'abcdef', '123 456'].filter(isPlausibleSecondFactorCode)
