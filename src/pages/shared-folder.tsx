@@ -29,6 +29,7 @@ import { decryptFileMetadata, zeroize } from '../lib/crypto'
 import { memberFolderCustody, openFolderChild, type FolderWrapFormat } from '../lib/folder-share-crypto'
 import { markCustodySeen } from '../lib/custody-memory'
 import { sharedFoldersEnabled } from '../lib/use-feature-flag'
+import { sharedFolderTrail } from '../lib/shared-folder-trail'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { formatBytes } from '../lib/format'
@@ -289,7 +290,8 @@ export function SharedFolderScreen({
 }
 
 /**
- * One page per folder and invite: going from one shared folder to another keeps
+ * One page per folder and invite (`folder` in the address opens a subfolder of
+ * it, as a pin does): going from one shared folder to another keeps
  * the same route, so the key starts the page afresh. The folder key, the open
  * subfolder and the listed files of one folder never reach the next.
  */
@@ -297,10 +299,11 @@ export function SharedFolder() {
   const { folderId } = useParams<{ folderId: string }>()
   const [searchParams] = useSearchParams()
   const inviteId = searchParams.get('invite')
-  return <SharedFolderPage key={`${folderId}:${inviteId}`} folderId={folderId} inviteId={inviteId} />
+  const startFolder = searchParams.get('folder')
+  return <SharedFolderPage key={`${folderId}:${inviteId}:${startFolder}`} folderId={folderId} inviteId={inviteId} startFolder={startFolder} />
 }
 
-function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined; inviteId: string | null }) {
+function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: string | undefined; inviteId: string | null; startFolder: string | null }) {
   const { isUnlocked, getMasterKey } = useKeys()
   const { user } = useAuth()
   const { showToast } = useToast()
@@ -322,8 +325,8 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
   const [role, setRole] = useState<'owner' | 'member'>('member')
   const [level, setLevel] = useState<FolderAccessLevel>('view')
   const [displayName, setDisplayName] = useState<string | null>(null)
-  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>([])
-  const [currentParent, setCurrentParent] = useState<string | undefined>(undefined)
+  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>(startFolder ? [{ id: startFolder, name: 'Folder' }] : [])
+  const [currentParent, setCurrentParent] = useState<string | undefined>(startFolder ?? undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [progress, setProgress] = useState<UploadRow[]>([])
   useLeaveWarning(isUploading(progress))
@@ -453,6 +456,34 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
       loadFiles(currentParent)
     }
   }, [isUnlocked, folderId, inviteId, currentParent])
+
+  // Opened in a subfolder: its path and names, once this folder's key is here.
+  useEffect(() => {
+    if (!startFolder || !folderId || !folderKeyCache || !wrapFormat) return
+    let live = true
+    sharedFolderTrail({
+      rootId: folderId,
+      folderId: startFolder,
+      nameOf: async (folder) => {
+        const key = await openFolderChild(
+          wrapFormat,
+          folderKeyCache,
+          { rootId: folderId, itemId: folder.id, isFolder: true },
+          fileKeysMap[folder.id],
+        )
+        try {
+          return (await decryptFileMetadata(key, folder.name_encrypted)).name
+        } finally {
+          zeroize(key)
+        }
+      },
+    }).then((trail) => {
+      if (live) setBreadcrumbs((prev) => (prev[0]?.id === startFolder ? [...trail, ...prev.slice(1)] : prev))
+    }).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [startFolder, folderId, folderKeyCache, wrapFormat])
 
   const memberContext = useMemo<MemberContext | null>(() => {
     if (!folderId || !inviteId || !folderKeyCache || !wrapFormat) return null

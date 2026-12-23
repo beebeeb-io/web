@@ -725,7 +725,10 @@ export function Drive() {
     if (!currentParentId) return
     incomingInviteAbove(currentParentId).then((invite) => {
       if (currentParentIdRef.current !== currentParentId) return
-      if (invite) navigate(`/shared-folder/${invite.file_id}?invite=${invite.id}`, { replace: true })
+      if (invite) {
+        const inside = invite.file_id === currentParentId ? '' : `&folder=${currentParentId}`
+        navigate(`/shared-folder/${invite.file_id}?invite=${invite.id}${inside}`, { replace: true })
+      }
       else setOwnFolderId(currentParentId)
     }).catch(() => {})
   }, [currentParentId, currentParentIdRef, navigate])
