@@ -29,7 +29,7 @@ async function signupAndUnlock(page: Page, email: string) {
   await sharedSignupAndUnlock(page, { email, password: TEST_PASSWORD })
 }
 
-const API = process.env.E2E_API_URL ?? 'http://localhost:3001'
+const API = process.env.E2E_API_URL ?? 'http://localhost:3003'
 
 test.describe('account_deleted login copy (task 1404)', () => {
   // Fresh, unauthenticated context per test (mirrors auth.spec.ts) — this
