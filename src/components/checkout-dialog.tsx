@@ -43,7 +43,7 @@ export function CheckoutDialog({
   const note = [
     promoSchedule ? `With your code: ${promoSchedule.replace(/\.$/, '')}.` : '',
     trialEnd
-      ? `First charged on ${formatDocumentDate(trialEnd)}, when your trial ends, then every ${unit} until you cancel.`
+      ? `First charged on ${formatDocumentDate(trialEnd)}, when your trial ends, then every ${unit} until you cancel. Your full storage starts with that first payment.`
       : `Charged today, then every ${unit} until you cancel.`,
     !trialEnd && replacesPaidPlan(subscription)
       ? 'A new period starts today. Time left on your current plan is not credited.'
