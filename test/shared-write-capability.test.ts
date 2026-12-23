@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 
-const { completeUpload, initUpload, updateFile, uploadChunk } = await import('../src/lib/api')
+const { completeUpload, createFolder, initUpload, updateFile, uploadChunk } = await import('../src/lib/api')
 
 const ID = '0b5c3a1e-7d2f-4c6a-9e8b-1f2a3b4c5d6e'
 const file = {
@@ -41,17 +41,18 @@ async function everyStep(sharedWrite?: boolean) {
   await completeUpload(ID, 'us-1', undefined, sharedWrite)
   await completeUpload(ID, 'us-1', 'n', sharedWrite)
   await updateFile(ID, { name_encrypted: 'n' }, undefined, sharedWrite)
+  await createFolder('n', undefined, ID, sharedWrite)
 }
 
 test('asked to: every step declares it, a sealed version name next to its own words', async () => {
   await everyStep(true)
-  expect(words).toHaveLength(6)
+  expect(words).toHaveLength(7)
   for (const sent of words) expect(sent).toContain('shared-write-v1')
   for (const at of [1, 4]) expect(words[at]).toContain('file-write-v2')
 })
 
 test('not asked to: no step declares it', async () => {
   await everyStep()
-  expect(words).toHaveLength(6)
+  expect(words).toHaveLength(7)
   for (const sent of words) expect(sent).not.toContain('shared-write-v1')
 })

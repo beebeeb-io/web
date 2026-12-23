@@ -87,10 +87,12 @@ export async function createFolder(
   nameEncrypted: string,
   parentId: string | undefined,
   folderId: string,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   const created = await request<DriveFile>('/api/v1/files/folder', {
     method: 'POST',
     body: JSON.stringify({ name_encrypted: nameEncrypted, parent_id: parentId, folder_id: folderId }),
+    headers: uploadStepHeaders(false, sharedWrite),
   })
   assertEchoedItemId(folderId, created.id)
   return created

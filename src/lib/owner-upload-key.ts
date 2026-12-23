@@ -103,6 +103,8 @@ export async function createOwnerFolder(args: {
   newItemId?: { idText: string; tag: Uint8Array }
   /** Set for a folder inside a dropped one. */
   anchor?: DropAnchor
+  /** The folder is made in somebody else's folder, and its name key goes to the owner (member-write.ts). */
+  sharedWrite?: boolean
 }): Promise<DriveFile> {
   // F9: a caller that mints through core keeps the tag, so a retried create
   // proves the same id instead of a JS v4 with no provenance. `resume` checks
@@ -123,7 +125,7 @@ export async function createOwnerFolder(args: {
   // abort and every HTTP error are not retried.
   let created: DriveFile
   try {
-    created = await withNetworkRetry(() => createFolder(args.nameEncrypted, args.parentId, args.folderId))
+    created = await withNetworkRetry(() => createFolder(args.nameEncrypted, args.parentId, args.folderId, args.sharedWrite))
   } catch (err) {
     // POST /files/folder is a plain INSERT: a create whose earlier attempt
     // (in this call, or in an earlier call with the same minted id, as the

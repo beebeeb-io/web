@@ -1,5 +1,5 @@
 // The shared-folder route: member access, files, and uploads.
-import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef, type ComponentProps } from 'react'
 import { useParams, useSearchParams } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { Breadcrumb, type BreadcrumbItem } from '../components/breadcrumb'
@@ -10,6 +10,7 @@ import { MemberActions } from '../components/folder-share/member-actions'
 import { RenameDialog } from '../components/rename-dialog'
 import { SharedRowSkeleton } from '@beebeeb/shared'
 import { useToast } from '../components/toast'
+import { UploadZone } from '../components/upload-zone'
 import {
   listSharedFolderFiles,
   getFolderKeys,
@@ -21,8 +22,9 @@ import {
   type ShareInvite,
 } from '../lib/api'
 import { parseFolderAccessLevel, type FolderAccessLevel } from '../lib/folder-link-types'
-import type { MemberContext } from '../lib/member-write'
-import { memberRename, memberUploadFiles, writeErrorAction } from '../lib/member-write'
+import type { MemberContext, PickedFile } from '../lib/member-write'
+import { memberPermissions, memberRename, writeErrorAction } from '../lib/member-write'
+import { memberUploadsOnScreen, runMemberUpload, uploadProblem, useMemberUploads, type UploadRow } from '../lib/member-uploads'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
 import { decryptFileMetadata, zeroize } from '../lib/crypto'
@@ -32,7 +34,6 @@ import { sharedFoldersEnabled } from '../lib/use-feature-flag'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { formatBytes } from '../lib/format'
-import { useLeaveWarning } from '../hooks/use-leave-warning'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 /**
@@ -60,14 +61,22 @@ export interface SharedFolderRow {
   mime: string | null
 }
 
-export interface UploadRow {
-  name: string
-  percent: number
-  /** It did not make it; the row stays until the next upload. */
-  notSent?: boolean
+const isUploading = (rows: UploadRow[]) => rows.some((row) => !row.notSent && !row.unsure)
+
+/** A new file that is still being uploaded, or whose upload stopped: there is nothing to open yet. */
+const isArriving = (file: DriveFile & { is_uploading?: boolean }) => !!file.is_uploading && !file.download_version
+
+function uploadRowStatus(row: UploadRow): string {
+  if (row.unsure) return 'Not confirmed'
+  return row.notSent ? 'Not sent' : `${row.percent}%`
 }
 
-const isUploading = (rows: UploadRow[]) => rows.some((row) => !row.notSent)
+/** What a member may do here, in their own words; nothing before the level is known. */
+function levelLine(level: FolderAccessLevel, displayName: string | null, loading: boolean): string | null {
+  if (level === 'view') return loading ? null : 'You can only view this folder.'
+  if (!displayName) return null
+  return level === 'edit' ? `You're editing as ${displayName}` : `You're adding files as ${displayName}`
+}
 
 export interface SharedFolderScreenProps {
   role: 'owner' | 'member'
@@ -77,18 +86,29 @@ export interface SharedFolderScreenProps {
   memberCount: number
   keyMissing: boolean
   loading: boolean
+  /** The list could not be read: that is not an empty folder. */
+  loadFailed?: boolean
+  onReload?: () => void
   rows: SharedFolderRow[]
   selectedId: string | null
   progress: UploadRow[]
   breadcrumbs: { id: string; name: string }[]
   rootName: string
   errorMessage: string | null
-  onUpload: (files: File[]) => void
+  /** `unreadable`: the paths in a dropped folder that the browser could not read. */
+  onUpload: (files: PickedFile[], unreadable?: string[]) => void
+  /** Sends what is left of the last upload. */
+  onRetryUpload?: () => void
   onRename: () => void
   onSelect: (id: string) => void
   onNavigate: (file: DriveFile) => void
   onBreadcrumb: (index: number) => void
   onDownload: (row: SharedFolderRow) => void
+}
+
+/** The list, with a drop zone around it for a member who may add files. */
+function DropArea({ on, children, ...zone }: { on: boolean } & ComponentProps<typeof UploadZone>) {
+  return on ? <UploadZone {...zone}>{children}</UploadZone> : children
 }
 
 /**
@@ -103,6 +123,8 @@ export function SharedFolderScreen({
   memberCount,
   keyMissing,
   loading,
+  loadFailed = false,
+  onReload,
   rows,
   selectedId,
   progress,
@@ -110,6 +132,7 @@ export function SharedFolderScreen({
   rootName,
   errorMessage,
   onUpload,
+  onRetryUpload,
   onRename,
   onSelect,
   onNavigate,
@@ -118,17 +141,24 @@ export function SharedFolderScreen({
 }: SharedFolderScreenProps) {
   const isOwner = role === 'owner'
   const editable = level === 'edit'
+  const { canUpload } = memberPermissions(level)
+  const uploading = isUploading(progress)
+  const ownLine = isOwner || keyMissing || loadFailed ? null : levelLine(level, displayName, loading)
+  // The path inside a picked folder; a file on its own has only its name.
+  const pick = (files: File[]) =>
+    onUpload(files.map((file) => ({ file, relativePath: file.webkitRelativePath || file.name })))
+
   return (
     <DriveLayout>
       <SharedFolderBanner ownerEmail={ownerEmail} memberCount={memberCount} isOwner={isOwner} />
 
-      {!isOwner && displayName && (
+      {ownLine && (
         <div
           className="px-5 py-1.5 border-b border-line flex items-center gap-2 text-[12px] text-ink-2"
           data-testid="shared-folder-editing-as"
         >
           <Icon name="users" size={12} className="text-ink-3" />
-          You're editing as {displayName}
+          {ownLine}
         </div>
       )}
 
@@ -143,10 +173,10 @@ export function SharedFolderScreen({
         <div className="ml-auto">
           <MemberActions
             level={level}
-            onUpload={onUpload}
+            onUpload={pick}
             onRename={onRename}
             hasSelection={selectedId !== null}
-            uploading={isUploading(progress)}
+            uploading={uploading}
           />
         </div>
       </div>
@@ -159,121 +189,136 @@ export function SharedFolderScreen({
 
       {progress.length > 0 && (
         <div data-testid="member-upload-progress" className="px-5 py-2 border-b border-line flex flex-col gap-1.5">
-          {progress.map((row) => (
-            <div key={row.name} className="flex items-center gap-3 text-[12px] text-ink-2">
+          {progress.map((row, i) => (
+            <div key={i} className="flex items-center gap-3 text-[12px] text-ink-2">
               <Icon name="upload" size={12} className="text-ink-3" />
               <span className="truncate flex-1">{row.name}</span>
-              <span className="font-mono text-[11px] text-ink-3">{row.notSent ? 'Not sent' : `${row.percent}%`}</span>
+              <span className="font-mono text-[11px] text-ink-3">{uploadRowStatus(row)}</span>
             </div>
           ))}
-        </div>
-      )}
-
-      {loading ? (
-        <div>{Array.from({ length: 6 }, (_, i) => <SharedRowSkeleton key={i} />)}</div>
-      ) : keyMissing ? (
-        <div
-          className="flex flex-col items-center justify-center h-full text-center py-20 px-6"
-          data-testid="shared-folder-key-missing"
-        >
-          <div className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center bg-paper-2 border border-line">
-            <Icon name="lock" size={24} className="text-ink-2" />
-          </div>
-          <div className="text-[15px] font-semibold text-ink mb-1">This folder can't be opened</div>
-          <div className="text-[13px] text-ink-3 max-w-[380px]">
-            The key for this folder was not stored correctly when it was shared, so we can't decrypt
-            it. {ownerEmail ? <span className="font-mono">{ownerEmail}</span> : 'The owner'} needs to
-            share it with you again.
-          </div>
-        </div>
-      ) : rows.length === 0 ? (
-        <div className="flex flex-col items-center justify-center h-full text-center py-20">
-          <div
-            className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center"
-            style={{ background: 'var(--color-amber-bg)', border: '1.5px dashed var(--color-line-2)' }}
-          >
-            <Icon name="folder" size={24} className="text-amber-deep" />
-          </div>
-          <div className="text-[15px] font-semibold text-ink mb-1">Empty folder</div>
-          <div className="text-[13px] text-ink-3">
-            {level === 'view' ? 'No files in this folder yet' : 'Drop files here, or use Upload.'}
-          </div>
-        </div>
-      ) : (
-        <>
-          {/* Column header */}
-          <div
-            className="px-[18px] py-2.5 border-b border-line bg-paper-2"
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
-              gap: 14,
-            }}
-          >
-            <span />
-            <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
-            <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Type</span>
-            <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
-            <span />
-          </div>
-
-          <div className="flex-1 overflow-y-auto min-h-0">
-            {rows.map((row, i, arr) => (
-              <div
-                key={row.file.id}
-                className={`group transition-colors cursor-pointer ${
-                  selectedId === row.file.id ? 'bg-amber-bg/40' : 'hover:bg-paper-2'
-                }`}
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
-                  gap: 14,
-                  padding: '11px 18px',
-                  borderBottom: i < arr.length - 1 ? '1px solid var(--color-line)' : 'none',
-                }}
-                onClick={() => {
-                  onSelect(row.file.id)
-                  if (row.file.is_folder) onNavigate(row.file)
-                }}
-              >
-                <Icon
-                  name={row.file.is_folder ? 'folder' : 'file'}
-                  size={14}
-                  className={row.file.is_folder ? 'text-amber-deep self-center' : 'text-ink-2 self-center'}
-                />
-                <span className="text-[13px] font-medium truncate self-center">{row.name}</span>
-                <span className="text-[11px] text-ink-3 self-center font-mono truncate">
-                  {row.file.is_folder ? 'Folder' : (row.mime ?? row.file.mime_type ?? '--')}
-                </span>
-                <span className="font-mono text-[11px] text-ink-3 self-center">
-                  {row.file.is_folder ? '--' : formatBytes(row.file.size_bytes)}
-                </span>
-                <div className="flex justify-end self-center">
-                  {!row.file.is_folder && (
-                    <BBButton
-                      size="sm"
-                      variant="ghost"
-                      aria-label="Download"
-                      className="opacity-0 group-hover:opacity-100 transition-opacity"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onDownload(row)
-                      }}
-                    >
-                      <Icon name="download" size={13} />
-                    </BBButton>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-          {editable && selectedId && (
-            <div className="px-5 py-1.5 border-t border-line text-[11px] text-ink-3">
-              Selected: {rows.find((r) => r.file.id === selectedId)?.name ?? 'item'}
+          {!uploading && canUpload && onRetryUpload && (
+            <div>
+              <BBButton size="sm" variant="ghost" onClick={onRetryUpload} data-testid="member-upload-retry">
+                Try again
+              </BBButton>
             </div>
           )}
-        </>
+        </div>
       )}
+
+      <DropArea on={canUpload && !keyMissing} onFiles={pick} onFolderFiles={onUpload}>
+        {loading ? (
+          <div>{Array.from({ length: 6 }, (_, i) => <SharedRowSkeleton key={i} />)}</div>
+        ) : keyMissing ? (
+          <div
+            className="flex flex-col items-center justify-center h-full text-center py-20 px-6"
+            data-testid="shared-folder-key-missing"
+          >
+            <div className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center bg-paper-2 border border-line">
+              <Icon name="lock" size={24} className="text-ink-2" />
+            </div>
+            <div className="text-[15px] font-semibold text-ink mb-1">This folder can't be opened</div>
+            <div className="text-[13px] text-ink-3 max-w-[380px]">
+              The key for this folder was not stored correctly when it was shared, so we can't decrypt
+              it. {ownerEmail ? <span className="font-mono">{ownerEmail}</span> : 'The owner'} needs to
+              share it with you again.
+            </div>
+          </div>
+        ) : loadFailed ? (
+          <div className="flex flex-col items-center justify-center h-full text-center py-20 px-6" role="alert">
+            <div className="text-[15px] font-semibold text-ink mb-1">This folder could not be loaded</div>
+            <div className="text-[13px] text-ink-3 mb-3">Check your connection and try again.</div>
+            <BBButton size="sm" onClick={onReload}>Try again</BBButton>
+          </div>
+        ) : rows.length === 0 ? (
+          <div className="flex flex-col items-center justify-center h-full text-center py-20">
+            <div
+              className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center"
+              style={{ background: 'var(--color-amber-bg)', border: '1.5px dashed var(--color-line-2)' }}
+            >
+              <Icon name="folder" size={24} className="text-amber-deep" />
+            </div>
+            <div className="text-[15px] font-semibold text-ink mb-1">Empty folder</div>
+            <div className="text-[13px] text-ink-3">
+              {level === 'view' ? 'No files in this folder yet' : 'Drop files here, or use Upload.'}
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Column header */}
+            <div
+              className="px-[18px] py-2.5 border-b border-line bg-paper-2"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
+                gap: 14,
+              }}
+            >
+              <span />
+              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Type</span>
+              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
+              <span />
+            </div>
+
+            <div className="flex-1 overflow-y-auto min-h-0">
+              {rows.map((row, i, arr) => (
+                <div
+                  key={row.file.id}
+                  className={`group transition-colors cursor-pointer ${
+                    selectedId === row.file.id ? 'bg-amber-bg/40' : 'hover:bg-paper-2'
+                  }`}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
+                    gap: 14,
+                    padding: '11px 18px',
+                    borderBottom: i < arr.length - 1 ? '1px solid var(--color-line)' : 'none',
+                  }}
+                  onClick={() => {
+                    onSelect(row.file.id)
+                    if (row.file.is_folder) onNavigate(row.file)
+                  }}
+                >
+                  <Icon
+                    name={row.file.is_folder ? 'folder' : 'file'}
+                    size={14}
+                    className={row.file.is_folder ? 'text-amber-deep self-center' : 'text-ink-2 self-center'}
+                  />
+                  <span className="text-[13px] font-medium truncate self-center">{row.name}</span>
+                  <span className="text-[11px] text-ink-3 self-center font-mono truncate">
+                    {row.file.is_folder ? 'Folder' : (row.mime ?? row.file.mime_type ?? '--')}
+                  </span>
+                  <span className="font-mono text-[11px] text-ink-3 self-center">
+                    {row.file.is_folder ? '--' : formatBytes(row.file.size_bytes)}
+                  </span>
+                  <div className="flex justify-end self-center">
+                    {!row.file.is_folder && (
+                      <BBButton
+                        size="sm"
+                        variant="ghost"
+                        aria-label="Download"
+                        className="opacity-0 group-hover:opacity-100 transition-opacity"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onDownload(row)
+                        }}
+                      >
+                        <Icon name="download" size={13} />
+                      </BBButton>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+            {editable && selectedId && (
+              <div className="px-5 py-1.5 border-t border-line text-[11px] text-ink-3">
+                Selected: {rows.find((r) => r.file.id === selectedId)?.name ?? 'item'}
+              </div>
+            )}
+          </>
+        )}
+      </DropArea>
 
       {/* Status bar */}
       <div className="px-5 py-2 border-t border-line bg-paper-2 flex items-center gap-3.5 text-[11px] text-ink-3 mt-auto">
@@ -306,6 +351,7 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
   const { showToast } = useToast()
 
   const [loading, setLoading] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [files, setFiles] = useState<DriveFile[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
   const [decryptedMimes, setDecryptedMimes] = useState<Record<string, string>>({})
@@ -325,8 +371,12 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>([])
   const [currentParent, setCurrentParent] = useState<string | undefined>(undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [progress, setProgress] = useState<UploadRow[]>([])
-  useLeaveWarning(isUploading(progress))
+  /** The folder on screen now, for what ends later. */
+  const openParent = useRef(currentParent)
+  /** Goes up with every read of a list; only the last one asked for is shown. */
+  const lastLoad = useRef(0)
+  const place = `${user?.user_id}:${inviteId}`
+  const uploads = useMemberUploads(place)
   const [actionError, setActionError] = useState<string | null>(null)
   const [renameTarget, setRenameTarget] = useState<DriveFile | null>(null)
 
@@ -356,7 +406,9 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
 
   const loadFiles = useCallback(async (parentId?: string) => {
     if (!folderId || !inviteId) return
+    const load = ++lastLoad.current
     setLoading(true)
+    setLoadFailed(false)
     try {
       let inv = invite
       if (!inv) {
@@ -372,6 +424,7 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
         // folder nor any ancestor was seen with custody (L7c/L7d).
         memberFolderCustody(folderId, parentId ?? folderId),
       ])
+      if (load !== lastLoad.current) return
       const format: FolderWrapFormat = shared ? 'l7' : 'legacy_invite'
       setWrapFormat(format)
 
@@ -399,7 +452,6 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
         }
       }
 
-      setFiles(fileList)
       setMemberCount(members.members.length)
 
       const owner = members.members.find(m => m.is_owner)
@@ -411,10 +463,14 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
       }
       setFileKeysMap(keysMap)
 
+      const names: Record<string, string> = {}
+      const mimes: Record<string, string> = {}
       if (fk) {
-        const names: Record<string, string> = {}
-        const mimes: Record<string, string> = {}
-        for (const file of fileList) {
+        // The shared folder's own name comes with the invite, for the path and the messages.
+        const root = inv?.file_name_encrypted && keysMap[folderId]
+          ? [{ id: folderId, name_encrypted: inv.file_name_encrypted, is_folder: true }]
+          : []
+        for (const file of [...fileList, ...root]) {
           try {
             const encKey = keysMap[file.id]
             if (encKey && file.name_encrypted) {
@@ -435,24 +491,35 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
               names[file.id] = 'Encrypted file'
             }
           } catch {
-            names[file.id] = 'Encrypted file'
+            if (file.id !== folderId) names[file.id] = 'Encrypted file'
           }
         }
-        setDecryptedNames(names)
-        setDecryptedMimes(mimes)
       }
-    } catch (e) {
-      showToast({ icon: 'x', title: 'Failed to load', description: e instanceof Error ? e.message : 'Could not load shared folder.', danger: true })
+      if (load !== lastLoad.current) return
+      setFiles(fileList.filter((file) => !isArriving(file)))
+      setDecryptedNames(names)
+      setDecryptedMimes(mimes)
+    } catch {
+      if (load === lastLoad.current) setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (load === lastLoad.current) setLoading(false)
     }
-  }, [folderId, inviteId, invite, folderKeyCache, fetchInvite, getMasterKey, showToast])
+  }, [folderId, inviteId, invite, folderKeyCache, fetchInvite, getMasterKey])
 
   useEffect(() => {
+    openParent.current = currentParent
     if (isUnlocked && folderId && inviteId) {
       loadFiles(currentParent)
     }
   }, [isUnlocked, folderId, inviteId, currentParent])
+
+  // An upload that ended, also one that was started before the person left and came back.
+  const seenEnded = useRef(uploads.ended)
+  useEffect(() => {
+    if (uploads.ended === seenEnded.current) return
+    seenEnded.current = uploads.ended
+    if (isUnlocked) loadFiles(openParent.current)
+  }, [uploads.ended])
 
   const memberContext = useMemo<MemberContext | null>(() => {
     if (!folderId || !inviteId || !folderKeyCache || !wrapFormat) return null
@@ -488,58 +555,63 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
     setActionError(userFriendlyError(err))
   }, [folderId, invite])
 
-  const handleUpload = useCallback(async (picked: File[]) => {
-    if (!memberContext || picked.length === 0) return
+  const rootName = (folderId && decryptedNames[folderId]) || 'Shared folder'
+  const folderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? rootName
+
+  /** Without `picked`: what is left of the last upload. */
+  const handleUpload = useCallback(async (picked?: PickedFile[], unreadable: string[] = []) => {
+    if (!memberContext) return
     setActionError(null)
-    setProgress(picked.map((f) => ({ name: f.name, percent: 0 })))
-    let notSent = picked.map((f) => f.name)
+    if (picked && picked.length === 0 && unreadable.length === 0) {
+      setActionError('There are no files in the folder you dropped, so nothing was uploaded.')
+      return
+    }
     try {
-      const result = await memberUploadFiles(
+      const result = await runMemberUpload(
+        place,
         memberContext,
-        currentParent ?? null,
-        picked,
-        (name, p) => {
-          const percent =
-            p.stage === 'Done' ? 100 : Math.max(0, Math.min(99, Math.round(p.progress ?? 0)))
-          setProgress((prev) => prev.map((row) => (row.name === name ? { ...row, percent } : row)))
-        },
+        picked && { parentId: currentParent ?? null, files: picked, unreadable },
       )
-      // Said before the reload, so nothing that happens there can hide it.
-      notSent = result.failed
-      if (result.refusal && result.added === 0) {
-        setActionError(userFriendlyError(result.refusal))
-      } else if (result.failed.length > 0) {
-        const count = result.failed.length
-        setActionError(`${count} file${count !== 1 ? 's' : ''} could not be uploaded: ${result.failed.join(', ')}`)
+      if (!result) {
+        setActionError('Your files are still being uploaded. Add these when that is done.')
+        return
       }
+      const to = picked ? folderName : rootName
       if (result.added > 0) {
         showToast({
           icon: 'check',
           title: 'Uploaded',
-          description: `${result.added} file${result.added !== 1 ? 's' : ''} added to this folder.`,
+          description: `${result.added} file${result.added !== 1 ? 's' : ''} added to "${to}".`,
         })
-        await loadFiles(currentParent)
+      }
+      // The page of this folder shows the rest itself, now or when it is opened again.
+      const problem = uploadProblem(result, unreadable)
+      if (problem && !memberUploadsOnScreen(place)) {
+        showToast({
+          icon: 'x',
+          title: `Not everything was added to "${rootName}"`,
+          description: `${problem} Open that folder to try again.`,
+          danger: true,
+        })
       }
     } catch (err) {
       await recoverFromWrite(err)
-    } finally {
-      setProgress(notSent.map((name) => ({ name, percent: 0, notSent: true })))
     }
-  }, [memberContext, currentParent, loadFiles, recoverFromWrite, showToast])
+  }, [memberContext, currentParent, place, folderName, rootName, recoverFromWrite, showToast])
 
   const handleRenameConfirm = useCallback(async (newName: string) => {
     if (!memberContext || !renameTarget) return
     setActionError(null)
     try {
       await memberRename(memberContext, renameTarget, newName)
-      await loadFiles(currentParent)
+      await loadFiles(openParent.current)
       showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
     } catch (err) {
       await recoverFromWrite(err)
     } finally {
       setRenameTarget(null)
     }
-  }, [memberContext, renameTarget, loadFiles, currentParent, recoverFromWrite, showToast])
+  }, [memberContext, renameTarget, loadFiles, recoverFromWrite, showToast])
 
   function navigateToSubfolder(file: DriveFile) {
     if (!file.is_folder) return
@@ -615,13 +687,16 @@ function SharedFolderPage({ folderId, inviteId }: { folderId: string | undefined
         memberCount={memberCount}
         keyMissing={keyMissing}
         loading={loading}
+        loadFailed={loadFailed}
+        onReload={() => loadFiles(openParent.current)}
         rows={rows}
         selectedId={selectedId}
-        progress={progress}
+        progress={uploads.rows}
         breadcrumbs={breadcrumbs}
-        rootName={invite ? (decryptedNames[folderId] ?? 'Shared folder') : 'Shared folder'}
-        errorMessage={actionError}
+        rootName={rootName}
+        errorMessage={actionError ?? uploads.problem}
         onUpload={handleUpload}
+        onRetryUpload={() => handleUpload()}
         onRename={() => {
           const target = rows.find((r) => r.file.id === selectedId)
           if (target) setRenameTarget(target.file)
