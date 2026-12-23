@@ -7,6 +7,7 @@ import { formatDocumentDate, formatSize } from '../lib/format'
 import { planCanAddStorage } from '../lib/plan-pricing'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
 import { firstChargeAhead, subscribedInTrial } from '../lib/first-charge'
+import { isNeverPaidCancelledTrial } from '../lib/trial-limits-copy'
 
 const DISMISS_KEY = 'bb_quota_warning_dismissed_at'
 const DISMISS_DURATION_MS = 24 * 60 * 60 * 1000 // 24 hours
@@ -55,15 +56,18 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
   // The billing page sells storage only to a running plan that is paid here; `is_mock` is one that
   // Apple bills or that we gave.
   const addsStorage = storagePlan && subscription?.status === 'active' && subscription.is_mock !== true
-  const fullLine = cardTrial
-    ? `Storage full. Your full storage starts with your first payment${firstCharge ? ` on ${formatDocumentDate(firstCharge)}` : ''}.`
-    : noCardTrial
-      ? 'Storage full. Choose a plan to continue uploading.'
-      : addsStorage
-        ? 'Storage full. Add storage to continue uploading.'
-        : storagePlan
-          ? 'Storage full. Free up space to continue uploading.'
-          : 'Storage full. Upgrade your plan to continue uploading.'
+  const cancelledTrial = isNeverPaidCancelledTrial(subscription)
+  const fullLine = cancelledTrial
+    ? 'Storage full. Uploads are off because you cancelled your trial.'
+    : cardTrial
+      ? `Storage full. Your full storage starts with your first payment${firstCharge ? ` on ${formatDocumentDate(firstCharge)}` : ''}.`
+      : noCardTrial
+        ? 'Storage full. Choose a plan to continue uploading.'
+        : addsStorage
+          ? 'Storage full. Add storage to continue uploading.'
+          : storagePlan
+            ? 'Storage full. Free up space to continue uploading.'
+            : 'Storage full. Upgrade your plan to continue uploading.'
 
   function handleDismiss() {
     setDismissed(true)
@@ -115,7 +119,7 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
             : 'bg-amber text-ink hover:bg-amber/90'
         }`}
       >
-        {cardTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : storagePlan ? 'Plan and billing' : 'Upgrade'}
+        {cardTrial || cancelledTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : storagePlan ? 'Plan and billing' : 'Upgrade'}
       </Link>
 
       {/* Dismiss button -- not shown when storage is full */}

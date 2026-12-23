@@ -103,14 +103,16 @@ export function paidWithoutPlan(
 /**
  * The payment of this checkout is paid and the server is done with it, yet the account did not get what
  * it was for, also when another plan still runs: the money goes back. Read the subscription after the
- * payment. Storage is compared by amount alone: it is also given to a plan that is cancelled or overdue.
+ * payment. The server's own answer goes first; an older server does not send it. Storage is compared by
+ * amount alone: it is also given to a plan that is cancelled or overdue.
  */
 export function paidWithoutChange(
-  payment: { status: string; converged?: boolean } | null,
+  payment: { status: string; converged?: boolean; refunding?: boolean } | null,
   intent: PendingCheckout,
   s: Subscription,
 ): boolean {
   if (payment?.status !== 'paid' || payment.converged !== true) return false
+  if (payment.refunding !== undefined) return payment.refunding
   if (intent.kind === 'storage') {
     return (
       (s.extra_storage_tb ?? 0) <= intent.pre.extraStorageTb &&
