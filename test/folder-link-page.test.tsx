@@ -177,5 +177,7 @@ describe('guest uploads land in the folder being browsed', () => {
     expect(start).toBeGreaterThan(0)
     expect(panel).toContain('parentId={location}')
     expect(panel).not.toContain('parentId={null}')
+    // A drop carries the folder it was made in.
+    expect(text).toContain('parentId: location, tasks')
   })
 })
