@@ -4,7 +4,8 @@ import type { NavigateFunction } from 'react-router-dom'
 import type { DriveFile } from '../../lib/api'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { FolderSuggestion } from './drive-banners'
-import type { PendingUpload } from './use-drive-uploads'
+import { attemptsOf, type PendingUpload } from './use-drive-uploads'
+import { forgetSentUpload } from '../../lib/sent-upload'
 import type { UploadItem } from '../../components/upload-progress'
 import type { NewDocumentType } from '../../lib/new-document'
 import type { useKeys } from '../../lib/key-context'
@@ -444,9 +445,12 @@ export function useDriveCommands(params: DriveCommandsParams) {
     if (controller) {
       controller.abort()
     } else {
-      // For queued/error items not currently in flight, remove the card and
-      // drop the cached File — there's nothing to cancel via signal.
+      // Not in flight: remove the card and end what the attempt left behind,
+      // so it isn't offered again as a paused upload.
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      const upload = uploadFilesRef.current.get(uploadId)
+      const attempts = upload ? attemptsOf(upload) : []
+      if (attempts.length > 0) void Promise.all(attempts.map(forgetSentUpload)).then(() => fetchFiles())
     }
     uploadFilesRef.current.delete(uploadId)
   }

@@ -35,7 +35,7 @@ await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   readFileMetadata: async (_key: Uint8Array, name: string) => ({ name, mimeType: null, pin: 0 }),
 })
 
-const { endSentUpload, newFileThatLanded, readReplacedFile, replacedVersionChanged } = await import('../src/lib/sent-upload')
+const { endSentUpload, forgetSentUpload, newFileThatLanded, readReplacedFile, replacedVersionChanged } = await import('../src/lib/sent-upload')
 
 beforeEach(() => {
   abandoned.length = 0
@@ -59,6 +59,18 @@ describe('a new file', () => {
     row = { id: 'f', is_uploading: true, is_trashed: false }
     expect(await newFileThatLanded(sent)).toBeNull()
     expect(abandoned).toEqual(['f'])
+  })
+
+  test('that arrived is found while another device uploads its next version', async () => {
+    row = { id: 'f', is_uploading: true, is_trashed: false, download_version: { object_version_id: 'v1' } }
+    expect((await newFileThatLanded({ ...sent, sessionId: 's' }))?.id).toBe('f')
+    expect(abandoned).toEqual([])
+  })
+
+  test('with a session of its own is ended only while that is the open one', async () => {
+    await endSentUpload({ ...sent, sessionId: 's' })
+    expect(abandoned).toEqual([])
+    expect(forgotten).toEqual(['f'])
   })
 
   test('that never reached the server is not an error', async () => {
@@ -85,10 +97,17 @@ describe('a new version', () => {
     expect(abandoned).toEqual(['f'])
   })
 
+  test('is not offered again once its card is taken away, also without a connection', async () => {
+    sessionOpen = true
+    abandonError = new ApiError('offline', 0)
+    await forgetSentUpload(sent)
+    expect(forgotten).toContain('f')
+  })
+
   test('the file is read from the server; its history is the owner\'s alone', async () => {
-    row = { id: 'f', name_encrypted: 'a.txt', download_version: { object_version_id: 'v2' } }
+    row = { id: 'f', name_encrypted: 'a.txt', size_bytes: 9, download_version: { object_version_id: 'v2' } }
     const read = await readReplacedFile('f', new Uint8Array())
-    expect(read.current).toEqual({ name: 'a.txt', versionId: 'v2', versionNumber: 2 })
+    expect(read.current).toEqual({ name: 'a.txt', versionId: 'v2', versionNumber: 2, sizeBytes: 9 })
     expect(read.versionIds.has('v1')).toBe(true)
     history = new ApiError('Not found', 404)
     expect((await readReplacedFile('f', new Uint8Array())).current.versionNumber).toBeUndefined()

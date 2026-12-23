@@ -367,6 +367,44 @@ describe('uploadGuestFiles', () => {
     expect(siblings.has('root:note (2).txt')).toBe(true)
   })
 
+  test('an upload whose answer is lost is looked up, and adding the file again does not send it twice', async () => {
+    const original = globalThis.fetch
+    const stored: string[] = []
+    let sent = 0
+    let listing = true
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/items')) {
+        if (!listing) throw new TypeError('Failed to fetch')
+        return Response.json({ items: stored.map((id) => ({ id })), next_cursor: null })
+      }
+      sent += 1
+      stored.push(String((await metadataOf(init?.body as FormData)).id))
+      throw new TypeError('Failed to fetch')
+    }) as typeof fetch
+    const add = (file: File) => uploadGuestFiles({
+      token: 'tok',
+      rootId: ROOT,
+      folderKey: FOLDER_KEY,
+      proof: null,
+      parentId: null,
+      tasks: [{ file, relativePath: null }],
+      siblingNames: new Map(),
+      actorNameEncrypted: null,
+      onEvent: () => undefined,
+    })
+    try {
+      expect(await add(fileOf('found.txt', 10))).toEqual({ added: 1, rejected: 0 })
+      listing = false
+      const file = fileOf('later.txt', 10)
+      expect(await add(file)).toEqual({ added: 0, rejected: 1 })
+      listing = true
+      expect(await add(file)).toEqual({ added: 1, rejected: 0 })
+      expect(sent).toBe(2)
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
   test('a nested path creates Trip then 2019 before uploading the file', async () => {
     const urls: string[] = []
     const original = globalThis.fetch

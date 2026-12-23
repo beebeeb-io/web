@@ -31,6 +31,8 @@ import { decryptToBlob } from '../../lib/encrypted-download'
 import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-repair'
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
+import { readFileMetadata } from '../../lib/crypto'
+import { fileChangedSince } from '../../lib/upload-resume'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
 import { editorSaveFailure, freshSaveTargetFor } from '../../lib/owner-save-target'
 import { useKeys } from '../../lib/key-context'
@@ -216,6 +218,8 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     targetFileId: string | undefined,
     conflictCreated: boolean,
     signal: AbortSignal,
+    /** The version this save goes on top of; the server refuses it on any other. */
+    baseVersionNumber: number | undefined,
     nameOverride?: string,
   ): Promise<DriveFile> {
     // A9b: a save that targets a REQUEST row's own id mints a fresh owner item
@@ -235,7 +239,10 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     // or repair row opens under its own key, not the plain derivation). A new
     // item's key is the plain derivation of its freshly minted id.
     const fileKey = target.replaceOf ? contentKeyBytes(await getFileKeyForFile(current)) : await getFileKey(uploadFileId)
-    const name = nameOverride ?? decryptedName
+    // A new version keeps the name the file has now, also when it was renamed since it was opened.
+    const name = nameOverride ?? (target.replaceOf
+      ? await readFileMetadata(fileKey, current.name_encrypted).then((m) => m.name, () => decryptedName)
+      : decryptedName)
     const effectiveType = mimeType ?? (isMarkdown ? 'text/markdown' : 'text/plain')
     const uploadFile = new File([doc], name, { type: effectiveType })
     const masterKey = getMasterKey()
@@ -255,12 +262,13 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
         // the format (task 1943). Keep Both is a new file and has none. A
         // request row's edit is a new owner item and has none either.
         replaceOf: target.replaceOf,
+        baseVersionNumber,
         newItemId: target.newItemId,
       },
     )
   }
 
-  const handleSave = useCallback(async () => {
+  const saveDoc = useCallback(async function save(checkedAgain: boolean): Promise<void> {
     if (isOwnerRepairReadOnly(file.id)) {
       setSaveError(OWNER_REPAIR_READ_ONLY)
       return
@@ -292,7 +300,9 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     // first await, so `abortInFlightSave` can wait for it to fully settle
     // before calling `abandonUpload` (task 1571 web PR #106, Codex P1) —
     // see `inFlightUploadPromiseRef`'s doc comment.
+    let checkAgain = false
     const runSave = (async () => {
+      let baseVersionNumber: number | undefined
       try {
         // A request row is never versioned by the owner's editor (A9b: the edit
         // becomes a new owner item), so its request-side version history is not
@@ -311,6 +321,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           // directly and is what the rest of this file already uses for the
           // version scrubber, so this fix adds no new server surface.
           const { current_version: serverVersion } = await listVersions(file.id)
+          baseVersionNumber = serverVersion
           if (controller.signal.aborted) return // discarded while the pre-check was in flight
           if (hasVersionConflict({ openedVersion: versionNumber, serverVersion })) {
             setConflict({ latestVersionNumber: serverVersion, latestText: null })
@@ -345,7 +356,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           }
         }
 
-        const updated = await performUpload(file.id, false, controller.signal)
+        const updated = await performUpload(file.id, false, controller.signal, baseVersionNumber)
         lastSavedTextRef.current = doc
         setDirty(false)
         onDirtyChange(false)
@@ -363,7 +374,9 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           onSiblingCreated(updated)
         }
       } catch (err) {
-        if (!isAbortError(err)) {
+        if (fileChangedSince(err) && !checkedAgain && !controller.signal.aborted) {
+          checkAgain = true
+        } else if (!isAbortError(err)) {
           setSaveError(editorSaveFailure(err).message)
         }
       } finally {
@@ -376,8 +389,12 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     })()
     inFlightUploadPromiseRef.current = runSave
     await runSave
+    // Somebody saved between the check and the upload: check again, which asks what to do.
+    if (checkAgain) await save(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saving, dirty, file, versionNumber, doc, mimeType, onDirtyChange, onSaved, onSiblingCreated])
+
+  const handleSave = useCallback(() => saveDoc(false), [saveDoc])
 
   const handleConflictAction = useCallback(
     async (action: ConflictAction) => {
@@ -417,6 +434,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       inFlightFileIdRef.current = isRequestUpload(file) ? null : (resolution.fileId ?? null)
       // Captured as its own promise for the same reason as handleSave's
       // `runSave` — see `inFlightUploadPromiseRef`'s doc comment.
+      let checkAgain = false
       const runResolution = (async () => {
         try {
           const nameOverride = resolution.nameSuffix
@@ -426,6 +444,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
             resolution.fileId,
             resolution.conflictCreated,
             controller.signal,
+            conflict.latestVersionNumber,
             nameOverride,
           )
           lastSavedTextRef.current = doc
@@ -448,7 +467,9 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
             onSiblingCreated(updated)
           }
         } catch (err) {
-          if (!isAbortError(err)) {
+          if (fileChangedSince(err) && !controller.signal.aborted) {
+            checkAgain = true
+          } else if (!isAbortError(err)) {
             setSaveError(editorSaveFailure(err).message)
           }
         } finally {
@@ -461,9 +482,14 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       })()
       inFlightUploadPromiseRef.current = runResolution
       await runResolution
+      if (checkAgain) {
+        // Yet another version since the question: ask again about that one.
+        setConflict(null)
+        await saveDoc(true)
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [conflict, saving, file, doc, decryptedName, onDirtyChange, onSaved, onSiblingCreated],
+    [conflict, saving, file, doc, decryptedName, onDirtyChange, onSaved, onSiblingCreated, saveDoc],
   )
 
   // ⌘S is bound inside CodeMirrorEditor itself (so it works with editor

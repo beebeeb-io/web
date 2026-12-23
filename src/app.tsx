@@ -149,6 +149,7 @@ import { ScheduledDeletionBanner } from './components/scheduled-deletion-banner'
 import { IncidentBanner } from './components/incident-banner'
 import { BillingSuspendedOverlay } from './components/billing-suspended-overlay'
 import { CookieBanner } from './components/cookie-banner'
+import { DriveUploadsProvider } from './pages/drive/drive-uploads-context'
 import { DriveDataProvider, useDriveData } from './lib/drive-data-context'
 import { SearchIndexProvider } from './lib/search-index-context'
 
@@ -572,6 +573,7 @@ export function App() {
         <SyncProvider>
         <ToastProvider>
         <DriveDataProvider>
+        <DriveUploadsProvider>
         <SearchIndexProvider>
         <DisplayProvider>
         {/* Skip link — first focusable element; visible only on keyboard focus */}
@@ -912,6 +914,7 @@ export function App() {
         </Suspense>
         </DisplayProvider>
         </SearchIndexProvider>
+        </DriveUploadsProvider>
         </DriveDataProvider>
         </ToastProvider>
         </SyncProvider>

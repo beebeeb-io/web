@@ -11,17 +11,17 @@ import {DriveLayout} from '../components/drive-layout'
 
 
 import {useBrowseFiles, useBrowseFolders} from '../components/upload-zone'
-import type {UploadItem} from '../components/upload-progress'
 
 
 
 import {DriveTopBar} from './drive/drive-top-bar'
-import {DriveBanners, type DedupWarning, type FolderSuggestion} from './drive/drive-banners'
+import {DriveBanners, type FolderSuggestion} from './drive/drive-banners'
 import {DriveFileList} from './drive/drive-file-list'
 import {DriveCreationOverlays} from './drive/drive-creation-overlays'
 import {DriveFileOverlays} from './drive/drive-file-overlays'
 import {DriveGuideOverlays} from './drive/drive-guide-overlays'
-import {useDriveUploads, type PendingConflictUpload, type PendingUpload} from './drive/use-drive-uploads'
+import {attemptsOf, useDriveUploads} from './drive/use-drive-uploads'
+import {useDriveUploadsState} from './drive/drive-uploads-context'
 import {FirstFiles} from '../components/onboarding/first-files'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
@@ -60,7 +60,6 @@ import {usePlanBlock} from '../hooks/use-plan-block'
 import type {FileActivityEntry} from '../components/file-details-panel'
 
 
-import {UploadQuotaLedger} from '../lib/upload-quota'
 import {siblingLowercaseNames} from '../lib/name-collision'
 import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
@@ -69,6 +68,7 @@ import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
 
 import {getActiveUploads, removeUploadState, type UploadState} from '../lib/upload-resume'
+import {runningUploads} from '../lib/running-uploads'
 import {decryptFileMetadata} from '../lib/crypto'
 import {incomingInviteAbove} from '../lib/shared-parent-context'
 
@@ -114,16 +114,10 @@ export function Drive() {
   // gate for the office editor (office-labs.ts; the Labs opt-in was dropped,
   // task 1567) — the same gate as the preview's Edit button and the route.
   const officeAvailable = FEATURE_OFFICE_EDITOR
-  const [uploads, setUploads] = useState<UploadItem[]>([])
-  const uploadAbortRef = useRef<Map<string, AbortController>>(new Map())
-  // What each upload card sends and where, so Retry on a failed item runs the
-  // same upload again.
-  const uploadFilesRef = useRef<Map<string, PendingUpload>>(new Map())
-  // Bytes reserved by uploads queued but not yet reflected in `storageUsage`
-  // (task 1544 finding 2a) -- see UploadQuotaLedger's doc comment. A plain
-  // ref (not state): reserving/releasing must never itself trigger a
-  // re-render.
-  const quotaLedgerRef = useRef(new UploadQuotaLedger())
+  const {
+    uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
+    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking,
+  } = useDriveUploadsState()
   const [syncedAgo, setSyncedAgo] = useState(0)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [shareFileId, setShareFileId] = useState<string | null>(null)
@@ -260,9 +254,6 @@ export function Drive() {
     externalDecryptedNamesRef.current = externalDecryptedNames
   }, [externalDecryptedNames])
 
-  // ─── Duplicate-file conflict dialog ─────────────────
-  const [pendingConflict, setPendingConflict] = useState<PendingConflictUpload | null>(null)
-
   // ─── Smart folder suggestion state ───────────────────
   const DISMISSED_SUGGESTIONS_KEY = 'bb_dismissed_folder_suggestions'
 
@@ -290,10 +281,6 @@ export function Drive() {
 
   // ─── Shortcuts cheatsheet ────────────────────────────
   const [showShortcuts, setShowShortcuts] = useState(false)
-
-  // ─── Dedup banner state ──────────────────────────────
-  // One question per selected file whose hash was already uploaded this session.
-  const [dedupWarnings, setDedupWarnings] = useState<DedupWarning[]>([])
 
   // ─── Storage quota state (from shared DriveDataContext) ──────────────────
   const storageUsage: StorageUsage | null = driveUsage
@@ -530,10 +517,13 @@ export function Drive() {
   // Check IndexedDB for paused uploads on mount
   useEffect(() => {
     getActiveUploads()
-      .then((active) => {
+      .then(async (active) => {
+        // What still runs, here or in another tab, is not paused; what failed has its card.
+        const busy = await runningUploads()
+        for (const upload of uploadFilesRef.current.values()) attemptsOf(upload).forEach((sent) => busy.add(sent.fileId))
         // Filter out stale entries older than 7 days
         const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-        const recent = active.filter((u) => u.createdAt > cutoff)
+        const recent = active.filter((u) => u.createdAt > cutoff && !busy.has(u.fileId))
         setPausedUploads(recent)
         // Clean up stale entries
         for (const old of active) {
@@ -545,7 +535,7 @@ export function Drive() {
       .catch(() => {
         // IndexedDB unavailable — ignore
       })
-  }, [])
+  }, [uploadFilesRef])
 
   // Show upgrade nudge once per session when approaching quota limit
   useEffect(() => {
@@ -553,18 +543,6 @@ export function Drive() {
       setShowUpgradeNudge(true)
     }
   }, [storageUsage])
-
-  // Warn before leaving if uploads are still in flight or wait for an answer
-  useEffect(() => {
-    const hasActive = uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')
-    if (!hasActive && dedupWarnings.length === 0 && !pendingConflict) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', handler)
-    return () => window.removeEventListener('beforeunload', handler)
-  }, [uploads, dedupWarnings, pendingConflict])
 
   // Check for pending admin approvals on mount (incoming invites come from context)
   useEffect(() => {
@@ -703,6 +681,7 @@ export function Drive() {
     pendingConflict,
     setPendingConflict,
     setDedupWarnings,
+    setChecking,
     setRecentlyUploaded,
     markTourStepDone,
     // An upload can end after another folder was opened: refresh that one.
@@ -983,11 +962,15 @@ export function Drive() {
           pausedUploads={pausedUploads}
           onResumeSelect={browseResume}
           onDismissPaused={() => {
-            for (const u of pausedUploads) removeUploadState(u.fileId)
             setPausedUploads([])
+            // One that another tab resumed since keeps its record.
+            void runningUploads().then((busy) => {
+              for (const u of pausedUploads) if (!busy.has(u.fileId)) removeUploadState(u.fileId)
+            })
           }}
           loadError={loadError}
           onRetryLoad={fetchFiles}
+          checking={checking}
           dedupWarnings={dedupWarnings}
           onDedupAnswer={handleDedupAnswer}
           storageUsage={storageUsage}

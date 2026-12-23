@@ -60,6 +60,8 @@ import { isLikelyAlbumArtOrIcon } from './photo-library'
 import { assertOwnerRepairWritable } from './owner-repair'
 import { runWithSessionReinit, isUploadSessionGone, UploadRestartFailedError } from './upload-session-reinit'
 import { ownedItem } from './owned-item'
+import { holdUpload } from './running-uploads'
+import type { ReplacedVersion } from './sent-upload'
 
 /**
  * Legacy fallback — only used when WASM plan_chunks is unavailable.
@@ -129,6 +131,8 @@ interface EncryptedUploadOptions {
   newItemId?: { idText: string; tag: Uint8Array }
   /** With `replaceOf`: the number of the version this one replaces, when the caller read it. */
   baseVersionNumber?: number
+  /** With `replaceOf`: the version the person agreed to replace. Kept with a paused upload, so a resume can compare. */
+  replaces?: ReplacedVersion
   /** Called for every session this upload opens, before its first chunk. */
   onSession?: (session: { sessionId: string; versionId: string }) => void
 }
@@ -166,6 +170,7 @@ const isForeignId = (id: string): Promise<boolean> => ownedItem.isForeign(id).ca
 /** All upload entry points share admission, including retries and folder uploads. */
 export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnType<typeof uploadFile> {
   const owner = expectedUserHeaders()['X-Beebeeb-Expected-User']
+  const release = holdUpload(args[1])
   return uploadAdmission.run(() => {
     // Folder uploads may have no signal. Never let queued keys/file bytes adopt
     // another account's session, or start after the resident vault key is cleared.
@@ -173,7 +178,7 @@ export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnT
       throw new DOMException('Upload account changed while queued', 'AbortError')
     }
     return uploadFile(...args)
-  }, args[8])
+  }, args[8]).finally(release)
 }
 
 /** The keys an upload derived, plus what to free when it ends (the held write target, a sealed encryptor). */
@@ -269,7 +274,10 @@ async function uploadFileWith(
     prepared = null
     await p?.enc.dispose()
   }
+  /** Set once this upload writes under an id minted here. */
+  let releaseOwnId: (() => void) | undefined
   ownKeys.cleanup = async () => {
+    releaseOwnId?.()
     await disposePrepared()
     if (target) await releaseWriteTarget(target.handle)
   }
@@ -702,6 +710,8 @@ async function uploadFileWith(
   async function writeUnderOwnId(id: string): Promise<void> {
     const ownKey = await deriveFileKey(masterKey, id)
     ownKeys.push(ownKey)
+    releaseOwnId?.()
+    releaseOwnId = holdUpload(id)
     serverFileId = id
     activeFileKey = ownKey
     nameEncrypted = await encryptMetadata(activeFileKey)
@@ -723,7 +733,7 @@ async function uploadFileWith(
       country,
       chunk_format: sessionFormat,
       // Recorded only under the file it belongs to, with that file's id.
-      ...(pin !== null ? { replace_pin: pin, replace_pin_file_id: serverFileId } : {}),
+      ...(pin !== null ? { replace_pin: pin, replace_pin_file_id: serverFileId, replaces: options.replaces } : {}),
       // L13 (SF-0001): after the init echo check, this id is one this client
       // chose — its own minted id, or the listed row's id for a replace.
       selfMinted: true,
@@ -965,10 +975,9 @@ async function uploadFileWith(
     // resume record is dropped, and no key is ever published for the answer's
     // id. The record is KEPT
     // (the bytes went up under this upload's own id, and the file may exist):
-    // what that does is that the Drive resume banner offers this file again,
-    // under that same id. Nothing else uses it: a Retry of the card or a new
-    // upload of the same file starts under a fresh id (and drops the record as
-    // another id's). Nothing is abandoned (the upload may have committed).
+    // the Drive resume banner offers this file again and first asks the server
+    // whether it arrived, as a Retry of the card does. Nothing is abandoned
+    // (the upload may have committed).
     return completeUpload(serverFileId, uploadSessionId, versionName, sharedWrite)
   }
 

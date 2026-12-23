@@ -35,6 +35,7 @@ const banners: DriveBannersProps = {
   onDismissPaused: () => {},
   loadError: null,
   onRetryLoad: () => {},
+  checking: 0,
   dedupWarnings: [],
   onDedupAnswer: () => {},
   storageUsage: null,
@@ -96,7 +97,7 @@ describe('DriveBanners', () => {
     const out = html(
       <DriveBanners
         {...banners}
-        dedupWarnings={[{ file: new File([], 'a.txt'), existingName: 'a (1).txt', place: { parentId: undefined, path: '/', anchor: { trail: [], proven: new Set() } }, folderName: 'All files' }]}
+        dedupWarnings={[{ file: new File([], 'a.txt'), existingName: 'a (1).txt', place: { parentId: undefined, path: '/', anchor: { trail: [], proven: new Set() }, names: new Set<string>() }, folderName: 'All files' }]}
       />,
     )
     expect(out).toContain('a (1).txt')
@@ -104,10 +105,15 @@ describe('DriveBanners', () => {
 
   test('every waiting dedup question is shown, with the folder its file goes to', () => {
     const question = (name: string, folderName: string) => ({
-      file: new File([], name), existingName: name, place: { parentId: folderName, path: `/${folderName}`, anchor: { trail: [folderName], proven: new Set() } }, folderName,
+      file: new File([], name), existingName: name, place: { parentId: folderName, path: `/${folderName}`, anchor: { trail: [folderName], proven: new Set() }, names: new Set<string>() }, folderName,
     })
     const out = html(<DriveBanners {...banners} dedupWarnings={[question('a.txt', 'Holiday'), question('b.txt', 'Work')]} />)
     for (const text of ['a.txt', 'Holiday', 'b.txt', 'Work']) expect(out).toContain(text)
+  })
+
+  test('says how many files are still being checked', () => {
+    expect(html(<DriveBanners {...banners} checking={1} />)).toContain('Checking 1 file before it uploads')
+    expect(html(<DriveBanners {...banners} checking={3} />)).toContain('Checking 3 files before they upload')
   })
 
   test('the folder suggestion only appears at the root', () => {

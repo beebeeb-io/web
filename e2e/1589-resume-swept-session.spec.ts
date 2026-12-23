@@ -17,9 +17,9 @@ const API_URL = process.env.E2E_API_URL ?? 'http://localhost:3001'
  * This spec: start an upload whose chunk PUT never answers, CLOSE THE TAB
  * (the upload is paused, its resume entry is in IndexedDB), wait until the
  * server has swept the session, reopen the drive, click Resume, and require:
- *   - the stale session's chunk PUT answered 404,
- *   - a fresh POST /uploads/init for the SAME file id,
- *   - the upload completes on the new session ("Upload resumed"),
+ *   - nothing is sent to the stale session,
+ *   - one fresh POST /uploads/init, under an id of its own,
+ *   - the upload completes on the new session ("Uploaded"),
  *   - NO request ever reaches the legacy /files/{id}/chunks or
  *     /files/{id}/upload/complete routes,
  *   - after a reload the banner is gone (the entry was cleared).
@@ -48,7 +48,7 @@ async function openDrive(page: Page): Promise<void> {
   ).toBeVisible({ timeout: 20_000 })
 }
 
-test('a paused upload whose session the server swept resumes by re-initing (no legacy fallback)', async ({ context }) => {
+test('a paused upload whose session the server swept goes up again from the start (no legacy fallback)', async ({ context }) => {
   test.setTimeout(LEASE_WAIT_CAP_MS + 120_000)
 
   const fileName = `bb-1589-resume-${Date.now()}.txt`
@@ -124,26 +124,29 @@ test('a paused upload whose session the server swept resumes by re-initing (no l
   await openDrive(tab2)
   await expect(tab2.getByText('1 upload paused')).toBeVisible({ timeout: 15_000 })
 
+  const secondInit = tab2.waitForResponse(
+    (r) => r.url().includes('/api/v1/uploads/init') && r.request().method() === 'POST',
+    { timeout: 60_000 },
+  )
   const chooser = tab2.waitForEvent('filechooser')
   await tab2.getByRole('button', { name: 'Select file to resume' }).click()
   await (await chooser).setFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBuffer })
 
-  await expect(tab2.getByText('Upload resumed')).toBeVisible({ timeout: 60_000 })
-  await expect(tab2.getByText('Resume failed')).toHaveCount(0)
+  const newFileId = (await (await secondInit).json() as { file_id: string }).file_id
+  await expect(tab2.getByText('Uploaded', { exact: true })).toBeVisible({ timeout: 60_000 })
 
-  // Server truth: the file exists again, complete, under the SAME id.
-  const after = await context.request.get(`${API_URL}/api/v1/files/${fileId}`, { headers: { Cookie: cookie } })
+  // Server truth: the file is there, complete, under the new id.
+  const after = await context.request.get(`${API_URL}/api/v1/files/${newFileId}`, { headers: { Cookie: cookie } })
   expect(after.status()).toBe(200)
   const meta = await after.json() as { id: string; is_uploading?: boolean; size_bytes: number }
-  expect(meta.id).toBe(fileId)
   expect(meta.is_uploading ?? false).toBe(false)
   expect(meta.size_bytes).toBe(fileBuffer.length)
 
   // Request log.
   const staleChunk = seen.filter((r) => r.method === 'PUT' && r.url.includes(`/uploads/${oldSession}/chunks/`) && r.status !== undefined)
-  expect(staleChunk.map((r) => r.status)).toContain(404)
+  expect(staleChunk).toEqual([])
   const inits = seen.filter((r) => r.method === 'POST' && r.url.includes('/api/v1/uploads/init'))
-  expect(inits.length).toBe(2) // tab 1's original + exactly ONE re-init
+  expect(inits.length).toBe(2) // tab 1's original + exactly ONE more
   const newChunks = seen.filter((r) => r.method === 'PUT' && /\/api\/v1\/uploads\/[^/]+\/chunks\//.test(r.url) && !r.url.includes(oldSession) && r.status === 200)
   expect(newChunks.length).toBeGreaterThanOrEqual(1)
   const legacy = seen.filter((r) => /\/api\/v1\/files\/[^/]+\/(chunks\/|upload\/complete)/.test(r.url))
@@ -162,10 +165,8 @@ test('a paused upload whose session the server swept resumes by re-initing (no l
  * transfer, or an unlucky short lease). `runWithSessionReinit` is bounded to
  * ONE re-init per resume click — it must not chain a second re-init — and the
  * terminal failure must surface as the same typed `UploadRestartFailedError`
- * the first-sweep-then-failed-reinit path already uses, so drive.tsx removes
- * the row with an honest "Paused upload expired" toast instead of resetting
- * it to a "Queued" card that can never actually be retried (its IndexedDB
- * resume entry is already gone).
+ * the first-sweep-then-failed-reinit path already uses. The card then says so
+ * and keeps its Retry, which still has the file.
  *
  * The FIRST sweep is real (same wait as the spec above). The SECOND sweep is
  * simulated with a route mock on tab 2's own chunk PUT — waiting out a real
@@ -257,21 +258,12 @@ test('a paused upload whose RE-INITED session is also swept surfaces a typed err
   await tab2.getByRole('button', { name: 'Select file to resume' }).click()
   await (await chooser).setFiles({ name: fileName, mimeType: 'text/plain', buffer: fileBuffer })
 
-  // The honest typed-error path, not the generic "Resume failed" retry path.
-  await expect(tab2.getByText('Paused upload expired')).toBeVisible({ timeout: 30_000 })
-  await expect(tab2.getByText(/expired on the server and could not be restarted/)).toBeVisible()
-  await expect(tab2.getByText('Resume failed')).toHaveCount(0)
-  await expect(tab2.getByText('Upload resumed')).toHaveCount(0)
+  await expect(tab2.getByText('Upload failed').first()).toBeVisible({ timeout: 30_000 })
+  await expect(tab2.locator('[data-testid="upload-card"]').getByText(fileName)).toHaveCount(1)
 
-  // The card is REMOVED, never left stuck at "Queued" with no way to retry
-  // (the resume entry backing it is already gone). Scoped to the upload-card
-  // list, not page-wide — the toast's OWN description also contains the file
-  // name ("<name>: This upload expired...") and is still on screen.
-  await expect(tab2.locator('[data-testid="upload-card"]').getByText(fileName)).toHaveCount(0)
-
-  // Bounded to ONE re-init — no third init, no retry loop.
+  // Bounded to ONE re-init, no retry loop.
   const inits = seen.filter((r) => r.method === 'POST' && r.url.includes('/api/v1/uploads/init'))
-  expect(inits.length).toBe(2) // tab 1's original + exactly ONE re-init
+  expect(inits.length).toBe(3) // tab 1's original, the resume, and exactly ONE re-init
   const chunkPuts = seen.filter((r) => r.method === 'PUT' && /\/api\/v1\/uploads\/[^/]+\/chunks\//.test(r.url))
   expect(chunkPuts.length).toBe(2) // one PUT per session, no retry on 404
   console.log(`[1589 double-sweep] inits=${inits.length} chunkPUTs=${chunkPuts.length} statuses=${JSON.stringify(chunkPuts.map((r) => r.status))}`)

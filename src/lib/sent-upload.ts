@@ -24,13 +24,14 @@ const hasStatus = (err: unknown, ...statuses: number[]) =>
 
 /**
  * Ends what is left of an attempt that has settled. The server's abandon is
- * file-wide: for a new version it is only sent while OUR session is the open
- * one, so an upload from another device or tab is never ended.
+ * file-wide: it is only sent while OUR session is the open one, so an upload
+ * from another device or tab is never ended. Without a known session only an id
+ * minted for this attempt is ended.
  */
 export async function endSentUpload(sent: SentUpload): Promise<void> {
-  if (!sent.isNew && !(sent.sessionId && (await uploadSessionIsOpen(sent.sessionId)))) return
+  const open = sent.sessionId ? await uploadSessionIsOpen(sent.sessionId) : sent.isNew
   try {
-    await abandonUpload(sent.fileId)
+    if (open) await abandonUpload(sent.fileId)
   } catch (err) {
     // The server never opened it, or already removed it.
     if (!hasStatus(err, 404)) throw err
@@ -38,6 +39,15 @@ export async function endSentUpload(sent: SentUpload): Promise<void> {
     // Never offered again as a paused upload.
     await removeUploadState(sent.fileId).catch(() => {})
   }
+}
+
+/**
+ * The person cancelled the attempt or took its card away: it is not offered
+ * again as a paused upload, also when the server can't be reached to end it.
+ */
+export async function forgetSentUpload(sent: SentUpload): Promise<void> {
+  await removeUploadState(sent.fileId).catch(() => {})
+  await endSentUpload(sent).catch(() => {})
 }
 
 /**
@@ -52,9 +62,10 @@ export async function newFileThatLanded(sent: SentUpload): Promise<DriveFile | n
     if (!hasStatus(err, 404)) throw err
     row = null
   }
-  if (row?.id === sent.fileId && row.is_uploading === false && !row.is_trashed) {
+  // With a finished version it did arrive, also while another device uploads the next one.
+  if (row?.id === sent.fileId && (row.is_uploading === false || row.download_version)) {
     await removeUploadState(sent.fileId).catch(() => {})
-    return row
+    return row.is_trashed ? null : row
   }
   await endSentUpload(sent)
   return null
@@ -66,6 +77,8 @@ export interface ReplacedVersion {
   name: string | null
   versionId?: string
   versionNumber?: number
+  /** What it takes of the storage now, which a new version gives back. */
+  sizeBytes?: number
 }
 
 export function listedVersion(row: DriveFile, name: string | null | undefined): ReplacedVersion {
@@ -73,6 +86,7 @@ export function listedVersion(row: DriveFile, name: string | null | undefined): 
     name: name ?? null,
     versionId: row.download_version?.object_version_id,
     versionNumber: row.version_number,
+    sizeBytes: row.size_bytes,
   }
 }
 

@@ -1,11 +1,11 @@
 // The drive's upload queue, conflict resolution, and progress.
-import type { Dispatch, MutableRefObject, SetStateAction } from 'react'
+import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { mintUploadIdentity } from '../../lib/upload-identity'
 import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
 import { useBrowseFiles, type FolderFile } from '../../components/upload-zone'
 import type { UploadItem } from '../../components/upload-progress'
-import { getFile, type DriveFile, type StorageUsage } from '../../lib/api'
+import { ApiError, getFile, type DriveFile, type StorageUsage } from '../../lib/api'
 import { contentKeyBytes } from '../../lib/request-row'
 import type { DedupWarning } from './drive-banners'
 import type { useKeys } from '../../lib/key-context'
@@ -14,9 +14,9 @@ import type { useDriveData } from '../../lib/drive-data-context'
 import type { usePlanBlock } from '../../hooks/use-plan-block'
 import type { useOnboarding } from '../../lib/onboarding-context'
 import type { UploadQuotaLedger, QuotaCheckItem } from '../../lib/upload-quota'
-import type { SharedFolderUploadContext } from '../../lib/encrypted-upload'
-import type { UploadState } from '../../lib/upload-resume'
-import { computeFingerprint, findByFingerprint, planResume, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
+import type { StoredRow, UploadState } from '../../lib/upload-resume'
+import { computeFingerprint, findByFingerprint, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
+import { holdUpload, runningUploads } from '../../lib/running-uploads'
 import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
 import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
 import { encryptedDownload } from '../../lib/encrypted-download'
@@ -26,7 +26,7 @@ import { createImportFolderTree } from '../../lib/import-folders'
 import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
 import { bulkToast } from '../../lib/bulk-toast'
 import { encryptFileMetadata } from '../../lib/crypto'
-import { endSentUpload, listedVersion, newFileThatLanded, readReplacedFile, replacedVersionChanged, type ReplacedVersion, type SentUpload } from '../../lib/sent-upload'
+import { endSentUpload, forgetSentUpload, listedVersion, newFileThatLanded, readReplacedFile, replacedVersionChanged, type ReplacedVersion, type SentUpload } from '../../lib/sent-upload'
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { lookupOwnRow } from '../../lib/stored-row'
 import { getUniqueName, type ConflictItem } from '../../components/duplicate-file-dialog'
@@ -35,7 +35,6 @@ import { noCardTrialStatus, trialCapShortfallNotice } from '../../lib/no-card-tr
 import { requiredQuotaBytes } from '../../lib/upload-quota'
 import { buildNameToFileMap as buildNameToFileMapPure } from '../../lib/name-collision'
 import { resolveParentUploadContext, sharedParentFailureMessage } from '../../lib/shared-parent-context'
-import { UploadRestartFailedError } from '../../lib/upload-session-reinit'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { inferMimeFromName } from '../../lib/mime-from-name'
 import { getRemainingBytes } from '../../components/quota-warning'
@@ -43,10 +42,12 @@ import { getRemainingBytes } from '../../components/quota-warning'
 /** Where an upload goes. Kept with it: a retry can come after the person opened another folder. */
 export interface UploadPlace {
   parentId: string | undefined
-  /** The path the search index stores for it, "/" for the root. */
-  path: string
+  /** The path the search index stores for it, "/" for the root; null when it isn't known here. */
+  path: string | null
   /** Where the user was at the drop: what lets a shared folder's members open what is uploaded. */
   anchor: DropAnchor
+  /** Lowercase names of the files there at the drop, and of those queued since. */
+  names: Set<string>
 }
 
 export interface ResolvedUpload {
@@ -54,7 +55,7 @@ export interface ResolvedUpload {
   replaceFileId?: string
   finalName?: string
   conflictCreated?: boolean
-  /** The version the person saw, when it was read from the server; else the listed one. */
+  /** With `replaceFileId`: the version the person saw, from the server or the list at the drop. */
   replaces?: ReplacedVersion
   /** Where it goes: the folder of the drop, not the one open when it is queued. */
   place: UploadPlace
@@ -68,12 +69,17 @@ export interface FileUpload extends UploadPlace {
   /** The version of that file the person agreed to replace. */
   replaces?: ReplacedVersion
   conflictCreated: boolean
+  /** Picked up from the paused uploads. */
+  resumed?: boolean
+  /** Goes into a folder that somebody else shared with this person. */
+  memberUpload?: boolean
   /** The last attempt, for a retry or a cancel. */
   sent?: SentUpload
 }
 
 export interface FolderUpload extends UploadPlace {
   kind: 'folder'
+  path: string
   rootName: string
   /** The files still to send. */
   files: FolderFile[]
@@ -90,9 +96,14 @@ export interface FolderUpload extends UploadPlace {
 /** What an upload card needs to run (again). */
 export type PendingUpload = FileUpload | FolderUpload
 
+/** The attempts of an upload card that did not arrive, as far as known. */
+export function attemptsOf(upload: PendingUpload): SentUpload[] {
+  if (upload.kind === 'folder') return [...upload.sent.values()]
+  return upload.sent ? [upload.sent] : []
+}
+
 export interface PendingConflictUpload {
-  /** `replaces` is set when an upload that was already queued asks again. */
-  conflicts: (ConflictItem & { place: UploadPlace; replaces?: ReplacedVersion })[]
+  conflicts: (ConflictItem & { place: UploadPlace; replaces: ReplacedVersion })[]
   autoVersioned: ResolvedUpload[]
   nonConflicting: ResolvedUpload[]
 }
@@ -113,6 +124,7 @@ export interface DriveUploadsParams {
   pendingConflict: PendingConflictUpload | null
   setPendingConflict: Dispatch<SetStateAction<PendingConflictUpload | null>>
   setDedupWarnings: Dispatch<SetStateAction<DedupWarning[]>>
+  setChecking: Dispatch<SetStateAction<number>>
   setRecentlyUploaded: Dispatch<SetStateAction<Set<string>>>
   markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   fetchFiles: () => Promise<void>
@@ -139,6 +151,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     pendingConflict,
     setPendingConflict,
     setDedupWarnings,
+    setChecking,
     setRecentlyUploaded,
     markTourStepDone,
     fetchFiles,
@@ -155,13 +168,52 @@ export function useDriveUploads(params: DriveUploadsParams) {
   const { refreshUsage: refreshDriveUsage } = driveData
   const noCardTrial = noCardTrialStatus(driveData.accountDocument)
   const { showToast } = useToast()
+  const onPage = useRef(false)
+  useEffect(() => {
+    onPage.current = true
+    return () => { onPage.current = false }
+  }, [])
 
-  function currentPlace(): UploadPlace {
+  function currentPlace(): UploadPlace & { path: string } {
     return {
       parentId: currentParentId,
       path: `/${breadcrumbs.slice(1).map((b) => b.name).join('/')}`,
       anchor: dropAnchor(currentParentId),
+      names: namesHere(),
     }
+  }
+
+  /**
+   * Only rows of the open folder count: while another folder loads, the list
+   * can still hold the rows of the one before.
+   */
+  function rowsHere(): DriveFile[] {
+    return files.filter((f) => f.parent_id === undefined || (f.parent_id ?? null) === (currentParentId ?? null))
+  }
+
+  /** Lowercase names of the files in the open folder. */
+  function namesHere(): Set<string> {
+    return new Set(rowsHere().flatMap((f) => {
+      const name = f.is_folder ? null : externalDecryptedNames[f.id]
+      return name ? [name.toLowerCase()] : []
+    }))
+  }
+
+  /** The names a new file can't have in that folder: there at the drop, there now, or on their way. */
+  function takenNames(place: UploadPlace): Set<string> {
+    const taken = new Set(place.names)
+    if (place.parentId === currentParentId) namesHere().forEach((name) => taken.add(name))
+    for (const u of uploadFilesRef.current.values()) {
+      if (u.kind === 'file' && u.parentId === place.parentId) taken.add(u.file.name.toLowerCase())
+    }
+    return taken
+  }
+
+  /** The key of a file that gets a new version. One a guest or member added is not sealed under a key of its id. */
+  async function replacedFileKey(fileId: string): Promise<Uint8Array> {
+    return (await ownedItem.isForeign(fileId).catch(() => false))
+      ? contentKeyBytes(await getFileKeyForFile(await getFile(fileId)))
+      : getFileKey(fileId)
   }
 
   async function handleResumeFile(selectedFiles: File[]) {
@@ -174,12 +226,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
       })
       return
     }
-    if (selectedFiles.length === 0) return
 
     for (const file of selectedFiles) {
-      const fingerprint = await computeFingerprint(file)
-      const match = await findByFingerprint(fingerprint)
-
+      const match = await findByFingerprint(await computeFingerprint(file))
       if (!match) {
         showToast({
           icon: 'upload',
@@ -190,190 +239,91 @@ export function useDriveUploads(params: DriveUploadsParams) {
         continue
       }
 
-      // A paused new version names its own row; a paused new file in somebody else's folder has an id of the same kind.
-      const isVersion = match.replace_pin_file_id === match.fileId
-      const anchor = dropAnchor(match.parentId ?? undefined)
-      const uploadId = `resume-${Date.now()}-${match.fileId.slice(0, 8)}`
-      setUploads((prev) => [
-        ...prev,
-        {
-          id: uploadId,
-          name: file.name,
-          size: file.size,
-          progress: 0,
-          stage: 'Uploading' as const,
-        },
-      ])
-
       setPausedUploads((prev) => prev.filter((u) => u.fileId !== match.fileId))
-
-      // L13 (SF-0001): only a session this client minted may be resumed. A
-      // record from before the marker (its id may be the server's) restarts —
-      // never resumed, never left looping on the old id. `planResume` is the
-      // same rule encryptedUpload applies: a paused new version of a live row
-      // restarts as a version of it with that row's own stored name; one whose
-      // row is gone is refused (nothing uploaded); anything else restarts under
-      // a fresh id. Its row is not abandoned file-wide (that could end another
-      // device's live upload); the server's lease sweep ends the stale session.
+      // Another tab can have picked it up after the banner was drawn.
+      if ((await runningUploads()).has(match.fileId)) {
+        showToast({ icon: 'upload', title: 'Already uploading', description: `${match.fileName} is still being uploaded.` })
+        continue
+      }
+      const release = holdUpload(match.fileId)
       try {
-        // A file a guest or member added is not sealed under a key of its id.
-        const foreignVersion = isVersion && (await ownedItem.isForeign(match.fileId).catch(() => false))
-        const recordKey = foreignVersion
-          ? contentKeyBytes(await getFileKeyForFile(await getFile(match.fileId)))
-          : await getFileKey(match.fileId)
-        let plan: Awaited<ReturnType<typeof planResume>>
-        let replaceOf: { nameEncrypted: string } | undefined
-        try {
-          plan = await planResume(match, {
-            mintId: () => ownedItem.mint(getMasterKey(), 'owner'),
-            lookupRow: (id) => lookupOwnRow(id, recordKey),
-          })
-          if (plan.kind === 'restart-version') replaceOf = plan.replaceOf
-          else if (foreignVersion && plan.kind === 'resume') {
-            // Core cannot derive this file's key: it writes through the row's current name.
-            const row = await lookupOwnRow(match.fileId, recordKey)
-            if (row.state === 'live') replaceOf = { nameEncrypted: row.nameEncrypted }
-            else plan = { kind: 'refuse', fileId: match.fileId, resumeFileId: undefined, reason: row.state }
-          }
-        } catch (err) {
-          // The row check could not answer (401 / 403 / 410, no connection, a
-          // crypto worker error). Nothing was uploaded and the record is KEPT:
-          // it goes back on the paused banner, where Dismiss removes it, and
-          // the toast says why. Never a "Queued" card that silently loops.
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-          setPausedUploads((prev) => (prev.some((u) => u.fileId === match.fileId) ? prev : [...prev, match]))
-          showToast({ icon: 'upload', title: 'Upload not restarted', description: pausedRowCheckFailedMessage(err), danger: true })
-          continue
-        }
-        if (plan.kind === 'refuse') {
-          await removeUploadState(match.fileId)
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-          showToast({ icon: 'upload', title: 'Upload not restarted', description: userFriendlyError(new PausedVersionRefusedError(plan.reason)), danger: true })
-          continue
-        }
-        // F7 (SF-0001 round 5): a paused upload into a folder shared WITH this
-        // user is a member's upload: it must carry that folder's upload
-        // context, so the file key is wrapped for the owner and members. When
-        // that context cannot be resolved, nothing is uploaded (never an
-        // unwrapped file in a shared folder): the record is KEPT, back on the
-        // paused banner (Dismiss removes it), and the toast says why.
-        let sharedFolderContext: SharedFolderUploadContext | undefined
-        try {
-          const parent = await resolveParentUploadContext(match.parentId, getMasterKey())
-          sharedFolderContext = parent.kind === 'member' ? parent.context : undefined
-        } catch (err) {
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-          setPausedUploads((prev) => (prev.some((u) => u.fileId === match.fileId) ? prev : [...prev, match]))
-          showToast({ icon: 'upload', title: 'Upload not restarted', description: sharedParentFailureMessage(err), danger: true })
-          continue
-        }
-        // A new file in somebody else's folder needs an id of the kind its owner opens a wrapped key for.
-        if (sharedFolderContext && plan.kind === 'restart-new') {
-          const newItemId = await ownedItem.mint(getMasterKey(), 'foreign')
-          plan = { ...plan, fileId: newItemId.idText, newItemId }
-        }
-        if (plan.kind !== 'resume') {
-          showToast({
-            icon: 'upload',
-            title: 'Upload restarted',
-            description: plan.kind === 'restart-version'
-              ? `${file.name} was started by an older version, so it uploads again from the start as a new version of the same file.`
-              : `${file.name} was started by an older version, so it uploads again as a new file.`,
-          })
-        }
-        const fileKey = plan.fileId === match.fileId ? recordKey : await getFileKey(plan.fileId)
-        let resumeStartedAt: number | undefined
-        const uploaded = await encryptedUpload(
-          file,
-          plan.fileId,
-          fileKey,
-          getMasterKey(),
-          match.parentId ?? undefined,
-          (p) => {
-            if (p.stage === 'Uploading' && !resumeStartedAt) {
-              resumeStartedAt = Date.now()
-            }
-            setUploads((prev) =>
-              prev.map((u) =>
-                u.id === uploadId
-                  ? {
-                      ...u,
-                      stage: p.stage,
-                      progress: p.progress,
-                      bytesUploaded: p.bytesUploaded,
-                      uploadedChunks: p.uploadedChunks,
-                      totalChunks: p.totalChunks,
-                      chunkSizeBytes: p.chunkSizeBytes,
-                      storageRegion: p.region,
-                      storageCountry: p.country ?? undefined,
-                      startedAt: resumeStartedAt,
-                    }
-                  : u,
-              ),
-            )
-          },
-          // The record's id while the upload stays on it (a resume, or a
-          // legacy replace restarting as a version of its row); none for a
-          // fresh id (encryptedUpload then drops the old record as another id's).
-          plan.resumeFileId,
-          // A member's upload into a folder shared with this user (F7).
-          sharedFolderContext,
-          undefined,
-          // A version restart sends the row's own stored name, byte for byte;
-          // a fresh-id restart carries the core-minted tag of the id it uses.
-          replaceOf
-            ? { replaceOf }
-            : plan.kind === 'restart-new' && plan.newItemId
-              ? { newItemId: plan.newItemId }
-              : undefined,
-        )
-        if (match.parentId && !isVersion && !sharedFolderContext) {
-          await publishForMembers({
-            parentId: match.parentId,
-            fileId: uploaded.id,
-            keys: async () => ({ masterKey: getMasterKey(), fileKey: await getFileKey(uploaded.id) }),
-            anchor,
-            say: showToast,
-          })
-        }
-        setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-        showToast({ icon: 'check', title: plan.kind === 'resume' ? 'Upload resumed' : 'Uploaded', description: file.name })
-        fetchFiles()
-      } catch (err) {
-        // Task 1589: the server swept this paused upload (its lease expired)
-        // and a fresh start failed too. encryptedUpload already dropped the
-        // dead IndexedDB entry, so the banner will not offer it again — say
-        // so plainly and drop the row instead of leaving it "Queued" forever.
-        if (err instanceof UploadRestartFailedError) {
-          showToast({
-            icon: 'upload',
-            title: 'Paused upload expired',
-            description: `${file.name}: ${userFriendlyError(err)}`,
-            danger: true,
-          })
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-          continue
-        }
-        // Refused inside encryptedUpload (its own row check): the record is
-        // already gone, so drop the row too and say why.
-        if (err instanceof PausedVersionRefusedError) {
-          showToast({ icon: 'upload', title: 'Upload not restarted', description: userFriendlyError(err), danger: true })
-          setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-          continue
-        }
-        showToast({
-          icon: 'upload',
-          title: 'Resume failed',
-          description: userFriendlyError(err),
-          danger: true,
-        })
-        // Nothing is running any more, so no "Queued" card: what can still be
-        // resumed goes back on the paused banner.
-        setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-        const kept = await findByFingerprint(fingerprint).catch(() => null)
-        if (kept) setPausedUploads((prev) => (prev.some((u) => u.fileId === kept.fileId) ? prev : [...prev, kept]))
+        await resumePausedUpload(file, match)
+      } finally {
+        release()
       }
     }
+  }
+
+  /**
+   * A stored session is never continued: the file goes up again from the
+   * start, as a card like any other. That is a Retry of the attempt in the
+   * record, so what arrived is not sent again and a file that got another
+   * version or name asks first.
+   */
+  async function resumePausedUpload(file: File, record: UploadState) {
+    // Only a new version records whose pin it holds (upload-resume.ts).
+    const isVersion = record.replace_pin !== undefined && record.replace_pin_file_id === record.fileId
+    const putBack = (description: string) => {
+      setPausedUploads((prev) => (prev.some((u) => u.fileId === record.fileId) ? prev : [...prev, record]))
+      showToast({ icon: 'upload', title: 'Upload not restarted', description, danger: true })
+    }
+
+    let memberUpload = false
+    if (isVersion) {
+      let row: StoredRow
+      try {
+        row = await lookupOwnRow(record.fileId, await replacedFileKey(record.fileId))
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) {
+          putBack(pausedRowCheckFailedMessage(err))
+          return
+        }
+        row = { state: 'gone' }
+      }
+      if (row.state !== 'live') {
+        await removeUploadState(record.fileId)
+        showToast({ icon: 'upload', title: 'Upload not restarted', description: userFriendlyError(new PausedVersionRefusedError(row.state)), danger: true })
+        return
+      }
+    } else {
+      // F7 (SF-0001 round 5): into a folder shared WITH this user it is a
+      // member's upload, and it needs that folder's key. Without it nothing is sent.
+      try {
+        memberUpload = (await resolveParentUploadContext(record.parentId, getMasterKey())).kind === 'member'
+      } catch (err) {
+        putBack(sharedParentFailureMessage(err))
+        return
+      }
+    }
+
+    const parentId = record.parentId ?? undefined
+    const upload: FileUpload = {
+      kind: 'file',
+      // Under the name it was going to get, whatever the picked file is called now.
+      file: file.name === record.fileName ? file : new File([file], record.fileName, { type: file.type }),
+      replaceFileId: isVersion ? record.fileId : undefined,
+      replaces: record.replaces,
+      conflictCreated: false,
+      resumed: true,
+      memberUpload,
+      // L13 (SF-0001): the id of a record without the marker can be the
+      // server's, so it is never looked up; the file goes up as a new one.
+      sent: isVersion || record.selfMinted === true
+        ? {
+            fileId: record.fileId,
+            isNew: !isVersion,
+            sessionId: record.upload_session_id ?? undefined,
+            versionId: record.object_version_id ?? undefined,
+          }
+        : undefined,
+      ...(parentId === currentParentId
+        ? currentPlace()
+        : { parentId, path: null, anchor: dropAnchor(parentId), names: new Set<string>() }),
+    }
+    const uploadId = `resume-${Date.now()}-${record.fileId.slice(0, 8)}`
+    setUploads((prev) => [...prev, { id: uploadId, name: upload.file.name, size: file.size, progress: 0, stage: 'Queued' as const }])
+    uploadFilesRef.current.set(uploadId, upload)
+    await doEncryptedUpload(uploadId, upload)
   }
 
   const { browse: browseResume, HiddenInput: HiddenResumeInput } = useBrowseFiles(handleResumeFile)
@@ -383,11 +333,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
   // decrypted name shared by more than one file is AMBIGUOUS and is left
   // out of the map, rather than silently resolving to whichever file
   // iterated last.
-  // Only rows of the open folder count: while another folder loads, the list
-  // can still hold the rows of the one before.
   function buildNameToFileMap(): Map<string, DriveFile> {
-    const here = files.filter((f) => f.parent_id === undefined || (f.parent_id ?? null) === (currentParentId ?? null))
-    return buildNameToFileMapPure(here, (file) => externalDecryptedNames[file.id])
+    return buildNameToFileMapPure(rowsHere(), (file) => externalDecryptedNames[file.id])
   }
 
   function shouldAutoVersionUpload(existingFile: DriveFile, incomingFile: File): boolean {
@@ -431,9 +378,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     const remaining = getRemainingBytes(storageUsage?.used_bytes, storageUsage?.plan_limit_bytes)
     const quotaItems: QuotaCheckItem[] = resolved.map((r) => ({
       sizeBytes: r.file.size,
-      replacedSizeBytes: r.replaceFileId
-        ? files.find((f) => f.id === r.replaceFileId)?.size_bytes
-        : undefined,
+      replacedSizeBytes: r.replaceFileId ? r.replaces?.sizeBytes : undefined,
     }))
     if (quotaLedgerRef.current.wouldExceed(quotaItems, remaining)) {
       const needed = requiredQuotaBytes(quotaItems)
@@ -485,15 +430,15 @@ export function useDriveUploads(params: DriveUploadsParams) {
         r.finalName && r.finalName !== r.file.name
           ? new File([r.file], r.finalName, { type: r.file.type })
           : r.file
-      const listed = r.replaceFileId ? files.find((f) => f.id === r.replaceFileId) : undefined
       const upload: FileUpload = {
         kind: 'file',
         file: fileToUpload,
         replaceFileId: r.replaceFileId,
-        replaces: r.replaces ?? (listed && listedVersion(listed, externalDecryptedNames[listed.id])),
+        replaces: r.replaces,
         conflictCreated: r.conflictCreated === true,
         ...r.place,
       }
+      r.place.names.add(fileToUpload.name.toLowerCase())
       uploadFilesRef.current.set(uploadId, upload)
       void doEncryptedUpload(uploadId, upload)
     })
@@ -513,8 +458,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // everything below keeps the place of the drop.
     const place = currentPlace()
     const folderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? 'All files'
+    const owner = getResidentUserId()
     const cleared: File[] = []
     const duplicates: DedupWarning[] = []
+    setChecking((n) => n + selectedFiles.length)
     for (const f of selectedFiles) {
       // No check when hashing fails (memory, permissions) or the file exceeds
       // DEDUP_HASH_MAX_BYTES (null): never buffer a huge file whole (task 1544
@@ -523,8 +470,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const existing = hash === null ? null : checkDuplicate(hash)
       if (existing) duplicates.push({ file: f, existingName: existing.name, place, folderName })
       else cleared.push(f)
+      setChecking((n) => n - 1)
     }
-    if (duplicates.length > 0) setDedupWarnings((prev) => [...prev, ...duplicates])
+    // The vault was locked or changed hands while the files were checked.
+    if (getResidentUserId() !== owner) {
+      showToast({
+        icon: 'lock',
+        title: 'Vault is locked',
+        description: 'Sign in again to unlock encryption before uploading.',
+        danger: true,
+      })
+      return
+    }
+    if (duplicates.length > 0) {
+      setDedupWarnings((prev) => [...prev, ...duplicates])
+      sayQuestionWaits()
+    }
 
     // ─── Conflict detection ───────────────────────
     // Run whenever the vault is unlocked. buildNameToFileMap() only includes
@@ -540,16 +501,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
       for (const f of cleared) {
         const existing = nameToFile.get(f.name.toLowerCase())
         if (existing) {
+          const existingName = externalDecryptedNames[existing.id] ?? f.name
+          const replaces = listedVersion(existing, existingName)
           if (shouldAutoVersionUpload(existing, f)) {
-            autoVersioned.push({ file: f, replaceFileId: existing.id, place })
+            autoVersioned.push({ file: f, replaceFileId: existing.id, replaces, place })
           } else {
-            const existingName = externalDecryptedNames[existing.id] ?? f.name
-            conflicts.push({
-              newFile: f,
-              existingFileId: existing.id,
-              existingName: existingName ?? f.name,
-              place,
-            })
+            conflicts.push({ newFile: f, existingFileId: existing.id, existingName, replaces, place })
           }
         } else {
           nonConflicting.push({ file: f, place })
@@ -565,6 +522,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
           autoVersioned: [...(prev?.autoVersioned ?? []), ...autoVersioned],
           nonConflicting: [...(prev?.nonConflicting ?? []), ...nonConflicting],
         }))
+        sayQuestionWaits()
         return
       }
 
@@ -578,10 +536,20 @@ export function useDriveUploads(params: DriveUploadsParams) {
     queueResolvedUploads(cleared.map((f) => ({ file: f, place })))
   }
 
+  /** The person opened another page while the files were checked: the question is on this one. */
+  function sayQuestionWaits() {
+    if (onPage.current) return
+    showToast({ icon: 'upload', title: 'Not everything is uploaded yet', description: 'There is a question about your files. Open All files to answer it.' })
+  }
+
   /** The answer to one duplicate-file question; the others keep waiting. */
   function handleDedupAnswer(warning: DedupWarning, upload: boolean) {
     setDedupWarnings((prev) => prev.filter((w) => w !== warning))
-    if (upload) queueResolvedUploads([{ file: warning.file, place: warning.place }])
+    if (!upload) return
+    // Two files with one name can't be told apart later, so a taken name gets a number, as "Keep both" does.
+    const { file, place } = warning
+    const finalName = getUniqueName(file.name, takenNames(place), new Set())
+    queueResolvedUploads([{ file, place, finalName, conflictCreated: finalName !== file.name }])
   }
 
   // ─── Conflict dialog resolution ──────────────────
@@ -598,8 +566,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
         replaceFileId: c.existingFileId,
         replaces: c.replaces,
         place: c.place,
-        // The file may have been renamed since: it keeps its present name.
-        finalName: c.replaces ? c.existingName : undefined,
+        // The file keeps the name it has.
+        finalName: c.existingName,
       })),
     ])
   }
@@ -609,25 +577,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
     const { conflicts, autoVersioned, nonConflicting } = pendingConflict
     setPendingConflict(null)
 
-    // Build the set of existing lowercase names for suffix generation.
-    const existingNames = new Set(
-      files
-        .filter((f) => !f.is_folder)
-        .map((f) => externalDecryptedNames[f.id])
-        .filter(Boolean)
-        .map((n) => (n as string).toLowerCase()),
-    )
-    // The files can belong to a folder that is not open now.
-    for (const c of conflicts) existingNames.add(c.existingName.toLowerCase())
-    // Track names already assigned in this batch to prevent duplicates.
-    const usedInBatch = new Set<string>()
+    // The files can belong to folders that are not open now: each folder has its own taken names.
+    const taken = new Map<string | undefined, Set<string>>()
+    const takenIn = (place: UploadPlace) => {
+      const names = taken.get(place.parentId) ?? takenNames(place)
+      taken.set(place.parentId, names)
+      return names
+    }
+    const sure = [...nonConflicting, ...autoVersioned]
+    for (const r of sure) takenIn(r.place).add(r.file.name.toLowerCase())
 
     const resolved = [
-      ...nonConflicting,
-      ...autoVersioned,
+      ...sure,
       ...conflicts.map((c) => {
-        const finalName = getUniqueName(c.newFile.name, existingNames, usedInBatch)
-        usedInBatch.add(finalName.toLowerCase())
+        const names = takenIn(c.place).add(c.existingName.toLowerCase())
+        const finalName = getUniqueName(c.newFile.name, names, new Set())
+        names.add(finalName.toLowerCase())
         return { file: c.newFile, finalName, conflictCreated: true, place: c.place }
       }),
     ]
@@ -644,12 +609,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
     uploadFilesRef.current.delete(uploadId)
     quotaLedgerRef.current.release(uploadId)
     setUploads((prev) => prev.filter((u) => u.id !== uploadId))
-    const { file, parentId, path, anchor } = upload
+    const { file, parentId, path, anchor, names } = upload
     const conflict = {
       newFile: file,
       existingFileId: fileId,
       existingName: current.name ?? file.name,
-      place: { parentId, path, anchor },
+      place: { parentId, path, anchor, names },
       replaces: current,
     }
     setPendingConflict((prev) => prev
@@ -658,7 +623,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
     showToast({
       icon: 'upload',
       title: 'Not uploaded yet',
-      description: `${file.name} was changed or renamed in the meantime. Choose what to do.`,
+      description: upload.replaces
+        ? `${file.name} was changed or renamed in the meantime. Choose what to do.`
+        : `${file.name} may have been changed since this upload was paused. Choose what to do.`,
     })
   }
 
@@ -671,7 +638,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
    *   When undefined (normal / Keep-both mode), generates a fresh UUID.
    *
    * A retry first settles the attempt before it (`upload.sent`): what arrived
-   * after all is not sent again, and what was half-sent is ended.
+   * after all is not sent again, and what was half-sent is ended. A resumed
+   * upload is such a retry too.
    */
   async function doEncryptedUpload(uploadId: string, upload: FileUpload) {
     const { file, replaceFileId, conflictCreated, parentId, path, anchor } = upload
@@ -697,12 +665,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // proposes the id core minted for it (L13), never a JS-made one. Inside
       // the try: a failure here must show as failed, not stay "Queued".
       const landed = upload.sent && !replaceFileId ? await newFileThatLanded(upload.sent) : null
-      const identity = replaceFileId || landed ? null : await mintUploadIdentity(getMasterKey(), 'owner')
+      const identity = replaceFileId || landed ? null : await mintUploadIdentity(getMasterKey(), upload.memberUpload ? 'foreign' : 'owner')
       const fileId = replaceFileId ?? landed?.id ?? identity!.idText
-      // A file a guest or member added is not sealed under a key of its id.
-      const fileKey = identity?.fileKey ?? (replaceFileId && (await ownedItem.isForeign(replaceFileId).catch(() => false))
-        ? contentKeyBytes(await getFileKeyForFile(await getFile(replaceFileId)))
-        : await getFileKey(fileId))
+      const fileKey = identity?.fileKey ?? await (replaceFileId ? replacedFileKey(replaceFileId) : getFileKey(fileId))
+      // A member's file goes up with its key wrapped for the folder's owner and members (F7).
+      const parent = upload.memberUpload && !landed ? await resolveParentUploadContext(parentId, getMasterKey()) : null
+      if (parent?.kind === 'own') throw new Error('This folder is no longer shared with you.')
       let arrived = landed !== null
       let replaceOf: { nameEncrypted: string } | undefined
       let baseVersionNumber: number | undefined
@@ -713,7 +681,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
         if (sentVersion && (sentVersion === current.versionId || versionIds.has(sentVersion))) {
           arrived = true
         } else {
-          if (upload.replaces && replacedVersionChanged(upload.replaces, current)) {
+          abortController.signal.throwIfAborted()
+          // A paused upload from before it kept what it replaces always asks.
+          if (upload.replaces ? replacedVersionChanged(upload.replaces, current) : upload.resumed) {
             askAboutReplacing(uploadId, upload, replaceFileId, current)
             return
           }
@@ -755,10 +725,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
               : u,
           ),
         )
-      }, undefined, undefined, abortController.signal, {
+      }, undefined, parent?.context, abortController.signal, {
         conflictCreated,
         replaceOf,
         baseVersionNumber,
+        replaces: upload.replaces,
         newItemId: identity ? { idText: identity.idText, tag: identity.tag } : undefined,
         onSession: (session) => { upload.sent = { fileId, isNew: !replaceFileId, ...session } },
       })
@@ -766,7 +737,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // trail at the drop must lead to the destination; otherwise nothing is sent
       // and nothing is queued (the item stays owner-only). Only an anchored
       // create whose destination is not yet proven is deferred.
-      if (!replaceFileId && parentId) {
+      if (!replaceFileId && parentId && !upload.memberUpload) {
         await publishForMembers({
           parentId,
           fileId,
@@ -776,7 +747,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         })
       }
 
-      indexFile(fileId, {
+      if (path !== null) indexFile(fileId, {
         name: file.name,
         path,
         type: file.type || 'application/octet-stream',
@@ -835,7 +806,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         uploadFilesRef.current.delete(uploadId)
         if (cancelled && upload.sent) {
           // The upload has settled, so what it left on the server can go.
-          await endSentUpload(upload.sent).catch(() => {})
+          await forgetSentUpload(upload.sent)
           fetchFiles()
         }
         return
@@ -943,6 +914,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
 
     const place = currentPlace()
+    const { path } = place
     const upload: FolderUpload = {
       kind: 'folder',
       rootName: folderFiles[0].relativePath.split('/')[0],
@@ -957,7 +929,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         onFolderCreated: (folder) => {
           indexFile(folder.id, {
             name: folder.name,
-            path: indexPath(place, folder.path.split('/').slice(1, -1).join('/')),
+            path: indexPath(path, folder.path.split('/').slice(1, -1).join('/')),
             type: 'folder',
             size: 0,
             parent: folder.parentId ?? null,
@@ -975,10 +947,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
     await runFolderUpload(uploadId, upload)
   }
 
-  /** The search-index path of `folderPath` ("" for none) inside `place`. */
-  function indexPath(place: UploadPlace, folderPath: string): string {
-    if (!folderPath) return place.path
-    return place.path === '/' ? `/${folderPath}` : `${place.path}/${folderPath}`
+  /** The search-index path of `folderPath` ("" for none) inside `path`. */
+  function indexPath(path: string, folderPath: string): string {
+    if (!folderPath) return path
+    return path === '/' ? `/${folderPath}` : `${path}/${folderPath}`
   }
 
   /** About the whole folder, also after a retry that sent only a part of it. */
@@ -1086,6 +1058,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
       )
     }
 
+    if (abortController.signal.aborted) {
+      // The uploads have settled, so what they left on the server can go.
+      await Promise.all(attemptsOf(upload).map(forgetSentUpload))
+      fetchFiles()
+    }
+
     if (failed.length > 0 && abortController.signal.aborted) {
       if (arrived.length > 0) {
         const all = arrived.length + failed.length + unreadable.length
@@ -1119,15 +1097,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
       fileId = newItemId.idText
       const sent: SentUpload = { fileId, isNew: true }
       upload.sent.set(ff, sent)
-      try {
-        await encryptedUpload(
-          ff.file, fileId, await getFileKey(fileId), getMasterKey(), parentId, onProgress, undefined, undefined, signal, { newItemId },
-        )
-      } catch (err) {
-        // The upload has settled, so what a cancelled one left on the server can go.
-        if (signal.aborted) await endSentUpload(sent).catch(() => {})
-        throw err
-      }
+      await encryptedUpload(
+        ff.file, fileId, await getFileKey(fileId), getMasterKey(), parentId, onProgress, undefined, undefined, signal,
+        { newItemId, onSession: (session) => { Object.assign(sent, session) } },
+      )
     }
     upload.sent.delete(ff)
     if (parentId) {
@@ -1143,7 +1116,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
     indexFile(fileId, {
       name: ff.file.name,
-      path: indexPath(upload, folderPath),
+      path: indexPath(upload.path, folderPath),
       type: ff.file.type || 'application/octet-stream',
       size: ff.file.size,
       parent: parentId ?? null,

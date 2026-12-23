@@ -3,6 +3,7 @@
 // uploads that were interrupted (browser close, crash, etc).
 
 import { fileStorageCountry } from './storage-regions'
+import type { ReplacedVersion } from './sent-upload'
 
 const DB_NAME = 'beebeeb_uploads'
 const DB_VERSION = 1
@@ -92,6 +93,11 @@ export interface UploadState {
    * marks a replace: `planResume` restarts it as a version of that row.)
    */
   replace_pin_file_id?: string
+  /**
+   * What the replaced file was when the person chose to replace it. A resume
+   * replaces it only while it still is that; without this it asks first.
+   */
+  replaces?: ReplacedVersion
   /**
    * L13 (contract 2275, SF-0001): this session's `fileId` is one THIS client
    * chose (a minted id, or a listed row's id), never an id the server handed
