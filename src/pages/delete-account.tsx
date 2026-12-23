@@ -8,7 +8,7 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { StepUpAuth } from '../components/step-up-auth'
 import { DeleteCodePrompt } from '../components/delete-code-prompt'
 import { StoreRenewalNotice } from '../components/store-renewal'
-import { classifyDeleteError, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, storeRenewalAsksFirst } from '../lib/delete-second-factor'
 import { deleteAccountPermanently, ApiError } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 
@@ -30,7 +30,8 @@ export function DeleteAccount() {
   const [pendingToken, setPendingToken] = useState<string | null>(null)
   const [codeError, setCodeError] = useState<string | null>(null)
   /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
-  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string } | null>(null)
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
+  const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
 
   const canDelete = confirmation === 'DELETE' && understood && !loading
@@ -48,6 +49,8 @@ export function DeleteAccount() {
       setLoading(true)
       setError(null)
       setCodeError(null)
+      setCodeRanOut(false)
+      const typedAt = Date.now()
       try {
         await deleteAccountPermanently(confirmation, token, code, storeRenewalKnown.current)
         // Clear AuthContext's `user`, KeyContext's `isUnlocked`, and the
@@ -62,7 +65,7 @@ export function DeleteAccount() {
       } catch (e) {
         if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
           setPendingToken(null)
-          setStoreNotice({ token, code })
+          setStoreNotice({ token, code, typedAt })
           setLoading(false)
           return
         }
@@ -95,6 +98,7 @@ export function DeleteAccount() {
       if (user?.totp_enabled) {
         setPendingToken(token)
         setCodeError(null)
+        setCodeRanOut(false)
         return
       }
       await runDelete(token)
@@ -106,9 +110,16 @@ export function DeleteAccount() {
     if (!storeNotice) return
     storeRenewalKnown.current = true
     setStoreNotice(null)
-    // A refusal of a request with a code is shown in the code prompt.
-    if (storeNotice.code) setPendingToken(storeNotice.token)
-    void runDelete(storeNotice.token, storeNotice.code)
+    const { token, code, typedAt } = storeNotice
+    if (code) {
+      // A refusal of a request with a code is shown in the code prompt.
+      setPendingToken(token)
+      if (!codeStillWorks(code, typedAt)) {
+        setCodeRanOut(true)
+        return
+      }
+    }
+    void runDelete(token, code)
   }
 
   return (
@@ -124,6 +135,7 @@ export function DeleteAccount() {
         open={pendingToken !== null}
         busy={loading}
         error={codeError}
+        ranOut={codeRanOut}
         onSubmit={(code) => pendingToken && void runDelete(pendingToken, code)}
         onClose={() => setPendingToken(null)}
       />

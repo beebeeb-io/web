@@ -9,7 +9,7 @@ import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteCodePrompt } from './delete-code-prompt'
 import { StoreRenewalNotice } from './store-renewal'
-import { classifyDeleteError, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, storeRenewalAsksFirst } from '../lib/delete-second-factor'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { DeviceProvision } from './device-provision'
@@ -376,13 +376,16 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
   const [pendingDeleteToken, setPendingDeleteToken] = useState<string | null>(null)
   const [deleteCodeError, setDeleteCodeError] = useState<string | null>(null)
   /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
-  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string } | null>(null)
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
+  const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
 
   const runAccountDeletion = useCallback(async (token: string, code?: string) => {
     setAccountState('working')
     setAccountError('')
     setDeleteCodeError(null)
+    setCodeRanOut(false)
+    const typedAt = Date.now()
     try {
       await deleteAccountPermanently('DELETE', token, code, storeRenewalKnown.current)
       // Same sign-out routine as the settings delete-account page: the
@@ -393,7 +396,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     } catch (e) {
       if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
         setPendingDeleteToken(null)
-        setStoreNotice({ token, code })
+        setStoreNotice({ token, code, typedAt })
         setAccountState('idle')
         return
       }
@@ -417,9 +420,16 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     if (!storeNotice) return
     storeRenewalKnown.current = true
     setStoreNotice(null)
-    // A refusal of a request with a code is shown in the code prompt.
-    if (storeNotice.code) setPendingDeleteToken(storeNotice.token)
-    void runAccountDeletion(storeNotice.token, storeNotice.code)
+    const { token, code, typedAt } = storeNotice
+    if (code) {
+      // A refusal of a request with a code is shown in the code prompt.
+      setPendingDeleteToken(token)
+      if (!codeStillWorks(code, typedAt)) {
+        setCodeRanOut(true)
+        return
+      }
+    }
+    void runAccountDeletion(token, code)
   }
 
   const handleStepUpConfirmed = useCallback((token: string) => {
@@ -429,6 +439,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     if (kind === 'account') {
       if (user?.totp_enabled) {
         setDeleteCodeError(null)
+        setCodeRanOut(false)
         setPendingDeleteToken(token)
       } else {
         void runAccountDeletion(token)
@@ -596,7 +607,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
             <span className="text-[13px] font-medium text-ink">Delete account</span>
           </div>
           <p className="text-[12px] text-ink-3 leading-relaxed mb-2.5">
-            Cancels the subscription, deletes the account, and signs you out.
+            Deletes the account, cancels a plan paid on the web, and signs you out.
             Encrypted data is shredded within 30 days. You can't sign back in.
           </p>
           {accountState !== 'done' && (
@@ -638,6 +649,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
         open={pendingDeleteToken !== null}
         busy={accountState === 'working'}
         error={deleteCodeError}
+        ranOut={codeRanOut}
         onSubmit={(code) => pendingDeleteToken && void runAccountDeletion(pendingDeleteToken, code)}
         onClose={() => setPendingDeleteToken(null)}
       />

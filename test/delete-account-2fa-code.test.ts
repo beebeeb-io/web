@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
 import { deleteAccountPermanently } from '../src/lib/api-account'
-import { classifyDeleteError, isPlausibleSecondFactorCode, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, isPlausibleSecondFactorCode, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -61,6 +61,12 @@ describe('a plan that renews through Apple', () => {
 })
 
 describe('delete error handling', () => {
+  test('a code typed before the notice is sent again only while it works; a backup code always', () => {
+    expect(codeStillWorks('123456', 1000, 25_999)).toBe(true)
+    expect(codeStillWorks('123456', 1000, 26_000)).toBe(false)
+    expect(codeStillWorks('12345678', 1000, 600_000)).toBe(true)
+  })
+
   test('accepts 6 and 8 digit codes only', () => {
     const accepted = ['123456', '12345678', ' 123456 '].filter(isPlausibleSecondFactorCode)
     const refused = ['', '12345', '1234567', 'abcdef', '123 456'].filter(isPlausibleSecondFactorCode)

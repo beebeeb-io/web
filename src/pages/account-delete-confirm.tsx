@@ -17,6 +17,7 @@ import {
 import { formatDay } from '../lib/coupon'
 import { formatDue } from '../lib/erase-request'
 import { readCancelToken } from '../lib/erase-request-link'
+import { createPressGate } from '../lib/press-gate'
 
 /**
  * `/account/delete/confirm#t=<token>`. Vault-free like the erase-request link pages: no session,
@@ -45,37 +46,6 @@ export type DeleteConfirmView =
   | { kind: 'problem'; problem: DeleteLinkProblem; keep: KeepState; unsure: boolean }
   | { kind: 'kept' }
 
-/**
- * How long a press does nothing after an answer. The answer moves the buttons, so the second half of
- * a double press can land on the other one.
- */
-export const PAUSE_AFTER_ANSWER_MS = 1000
-
-/** Lets one press through at a time, and none in the pause after the buttons moved. */
-export function createPressGate(now: () => number = () => performance.now()) {
-  let waiting = false
-  let closedUntil = -Infinity
-  return {
-    /** True when this press may go out. The caller then calls `answered` once. */
-    press(): boolean {
-      if (waiting || now() < closedUntil) return false
-      waiting = true
-      return true
-    },
-    answered() {
-      waiting = false
-      closedUntil = now() + PAUSE_AFTER_ANSWER_MS
-    },
-    /** Something else moved the buttons: the same pause as after an answer. */
-    pause() {
-      closedUntil = now() + PAUSE_AFTER_ANSWER_MS
-    },
-    isWaiting: () => waiting,
-    /** In the pause after an answer: a link that just appeared under the pointer does nothing yet. */
-    isPaused: () => now() < closedUntil,
-  }
-}
-
 export function AccountDeleteConfirmPage() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -103,18 +73,18 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const acted = useRef(false)
   const [gate] = useState(() => createPressGate())
-  const [storeRenews, setStoreRenews] = useState(false)
+  const [store, setStore] = useState({ renews: false, scheduled: false })
   const checked = useRef(false)
 
   // Once per opened link: the call shares its limit with Delete and Keep. The buttons never wait for it.
   useEffect(() => {
     if (!token || checked.current) return
     checked.current = true
-    void storeRenewsByLink(token).then((renews) => {
-      if (!renews) return
+    void storeRenewsByLink(token).then((answer) => {
+      if (!answer.renews) return
       // The notice pushes Delete down to where Keep was.
       gate.pause()
-      setStoreRenews(true)
+      setStore(answer)
     })
   }, [token, gate])
 
@@ -146,7 +116,8 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   return (
     <DeleteConfirmContent
       view={view}
-      storeRenews={storeRenews}
+      storeRenews={store.renews}
+      alreadyScheduled={store.scheduled}
       onConfirm={() => void confirm()}
       onKeep={() => void keep()}
       isPaused={gate.isPaused}
@@ -189,6 +160,8 @@ export interface DeleteConfirmContentProps {
   view: DeleteConfirmView
   /** The plan renews through Apple: said above every Delete button. A scheduled view carries its own answer. */
   storeRenews?: boolean
+  /** The deletion was confirmed before the page opened, so the notice does not call it still to be done. */
+  alreadyScheduled?: boolean
   onConfirm: () => void
   onKeep: () => void
   isPaused?: () => boolean
@@ -196,8 +169,16 @@ export interface DeleteConfirmContentProps {
 }
 
 /** Pure presentation of every state. */
-export function DeleteConfirmContent({ view, storeRenews = false, onConfirm, onKeep, isPaused, titleRef }: DeleteConfirmContentProps) {
-  const { title, body } = content(view, storeRenews, onConfirm, onKeep, (e) => {
+export function DeleteConfirmContent({
+  view,
+  storeRenews = false,
+  alreadyScheduled = false,
+  onConfirm,
+  onKeep,
+  isPaused,
+  titleRef,
+}: DeleteConfirmContentProps) {
+  const { title, body } = content(view, storeRenews, alreadyScheduled, onConfirm, onKeep, (e) => {
     if (isPaused?.()) e.preventDefault()
   })
   return (
@@ -207,7 +188,7 @@ export function DeleteConfirmContent({ view, storeRenews = false, onConfirm, onK
       </div>
       {/* One live region for the outcome, mounted in every state so the change is announced. */}
       <p role="status" aria-live="polite" className="sr-only" data-testid="account-delete-live">
-        {deleteConfirmAnnouncement(view, storeRenews)}
+        {deleteConfirmAnnouncement(view, storeRenews, alreadyScheduled)}
       </p>
     </AuthShellFrame>
   )
@@ -217,7 +198,7 @@ export function DeleteConfirmContent({ view, storeRenews = false, onConfirm, onK
  * The sentence the live region announces after an action, or when the notice about Apple appears.
  * Problems announce themselves (role="alert").
  */
-export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews = false): string {
+export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews = false, alreadyScheduled = false): string {
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
@@ -234,7 +215,8 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews =
     case 'ready':
     case 'working':
     case 'problem':
-      return storeRenews ? STORE_RENEWAL_TEXT_BEFORE : ''
+      if (!storeRenews) return ''
+      return alreadyScheduled ? STORE_RENEWAL_TEXT : STORE_RENEWAL_TEXT_BEFORE
     default:
       return ''
   }
@@ -256,13 +238,14 @@ const outcomeLinkClass = `${linkClass} self-start`
 function content(
   view: DeleteConfirmView,
   storeRenews: boolean,
+  alreadyScheduled: boolean,
   onConfirm: () => void,
   onKeep: () => void,
   onLink: (e: MouseEvent) => void,
 ): { title: string; body: ReactNode } {
   const storeNotice = storeRenews && (
     <p>
-      <StoreRenewalText before />
+      <StoreRenewalText before={!alreadyScheduled} />
     </p>
   )
   switch (view.kind) {

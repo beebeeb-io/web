@@ -26,6 +26,17 @@ test.each(['pages/delete-account.tsx', 'components/vault-locked-no-key.tsx'])(
     const src = readFileSync(path.resolve(import.meta.dir, '../src', file), 'utf8')
     expect(src.match(/storeRenewalKnown\.current = true/g)).toHaveLength(1)
     expect(src).toMatch(/const goOn\w* = \(\) => \{\s+if \(!storeNotice\) return\s+storeRenewalKnown\.current = true/)
+    // A code that ran out: the prompt opens with the same confirm token and nothing is sent.
+    expect(src).toMatch(
+      /if \(code\) \{[^}]*?setPending\w*Token\(token\)\s+if \(!codeStillWorks\(code, typedAt\)\) \{\s+setCodeRanOut\(true\)\s+return\s+\}\s+\}\s+void run\w+\(token, code\)/,
+    )
     expect(src).toMatch(/storeRenewalKnown\.current = false\s+set(PwPromptOpen\(true\)|StepUpKind\('account'\))/)
   },
 )
+
+test('"go on" does nothing in the first second after the notice opens; Cancel, Escape and the link do', () => {
+  const src = readFileSync(path.resolve(import.meta.dir, '../src/components/store-renewal.tsx'), 'utf8')
+  expect(src).toMatch(/if \(open\) gate\.pause\(\)\n\s+\}, \[open, gate\]\)/)
+  expect(src.match(/gate\.isPaused\(\)/g)).toHaveLength(1)
+  expect(src).toContain('onClick={() => !gate.isPaused() && onContinue()}')
+})
