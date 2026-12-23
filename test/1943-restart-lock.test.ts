@@ -18,6 +18,7 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 
 class FakeWorker {
   terminated = false
+  onerror: (() => void) | null = null
   constructor() {
     workers.push(this)
   }
@@ -32,6 +33,8 @@ interface Script {
   decryptorCounts: number[]
   /** What liveReaderCount returns on its 1st, 2nd, ... call (the last repeats). */
   readerCounts?: number[]
+  /** The worker's script never runs, so init() is never answered. */
+  scriptMissing?: boolean
 }
 let script: Script = { decryptorCounts: [0] }
 const proxies: Array<{ decryptorCalls: number }> = []
@@ -40,7 +43,7 @@ function scriptedProxy() {
   const state = { decryptorCalls: 0, readerCalls: 0 }
   proxies.push(state)
   return {
-    init: async () => {},
+    init: () => (script.scriptMissing ? new Promise<void>(() => {}) : Promise.resolve()),
     liveEncryptorCount: async () => 0,
     liveWriteTargetCount: async () => 0,
     liveDecryptorCount: async () => {
@@ -114,4 +117,17 @@ describe('the worker is recycled only when nothing lives in it', () => {
     expect(workers).toHaveLength(1)
     expect(workers[0].terminated).toBe(false)
   })
+})
+
+test('a worker whose script does not load fails the call, and the next call starts a new one', async () => {
+  script = { decryptorCounts: [0], scriptMissing: true }
+  const first = crypto.initCrypto()
+  workers[0].onerror?.()
+  await expect(first).rejects.toThrow('Encryption could not be loaded')
+  expect(workers[0].terminated).toBe(true)
+
+  script = { decryptorCounts: [0] }
+  await crypto.initCrypto()
+  expect(workers).toHaveLength(2)
+  expect(workers[1].terminated).toBe(false)
 })

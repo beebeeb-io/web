@@ -10,7 +10,7 @@ import { useParams } from 'react-router-dom'
 import { GuestShell } from '../components/folder-link/guest-shell'
 import { Unavailable } from '../components/folder-link/unavailable'
 import { GuestBrowser } from '../components/folder-link/guest-browser'
-import { GuestUploadPanel, tasksFromFiles, tasksFromFolderFiles } from '../components/folder-link/guest-upload-panel'
+import { GuestUploadPanel, tasksFromFiles, tasksFromFolderFiles, type GuestBatch } from '../components/folder-link/guest-upload-panel'
 import { UploadZone } from '../components/upload-zone'
 import type { GuestUploadTask } from '../lib/guest-upload'
 import {
@@ -240,17 +240,19 @@ function FolderLinkBody(props: {
   const [title, setTitle] = useState('Shared folder')
   // Uploads land in the folder the guest is looking at, not always the root.
   const [location, setLocation] = useState<string | null>(null)
-  const [dropped, setDropped] = useState<{ seq: number; tasks: GuestUploadTask[]; unreadable: string[] } | null>(null)
+  const [dropped, setDropped] = useState<(GuestBatch & { seq: number; unreadable: string[] }) | null>(null)
   const siblingNames = useRef<Map<string, string>>(new Map())
   const rememberNames = useCallback((parentId: string | null, names: string[]) => {
     for (const name of names) {
       siblingNames.current.set(`${parentId ?? 'root'}:${name.toLowerCase()}`, name)
     }
   }, [])
+  // `location` is the folder of the drop itself: reading a large folder takes a
+  // moment, and the guest can have opened another one by then.
   const drop = useCallback((tasks: GuestUploadTask[], unreadable: string[] = []) => {
     if (tasks.length === 0 && unreadable.length === 0) return
-    setDropped((current) => ({ seq: (current?.seq ?? 0) + 1, tasks, unreadable }))
-  }, [])
+    setDropped((current) => ({ seq: (current?.seq ?? 0) + 1, parentId: location, tasks, unreadable }))
+  }, [location])
 
   const browser = (
     <GuestBrowser
