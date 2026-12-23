@@ -33,8 +33,8 @@ import {
   sealVersionName,
   sealNewItemVersionName,
   wrapFolderChild,
+  wrapOwnerFileKey,
   createTargetEncryptor,
-  type ResolveOwnedItemArgs,
   type ContentPin,
 } from './crypto'
 import type { StreamingEncryptor } from './crypto-stream-encrypt'
@@ -119,11 +119,7 @@ interface EncryptedUploadOptions {
    * the web can never create a v2 file before the gated write switch.
    * test/1943-writer-pin.test.ts holds both rules.
    */
-  replaceOf?: {
-    nameEncrypted: string
-    /** What core also needs to open the row's write target when it is not an O id (owner wrap, shared folder). */
-    resolve?: Pick<ResolveOwnedItemArgs, 'ownerWrap' | 'sharedFolderId' | 'folderKey' | 'folderWrap'>
-  }
+  replaceOf?: { nameEncrypted: string }
   /**
    * L13 (contract 2275): the `NewItemId` this create proposes, minted by core
    * for THIS upload (`mintUploadIdentity`). When present the id text must be
@@ -157,9 +153,15 @@ const uploadAdmission = new WorkQueue(2)
 
 /**
  * A fresh id for an upload that may not reuse the id it found: minted in core
- * (L13), never a JS v4, so the id carries the tag a create proposes.
+ * (L13), never a JS v4, so the id carries the tag a create proposes. In a folder
+ * shared with this person it is a foreign id: only for those does the owner look
+ * for the wrapped key.
  */
-const mintFileId = async (masterKey: Uint8Array) => ownedItem.mint(masterKey, 'owner')
+const mintFileId = async (masterKey: Uint8Array, sharedFolder: SharedFolderUploadContext | undefined) =>
+  ownedItem.mint(masterKey, sharedFolder ? 'foreign' : 'owner')
+
+/** Core's answer for an item id; an id it does not know as one (an old record) is not foreign. */
+const isForeignId = (id: string): Promise<boolean> => ownedItem.isForeign(id).catch(() => false)
 
 /** All upload entry points share admission, including retries and folder uploads. */
 export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnType<typeof uploadFile> {
@@ -271,12 +273,15 @@ async function uploadFileWith(
     await disposePrepared()
     if (target) await releaseWriteTarget(target.handle)
   }
-  async function openTarget(nameEncrypted: string, resolve?: NonNullable<typeof options.replaceOf>['resolve']): Promise<void> {
-    target = await resolveWriteTarget({ masterKey, itemId: fileId, kind: 1, nameEncrypted, ...resolve })
+  async function openTarget(nameEncrypted: string): Promise<void> {
+    // Core cannot derive the key of a file somebody else added. The caller opened it already (the
+    // owner's own copy, or the shared folder's); core gets it as an owner wrap and checks it on the name.
+    const ownerWrap = (await isForeignId(fileId)) ? await wrapOwnerFileKey(masterKey, fileId, fileKey) : null
+    target = await resolveWriteTarget({ masterKey, itemId: fileId, kind: 1, nameEncrypted, ownerWrap })
     replaceName = nameEncrypted
   }
   if (options.replaceOf) {
-    await openTarget(options.replaceOf.nameEncrypted, options.replaceOf.resolve)
+    await openTarget(options.replaceOf.nameEncrypted)
     replacePin = await readReplacedPin(options.replaceOf.nameEncrypted)
   }
 
@@ -394,6 +399,14 @@ async function uploadFileWith(
     }
   }
 
+  /**
+   * True when every step of this upload may declare the shared write: the id is foreign and the file's
+   * key goes to the owner wrapped under the shared folder's key.
+   */
+  async function isSharedWrite(): Promise<boolean> {
+    return sharedFolderContext !== undefined && (await isForeignId(serverFileId))
+  }
+
   /** True when this upload publishes a version commitment: a replace (write target) or a create with its minted id. */
   function commitsVersion(): boolean {
     return target !== null || (newItemId !== undefined && isCreate() && !foreignCreate)
@@ -457,6 +470,7 @@ async function uploadFileWith(
     // minted id, or the listed row's id for a replace/version), before a chunk,
     // a name, a pin or a resume record can be sealed under it. A server
     // dedup/replace-by-name answer is that abort too, never a silent replace.
+    const sharedWrite = await isSharedWrite()
     let init: Awaited<ReturnType<typeof initUpload>>
     try {
       init = await withNetworkRetry(() => initUpload({
@@ -471,7 +485,7 @@ async function uploadFileWith(
         ...(options.replaceOf && options.baseVersionNumber !== undefined
           ? { base_version_number: options.baseVersionNumber }
           : {}),
-      }, signal), signal)
+      }, signal, sharedWrite), signal)
     } catch (err) {
       // The session the init may have opened is abandoned under the id this
       // client REQUESTED, never the echoed one, and only for a create: its id
@@ -625,7 +639,7 @@ async function uploadFileWith(
     if (record.selfMinted !== true && options.replaceOf) {
       return { kind: 'restart-version', fileId, resumeFileId: fileId, replaceOf: options.replaceOf }
     }
-    return planResume(record, { mintId: () => mintFileId(masterKey), lookupRow: (id) => lookupOwnRow(id, fileKey) })
+    return planResume(record, { mintId: () => mintFileId(masterKey, sharedFolderContext), lookupRow: (id) => lookupOwnRow(id, fileKey) })
   }
 
   /**
@@ -772,11 +786,11 @@ async function uploadFileWith(
         await openTarget(row.nameEncrypted)
         replacePin = await readReplacedPin(row.nameEncrypted)
       } else {
-        const minted = await mintFileId(masterKey)
+        const minted = await mintFileId(masterKey, sharedFolderContext)
         await ownedItem.resume(masterKey, minted.idText, minted.tag)
         newItemId = minted
-        foreignNew = false
-        foreignCreate = false
+        foreignNew = sharedFolderContext !== undefined
+        foreignCreate = foreignNew && sharedFolderContext?.format !== 'l7'
         staleRecordId = serverFileId
         await writeUnderOwnId(minted.idText)
       }
@@ -878,6 +892,7 @@ async function uploadFileWith(
       ? sealed.enc
       : await startEncryptedStreamWithChunkSize(masterKey, serverFileId, file.size, chunkBytes)
     const frame0 = sealed?.frame0
+    const sharedWrite = await isSharedWrite()
     const versionName = sealed?.name ?? undefined
 
     try {
@@ -919,7 +934,7 @@ async function uploadFileWith(
 
         if (skipChunks.has(i)) continue // already uploaded — pushed for alignment only
 
-        await withNetworkRetry(() => uploadChunk(serverFileId, i, frame, uploadSessionId, signal), signal)
+        await withNetworkRetry(() => uploadChunk(serverFileId, i, frame, uploadSessionId, signal, sharedWrite), signal)
         reportProgress()
       }
 
@@ -944,7 +959,7 @@ async function uploadFileWith(
     // under that same id. Nothing else uses it: a Retry of the card or a new
     // upload of the same file starts under a fresh id (and drops the record as
     // another id's). Nothing is abandoned (the upload may have committed).
-    return completeUpload(serverFileId, uploadSessionId, versionName)
+    return completeUpload(serverFileId, uploadSessionId, versionName, sharedWrite)
   }
 
   // ── Upload chunks + complete ──────────────────────

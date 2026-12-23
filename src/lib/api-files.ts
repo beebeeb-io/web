@@ -138,14 +138,13 @@ export type UploadInitResponse =
 export async function initUpload(
   metadata: UploadInitMetadata & { file_id: string },
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<UploadInitResponse> {
   try {
     const v2 = await request<UploadInitV2Response>('/api/v1/uploads/init', {
       method: 'POST',
       body: JSON.stringify(buildUploadInitV2Body(metadata)),
-      headers: metadata.version_metadata_encrypted !== undefined
-        ? versionMetadataHeaders(['file-write-v2'])
-        : undefined,
+      headers: uploadStepHeaders(metadata.version_metadata_encrypted !== undefined, sharedWrite),
       signal,
     })
     assertEchoedItemId(metadata.file_id, v2.file_id)
@@ -163,6 +162,7 @@ export async function initUpload(
   const v1 = await request<UploadInitV1Response>('/api/v1/files/upload/init', {
     method: 'POST',
     body: JSON.stringify(metadata),
+    headers: uploadStepHeaders(false, sharedWrite),
     signal,
   })
   assertEchoedItemId(metadata.file_id, v1.file_id)
@@ -175,6 +175,7 @@ export async function uploadChunk(
   data: Uint8Array,
   uploadSessionId?: string | null,
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<{ index: number; size: number; skipped?: boolean }> {
   // A v2 session's chunks go to the session route ONLY. There is deliberately
   // no fallback to the legacy `/files/{id}/chunks` route on a v2 404 (task
@@ -183,17 +184,18 @@ export async function uploadChunk(
   // the file has NOW — possibly another device's upload after a takeover.
   // The caller (encryptedUpload → runWithSessionReinit) re-inits instead.
   if (uploadSessionId) {
-    return uploadChunkRequest(`/api/v1/uploads/${uploadSessionId}/chunks/${index}`, data, signal)
+    return uploadChunkRequest(`/api/v1/uploads/${uploadSessionId}/chunks/${index}`, data, signal, sharedWrite)
   }
 
   // v1 protocol (the init itself answered from the legacy route).
-  return uploadChunkRequest(`/api/v1/files/${fileId}/chunks/${index}`, data, signal)
+  return uploadChunkRequest(`/api/v1/files/${fileId}/chunks/${index}`, data, signal, sharedWrite)
 }
 
 async function uploadChunkRequest(
   path: string,
   data: Uint8Array,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  sharedWrite: boolean,
 ): Promise<{ index: number; size: number; skipped?: boolean }> {
   const token = getToken()
   const headers: Record<string, string> = {
@@ -205,6 +207,7 @@ async function uploadChunkRequest(
     // mutating request.
     ...provenanceHeaders(),
     ...expectedUserHeaders(),
+    ...uploadStepHeaders(false, sharedWrite),
   }
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
@@ -267,6 +270,7 @@ export async function completeUpload(
   uploadSessionId?: string | null,
   /** The sealed name of a protected upload, sent as both fields (the same value as at init). */
   versionName?: string,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   if (versionName !== undefined && !uploadSessionId) {
     throw new Error('A protected upload cannot complete on the v1 route; nothing was sent.')
@@ -280,11 +284,12 @@ export async function completeUpload(
             ? { name_encrypted: versionName, version_metadata_encrypted: versionName }
             : {},
         ),
-        headers: versionName !== undefined ? versionMetadataHeaders(['file-write-v2']) : undefined,
+        headers: uploadStepHeaders(versionName !== undefined, sharedWrite),
       })
     : await request<DriveFile>(`/api/v1/files/${fileId}/upload/complete`, {
         method: 'POST',
         body: JSON.stringify({}),
+        headers: uploadStepHeaders(false, sharedWrite),
       })
   assertEchoedItemId(fileId, completed.id, 'complete')
   return completed
@@ -361,10 +366,24 @@ export function versionMetadataHeaders(extra: string[] = []): Record<string, str
   return { 'X-Beebeeb-Capabilities': [VERSION_METADATA_CAPABILITY, ...extra].join(',') }
 }
 
+/**
+ * The promise of ONE call that writes into somebody else's folder: the name and
+ * content it sends are sealed with a key the item's owner can open. Never a
+ * default: only a call that seals that way may pass `sharedWrite`.
+ */
+export const SHARED_WRITE_CAPABILITY = 'shared-write-v1'
+
+/** The capabilities of one upload step: a sealed version name, and a write into somebody else's folder. */
+function uploadStepHeaders(versioned: boolean, sharedWrite: boolean): Record<string, string> | undefined {
+  if (versioned) return versionMetadataHeaders(['file-write-v2', ...(sharedWrite ? [SHARED_WRITE_CAPABILITY] : [])])
+  return sharedWrite ? { 'X-Beebeeb-Capabilities': SHARED_WRITE_CAPABILITY } : undefined
+}
+
 export async function updateFile(
   fileId: string,
   updates: { parent_id?: string | null; name_encrypted?: string; note_encrypted?: string | null },
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   // SF-0002: a row recovered under the uppercase repair convention is
   // read-only. Its NAME and NOTE are content of that row — a move (parent_id
@@ -376,7 +395,9 @@ export async function updateFile(
   return request<DriveFile>(`/api/v1/files/${fileId}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
-    headers: updates.name_encrypted !== undefined ? versionMetadataHeaders() : undefined,
+    headers: updates.name_encrypted !== undefined
+      ? versionMetadataHeaders(sharedWrite ? [SHARED_WRITE_CAPABILITY] : [])
+      : undefined,
     signal,
   })
 }
