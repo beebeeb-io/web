@@ -177,7 +177,7 @@ test.describe('1542 finding 2 — checkout VAT-inclusive caption', () => {
     await installMocks(page, FREE_SUB_TRIAL_USED)
     await bootApp(page, '/settings/billing?view=change')
 
-    await page.getByRole('button', { name: /Explore Pro|Upgrade to Pro/i }).first().click()
+    await page.getByRole('button', { name: /Subscribe to Pro|Upgrade to Pro/i }).first().click()
 
     // The paid UpgradeDialog opens on the cycle-select step.
     await expect(page.getByText(/Due today/i)).toBeVisible({ timeout: 15_000 })

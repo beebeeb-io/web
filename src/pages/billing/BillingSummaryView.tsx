@@ -23,9 +23,11 @@ import {
   payNowButtonLabel,
 } from '../../lib/trial-limits-copy'
 import {
+  APPLE_PRICE_NOTE,
   formatDate,
 } from './upgrade-plans'
 import { SubscriptionStatusBadge } from './SubscriptionStatusBadge'
+import { WaitingPlanNotice, WaitingStorageNotice } from './ScheduledChangeNotice'
 import { useBillingModel } from './model-context'
 
 export function BillingSummaryView() {
@@ -55,6 +57,7 @@ export function BillingSummaryView() {
     heldUntil,
     trialDateLabel,
     currentExtraTB,
+    renewalExtraTB,
     billingInterval,
     addonPerTbCents,
     basePlanCents,
@@ -75,7 +78,7 @@ export function BillingSummaryView() {
               badge={effectivePlan !== 'free' && !hasNoPlan && !noCardTrial ? <SubscriptionStatusBadge sub={sub} effectivePlan={effectivePlan} /> : null}
               noCardTrial={noCardTrial}
               price={
-                effectivePlan !== 'free' && !noCardTrial
+                effectivePlan !== 'free' && !noCardTrial && !billedByApple
                   ? {
                       label: meta.label,
                       totalCents: basePriceCents,
@@ -87,6 +90,7 @@ export function BillingSummaryView() {
                     }
                   : null
               }
+              priceNote={billedByApple && effectivePlan !== 'free' ? APPLE_PRICE_NOTE : null}
               isFreeWithoutPlan={effectivePlan === 'free' && !hasNoPlan}
               accountState={accountState}
               accountStateLabel={accountStateLabel}
@@ -121,7 +125,7 @@ export function BillingSummaryView() {
                           ? { text: periodLine.extra.text, dateLabel: formatDate(periodLine.extra.dateIso) }
                           : null,
                         paymentBrand: paymentMethod?.brand ?? null,
-                        includesAddon: currentExtraTB > 0,
+                        includesAddon: (periodLine.label === 'Renews' ? renewalExtraTB : currentExtraTB) > 0,
                       }
                     : { kind: 'none' }
               }
@@ -150,6 +154,9 @@ export function BillingSummaryView() {
               }}
             />
 
+            {/* A change that waits for the renewal, with the way back. */}
+            <WaitingPlanNotice />
+            <WaitingStorageNotice />
 
             {/* Task 1814: redeem a coupon link or code. Only for an account that holds no plan
                 (the server refuses one that does, so the card is not offered there). */}

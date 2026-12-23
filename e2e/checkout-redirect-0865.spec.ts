@@ -294,7 +294,7 @@ test.describe('0865 checkout redirect + poll-confirmed success', () => {
     // checkout, so this clicks "Start 14-day Pro trial" — mocked above to 409
     // trial_already_used, which billing.tsx falls back to `openUpgrade` for
     // (the real behavior for a user who already used their trial).
-    await page.getByRole('button', { name: /Upgrade to Basic/i }).first().click()
+    await page.getByRole('button', { name: /Subscribe to Basic/i }).first().click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 })
     // The dialog opens on the billing-cycle step; "Continue" advances to
     // BillingInfoStep, which holds the "Choose your payment method on the

@@ -65,6 +65,8 @@ export function reflectsUpgrade(intent: PendingCheckout | null, s: Subscription)
       // without this a convert-to-paid would spin to `unconfirmed` despite
       // succeeding.
       (pre.status === 'trialing' && s.status === 'active') ||
+      // Subscribing during a trial keeps the trial running; only now it charges at its end.
+      (pre.status === 'trialing' && pre.trialAutoConverts === false && s.trial_auto_converts === true) ||
       (!!pre.periodEnd && !!s.current_period_end && s.current_period_end > pre.periodEnd))
   )
 }

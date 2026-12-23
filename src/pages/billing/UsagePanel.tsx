@@ -32,6 +32,8 @@ interface UsageProgressProps {
   readonly baseTb: number
   readonly canAddStorage: boolean
   readonly noCardTrial: boolean
+  /** Set while a card trial still has its storage cap: what lifts it. */
+  readonly trialCapLine?: string | null
 }
 
 export type UsagePanelProps = UsageMetersProps | UsageProgressProps
@@ -75,8 +77,8 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
               "€10.99" literal that could drift from what Mollie actually
               bills; reuses the same `addonPerTbCents` breakdown computed
               above from the server's `addon_per_tb_cents` (task 0947). */}
-          <div className="font-mono text-[11px] text-ink-4 mt-1.5">
-            {formatMoneyCents(addonPerTbCents)} / extra TB · billed {billingCycle === 'yearly' ? 'annually' : 'monthly'}
+          <div className="font-mono text-[11px] text-ink-3 mt-1.5">
+            {formatMoneyCents(addonPerTbCents)} / extra TB / {billingCycle === 'yearly' ? 'year' : 'month'} · billed {billingCycle === 'yearly' ? 'annually' : 'monthly'}
           </div>
         </>
       )}
@@ -85,7 +87,7 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
 }
 
 /** Change-plan card: one animated bar, base/extra split, over-quota nudge. */
-function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial }: UsageProgressProps) {
+function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial, trialCapLine }: UsageProgressProps) {
   return (
     <div className="mb-4">
       <div className="flex items-baseline justify-between mb-2">
@@ -105,9 +107,11 @@ function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, bas
         <div className="text-[11px] text-red mt-1.5">
           {noCardTrial
             ? 'Your trial is almost full. Choose a plan to store more.'
+            : trialCapLine
+            ? trialCapLine
             : canAddStorage
             ? 'Storage almost full. Add more storage below.'
-            : 'Storage almost full. Consider upgrading your plan.'}
+            : 'Storage almost full. Delete files or choose a larger plan.'}
         </div>
       )}
     </div>

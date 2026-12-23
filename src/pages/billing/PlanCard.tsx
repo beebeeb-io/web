@@ -77,6 +77,8 @@ export interface PlanCardProps {
   readonly badge: ReactNode
   readonly noCardTrial: NoCardTrialStatus | null
   readonly price: PlanCardPrice | null
+  /** Shown in place of the amount when somebody else sets the price (Apple). */
+  readonly priceNote?: string | null
   /** Free and plan-less: the "5 GB encrypted storage" line. */
   readonly isFreeWithoutPlan: boolean
   readonly accountState: AccountState
@@ -127,6 +129,7 @@ export function PlanCard(props: PlanCardProps) {
               )}
             </div>
           )}
+          {props.priceNote && <div className="text-[13px] text-ink-3">{props.priceNote}</div>}
           {isFreeWithoutPlan && (
             <div className="text-[13px] text-ink-3">5 GB encrypted storage</div>
           )}

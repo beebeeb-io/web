@@ -99,6 +99,42 @@ export function waitingStorage(input: {
   }
 }
 
+/** Whether the renewal day (UTC, as the server counts) is here: its payment decides what comes next. */
+export function renewalIsDue(renewalAt: string | null | undefined, now: Date = new Date()): boolean {
+  if (!renewalAt) return false
+  const at = new Date(renewalAt)
+  return !Number.isNaN(at.getTime()) && at.toISOString().slice(0, 10) <= now.toISOString().slice(0, 10)
+}
+
+/** The least extra storage that still holds what is stored, from the server's present total. */
+export function lowestExtraTB(input: { usedBytes: number; nowBytes: number; currentTB: number }): number {
+  const spareTB = Math.floor((input.nowBytes - input.usedBytes) / TB)
+  return Math.min(input.currentTB, Math.max(0, input.currentTB - spareTB))
+}
+
+/** Why the storage amount cannot be changed in this state, with the way on; null when it can. */
+export function storageBlockedLine(input: {
+  status: string | null | undefined
+  /** The trial still runs, also for somebody who already subscribed during it. */
+  inTrial: boolean
+  planLabel: string
+  /** The lower plan that waits, by name. */
+  nextPlanLabel: string | null
+  renewalDate: string | null
+  renewalDue: boolean
+}): string | null {
+  const { status, planLabel } = input
+  if (status === 'cancelling') return 'Reactivate your plan to change your storage.'
+  if (status === 'trialing' || input.inTrial) return 'You can add storage once your paid plan has started.'
+  if (status === 'past_due') return 'Pay the open amount first. Then you can change your storage.'
+  if (status !== 'active') return 'You can change your storage when your plan is active again.'
+  if (input.nextPlanLabel !== null) {
+    return `Your plan changes to ${input.nextPlanLabel} on ${input.renewalDate ?? 'your next renewal'} and your extra storage ends then. Keep ${planLabel} first if you want to change it.`
+  }
+  if (input.renewalDue) return 'Your renewal is being processed. You can change your storage when its payment is in.'
+  return null
+}
+
 /** "€20.98 / month" */
 export function storagePriceLabel(cents: number, yearly: boolean): string {
   return `${formatMoneyCents(cents)} / ${yearly ? 'year' : 'month'}`
@@ -114,6 +150,17 @@ export function loweringLine(input: {
 }): string {
   const price = input.priceLabel ? ` for ${input.priceLabel}` : ''
   return `${formatSize(input.nowBytes)} stays until ${input.dateLabel ?? 'your next renewal'}, then ${formatSize(input.thenBytes)}${price}`
+}
+
+/** A preview with the storage it was made for, so a renewal in between cannot change what is confirmed. */
+export type StoragePreviewBase = { base_tb: number; base_pending_tb: number | null }
+
+/** Whether the server still has the storage a preview was made for. */
+export function previewStillHolds(
+  base: StoragePreviewBase,
+  now: { extra_storage_tb: number; pending_extra_storage_tb?: number | null },
+): boolean {
+  return now.extra_storage_tb === base.base_tb && (now.pending_extra_storage_tb ?? null) === base.base_pending_tb
 }
 
 /** The refusal of a lowering below what is stored now, or null for any other error. */

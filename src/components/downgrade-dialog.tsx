@@ -7,7 +7,7 @@ import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { downgradePlan } from '../lib/api'
 import { PLAN_META } from '../lib/plan-constants'
-import { formatEuros } from '../lib/billing/money'
+import { formatMoneyCents } from '../lib/billing/money'
 import { formatSize } from '../lib/format'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
@@ -16,6 +16,13 @@ interface DowngradeDialogProps {
   targetPlan: string
   currentUsageBytes: number
   effectiveDate: string | null
+  /** What the lower plan costs per billing cycle and holds, from the plan list the page loaded. */
+  targetPriceCents: number
+  targetQuotaBytes: number
+  interval: 'month' | 'year'
+  /** All storage of the account now, extra storage included. */
+  currentTotalBytes: number
+  extraStorageTb: number
   // Task 1057 — DOWNGRADES ARE NEVER GATED. The plan-change rate-limit props
   // (planChanges*/canChangePlan/cooldownUntil) were removed: a downgrade is
   // always allowed and applies at the next renewal. The upgrade cap is a
@@ -30,6 +37,11 @@ export function DowngradeDialog({
   targetPlan,
   currentUsageBytes,
   effectiveDate,
+  targetPriceCents,
+  targetQuotaBytes,
+  interval,
+  currentTotalBytes,
+  extraStorageTb,
   open,
   onClose,
   onSuccess,
@@ -42,7 +54,6 @@ export function DowngradeDialog({
 
   const targetMeta = PLAN_META[targetPlan] ?? PLAN_META.free
   const currentMeta = PLAN_META[currentPlan] ?? PLAN_META.free
-  const targetQuotaBytes = targetMeta.storageGB * 1_000_000_000
   // Task 1061 (WP-C, decision 2): a downgrade below current usage is BLOCKED,
   // not scheduled with a 60-day grace + auto-delete. `isOverQuota` now drives a
   // hard blocking state — there is no path to confirm this switch until the
@@ -108,13 +119,19 @@ export function DowngradeDialog({
             <ul className="space-y-1.5 text-[12.5px] text-ink-2">
               <li className="flex gap-2">
                 <Icon name="cloud" size={12} className="text-ink-3 mt-0.5 shrink-0" />
-                <span>{targetMeta.label} (<span className="font-mono">{formatSize(targetQuotaBytes)}</span>) at <span className="font-mono">{formatEuros(targetMeta.priceMonthly)}</span>/mo</span>
+                <span>{targetMeta.label} (<span className="font-mono">{formatSize(targetQuotaBytes)}</span>) for <span className="font-mono">{formatMoneyCents(targetPriceCents)} / {interval}</span></span>
               </li>
-              {targetMeta.storageGB < currentMeta.storageGB && (
+              {targetQuotaBytes < currentTotalBytes && (
                 <li className="flex gap-2">
                   {/* arrow-up rotated 180deg used as arrow-down — arrow-down is not in the icon set */}
                   <Icon name="arrow-up" size={12} className="text-ink-3 mt-0.5 shrink-0 rotate-180" />
-                  <span>Storage reduced from {formatSize(currentMeta.storageGB * 1_000_000_000)} to {formatSize(targetQuotaBytes)}</span>
+                  <span>Storage goes from {formatSize(currentTotalBytes)} to {formatSize(targetQuotaBytes)}</span>
+                </li>
+              )}
+              {extraStorageTb > 0 && (
+                <li className="flex gap-2">
+                  <Icon name="clock" size={12} className="text-ink-3 mt-0.5 shrink-0" />
+                  <span>Your extra storage of {extraStorageTb} TB ends on that date</span>
                 </li>
               )}
             </ul>

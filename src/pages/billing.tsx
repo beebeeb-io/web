@@ -33,6 +33,11 @@ export function BillingPage() {
     upgradePlanDetails,
     upgradePlan,
     upgradeOpen,
+    upgradeCycle,
+    planTotals,
+    billingInterval,
+    storageNowBytes,
+    currentExtraTB,
     setUpgradeOpen,
     sub,
     downgradeTarget,
@@ -145,7 +150,9 @@ export function BillingPage() {
             // the user's active subscription (stale plan-intent revisit, racing
             // state) so it can label the CTA "Current plan" instead of starting a
             // checkout the server's same-plan guard refuses.
-            activePlanCycle={sub?.status === 'active' ? { plan: sub.plan, cycle: sub.billing_cycle } : null}
+            activePlanCycle={sub?.status === 'active' || (sub?.status === 'trialing' && sub.trial_auto_converts === true) ? { plan: sub.plan, cycle: sub.billing_cycle } : null}
+            subscription={sub}
+            initialCycle={upgradeCycle}
             onBeforeRedirect={(plan, cycle, paymentId) => setPendingCheckout('plan', plan, cycle, makePreState(sub), paymentId)}
             // Task 1707 review #133-A — the same-plan 409 proves `sub` was stale:
             // reload the billing page's subscription state (and the shared plan
@@ -170,6 +177,11 @@ export function BillingPage() {
             targetPlan={downgradeTarget}
             currentUsageBytes={usedBytes}
             effectiveDate={sub?.current_period_end ?? null}
+            targetPriceCents={planTotals(downgradeTarget).priceCents}
+            targetQuotaBytes={planTotals(downgradeTarget).storageBytes}
+            interval={billingInterval}
+            currentTotalBytes={storageNowBytes}
+            extraStorageTb={currentExtraTB}
             // Task 1057 — downgrades are NEVER gated; no rate-limit props.
             open={!!downgradeTarget}
             onClose={() => setDowngradeTarget(null)}

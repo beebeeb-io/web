@@ -177,7 +177,7 @@ export function BillingNotices() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
-                    {returnIsReactivation ? 'Plan reactivated' : 'Upgrade complete'}
+                    {returnIsReactivation ? 'Plan reactivated' : sub?.status === 'trialing' ? 'Subscription confirmed' : 'Upgrade complete'}
                   </div>
                   <h2 className="text-xl font-bold text-ink leading-snug mb-1">
                     {returnIsReactivation ? <>Your {meta.label} plan is active again</> : <>Welcome to {meta.label}</>}
@@ -185,6 +185,12 @@ export function BillingNotices() {
                   <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
                     {returnIsReactivation ? (
                       sub?.current_period_end && <>It renews on {formatDate(sub.current_period_end)}.</>
+                    ) : sub?.status === 'trialing' ? (
+                      <>
+                        Your trial goes on
+                        {sub.trial_ends_at && <> and the first charge is on {formatDate(sub.trial_ends_at)}</>}. Your
+                        full storage starts with that payment.
+                      </>
                     ) : (
                       <>
                         Your vault just got bigger. You now have{' '}
@@ -357,11 +363,20 @@ export function BillingNotices() {
             ) : (
               <>
                 <span className="flex-1">
-                  Your last payment failed. Update your payment method to avoid losing access.
+                  Your last payment failed. Pay the open amount or update your payment method to avoid losing access.
                 </span>
                 <BBButton
                   size="sm"
-                  variant="danger"
+                  variant="amber"
+                  data-testid="billing-past-due-pay"
+                  onClick={() => void handlePayOverdue()}
+                  disabled={payOverdueLoading}
+                >
+                  {payOverdueLoading ? 'Redirecting...' : 'Pay open amount'}
+                </BBButton>
+                <BBButton
+                  size="sm"
+                  variant="ghost"
                   onClick={() => void handleUpdatePaymentMethod()}
                   disabled={portalLoading}
                 >

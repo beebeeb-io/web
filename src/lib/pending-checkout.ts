@@ -50,6 +50,8 @@ export interface CheckoutPreState {
   periodEnd: string | null | undefined
   extraStorageTb: number
   storageTbQuantity: number
+  /** Whether the trial already charged by itself at its end; a purchase during a trial turns this on. */
+  trialAutoConverts?: boolean
 }
 
 export interface PendingCheckout {
@@ -75,6 +77,7 @@ export function makePreState(sub: Subscription | null | undefined): CheckoutPreS
     periodEnd: sub?.current_period_end,
     extraStorageTb: sub?.extra_storage_tb ?? 0,
     storageTbQuantity: sub?.storage_tb_quantity ?? 0,
+    trialAutoConverts: sub?.trial_auto_converts,
   }
 }
 

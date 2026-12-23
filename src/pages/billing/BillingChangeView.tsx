@@ -89,8 +89,9 @@ export function BillingChangeView() {
               </p>
             ) : (
               <p className="text-sm text-ink-2 mb-4">
-                This account has already used its free trial, so {planMeta[planIntent.plan].label}{' '}
-                starts with checkout.
+                {trialOffer?.kind === 'unavailable' && trialOffer.reason !== 'already_used'
+                  ? `${trialOffer.message} Or start ${planMeta[planIntent.plan].label} now with checkout.`
+                  : `This account has already used its free trial, so ${planMeta[planIntent.plan].label} starts with checkout.`}
               </p>
             )}
             {purchase !== 'open' ? null : planIntentTrialEligible ? (
@@ -102,7 +103,7 @@ export function BillingChangeView() {
                 {`Start 14-day ${planMeta[planIntent.plan].label} trial`}
               </BBButton>
             ) : (
-              <BBButton variant="amber" size="md" onClick={() => openUpgrade(planIntent.plan)}>
+              <BBButton variant="amber" size="md" onClick={() => openUpgrade(planIntent.plan, planIntent.cycle)}>
                 Continue to checkout
               </BBButton>
             )}
@@ -143,7 +144,7 @@ export function BillingChangeView() {
             <div className="text-sm text-ink-2" data-testid="compare-plans-copy">
               {effectivePlan === 'free' || noCardTrial
                 ? 'All paid plans include encrypted storage, photo library, and EU data residency.'
-                : 'Move to a different tier. Upgrades apply immediately; downgrades apply at your next renewal.'}
+                : 'Move to a different tier. Upgrades apply immediately; downgrades apply at your next renewal. An upgrade starts a new period at the full price: time left on your old plan is not credited.'}
             </div>
           </div>
           {/* The last row holds the buttons: none while the web may not sell to this account. */}
@@ -156,6 +157,7 @@ export function BillingChangeView() {
               onDowngrade={openDowngrade}
               canUpgrade={noCardTrial ? undefined : sub?.can_upgrade}
               upgradeNextAvailableLabel={noCardTrial ? null : upgradeNextAvailableLabel}
+              cycle={!noCardTrial && effectivePlan !== 'free' && sub?.billing_cycle === 'yearly' ? 'yearly' : 'monthly'}
               ctaLabel={noCardTrial ? 'Choose' : undefined}
             />
           </div>

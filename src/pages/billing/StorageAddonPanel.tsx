@@ -11,9 +11,7 @@
 import { BBButton, Icon } from '@beebeeb/shared'
 import { formatSize } from '../../lib/format'
 import { formatMoneyCents } from '../../lib/billing/money'
-import { storageTotals } from '../../lib/storage-change'
 import { formatDate } from './upgrade-plans'
-import { WaitingStorageNotice } from './ScheduledChangeNotice'
 import { useBillingModel } from './model-context'
 
 export function StorageAddonPanel() {
@@ -22,7 +20,6 @@ export function StorageAddonPanel() {
     noCardTrial,
     purchase,
     sub,
-    addonState,
     sliderTB,
     setPickedTB,
     addonSaving,
@@ -32,29 +29,29 @@ export function StorageAddonPanel() {
     meta,
     usedBytes,
     canAddStorage,
-    baseTB,
     maxExtraTB,
-    maxTotalTB,
     currentExtraTB,
     currentTotalStorageBytes,
     currentAllocation,
     sliderChanged,
     sliderChange,
     waitingStorage,
-    addonRateCents,
+    addonPerTbCents,
+    billingInterval,
+    storageBlocked,
+    storageNowBytes: nowBytes,
+    sliderTotalBytes: thenBytes,
     currentCostCents,
     newCostCents,
-    usedTB,
     sliderMin,
+    lowestTB,
     wouldReduceBelowUsage,
     handlePreviewStorageAddon,
   } = useBillingModel()
-  const { nowBytes, thenBytes } = storageTotals({
-    currentTotalBytes: currentTotalStorageBytes,
-    baseTB,
-    currentTB: currentExtraTB,
-    requestedTB: sliderTB,
-  })
+  // The left end of the slider: what remains without the extra storage above its lower limit.
+  const TB = 1_000_000_000_000
+  const lowestBytes = nowBytes - (currentExtraTB - sliderMin) * TB
+  const filledPercent = maxExtraTB > sliderMin ? ((sliderTB - sliderMin) / (maxExtraTB - sliderMin)) * 100 : 0
   const renewalAt = waitingStorage?.effectiveAt ?? sub?.current_period_end ?? null
   const renewalLabel = renewalAt ? formatDate(renewalAt) : 'your next renewal'
   return (
@@ -95,14 +92,25 @@ export function StorageAddonPanel() {
                 </span>
               </div>
 
-              <WaitingStorageNotice />
+              {/* The notice with its "Keep" button is in the current plan card above. */}
+              {waitingStorage && !storageBlocked && !addonPending && (
+                <p className="text-[12px] text-ink-3">
+                  From {renewalLabel} you have {formatSize(waitingStorage.thenBytes)}.
+                </p>
+              )}
 
+              {/* The server refuses every change in this state: say why instead of a slider. */}
+              {storageBlocked && (
+                <p className="text-[13px] text-ink-2" data-testid="storage-blocked">{storageBlocked}</p>
+              )}
+
+              {!storageBlocked && (<>
               {/* Slider */}
               <div>
                 <div className="flex items-baseline justify-between mb-2">
                   <span className="text-[12px] text-ink-3">Total storage</span>
                   <span className="font-mono text-sm font-bold text-ink">
-                    {formatSize((baseTB + sliderTB) * 1_000_000_000_000)}
+                    {formatSize(thenBytes)}
                   </span>
                 </div>
                 <input
@@ -110,20 +118,22 @@ export function StorageAddonPanel() {
                   min={sliderMin}
                   max={maxExtraTB}
                   step={1}
+                  aria-label="Total storage"
+                  aria-valuetext={formatSize(thenBytes)}
                   value={sliderTB}
                   onChange={(e) => setPickedTB(Number(e.target.value))}
                   className="w-full h-2 rounded-full appearance-none cursor-pointer bg-paper-3 accent-amber"
                   style={{
-                    background: `linear-gradient(to right, oklch(0.82 0.17 84) 0%, oklch(0.82 0.17 84) ${maxExtraTB > 0 ? (sliderTB / maxExtraTB) * 100 : 0}%, var(--color-paper-3) ${maxExtraTB > 0 ? (sliderTB / maxExtraTB) * 100 : 0}%, var(--color-paper-3) 100%)`,
+                    background: `linear-gradient(to right, oklch(0.82 0.17 84) 0%, oklch(0.82 0.17 84) ${filledPercent}%, var(--color-paper-3) ${filledPercent}%, var(--color-paper-3) 100%)`,
                   }}
                 />
                 <div className="flex justify-between text-[10px] text-ink-4 font-mono mt-1">
-                  <span>{formatSize(baseTB * 1_000_000_000_000)}</span>
-                  <span>{formatSize(maxTotalTB * 1_000_000_000_000)}</span>
+                  <span>{formatSize(lowestBytes)}</span>
+                  <span>{formatSize(nowBytes + (maxExtraTB - currentExtraTB) * TB)}</span>
                 </div>
-                {usedTB > baseTB && (
+                {sliderMin > 0 && sliderMin === lowestTB && (
                   <div className="text-[11px] text-ink-3 mt-1">
-                    You're using {formatSize(usedBytes)}. Delete files to reduce below {formatSize(usedTB * 1_000_000_000_000)}.
+                    You're using {formatSize(usedBytes)}. Delete files to go below {formatSize(lowestBytes)}.
                   </div>
                 )}
               </div>
@@ -132,21 +142,21 @@ export function StorageAddonPanel() {
               {sliderChanged && (
                 <div className="rounded-lg bg-paper-2 border border-line px-4 py-3">
                   <div className="flex items-baseline justify-between">
-                    <span className="text-[12px] text-ink-2">Monthly price</span>
+                    <span className="text-[12px] text-ink-2">{billingInterval === 'year' ? 'Yearly price' : 'Monthly price'}</span>
                     <div className="text-right">
                       {sliderTB !== currentExtraTB && (
                         <span className="font-mono text-[13px] text-ink-3 line-through mr-2">
-                          {formatMoneyCents(currentCostCents)}/mo
+                          {formatMoneyCents(currentCostCents)} / {billingInterval}
                         </span>
                       )}
                       <span className="font-mono text-[15px] font-bold text-ink">
-                        {formatMoneyCents(newCostCents)}/mo
+                        {formatMoneyCents(newCostCents)} / {billingInterval}
                       </span>
                     </div>
                   </div>
                   {sliderTB > currentExtraTB && (
                     <div className="text-[11px] text-ink-3 mt-1 font-mono">
-                      +{sliderTB - currentExtraTB} TB x {formatMoneyCents(addonState?.storage_addon_price_cents ?? addonRateCents)}/TB
+                      +{sliderTB - currentExtraTB} TB x {formatMoneyCents(addonPerTbCents)} per TB / {billingInterval}
                     </div>
                   )}
                   {sliderChange === 'lower_now' && (
@@ -173,7 +183,7 @@ export function StorageAddonPanel() {
                   <Icon name="shield" size={13} className="text-red shrink-0" />
                   <div className="flex-1">
                     <span className="text-[12px] text-red leading-snug">
-                      You are using {formatSize(usedBytes)} — reducing to {formatSize((baseTB + sliderTB) * 1_000_000_000_000)} would exceed your new quota. Delete or move files first.
+                      You are using {formatSize(usedBytes)} — reducing to {formatSize(thenBytes)} would exceed your new quota. Delete or move files first.
                     </span>
                     <div className="mt-1">
                       <button className="text-[11px] underline text-ink-3 hover:text-ink" onClick={() => navigate('/?sort=size&order=desc')}>
@@ -183,6 +193,8 @@ export function StorageAddonPanel() {
                   </div>
                 </div>
               )}
+
+              </>)}
 
               {/* Deferred SEPA upgrade pending (task 0941) — the mandate was charged
                   but the grant settles in a few days. Honest "pending" state until
@@ -198,7 +210,7 @@ export function StorageAddonPanel() {
               )}
 
               {/* Action */}
-              <div className="flex items-center gap-3">
+              {!storageBlocked && (<div className="flex items-center gap-3">
                 <BBButton
                   variant="amber"
                   size="md"
@@ -215,7 +227,7 @@ export function StorageAddonPanel() {
                     Reset
                   </button>
                 )}
-              </div>
+              </div>)}
             </div>
           </div>
         )}

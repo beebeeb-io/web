@@ -23,7 +23,7 @@ import { formatSize } from '../../lib/format'
 import {
   loweringBlockedCopy,
   loweringLine,
-  previewedStorageChange,
+  previewStillHolds,
   storagePriceLabel,
   storageTotals,
 } from '../../lib/storage-change'
@@ -37,8 +37,8 @@ type StorageAddonDeps = Pick<
   | 'sliderTB'
   | 'setPickedTB'
   | 'addonPreview'
+  | 'addonState'
   | 'waitingStorage'
-  | 'schedulesLowering'
   | 'currentExtraTB'
   | 'currentTotalStorageBytes'
   | 'baseTB'
@@ -47,7 +47,7 @@ type StorageAddonDeps = Pick<
   | 'setAddonPreviewLoading'
   | 'setAddonSaving'
   | 'setAddonState'
-  | 'setAddonPending'
+  | 'setAddonPendingFromTB'
   | 'setAddonAuthorityOverride'
   | 'setAddonInstantPayLoading'
   | 'refreshUsage'
@@ -73,8 +73,8 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
     sliderTB,
     setPickedTB,
     addonPreview,
+    addonState,
     waitingStorage,
-    schedulesLowering,
     currentExtraTB,
     currentTotalStorageBytes,
     baseTB,
@@ -83,7 +83,7 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
     setAddonPreviewLoading,
     setAddonSaving,
     setAddonState,
-    setAddonPending,
+    setAddonPendingFromTB,
     setAddonAuthorityOverride,
     setAddonInstantPayLoading,
     refreshUsage,
@@ -118,7 +118,11 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
         })
         return
       }
-      setAddonPreview(preview)
+      setAddonPreview({
+        ...preview,
+        base_tb: currentExtraTB,
+        base_pending_tb: addonState ? addonState.pending_extra_storage_tb ?? null : waitingStorage?.pendingTB ?? null,
+      })
     } catch (err) {
       showToast({
         icon: 'x',
@@ -198,19 +202,14 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
     const requestedTB = addonPreview.extra_storage_tb
     setAddonSaving(true)
     try {
-      const change = previewedStorageChange(addonPreview, {
-        currentTB: currentExtraTB,
-        pendingTB: waitingStorage?.pendingTB ?? null,
-        schedules: schedulesLowering,
-      })
-      if (change === 'take_back' && !(await loweringStillWaits())) return
+      if (!(await previewIsCurrent(addonPreview))) return
       const result = await updateStorageAddons({ extra_storage_tb: requestedTB })
       setAddonPreview(null)
       // SEPA mandate charges settle off-session (a few days) — the apply response
       // carries pending:true and the grant is deferred. Surface an honest pending
       // state instead of claiming the vault already grew. (task 0941)
       if (result.pending) {
-        setAddonPending(true)
+        setAddonPendingFromTB(currentExtraTB)
         showToast({
           icon: 'clock',
           title: 'Storage upgrade pending',
@@ -245,12 +244,29 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
   }
 
   /**
-   * Taking a lowering back sends the amount in use. If the renewal went by while this page was open,
-   * that amount is no longer in use and sending it would buy it again, so ask the server first.
+   * What the dialog says holds only for the storage it was made for. When the renewal went by while
+   * it was open, the same request can be a purchase, or a larger one. So ask the server first.
    */
+  async function previewIsCurrent(preview: NonNullable<typeof addonPreview>): Promise<boolean> {
+    const fresh = await getStorageAddons()
+    if (
+      fresh &&
+      previewStillHolds(preview, fresh) &&
+      (preview.is_upgrade || preview.extra_storage_tb <= fresh.extra_storage_tb)
+    ) {
+      return true
+    }
+    return storageHasChanged()
+  }
+
+  /** The same for taking a lowering back: that sends the amount in use. */
   async function loweringStillWaits(): Promise<boolean> {
     const fresh = await getStorageAddons()
     if (fresh?.extra_storage_tb === currentExtraTB && fresh.pending_extra_storage_tb != null) return true
+    return storageHasChanged()
+  }
+
+  async function storageHasChanged(): Promise<false> {
     setAddonPreview(null)
     await loadData()
     showToast({
@@ -289,6 +305,10 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
   async function handleStorageAddonInstantPay() {
     setAddonInstantPayLoading(true)
     try {
+      if (addonPreview && !(await previewIsCurrent(addonPreview))) {
+        setAddonInstantPayLoading(false)
+        return
+      }
       const { checkout_url, payment_id } = await createStorageAddonCheckout({
         extra_storage_tb: addonPreview?.extra_storage_tb ?? sliderTB,
       })

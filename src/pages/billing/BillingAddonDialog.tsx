@@ -9,6 +9,7 @@
  */
 
 import { BBButton, Icon } from '@beebeeb/shared'
+import { useFocusTrap } from '../../hooks/use-focus-trap'
 import { formatMoneyCents } from '../../lib/billing/money'
 import { formatSize } from '../../lib/format'
 import { previewedStorageChange, storagePriceLabel, storageTotals } from '../../lib/storage-change'
@@ -32,6 +33,7 @@ export function BillingAddonDialog() {
     handleConfirmStorageAddon,
     handleStorageAddonInstantPay,
   } = useBillingModel()
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(addonPreview !== null)
   const yearly = addonPreview?.billing_cycle === 'yearly' || addonPreview?.billing_cycle === 'annual'
   const change = addonPreview
     ? previewedStorageChange(addonPreview, {
@@ -63,10 +65,11 @@ export function BillingAddonDialog() {
 
           {/* Modal card */}
           <div
+            ref={focusTrapRef}
             role="dialog"
             aria-modal="true"
             aria-label={addonPreview.is_upgrade ? 'Confirm storage upgrade' : 'Confirm storage change'}
-            className="relative w-full max-w-[440px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
+            className="relative w-full max-w-[440px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 max-h-[90vh] overflow-y-auto"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-line">

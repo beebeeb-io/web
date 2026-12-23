@@ -1,8 +1,8 @@
 /**
  * A change that waits for the renewal: what happens when, and the button that takes it back.
  *
- * Used for a lower plan (the current plan card) and for less extra storage (that card and the
- * storage panel).
+ * Used for a lower plan and for less extra storage, on the first billing page and in the current
+ * plan card of the change view.
  *
  * Must not: own state or call the API.
  */
@@ -10,16 +10,18 @@
 import { BBButton, Icon } from '@beebeeb/shared'
 import { formatDate } from './upgrade-plans'
 import { formatSize } from '../../lib/format'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { loweringLine, storagePriceLabel } from '../../lib/storage-change'
 import { useBillingModel } from './model-context'
 
 interface ScheduledChangeNoticeProps {
   title: string
   text: string
-  keepLabel: string
-  busy: boolean
+  /** Without a label and `onKeep` there is no way back any more, so no button. */
+  keepLabel?: string
+  busy?: boolean
   disabled?: boolean
-  onKeep: () => void
+  onKeep?: () => void
   testId?: string
 }
 
@@ -34,20 +36,70 @@ export function ScheduledChangeNotice({ title, text, keepLabel, busy, disabled, 
           </div>
           <p className="text-xs text-ink-2">{text}</p>
         </div>
-        <BBButton variant="default" size="sm" onClick={onKeep} disabled={busy || disabled}>
-          {busy ? 'Keeping...' : keepLabel}
-        </BBButton>
+        {onKeep && (
+          <BBButton variant="default" size="sm" onClick={onKeep} disabled={busy || disabled}>
+            {busy ? 'Keeping...' : keepLabel}
+          </BBButton>
+        )}
       </div>
     </div>
   )
 }
 
+/** A lower plan from the renewal; nothing when none waits. */
+export function WaitingPlanNotice() {
+  const {
+    sub, meta, pendingPlanLabel, billingInterval, currentExtraTB, renewalDue, usedBytes, planTotals, billedByApple,
+    cancellingDowngrade, handleKeepPlan,
+  } = useBillingModel()
+  const target = sub?.pending_downgrade_plan
+  if (!target || !pendingPlanLabel || sub.status === 'cancelling' || billedByApple) return null
+  const next = planTotals(target)
+  const text = [
+    `You keep full ${meta.label} access until then. After that you pay ${formatMoneyCents(next.priceCents)} / ${billingInterval} for ${formatSize(next.storageBytes)}.`,
+    currentExtraTB > 0 ? `Your extra storage of ${currentExtraTB} TB ends on that date.` : '',
+    usedBytes > next.storageBytes ? tooMuchStoredLine(usedBytes, next.storageBytes) : '',
+  ].filter(Boolean).join(' ')
+  return (
+    <ScheduledChangeNotice
+      testId="waiting-plan"
+      title={
+        renewalDue
+          ? `Your plan goes to ${pendingPlanLabel} as soon as your renewal payment is in`
+          : `Switching to ${pendingPlanLabel} on ${formatDate(sub.current_period_end)}`
+      }
+      text={text}
+      keepLabel={`Keep ${meta.label}`}
+      busy={cancellingDowngrade}
+      onKeep={() => void handleKeepPlan()}
+    />
+  )
+}
+
+function tooMuchStoredLine(usedBytes: number, limitBytes: number): string {
+  return `You store ${formatSize(usedBytes)}. From that date uploads stop until you free up ${formatSize(usedBytes - limitBytes)}.`
+}
+
 /** Less extra storage from the renewal; nothing when no lowering waits. */
 export function WaitingStorageNotice() {
-  const { waitingStorage, sub, billedByApple, keepingStorage, addonSaving, handleKeepStorage } = useBillingModel()
-  if (!waitingStorage || billedByApple) return null
+  const {
+    waitingStorage, sub, billedByApple, renewalDue, addonPending, usedBytes, keepingStorage, addonSaving, handleKeepStorage,
+  } = useBillingModel()
+  // A purchase whose debit still runs replaces the lowering.
+  if (!waitingStorage || billedByApple || addonPending) return null
   const { nowBytes, thenBytes, effectiveAt, amountCents } = waitingStorage
   const now = formatSize(nowBytes)
+  const tooMuch = usedBytes > thenBytes ? ` ${tooMuchStoredLine(usedBytes, thenBytes)}` : ''
+  // The renewal payment decides from here on; the server refuses to take the lowering back.
+  if (renewalDue) {
+    return (
+      <ScheduledChangeNotice
+        testId="waiting-storage"
+        title={`Your storage goes to ${formatSize(thenBytes)} as soon as your renewal payment is in`}
+        text={`Until then you keep ${now}.${tooMuch}`}
+      />
+    )
+  }
   return (
     <ScheduledChangeNotice
       testId="waiting-storage"
@@ -57,7 +109,7 @@ export function WaitingStorageNotice() {
         dateLabel: effectiveAt ? formatDate(effectiveAt) : null,
         priceLabel: amountCents !== null ? storagePriceLabel(amountCents, sub?.billing_cycle === 'yearly') : null,
       })}
-      text={`Nothing is charged now. Going back to ${now} before then is free.`}
+      text={`Nothing is charged now. Going back to ${now} before then is free.${tooMuch}`}
       keepLabel={`Keep ${now}`}
       busy={keepingStorage}
       disabled={addonSaving}

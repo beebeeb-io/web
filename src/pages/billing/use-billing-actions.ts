@@ -12,6 +12,7 @@
  */
 
 import {
+  cancelDowngrade,
   updatePaymentMethod,
   switchBillingCycle,
   cancelSubscription,
@@ -76,6 +77,8 @@ export function useBillingActions(data: BillingData) {
     setConvertLoading,
     setPendingCheckoutState,
     setDowngradeTarget,
+    setCancellingDowngrade,
+    meta,
     invoiceSendEmail,
     invoiceEmail,
     setSavingInvoicePrefs,
@@ -126,6 +129,26 @@ export function useBillingActions(data: BillingData) {
   // is a real plan change (the /cancel path to free is reached elsewhere).
   function openDowngrade(plan: string) {
     setDowngradeTarget(plan)
+  }
+
+  /** Take a waiting lower plan back; nothing is charged. */
+  async function handleKeepPlan() {
+    setCancellingDowngrade(true)
+    try {
+      await cancelDowngrade()
+      showToast({ icon: 'check', title: `Staying on ${meta.label}` })
+      window.dispatchEvent(new Event('beebeeb:plan-changed'))
+      await loadData()
+    } catch (err) {
+      showToast({
+        icon: 'x',
+        title: 'Could not keep your plan',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        danger: true,
+      })
+    } finally {
+      setCancellingDowngrade(false)
+    }
   }
 
   // Comparison-table "Upgrade" entry point for a Free-plan user (task 1064,
@@ -618,6 +641,7 @@ export function useBillingActions(data: BillingData) {
   return {
     openUpgrade,
     openDowngrade,
+    handleKeepPlan,
     handleUpgradeOrTrial,
     handleCancelSubscription,
     pauseSupported,

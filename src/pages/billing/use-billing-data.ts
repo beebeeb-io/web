@@ -45,9 +45,15 @@ import { type BillingResetNavigationState } from '../../lib/billing-reset'
 import { holdsWebPlan, purchaseGate } from '../../lib/can-buy'
 import { formatMoneyCents } from '../../lib/billing/money'
 import {
+  lowestExtraTB,
+  previewStillHolds,
+  renewalIsDue,
+  storageBlockedLine,
   storageChange,
+  storageTotals,
   waitingStorage as resolveWaitingStorage,
   type PendingStorageFields,
+  type StoragePreviewBase,
 } from '../../lib/storage-change'
 import { useCanBuy } from '../../hooks/use-can-buy'
 import { resolveMeterTotalBytes, resolveCurrentTotalBytes, storageAllocationBreakdown } from '../../lib/storage-totals'
@@ -401,13 +407,14 @@ export function useBillingData() {
   // contextUsage refresh clears it (effect below, keyed on the context
   // usage's identity — every delivery is a new object).
   const [addonAuthorityOverride, setAddonAuthorityOverride] = useState(false)
-  const [addonPreview, setAddonPreview] = useState<StorageAddonPreview | null>(null)
+  const [addonPreview, setAddonPreview] = useState<(StorageAddonPreview & StoragePreviewBase) | null>(null)
   const [addonPreviewLoading, setAddonPreviewLoading] = useState(false)
   // SEPA two-path storage update (task 0941). `addonInstantPayLoading` tracks the
-  // pay-now-to-activate-instantly redirect; `addonPending` becomes true after a
-  // SEPA-mandate charge whose grant is deferred until the debit settles.
+  // pay-now-to-activate-instantly redirect; `addonPendingFromTB` is the storage in use at a
+  // SEPA-mandate charge whose grant is deferred until the debit settles. Once the amount in use
+  // differs, the storage has arrived.
   const [addonInstantPayLoading, setAddonInstantPayLoading] = useState(false)
-  const [addonPending, setAddonPending] = useState(false)
+  const [addonPendingFromTB, setAddonPendingFromTB] = useState<number | null>(null)
 
   // Downgrade state
   const [downgradeTarget, setDowngradeTarget] = useState<string | null>(null)
@@ -502,7 +509,12 @@ export function useBillingData() {
       }
       setSub(latest)
       // The storage that is in use or planned may be what changed.
-      void getStorageAddons().then((addons) => { if (addons) setAddonState(addons) }).catch(() => {})
+      void getStorageAddons().then((addons) => {
+        if (!addons) return
+        setAddonState(addons)
+        // An open confirm dialog was made for the storage of before: close it.
+        setAddonPreview((open) => (open && !previewStillHolds(open, addons) ? null : open))
+      }).catch(() => {})
       // Always refresh app-wide storage/quota UI on a billing change.
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
@@ -655,23 +667,26 @@ export function useBillingData() {
   const currentPriceMonthly = apiPlan?.price_eur ?? meta.priceMonthly
   const currentPriceYearly = apiPlan?.price_yearly_eur ?? meta.priceYearly
   /**
-   * "€X.XX" for the TARGET cycle's full recurring total — base plan PLUS
+   * The TARGET cycle's full recurring total — base plan PLUS
    * add-ons (task 1604 review thread PRRT_kwDOSLX6Nc6nC4VT). Used for the
    * cycle-switch confirm/toast copy, which otherwise promised a "first
    * charge" that silently dropped the storage/user add-on. See
    * `cycleSwitchTargetTotalCents`'s doc comment for why this is exact and not
    * an approximation.
    */
-  function targetCycleTotalLabel(cycle: BillingCycle): string {
-    const basePlanTargetCents = Math.round((cycle === 'yearly' ? currentPriceYearly : currentPriceMonthly) * 100)
+  const planCentsFor = (cycle: BillingCycle): number =>
+    Math.round((cycle === 'yearly' ? currentPriceYearly : currentPriceMonthly) * 100)
+  function targetCycleTotalCents(cycle: BillingCycle): number {
+    const basePlanTargetCents = planCentsFor(cycle)
     const currentCycle: BillingCycle = sub?.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
     // A lowering that waits is in place by the time that charge is made.
     const lessCents = waitingStorage
       ? (currentExtraTB - waitingStorage.pendingTB) * addonRateCents * (currentCycle === 'yearly' ? 12 : 1)
       : 0
     const addonCents = Math.max(0, (sub?.addon_cents ?? 0) - lessCents)
-    return formatMoneyCents(cycleSwitchTargetTotalCents(basePlanTargetCents, addonCents, currentCycle, cycle))
+    return cycleSwitchTargetTotalCents(basePlanTargetCents, addonCents, currentCycle, cycle)
   }
+  const targetCycleTotalLabel = (cycle: BillingCycle): string => formatMoneyCents(targetCycleTotalCents(cycle))
   // Task 1605 — an active mandated trial's REAL enforced ceiling is the 25 GB
   // cap, not the plan's full quota (PR #128 review, Codex P2: the meter was
   // showing e.g. "24 GB / 200 GB" (~12%) for a trial the server would refuse
@@ -741,13 +756,18 @@ export function useBillingData() {
   // Task 1842: a no-card trial has no subscription, so there is no add-on to buy; the Manage
   // storage section is hidden for it and the near-cap line must not point at it.
   const canAddStorage = planCanAddStorage(effectivePlan) && !noCardTrial
-  const baseTB = addonState?.base_storage_tb || planBaseTB(effectivePlan)
-  const rawMaxExtraTB = addonState
-    ? addonState.max_storage_tb - addonState.base_storage_tb
+  // For a plan that is not active an older server answers the add-ons as if the account were Free;
+  // the subscription then has the real amounts.
+  const planAddons =
+    addonState && addonState.plan === 'free' && effectivePlan !== 'free' && sub?.status !== 'active' ? null : addonState
+  const baseTB = planAddons?.base_storage_tb || planBaseTB(effectivePlan)
+  const rawMaxExtraTB = planAddons
+    ? planAddons.max_storage_tb - planAddons.base_storage_tb
     : planMaxExtraTB(effectivePlan)
   const maxExtraTB = Number.isFinite(rawMaxExtraTB) && rawMaxExtraTB > 0 ? rawMaxExtraTB : 0
   const maxTotalTB = baseTB + maxExtraTB
-  const currentExtraTB = addonState?.extra_storage_tb ?? sub?.extra_storage_tb ?? 0
+  const currentExtraTB = planAddons?.extra_storage_tb ?? sub?.extra_storage_tb ?? 0
+  const addonPending = addonPendingFromTB !== null && currentExtraTB === addonPendingFromTB
   // Task 1706 — the "Current total" readout prefers the server-truth quota
   // (drive-context /files/usage, bonus-inclusive get_user_quota bytes) over
   // the TB-integer reconstruction (baseTB + currentExtraTB); addonState's TB
@@ -772,7 +792,7 @@ export function useBillingData() {
   const storageCanWait =
     !sub?.pending_downgrade_plan && (sub?.status === 'active' || sub?.status === 'trialing' || sub?.status === 'past_due')
   const pendingStorage: (Subscription & PendingStorageFields) | StorageAddonState | null =
-    addonState?.schedules_lowering ? addonState : sub
+    planAddons?.schedules_lowering ? planAddons : sub
   const waitingStorage = storageCanWait
     ? resolveWaitingStorage({
         pending: pendingStorage,
@@ -782,8 +802,10 @@ export function useBillingData() {
         renewalAt: sub?.current_period_end ?? null,
       })
     : null
-  const schedulesLowering = addonState
-    ? addonState.schedules_lowering
+  // The extra storage that a cycle switch takes along at the renewal.
+  const switchedExtraTB = waitingStorage?.pendingTB ?? currentExtraTB
+  const schedulesLowering = planAddons
+    ? planAddons.schedules_lowering
     : sub !== null && 'pending_extra_storage_tb' in sub
   // Untouched, the slider rests on the amount chosen last: the waiting one, else what is in use.
   const sliderTB = pickedTB ?? waitingStorage?.pendingTB ?? currentExtraTB
@@ -794,29 +816,64 @@ export function useBillingData() {
     schedules: schedulesLowering,
   })
   const sliderChanged = sliderChange !== 'none'
-  // Task 1701 — the storage slider's "Monthly price" preview must come from
-  // the STORED plan price (the API plans row, the same source every other
-  // price on this page renders), never the WASM-compiled base price — the
-  // compiled-in numbers go stale the moment the owner edits the plan catalog
-  // (a plan priced €0 showed €1.99 here). The per-TB ADD-ON rate keeps the
-  // server-field → WASM-ladder → €10.99 chain: that is an add-on rate, not
-  // the plan price.
-  const sliderBaseCents = Math.round(currentPriceMonthly * 100)
+  // The per-TB add-on rate PER MONTH, whatever the cycle: server field, then the WASM ladder's
+  // marginal TB, then €10.99.
   const addonRateCents =
     sub?.addon_per_tb_cents != null && sub.addon_per_tb_cents > 0
       ? sub.addon_per_tb_cents
       : (planMonthlyCostCents(effectivePlan, 1) - planMonthlyCostCents(effectivePlan, 0)) || 1099
-  const currentCostCents = sliderBaseCents + currentExtraTB * addonRateCents
-  const newCostCents = sliderBaseCents + sliderTB * addonRateCents
-  const usedTB = Math.ceil(usedBytes / 1_000_000_000_000)
-  const sliderMin = Math.max(0, usedTB - baseTB)
+  const billedYearly = sub?.billing_cycle === 'yearly'
+  // One extra TB for the customer's own cycle: a year of it costs twelve months.
+  const addonPerTbCents = addonRateCents * (billedYearly ? 12 : 1)
+  // The plan without add-ons for the customer's own cycle, from the subscription; the stored plan
+  // price (task 1701, never the compiled-in one) when the server does not say.
+  const serverBasePlanCents = sub?.base_plan_cents
+  const basePlanCents =
+    serverBasePlanCents != null && serverBasePlanCents > 0
+      ? serverBasePlanCents
+      : Math.round((billedYearly ? currentPriceYearly : currentPriceMonthly) * 100)
+  const currentCostCents = basePlanCents + currentExtraTB * addonPerTbCents
+  const newCostCents = basePlanCents + sliderTB * addonPerTbCents
+  // Bonus storage counts too, so the limits follow the total the server enforces.
+  const { nowBytes: storageNowBytes, thenBytes: sliderTotalBytes } = storageTotals({
+    currentTotalBytes: currentTotalStorageBytes,
+    baseTB,
+    currentTB: currentExtraTB,
+    requestedTB: sliderTB,
+  })
+  const lowestTB = lowestExtraTB({ usedBytes, nowBytes: storageNowBytes, currentTB: currentExtraTB })
+  // What is planned stays reachable, also when more is stored since.
+  const sliderMin = Math.min(lowestTB, waitingStorage?.pendingTB ?? lowestTB)
   // Keeping or raising what is in use now is never a reduction.
-  const wouldReduceBelowUsage = sliderTB < currentExtraTB && (baseTB + sliderTB) * 1_000_000_000_000 < usedBytes
+  const wouldReduceBelowUsage = sliderTB < currentExtraTB && sliderTotalBytes < usedBytes
 
   // Who may buy here. A paying web customer changes a plan they hold; everybody else makes a first
   // purchase.
   const billedByApple = purchaseAccess.kind === 'apple'
   const purchase = purchaseGate(purchaseAccess, holdsWebPlan(sub, purchaseAccess, noCardTrial !== null))
+  const pendingPlanLabel = sub?.pending_downgrade_plan
+    ? planMeta[sub.pending_downgrade_plan]?.label ?? sub.pending_downgrade_plan
+    : null
+  const renewalDue = renewalIsDue(waitingStorage?.effectiveAt ?? sub?.current_period_end)
+  const storageBlocked = storageBlockedLine({
+    status: sub?.status,
+    inTrial: !!sub?.trial_ends_at && new Date(sub.trial_ends_at).getTime() > Date.now(),
+    planLabel: meta.label,
+    nextPlanLabel: pendingPlanLabel,
+    renewalDate: sub?.current_period_end ? formatDate(sub.current_period_end) : null,
+    renewalDue,
+  })
+  /** A plan's own price and size for the customer's cycle, from the catalogue the page loaded. */
+  function planTotals(planId: string): { priceCents: number; storageBytes: number } {
+    const fromApi = plans?.find((plan) => plan.id === planId)
+    const known = planMeta[planId] ?? planMeta.free
+    const euros = billedYearly
+      ? fromApi?.price_yearly_eur ?? known.priceYearly
+      : fromApi?.price_eur ?? known.priceMonthly
+    return { priceCents: Math.round(euros * 100), storageBytes: fromApi?.storage_bytes || known.storageGB * 1_000_000_000 }
+  }
+  // The extra storage that is left when the next renewal comes.
+  const renewalExtraTB = sub?.pending_downgrade_plan ? 0 : switchedExtraTB
   function recheckPurchase() {
     recheckPurchaseAccess()
     // "You already have a plan": what this page shows is behind, so read it all again.
@@ -854,7 +911,7 @@ export function useBillingData() {
     ? upgradeCardFromApiPlan(selectedApiPlan, 0)
     : upgradeCardFromPlanMeta(upgradePlan)
 
-  const billingInterval = sub?.billing_cycle === 'yearly' ? 'year' : 'month'
+  const billingInterval: 'month' | 'year' = sub?.billing_cycle === 'yearly' ? 'year' : 'month'
 
   /* ── Plan-price breakdown from SERVER truth (task 0947) ──────────────
      The headline used to lump base plan + every extra-TB add-on into one
@@ -862,27 +919,15 @@ export function useBillingData() {
      hard-coded €10.99/TB — which could drift from what Mollie actually bills
      (the founder saw one bare monthly figure). We now render a coherent
      breakdown straight from the `/billing/subscription` response:
-       - basePlanCents:    server `base_plan_cents` (catalog base, no add-ons)
-       - addonPerTbCents:  server `addon_per_tb_cents` (per-TB price, NOT a literal)
+       - basePlanCents:    server `base_plan_cents` (catalog base, no add-ons), above
+       - addonPerTbCents:  server `addon_per_tb_cents` for the customer's cycle, above
        - extraStorageCostCents: extra TB × the server per-TB price
        - basePriceCents:   the authoritative monthly/period TOTAL —
                            `mollie_amount_cents` when present, else base + add-on.
      Fallbacks keep this working before the server field change is deployed
      (server fields absent → fall back to the old client recompute). */
-  const serverBasePlanCents = sub?.base_plan_cents
   const serverAddonCents = sub?.addon_cents
   const serverMollieAmountCents = sub?.mollie_amount_cents
-
-  // Per-TB price: the single add-on-rate chain computed above (server truth
-  // first, else the WASM ladder's marginal cost of 1 extra TB, else the
-  // €10.99/TB last-resort constant — reverted from 1499, Guus ruling
-  // 2026-09-29, task 1607, reversing task 1463's 2026-09-22 raise).
-  const addonPerTbCents = addonRateCents
-
-  const basePlanCents =
-    serverBasePlanCents != null && serverBasePlanCents > 0
-      ? serverBasePlanCents
-      : (sub?.billing_cycle === 'yearly' ? Math.round(currentPriceYearly * 100) : Math.round(currentPriceMonthly * 100))
 
   const extraStorageCostCents =
     serverAddonCents != null
@@ -995,7 +1040,7 @@ export function useBillingData() {
     addonInstantPayLoading,
     setAddonInstantPayLoading,
     addonPending,
-    setAddonPending,
+    setAddonPendingFromTB,
     downgradeTarget,
     setDowngradeTarget,
     cancellingDowngrade,
@@ -1029,6 +1074,9 @@ export function useBillingData() {
     apiPlan,
     currentPriceMonthly,
     currentPriceYearly,
+    planCentsFor,
+    targetCycleTotalCents,
+    switchedExtraTB,
     targetCycleTotalLabel,
     trialCapBytes,
     contextPlanLimitBytes,
@@ -1053,11 +1101,16 @@ export function useBillingData() {
     sliderChange,
     waitingStorage,
     schedulesLowering,
-    sliderBaseCents,
-    addonRateCents,
     currentCostCents,
     newCostCents,
-    usedTB,
+    storageNowBytes,
+    sliderTotalBytes,
+    storageBlocked,
+    renewalDue,
+    renewalExtraTB,
+    planTotals,
+    pendingPlanLabel,
+    lowestTB,
     sliderMin,
     wouldReduceBelowUsage,
     billedByApple,
