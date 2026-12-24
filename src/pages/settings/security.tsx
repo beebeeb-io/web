@@ -47,7 +47,7 @@ function RecoveryPhraseSection() {
             Your master key was shown once during onboarding. If you downloaded it then, keep it safe. It cannot be shown again.
           </p>
         </div>
-        <p className="text-[11px] text-ink-4 leading-relaxed">
+        <p className="text-[11px] text-ink-3 leading-relaxed">
           We cannot retrieve, reset, or regenerate your master key.
           This is by design — zero-knowledge means only you have access.
         </p>

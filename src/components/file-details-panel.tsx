@@ -306,13 +306,13 @@ function EncryptedNoteSection({
         />
         {/* Saved confirmation */}
         <span
-          className="absolute bottom-2 right-2 text-[10px] text-ink-4 font-mono transition-opacity duration-300"
+          className="absolute bottom-2 right-2 text-[10px] text-ink-3 font-mono transition-opacity duration-300"
           style={{ opacity: saved ? 1 : 0 }}
         >
           Saved
         </span>
       </div>
-      <div className="mt-1.5 text-[10px] text-ink-4 flex items-center gap-1">
+      <div className="mt-1.5 text-[10px] text-ink-3 flex items-center gap-1">
         <Icon name="lock" size={9} />
         {saving ? 'Saving...' : 'Encrypted · synced across devices'}
       </div>
@@ -570,7 +570,7 @@ export function FileDetailsPanel({
                   letterSpacing: 0.5,
                 }}
               >
-                {ext.slice(0, 4)}
+                {file.isFolder ? '' : ext.slice(0, 4)}
               </div>
             )}
             <div className="flex-1 min-w-0">
