@@ -123,6 +123,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
         getFileKey: (id) => getFileKey(id),
         getMasterKey,
         seal: encryptFileMetadata,
+        say: showToast,
       })
 
       const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')

@@ -94,6 +94,8 @@ export async function createOwnerFolder(args: {
   newItemId?: { idText: string; tag: Uint8Array }
   /** Set for a folder inside a dropped one. */
   anchor?: DropAnchor
+  /** Called when the people in the shared folder can't read the new folder's name yet. */
+  say?: (notice: UnpublishedNotice) => void
   /** The folder is made in somebody else's folder, and its name key goes to the owner (member-write.ts). */
   sharedWrite?: boolean
 }): Promise<DriveFile> {
@@ -138,14 +140,16 @@ export async function createOwnerFolder(args: {
     // not show R (an import) is owner-only — nothing is sent, and
     // nothing is queued. Only an ANCHORED create whose destination is not yet
     // proven is deferred.
-    await publishOrDeferOwnerUpload({
+    const anchor = args.anchor ?? dropAnchor(args.parentId)
+    const outcome = await publishOrDeferOwnerUpload({
       masterKey: args.masterKey,
       parentId: args.parentId,
       fileId: created.id,
       fileKey: args.nameKey,
       isFolder: true,
-      anchor: args.anchor,
+      anchor,
     })
+    if (args.say) sayUnpublished(outcome, anchor, args.say)
   }
   return created
 }
@@ -299,11 +303,15 @@ async function adoptBeforeLeavingRoot(args: {
  * - `published`: the people in the shared folder can open the item.
  * - `deferred`: not yet; it is tried again (`flushDeferredOwnerPublishes`).
  * - `not_published`: it is in a shared folder, and only the owner can open it.
+ * - `needs_link`: the same, in a folder shared by invite only, whose key is not
+ *   kept with the account yet. Making a link in Share does that.
  * - `not_shared`: the item is not in a shared folder.
- * - `unchecked`: whether the folder is shared could not be looked up. An
- *   anchored create is looked at again with the deferred ones.
+ * - `unchecked`: whether the folder is shared could not be looked up; it is
+ *   looked at again with the deferred ones.
+ * - `unknown`: the same, and nothing looks again.
  */
-export type OwnerPublishOutcome = 'published' | 'deferred' | 'not_published' | 'not_shared' | 'unchecked'
+export type OwnerPublishOutcome =
+  | 'published' | 'deferred' | 'not_published' | 'needs_link' | 'not_shared' | 'unchecked' | 'unknown'
 
 /**
  * L15 (2275) publish-or-defer for an anchored create. The destination must
@@ -334,10 +342,10 @@ export async function publishOrDeferOwnerUpload(args: {
   // owner-only. It is NOT deferred: deferral is only for an anchored create
   // whose destination is still unproven (a pinned folder), and a queued row is
   // published later without the user ever having seen R.
-  if (!anchor.trail.includes(root)) return 'not_published'
+  if (!anchor.trail.includes(root)) return whyUnpublished(root, parentId).catch(() => 'not_published' as const)
   let folderKey: Uint8Array | null = null
   try {
-    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'not_published'
+    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'needs_link'
     // L15 (b)2: the root is the one this client can PROVE it holds — the custody
     // key unwrapped with the master key — never merely the id the server's parent
     // walk named. Without that proof there is nothing to prove the destination
@@ -361,11 +369,50 @@ export async function publishOrDeferOwnerUpload(args: {
   }
 }
 
+/** What the owner has to do before the people in `root` can open an item that was not published. */
+async function whyUnpublished(root: string, parentId: string): Promise<'not_published' | 'needs_link'> {
+  return (await folderWrapFormat(root, parentId)) === 'l7' ? 'not_published' : 'needs_link'
+}
+
 /** Said when the people in a shared folder can't open what the owner just added. */
 export interface UnpublishedNotice {
   icon: 'lock'
   title: string
   description: string
+}
+
+/** What the person reads for an outcome; null when there is nothing to say. */
+export function unpublishedNotice(outcome: OwnerPublishOutcome): UnpublishedNotice | null {
+  const title = "Others can't open it yet"
+  const cannotOpen = "The people in this shared folder can't open what you added yet."
+  switch (outcome) {
+    case 'deferred':
+      return { icon: 'lock', title, description: `${cannotOpen} Beebeeb tries again when you open a folder.` }
+    case 'not_published':
+      return { icon: 'lock', title, description: `${cannotOpen} Open Share on the shared folder and share it there.` }
+    case 'needs_link':
+      return {
+        icon: 'lock',
+        title,
+        description: `${cannotOpen} Open Share on the shared folder and create a link. Then open Share again and share it there.`,
+      }
+    case 'unknown':
+      return {
+        icon: 'lock',
+        title: 'Others may not be able to open it',
+        description: "We couldn't check whether this folder is shared. If it is, open Share on it to let the others open what you added.",
+      }
+    default:
+      return null
+  }
+}
+
+/** Says it once per drop. */
+function sayUnpublished(outcome: OwnerPublishOutcome, anchor: DropAnchor, say: (notice: UnpublishedNotice) => void): void {
+  const notice = unpublishedNotice(outcome)
+  if (!notice || anchor.told) return
+  anchor.told = true
+  say(notice)
 }
 
 /**
@@ -388,15 +435,7 @@ export async function publishForMembers(args: {
   } catch {
     outcome = deferUnchecked(fileId, parentId, anchor)
   }
-  if (anchor.told || (outcome !== 'deferred' && outcome !== 'not_published')) return
-  anchor.told = true
-  args.say({
-    icon: 'lock',
-    title: "Others can't open it yet",
-    description: outcome === 'deferred'
-      ? "The people in this shared folder can't open what you added yet. Beebeeb tries again when you open a folder."
-      : "The people in this shared folder can't open what you added yet. Open Share on the shared folder and share it there.",
-  })
+  sayUnpublished(outcome, anchor, args.say)
 }
 
 /**
@@ -486,9 +525,9 @@ function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own' | 'userId'>): 
 }
 
 /** The shared root could not be looked up: an anchored create is looked at again, against the same path. */
-function deferUnchecked(fileId: string, parentId: string, anchor: DropAnchor): 'unchecked' {
-  if (anchor.trail.length > 0) deferOwnerCreate({ id: fileId, parentId, rootId: '', trail: anchor.trail })
-  return 'unchecked'
+function deferUnchecked(fileId: string, parentId: string, anchor: DropAnchor): 'unchecked' | 'unknown' {
+  const queued = anchor.trail.length > 0 && deferOwnerCreate({ id: fileId, parentId, rootId: '', trail: anchor.trail }) === 'deferred'
+  return queued ? 'unchecked' : 'unknown'
 }
 
 /**

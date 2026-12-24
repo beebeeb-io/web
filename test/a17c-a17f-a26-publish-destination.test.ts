@@ -416,6 +416,12 @@ describe('a publish that fails is tried again', () => {
     expect(said[0]).toContain('tries again')
     await add(OUTSIDE, dropAnchor(OUTSIDE))
     expect(said).toHaveLength(1)
+    // Queued for a later look: nothing to say. Without a click path nothing looks again.
+    lookupFails = true
+    await add(DEST, dropAnchor(DEST))
+    expect(said).toHaveLength(1)
+    await add(DEST, dropAnchor(OUTSIDE))
+    expect(said[1]).toContain("couldn't check")
   })
 })
 

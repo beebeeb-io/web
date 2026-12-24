@@ -142,6 +142,7 @@ export function MoveModal({
         getFileKey: (id) => getFileKey(id),
         getMasterKey,
         seal: encryptFilename,
+        say: showToast,
       })
       setDecryptedNames((prev) => ({ ...prev, [created.id]: name }))
       setSearch('')
