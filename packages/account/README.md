@@ -229,9 +229,10 @@ All names begin with `bb-account-<id>-`, or stand in the IndexedDB database `bb-
 | `keys`: the sealed keys of the app, with the account and the time of last use | IndexedDB | see "The keys" |
 | `keys-seal`: opens them | `localStorage` | the same |
 | `user`: the id of the account last signed in here | `localStorage` | `onForget` has run |
-| `forget`: the id of an account that `onForget` still has to clear | `localStorage` | it has run |
+| `forget`: the ids of the accounts that `onForget` still has to clear | `localStorage` | it has run for that account |
 | `install`: the id of this browser for the app | `localStorage` | signing out |
 | `stay`: the choice of `stayUnlocked` | `localStorage` | |
+| `straight`: `1` once `straightToSignIn` went to the account page in this tab | `sessionStorage` | the tab is closed |
 
 Never in there: a session token, the password, the 12 words, an open key, an email or a name. When the browser gives no storage, everything works in
 that one tab until it is closed, except the trip to the account page: signing in with another device is offered then.
