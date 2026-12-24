@@ -274,7 +274,12 @@ export function createKeyStore(productId: string): KeyStore {
       return
     }
     lastTouch = now
-    armTimer(stay * MINUTE)
+    const finalStay = readStay()
+    if (finalStay === 0) {
+      await clear()
+      return
+    }
+    armTimer(finalStay * MINUTE)
   }
 
   async function restore(core: AccountCore, slug: string, userId: string, withDrive: boolean): Promise<StoredKeyHolder | null> {
@@ -336,7 +341,12 @@ export function createKeyStore(productId: string): KeyStore {
       if (now - entry.lastActivityAt >= stay * MINUTE) return
       const put = await putEntry({ ...entry, lastActivityAt: now })
       if (!put || gen !== generation) return
-      armTimer(stay * MINUTE)
+      const current = readStay()
+      if (current === 0) {
+        await clear()
+        return
+      }
+      armTimer(current * MINUTE)
     })()
   }
 

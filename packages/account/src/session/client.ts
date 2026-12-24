@@ -2,7 +2,7 @@
 // answer of the server does. Never log a code, an address of a trip, a token or a key.
 import { ApiError, readErrorResponse } from '@beebeeb/shared'
 import type { AccountCore } from '../core'
-import { createSheets, type Sheets } from '../gate/sheets'
+import { createSheets } from '../gate/sheets'
 import type { AccountServer, Product } from '../product'
 import {
   AccountLockedError, type AccountKeys, type AccountClient, type AccountOptions, type AccountPageName, type AccountProfile,
@@ -21,14 +21,14 @@ import {
   upgradeSession, writeRaw, type Me, type LossRow,
 } from './who'
 const created = new Set<string>()
-const sheetsByClient = new WeakMap<AccountClient, Sheets>()
-/** The sheets of `confirm` and `askOldMasterKey`, for the gate that shows them (`gate/`). */
-export function sheetsOf(account: AccountClient): Sheets {
-  const s = sheetsByClient.get(account)
-  if (!s) throw new Error('not an account client')
-  return s
+const PAGE_PATHS: Partial<Record<AccountPageName, string>> = {
+  home: '/', password: '/password', email: '/email', passkeys: '/passkeys',
+  'approve-sign-in': '/device', devices: '/sessions',
 }
 const strip = (url: string) => url.replace(/\/+$/, '')
+const hasSignedOutCookie = (): boolean => {
+  try { return typeof document !== 'undefined' && document.cookie.split(/;\s*/).includes('bb_signed_out=1') } catch { return false }
+}
 export function createAccount(options: AccountOptions): AccountClient {
   const product: Product = options.product
   if (created.has(product.id)) throw new Error(`@beebeeb/account: a client for ${product.id} already exists`)
@@ -68,17 +68,34 @@ export function createAccount(options: AccountOptions): AccountClient {
   let holder: StoredKeyHolder | null = null
   let afterSignInActive = false
   let afterSignInPending = false
+  let afterSignInFailed = false
   let pendingProfile: AccountProfile | null = null
+  // The account id under `forget` when this start began. It is not run for the account this start finds signed in.
+  let startPending: string | null = null
   const setState = (next: AccountState) => {
     if (next === state) return
-    state = next
-    stateOnly.forEach((l) => l())
-    notify()
+    state = next; stateOnly.forEach((l) => l()); notify()
   }
   const setLast = (v: SignInEnd | null) => { if (v !== lastSignIn) { lastSignIn = v; notify() } }
+  const setAfterSignInFailed = (v: boolean) => { if (v !== afterSignInFailed) { afterSignInFailed = v; notify() } }
   const closeHolder = () => {
     if (holder) { try { holder.close() } catch { /* closed */ } }
-    holder = null; afterSignInPending = false; pendingProfile = null
+    holder = null; afterSignInPending = false; pendingProfile = null; setAfterSignInFailed(false)
+  }
+  /** `onForget` of the previous start that failed, once, unless it is the account that is signed in now. */
+  async function flushStartPending(signedInId: string | null | undefined): Promise<void> {
+    const pending = startPending
+    if (!pending) return
+    if (signedInId === undefined) return
+    startPending = null
+    if (pending === signedInId) {
+      if (readRaw(forgetPlace.forgetKey) === pending) removeRaw(forgetPlace.forgetKey)
+      if (signedInId === null && readRaw(USER) === pending) removeRaw(USER)
+      return
+    }
+    if (readRaw(forgetPlace.forgetKey) !== pending) return
+    setState({ kind: 'loading' })
+    await forget(pending)
   }
   let http: Http
   let live: Live
@@ -99,16 +116,15 @@ export function createAccount(options: AccountOptions): AccountClient {
     onState: (l) => { stateOnly.add(l); return () => void stateOnly.delete(l) },
   }
   async function runAfterSignIn(userId: string, email: string): Promise<boolean> {
-    if (!product.afterSignIn) { afterSignInPending = false; return true }
-    afterSignInActive = true
+    if (!product.afterSignIn) { afterSignInPending = false; setAfterSignInFailed(false); return true }
+    afterSignInActive = true; setAfterSignInFailed(false)
     try { await product.afterSignIn({ userId, email }); afterSignInPending = false; return true }
-    catch { afterSignInPending = true; return false }
+    catch { afterSignInPending = true; setAfterSignInFailed(true); return false }
     finally { afterSignInActive = false }
   }
   const persistKeys = async () => {
     if (product.keys === 'none' || !holder) return
-    if (stay === 0) await keyStore.clear()
-    else await keyStore.save(holder, holder.userId)
+    if (stay === 0) await keyStore.clear(); else await keyStore.save(holder, holder.userId)
   }
   async function restoreKeys(userId: string): Promise<StoredKeyHolder | null> {
     if (product.keys === 'none') return null
@@ -121,8 +137,17 @@ export function createAccount(options: AccountOptions): AccountClient {
     const nextStanding = await readStanding(http, me.frozenAt)
     if (nextStanding.frozen !== standing.frozen || nextStanding.deletedAfter !== standing.deletedAfter) { standing = nextStanding; notify() }
     currentUserId = me.userId
-    if (state.kind === 'signedIn' && state.profile.userId === me.userId &&
-      (product.keys === 'none' || holder?.userId === me.userId)) return setState({ kind: 'signedIn', profile })
+    const already = state.kind === 'signedIn' && state.profile.userId === me.userId &&
+      (product.keys === 'none' || holder?.userId === me.userId)
+    const prior = readRaw(USER)
+    if (prior && prior !== me.userId) {
+      setState({ kind: 'loading' })
+      await forget(prior)
+      await keyStore.clear()
+    }
+    writeRaw(USER, me.userId)
+    await flushStartPending(me.userId)
+    if (already) return setState({ kind: 'signedIn', profile })
     if (product.keys !== 'none') {
       holder = holder?.userId === me.userId ? holder : restore ? await restoreKeys(me.userId) : null
       if (!holder) return setState({ kind: 'locked', profile })
@@ -135,7 +160,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     }
   }
   function loss(row: LossRow): Promise<void> {
-    const userId = currentUserId ?? readRaw(USER)
+    const userId = currentUserId ?? readRaw(USER) ?? readRaw(forgetPlace.forgetKey)
     currentUserId = null
     return applyLoss(row, {
       userId,
@@ -168,6 +193,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     if (ans.kind === 'ok' && ans.me.userId === result.userId) {
       // the same account: only the keys were missing; the new session ends, the cookie stays
       await endNew()
+      await flushStartPending(result.userId)
       if (state.kind === 'signedIn' && state.profile.userId === result.userId) { result.keys?.close(); return { kind: 'done' } }
     } else if (ans.kind === 'ok') {
       // another account: nothing changes, the new session ends
@@ -199,6 +225,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     }
     pendingProfile = profile
     setState({ kind: 'loading' })
+    await flushStartPending(result.userId)
     if (!(await runAfterSignIn(result.userId, result.email))) return { kind: 'done' }
     await persistKeys()
     setState({ kind: 'signedIn', profile })
@@ -212,12 +239,25 @@ export function createAccount(options: AccountOptions): AccountClient {
     if (ans.kind === 'refused') return handleRefused(ans.why)
     if (ans.kind === 'none') {
       const had = state.kind === 'signedIn' || state.kind === 'locked' || currentUserId !== null
-      if (!had) { if (state.kind === 'loading') setState({ kind: 'signedOut' }); return }
+      if (!had) {
+        afterSignInPending = false; pendingProfile = null; setAfterSignInFailed(false)
+        if (hasSignedOutCookie()) { startPending = null; await loss('signed_out_cookie'); return }
+        await flushStartPending(null)
+        if (state.kind === 'loading') setState({ kind: 'signedOut' })
+        return
+      }
+      startPending = null
       return handleRefused('unauthorized')
     }
     const me = ans.me
     if (afterSignInPending && pendingProfile) {
-      if (await runAfterSignIn(me.userId, me.email)) { await persistKeys(); setState({ kind: 'signedIn', profile: pendingProfile }) }
+      await flushStartPending(me.userId)
+      if (await runAfterSignIn(me.userId, me.email)) {
+        await persistKeys()
+        setState({ kind: 'signedIn', profile: pendingProfile })
+        setLast(null)
+        tabs.post('signed-in')
+      }
       return
     }
     await settle(me, true)
@@ -232,15 +272,16 @@ export function createAccount(options: AccountOptions): AccountClient {
     return run
   }
   async function start(): Promise<void> {
-    const pending = readRaw(forgetPlace.forgetKey)
-    if (pending) await forget(pending)
+    startPending = readRaw(forgetPlace.forgetKey)
     let byTrip = false
     if (returningUrl !== null) {
       const url = returningUrl
       returningUrl = null
       byTrip = (await adoptTrip(await finishTrip(inside, url, http))).kind === 'done'
     }
-    if (!byTrip) { await refreshCore(); if (state.kind === 'signedIn' || state.kind === 'locked') await upgradeSession(http) }
+    if (!byTrip) await refreshCore()
+    if (state.kind === 'signedIn' || state.kind === 'locked') await upgradeSession(http)
+    startPending = null
     installListeners()
   }
   function handleTab(type: TabMessage): void {
@@ -248,21 +289,15 @@ export function createAccount(options: AccountOptions): AccountClient {
       if (product.keys === 'none') return
       closeHolder(); void keyStore.clear()
       if (state.kind === 'signedIn') setState({ kind: 'locked', profile: state.profile })
-      return
-    }
-    if (type === 'signed-out') {
-      closeHolder(); void keyStore.clear(); currentUserId = null
-      if (state.kind === 'signedIn' || state.kind === 'locked') setState({ kind: 'signedOut' })
-      return
-    }
-    if (type === 'signed-in') { void refresh(); return }
-    stay = keyStore.readStay(); void keyStore.checkExpired(); notify()
+    } else if (type === 'signed-out') {
+      closeHolder(); currentUserId = null
+      if (state.kind === 'signedIn' || state.kind === 'locked' || state.kind === 'loading') setState({ kind: 'signedOut' })
+    } else if (type === 'signed-in') void refresh()
+    else { stay = keyStore.readStay(); void keyStore.checkExpired(); notify() }
   }
   function installListeners(): void {
     tabs.onMessage(handleTab)
-    const activity = () => {
-      if (state.kind === 'signedIn' && product.keys !== 'none' && stay > 0) keyStore.touch()
-    }
+    const activity = () => { if (state.kind === 'signedIn' && product.keys !== 'none' && stay > 0) keyStore.touch() }
     if (typeof window !== 'undefined') {
       window.addEventListener('storage', (e) => { if (e.key === keyStore.stayKeyName) handleTab('stay') })
       window.addEventListener('pointerdown', activity, { capture: true, passive: true })
@@ -310,32 +345,25 @@ export function createAccount(options: AccountOptions): AccountClient {
     currentUserId = null
     await keyStore.clear()
     installs.forget()
-    if (uid) { setState({ kind: 'loading' }); await forget(uid); removeRaw(USER) }
+    if (uid) { setState({ kind: 'loading' }); await forget(uid) }
     setLast(null); setState({ kind: 'signedOut' }); tabs.post('signed-out')
     return true
   }
   async function lock(): Promise<void> {
     if (product.keys === 'none') return
-    closeHolder()
-    await keyStore.clear()
+    closeHolder(); await keyStore.clear()
     if (state.kind === 'signedIn') setState({ kind: 'locked', profile: state.profile })
     tabs.post('locked')
   }
   async function setStayUnlocked(minutes: StayUnlocked): Promise<void> {
     if (minutes !== 0 && minutes !== 15 && minutes !== 30 && minutes !== 60) throw new RangeError('stayUnlocked')
-    stay = minutes
-    keyStore.writeStay(minutes)
+    stay = minutes; keyStore.writeStay(minutes)
     if (minutes === 0) await keyStore.clear()
     else if (holder && state.kind === 'signedIn') await keyStore.save(holder, holder.userId)
     else await keyStore.checkExpired()
     tabs.post('stay'); notify()
   }
-  function accountPageUrl(page: AccountPageName = 'home'): string {
-    const base = server.accountOrigin
-    const path = page === 'home' ? '/' : page === 'password' ? '/password' : page === 'email' ? '/email' : page === 'passkeys' ? '/passkeys'
-      : page === 'approve-sign-in' ? '/device' : page === 'devices' ? '/sessions' : '/security'
-    return `${base}${path}`
-  }
+  const accountPageUrl = (page: AccountPageName = 'home'): string => `${server.accountOrigin}${PAGE_PATHS[page] ?? '/security'}`
   function openKeys(): KeyHolder {
     if (!holder || (state.kind !== 'signedIn' && !afterSignInActive)) throw new AccountLockedError()
     return holder
@@ -344,8 +372,7 @@ export function createAccount(options: AccountOptions): AccountClient {
   live = createLive(inside, http)
   installs = createInstalls(inside, http)
   const keys: AccountKeys = {
-    productKey: () => openKeys().productKey(),
-    recordsKey: () => openKeys().recordsKey(),
+    productKey: () => openKeys().productKey(), recordsKey: () => openKeys().recordsKey(),
     async withDriveKey<T>(use: (key: Uint8Array) => Promise<T>): Promise<T> {
       if (product.keys !== 'own-and-drive') throw new AccountLockedError('drive')
       const key = openKeys().driveKey()
@@ -353,29 +380,20 @@ export function createAccount(options: AccountOptions): AccountClient {
     },
   }
   const client: AccountClient = {
-    product, server,
-    get state() { return state },
-    get standing() { return standing },
+    product, server, refresh, keys, setStayUnlocked, lock, signIn, signInWithAnotherDevice, signOut, accountPageUrl,
+    get state() { return state }, get standing() { return standing }, get stayUnlocked() { return stay },
+    get lastSignIn() { return lastSignIn }, get liveUrl() { return http.liveUrl },
     subscribe(listener) { all.add(listener); return () => void all.delete(listener) },
-    refresh, keys,
-    get stayUnlocked() { return stay },
-    setStayUnlocked, lock, signIn, signInWithAnotherDevice,
-    get lastSignIn() { return lastSignIn },
-    signOut,
     fetch: (path, init) => http.fetch(path, init),
     json: <T,>(path: string, init?: Parameters<AccountClient['json']>[1]) => http.json<T>(path, init),
     request: (method, path, headers, body, opts) => http.request(method, path, headers, body, opts),
-    get liveUrl() { return http.liveUrl },
-    sessionRefused() { void handleRefused('unauthorized') },
-    install: () => installs.install(),
+    sessionRefused() { void handleRefused('unauthorized') }, install: () => installs.install(),
     signals: (onSignal, opts) => live.signals(onSignal, opts),
     confirm: (question: ConfirmQuestion) => sheets.confirm(question),
     askOldMasterKey: (question: OldMasterKeyQuestion) => sheets.askOldMasterKey(question),
-    accountPageUrl,
   }
-  // The gate reaches the same queue and the core of this client (`gate/opaque.ts`).
-  Object.assign(client, { sheets, core: loadCore })
-  sheetsByClient.set(client, sheets)
+  // The gate reaches the same queue, the core of this client, and the retry of a failed afterSignIn (`gate/opaque.ts`).
+  Object.assign(client, { sheets, core: loadCore, afterSignInFailed: () => afterSignInFailed, retryAfterSignIn: () => refresh() })
   ready = start().catch(() => undefined)
   return client
 }

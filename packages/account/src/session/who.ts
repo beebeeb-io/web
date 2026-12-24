@@ -43,7 +43,11 @@ export async function readMe(http: Http): Promise<MeAnswer> {
     const frozenAt = typeof body.frozen_at === 'string' ? body.frozen_at : null
     return { kind: 'ok', me: { userId: body.user_id, email: body.email, frozenAt } }
   }
-  if (res.status === 401) return { kind: 'none' }
+  if (res.status === 401) {
+    const code = errorCode(await readJson(res))
+    if (code === 'device_revoked') return { kind: 'refused', why: 'device_revoked' }
+    return { kind: 'none' }
+  }
   if (res.status === 403 || res.status === 409) {
     const code = errorCode(await readJson(res))
     if (code === 'account_suspended') return { kind: 'refused', why: 'account_suspended' }
@@ -137,7 +141,7 @@ export function startWhoTimers(http: Http, refresh: () => Promise<void>): WhoTim
   }
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
   const timer = setInterval(() => {
-    if (!stopped && !(typeof document !== 'undefined' && document.visibilityState === 'hidden')) void upgradeSession(http)
+    if (!stopped) void upgradeSession(http)
   }, DAY_MS)
   return {
     stop() {
@@ -215,6 +219,7 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
     } catch {
       return body()
     }
+    if (result === null) place.write(place.forgetKey, userId)
     return result ?? false
   })()
 }

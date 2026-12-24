@@ -92,13 +92,18 @@ const wait = (ms: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener('abort', abort, { once: true })
   })
 
+/** A confirmation asks for the password: its 401 means "wrong password", not "this session ended". */
+const CONFIRM_PATH = /^\/api\/v1\/auth\/confirm(?:-opaque-start|-opaque-finish)?$/
+const isConfirmPath = (path: string): boolean => CONFIRM_PATH.test(path)
+
 export function createHttp(inside: Inside): Http {
   const base = inside.server.apiOrigin.replace(/\/+$/, '')
   const clientId = `${inside.product.id}-web`
   const version = inside.product.version
 
-  const guarded = (path: string): string => {
-    if (!path.startsWith('/api/v1/')) throw new Error('path must start with /api/v1/')
+  const OAUTH_ROOT = new Set(['/oauth/device_authorization', '/oauth/token'])
+  const guarded = (path: string, oauthRoot = false): string => {
+    if (!path.startsWith('/api/v1/') && !(oauthRoot && OAUTH_ROOT.has(path))) throw new Error('path must start with /api/v1/')
     return `${base}${path}`
   }
 
@@ -107,10 +112,10 @@ export function createHttp(inside: Inside): Http {
     headers.set('Accept', 'application/json')
     headers.set('X-Beebeeb-Client', clientId)
     headers.set('X-Beebeeb-Client-Version', version)
-    if (bearer === undefined) {
+    if (bearer === undefined || bearer === null) {
       const userId = inside.userId()
       if (userId !== null) headers.set('X-Beebeeb-Expected-User', userId)
-    } else if (bearer !== null) {
+    } else {
       headers.set('Authorization', `Bearer ${bearer}`)
     }
     if (extra) {
@@ -301,7 +306,7 @@ export function createHttp(inside: Inside): Http {
     } else {
       res = await attempt()
     }
-    if (res.status === 401 || res.status === 403 || res.status === 409) {
+    if (!isConfirmPath(path) && (res.status === 401 || res.status === 403 || res.status === 409)) {
       const bytes = await readBounded(res, DEFAULT_MAX_ANSWER_BYTES)
       const why = refusalOf(res.status, bytes)
       if (why !== null) await inside.refused(why)
@@ -314,11 +319,11 @@ export function createHttp(inside: Inside): Http {
   }
 
   const bare = async (path: string, init: RequestInit, token: string | null): Promise<Response> => {
-    const url = guarded(path)
+    const url = guarded(path, true)
     return fetch(url, {
       ...init,
       headers: baseHeaders(init.headers, token),
-      credentials: 'omit',
+      credentials: init.credentials ?? 'omit',
       cache: 'no-store',
       redirect: 'error',
     })

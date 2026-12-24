@@ -63,23 +63,27 @@ interface StoredTrip {
 function clearTrips(productId: string): void {
   const p = prefix(productId)
   const s = ss()
+  const seals = new Set<string>()
   for (const k of keysOf(s)) {
-    if (k.startsWith(`${p}trip-`) || k.startsWith(`${p}next-`)) {
-      try {
-        s?.removeItem(k)
-      } catch {
-        // storage blocked
-      }
+    if (k.startsWith(`${p}trip-`)) {
+      seals.add(k.slice(`${p}trip-`.length))
+    } else if (k.startsWith(`${p}next-`)) {
+      seals.add(k.slice(`${p}next-`.length))
+    } else {
+      continue
+    }
+    try {
+      s?.removeItem(k)
+    } catch {
+      // storage blocked
     }
   }
   const l = ls()
-  for (const k of keysOf(l)) {
-    if (k.startsWith(`${p}trip-seal-`)) {
-      try {
-        l?.removeItem(k)
-      } catch {
-        // storage blocked
-      }
+  for (const r of seals) {
+    try {
+      l?.removeItem(`${p}trip-seal-${r}`)
+    } catch {
+      // storage blocked
     }
   }
 }
@@ -144,10 +148,18 @@ function startError(e: unknown, status: number): ApiError {
   if (e instanceof ApiError) return e
   return new ApiError(safeMessage(e), status, undefined)
 }
-export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
+/** The browser's own words, or empty when there are none. */
+function navigatorUserAgent(): string {
+  return typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : ''
+}
+/** "Firefox on macOS", from a user agent string. A name for the device list, nothing more. */
+export function describeDevice(ua: string): string {
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
   const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
-  return os ? `${browser} on ${os}` : browser
+  return (os ? `${browser} on ${os}` : browser).slice(0, 60)
+}
+export function describeBrowser(ua: string = navigatorUserAgent()): string {
+  return describeDevice(ua)
 }
 export function groupCode(code: string): string {
   return (code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join('-')
@@ -240,9 +252,14 @@ export async function beginTrip(inside: Inside, next: string | null, http: Http)
     const shown = si.onStarted(status, started.text, started.retryAfter) as CoreShown
     if (!shown.authorizeUrl || !isAccountAuthorizeUrl(shown.authorizeUrl, inside.server.accountOrigin)) throw new Error('protocol')
     const sealKey = crypto.getRandomValues(new Uint8Array(32))
-    const sealHex = toHex(sealKey)
-    const blob = si.suspend(sealKey)
-    sealKey.fill(0)
+    let sealHex: string
+    let blob: string
+    try {
+      sealHex = toHex(sealKey)
+      blob = si.suspend(sealKey)
+    } finally {
+      sealKey.fill(0)
+    }
     const r = randomPart()
     const p = prefix(inside.product.id)
     clearTrips(inside.product.id)

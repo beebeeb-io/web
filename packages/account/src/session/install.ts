@@ -2,6 +2,11 @@
 import { ApiError } from '@beebeeb/shared'
 import type { Install } from '../types'
 import type { Http, Inside, Installs } from './inner'
+import { describeDevice } from './trip'
+
+function navigatorUserAgent(): string {
+  return typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : ''
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -19,37 +24,14 @@ const newInstallId = (): string => {
   const bytes = new Uint8Array(16)
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') crypto.getRandomValues(bytes)
   else for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256)
-  bytes[6] = (bytes[5] & 0x0f) | 0x40
-  bytes[8] = (bytes[9] & 0x3f) | 0x80
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
 /** "Firefox on macOS", from the browser's own words. A name for the device list, nothing more. */
-const describeBrowser = (): string => {
-  const ua = typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : ''
-  const browser = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Firefox\//.test(ua)
-      ? 'Firefox'
-      : /Chrome\//.test(ua)
-        ? 'Chrome'
-        : /Safari\//.test(ua)
-          ? 'Safari'
-          : 'Browser'
-  const os = /Windows/.test(ua)
-    ? 'Windows'
-    : /Android/.test(ua)
-      ? 'Android'
-      : /iPhone|iPad/.test(ua)
-        ? 'iOS'
-        : /Mac OS X/.test(ua)
-          ? 'macOS'
-          : /Linux/.test(ua)
-            ? 'Linux'
-            : ''
-  return (os ? `${browser} on ${os}` : browser).slice(0, 60)
-}
+const describeBrowser = (): string => describeDevice(navigatorUserAgent())
 
 export function createInstalls(inside: Inside, http: Http): Installs {
   const key = `bb-account-${inside.product.id}-install`
