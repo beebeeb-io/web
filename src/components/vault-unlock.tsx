@@ -83,7 +83,7 @@ export function VaultUnlock() {
     let wrapKey: Uint8Array | null = null
 
     try {
-      const email = getEmail()
+      const email = user?.email ?? getEmail()
       if (!email) {
         setError('Could not determine account email for passkey lookup.')
         return
@@ -136,17 +136,10 @@ export function VaultUnlock() {
       // immediately, same as login.tsx's passkey/password paths, so it
       // can't outlive the cookie and silently re-authenticate later.
       //
-      // clearLegacyBearer(), NOT clearToken() (PR #109 review round 2,
-      // Codex P2): `email` above (this same handler) was just read via
-      // getEmail() precisely because the NEXT time the vault locks and
-      // this handler runs again, bb_email needs to still be there.
-      // clearToken() also fires the registered onTokenCleared callback
-      // (src/lib/api.ts → clearEmail()), which would wipe bb_email even
-      // though the user is not logging out — this IS the step-up unlock,
-      // not a logout. clearLegacyBearer() drops only the redundant
-      // localStorage token.
+      // clearLegacyBearer(), NOT clearToken(): that one also forgets the
+      // email of the signed-in account, and this is an unlock, not a
+      // sign-out.
       clearLegacyBearer()
-      await refreshUser()
 
       // Task 1531/1534 (P0 continuation, web PR #85, crypto-security-
       // reviewer P2): bind to `finishResult.user_id` — the response that
@@ -158,6 +151,11 @@ export function VaultUnlock() {
         return
       }
       const authedUserId = finishResult.user_id
+      if (user && authedUserId !== user.user_id) {
+        setError('This passkey belongs to another account. Sign out and sign in again.')
+        return
+      }
+      await refreshUser()
 
       // Step 5: open the files with the key this passkey gives. Without a copy to open, keep the key
       // until the password has opened them: that makes the copy.
@@ -177,7 +175,7 @@ export function VaultUnlock() {
       wrapKey?.fill(0)
       setPasskeyLoading(false)
     }
-  }, [unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
+  }, [user, unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
 
   if (!vaultExists) return null
 
