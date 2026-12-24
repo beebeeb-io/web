@@ -159,6 +159,7 @@ function installMocks(
     // Let the WS open with a token (the page fakes window.WebSocket).
     if (url.includes('/sync/stream-token')) return json(route, { stream_token: 'mock-stream-token' })
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       const n = counters.subscriptionGets
       counters.subscriptionGets += 1

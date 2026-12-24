@@ -11,7 +11,6 @@ function pre(overrides: Partial<CheckoutPreState> = {}): CheckoutPreState {
     periodEnd: undefined,
     extraStorageTb: 0,
     storageTbQuantity: 0,
-    mandateMethod: undefined,
     ...overrides,
   }
 }

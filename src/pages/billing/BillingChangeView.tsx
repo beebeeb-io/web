@@ -20,8 +20,10 @@ import {
   isCancelledTrial,
   trialCancelledSwitchNote,
 } from '../../lib/cycle-switch-copy'
+import { firstChargeAfterTrial } from '../../lib/pricing-action'
 import { trialTermsLine } from '../../lib/trial-checkout'
 import {
+  formatDate,
   planMeta,
 } from './upgrade-plans'
 import { AnnualSwitchPrompt, MonthlySwitchPrompt } from './CycleSwitchPrompts'
@@ -44,6 +46,7 @@ export function BillingChangeView() {
     effectivePlan,
     planIntent,
     showPlanIntent,
+    planIntentPayNow,
     planIntentTrialEligible,
     totalStorageBytes,
     usedBytes,
@@ -52,7 +55,12 @@ export function BillingChangeView() {
     handleUpgradeOrTrial,
     handleUpdatePaymentMethod,
     handleStartTrial,
+    billedByApple,
+    givenPlan,
+    lowerPlanBlocked,
+    purchase,
   } = useBillingModel()
+  const trialEnd = noCardTrial ? null : firstChargeAfterTrial(sub)
   return (
     <>
         <div className="space-y-6">
@@ -87,11 +95,14 @@ export function BillingChangeView() {
               </p>
             ) : (
               <p className="text-sm text-ink-2 mb-4">
-                This account has already used its free trial, so {planMeta[planIntent.plan].label}{' '}
-                starts with checkout.
+                {planIntentPayNow
+                  ? `${planMeta[planIntent.plan].label} starts with checkout, without a trial.`
+                  : trialOffer?.kind === 'unavailable' && trialOffer.reason !== 'already_used'
+                  ? `${trialOffer.message} Or start ${planMeta[planIntent.plan].label} now with checkout.`
+                  : `This account has already used its free trial, so ${planMeta[planIntent.plan].label} starts with checkout.`}
               </p>
             )}
-            {planIntentTrialEligible ? (
+            {purchase !== 'open' ? null : planIntentTrialEligible ? (
               <BBButton
                 variant="amber"
                 size="md"
@@ -100,7 +111,7 @@ export function BillingChangeView() {
                 {`Start 14-day ${planMeta[planIntent.plan].label} trial`}
               </BBButton>
             ) : (
-              <BBButton variant="amber" size="md" onClick={() => openUpgrade(planIntent.plan)}>
+              <BBButton variant="amber" size="md" onClick={() => openUpgrade(planIntent.plan, planIntent.cycle)}>
                 Continue to checkout
               </BBButton>
             )}
@@ -141,18 +152,23 @@ export function BillingChangeView() {
             <div className="text-sm text-ink-2" data-testid="compare-plans-copy">
               {effectivePlan === 'free' || noCardTrial
                 ? 'All paid plans include encrypted storage, photo library, and EU data residency.'
-                : 'Move to a different tier. Upgrades apply immediately; downgrades apply at your next renewal.'}
+                : trialEnd
+                  ? `Choose a different plan. Nothing is charged until your trial ends on ${formatDate(trialEnd)}.`
+                  : 'Move to a different tier. Upgrades apply immediately; downgrades apply at your next renewal. An upgrade starts a new period at the full price: time left on your old plan is not credited.'}
             </div>
           </div>
-          <div className="p-5">
+          {/* The last row holds the buttons: none while the web may not sell to this account. */}
+          <div className={purchase === 'open' ? 'p-5' : 'p-5 [&_tfoot]:hidden'}>
             <PlanComparisonTable
               // Task 1842: a no-card trial holds no plan, so no column is "Current", nothing is a
               // downgrade, and the upgrade rate limit (a subscription rule) does not apply.
               currentPlan={noCardTrial ? 'none' : effectivePlan}
               onUpgrade={noCardTrial ? openUpgrade : handleUpgradeOrTrial}
               onDowngrade={openDowngrade}
+              downgradeBlocked={lowerPlanBlocked}
               canUpgrade={noCardTrial ? undefined : sub?.can_upgrade}
               upgradeNextAvailableLabel={noCardTrial ? null : upgradeNextAvailableLabel}
+              cycle={!noCardTrial && effectivePlan !== 'free' && sub?.billing_cycle === 'yearly' ? 'yearly' : 'monthly'}
               ctaLabel={noCardTrial ? 'Choose' : undefined}
             />
           </div>
@@ -168,7 +184,7 @@ export function BillingChangeView() {
             + mandate-reference fidelity as the summary view's payment-method
             card, instead of a misleading "Card" fallback — same field checks
             (type === 'directdebit' OR the mandate fields present) as above. */}
-        {effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
+        {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
           <PaymentMethodPanel
             variant="detailed"
             method={paymentMethod}

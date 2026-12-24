@@ -20,6 +20,7 @@ import { decryptLinkLabel } from '../lib/link-label'
 import { folderKeyForRoot } from '../lib/owner-adoption'
 import { describeActivity } from '../components/folder-share/folder-activity-tab'
 import { useKeys } from '../lib/key-context'
+import { formatDocumentDate } from '../lib/format'
 import type { SharedFolderActivityRow } from '../lib/folder-link-types'
 import { EmptyActivity } from '../components/empty-states/empty-activity'
 import { useWsEventAll } from '../lib/ws-context'
@@ -111,7 +112,7 @@ function SharedFolderActivitySection() {
             <li key={line.id} className="flex items-baseline gap-3 px-5 py-2.5">
               <span className="min-w-0 flex-1 text-[13px] text-ink">{line.text}</span>
               <span className="shrink-0 font-mono text-[11px] text-ink-3">
-                {new Date(line.at).toLocaleDateString()}
+                {formatDocumentDate(line.at)}
               </span>
             </li>
           ))}
@@ -235,8 +236,8 @@ function dayLabel(dateStr: string): string {
   const diff = Math.round((today.getTime() - target.getTime()) / 86_400_000)
   if (diff === 0) return 'Today'
   if (diff === 1) return 'Yesterday'
-  if (diff < 7) return target.toLocaleDateString('en-US', { weekday: 'long' })
-  return target.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  if (diff < 7) return target.toLocaleDateString('en-GB', { weekday: 'long' })
+  return target.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
 }
 
 function timeLabel(dateStr: string): string {

@@ -109,6 +109,7 @@ async function installMocks(page: Page, sc: Scenario) {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
     if (url.includes('/api/v1/onboarding')) return json(route, documentFor(sc))
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       calls.subscription += 1
       return json(route, NEEDS_PLAN_SUB)

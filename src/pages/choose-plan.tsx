@@ -39,8 +39,12 @@ import { AuthShell } from '../components/auth-shell'
 import { BillingInfoStep } from '../components/billing/BillingInfoStep'
 import { TrialMethodPicker, TrialPlanPicker } from '../components/trial-plan-picker'
 import { TrialUnavailableNote, trialTermsLine } from '../components/no-card-trial'
+import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
+import { useCanBuy } from '../hooks/use-can-buy'
+import { holdsWebPlan, purchaseGate, purchaseGateLine } from '../lib/can-buy'
+import { formatMoneyCents } from '../lib/billing/money'
 import { useStartNoCardTrial } from '../hooks/use-start-no-card-trial'
-import { TRIAL_ALREADY_USED_COPY, cardTrialMethodsPhrase, cardTrialView, effectiveCardMethod, effectiveTrialDays, startTrialErrorCopy, trialOfferView } from '../lib/no-card-trial'
+import { TRIAL_ALREADY_USED_COPY, cardTrialMethodsPhrase, cardTrialView, effectiveCardMethod, effectiveTrialDays, noCardTrialStatus, startTrialErrorCopy, trialOfferView } from '../lib/no-card-trial'
 import { useToast } from '../components/toast'
 import { useAuth } from '../lib/auth-context'
 import { useDriveData } from '../lib/drive-data-context'
@@ -57,7 +61,7 @@ import {
   type Subscription,
   type ZeroPriceActivation,
 } from '../lib/api'
-import { resolveAccountState, PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { resolveAccountState, PAID_CHECKOUT_PATH, payNowPath } from '../lib/account-state'
 import { resolveHasUsedTrial } from '../lib/trial-eligibility'
 import {
   clearPlanIntent,
@@ -73,6 +77,7 @@ import {
   setPendingCheckout,
 } from '../lib/pending-checkout'
 import {
+  CARD_TRIAL_CAP_LABEL,
   DEFAULT_TRIAL_PLAN,
   buildTrialPlanOptions,
   choosePlanEntry,
@@ -127,6 +132,14 @@ export function ChoosePlan() {
   // Task 1837: the server says when the card / iDEAL trial is open BESIDE the no-card one.
   const cardTrial = cardTrialView(accountDocument)
   const startNoCardTrial = useStartNoCardTrial()
+  // Everything sold here is a first purchase, the card trial included: only when the server says so.
+  // A Free plan we granted counts as no plan: a purchase replaces it.
+  const { access, checking, recheck } = useCanBuy()
+  const grantedFree =
+    (sub?.plan ?? 'free') === 'free' && holdsWebPlan(sub, access, noCardTrialStatus(accountDocument) !== null)
+  const gate = purchaseGate(access, grantedFree)
+  const mayBuy = gate === 'open'
+  const gateNotice = <PurchaseGateNotice gate={gate} checking={checking} onRetry={recheck} />
   const [noCardBusy, setNoCardBusy] = useState(false)
   const [noCardError, setNoCardError] = useState('')
 
@@ -189,7 +202,9 @@ export function ChoosePlan() {
         hasTrialIntent,
       })
       if (entry.kind === 'redirect') {
-        navigate(entry.to, { replace: true })
+        // Sent on to a normal purchase: the plan in the address goes along.
+        const picked = toTrialPlan(searchParams.get('plan'))
+        navigate(entry.to === PAID_CHECKOUT_PATH && picked ? payNowPath(picked, initialIntent?.cycle ?? 'monthly') : entry.to, { replace: true })
         return
       }
       setStep(entry.kind === 'reconcile' ? 'reconcile' : 'pick')
@@ -205,7 +220,7 @@ export function ChoosePlan() {
       (fresh) => decide(hasServerTrialEvidence(fresh)),
       () => decide(false),
     )
-  }, [sub, returned, fromBilling, navigate])
+  }, [sub, returned, fromBilling, navigate, searchParams, initialIntent])
 
   // ── Return reconcile ───────────────────────────────────────────────────
   const [reconcile, setReconcile] = useState<ReconcileState>({ kind: 'checking' })
@@ -244,7 +259,7 @@ export function ChoosePlan() {
       showToast({
         icon: 'check',
         title: 'Your free trial has started',
-        description: `${days} days of full access. Your files are encrypted before they leave this device.`,
+        description: `${days} days, up to ${CARD_TRIAL_CAP_LABEL}. Your full storage starts with the first payment.`,
       })
       navigate('/', { replace: true })
     },
@@ -350,7 +365,7 @@ export function ChoosePlan() {
           showToast({
             icon: 'x',
             title: 'Could not activate the plan',
-            description: err instanceof Error ? err.message : 'Please try again.',
+            description: userFriendlyError(err),
             danger: true,
           })
         })
@@ -400,6 +415,8 @@ export function ChoosePlan() {
   )
 
   const startCheckout = useCallback(async () => {
+    const refusal = purchaseGateLine(gate)
+    if (refusal !== null) throw new Error(refusal)
     try {
       const res = await startTrialCheckout({ plan, billing_cycle: cycle, method }, cardTrial?.checkoutEndpoint ?? undefined)
       if (res.activated) {
@@ -419,7 +436,7 @@ export function ChoosePlan() {
           title: 'No free trial for this account',
           description: TRIAL_ALREADY_USED_COPY,
         })
-        navigate(PAID_CHECKOUT_PATH, { replace: true })
+        navigate(payNowPath(plan, cycle), { replace: true })
         return
       }
       if (kind === 'has_plan') {
@@ -432,16 +449,18 @@ export function ChoosePlan() {
         // BillingInfoStep just saved it; surface inline and let them re-submit.
         throw new Error('Add your billing details to start the trial.')
       }
-      // Re-throw so BillingInfoStep shows it inline and resets its button.
-      throw new Error(userFriendlyError(err))
+      // Re-throw so BillingInfoStep words it inline and resets its button.
+      throw err
     }
-  }, [plan, cycle, method, cardTrial?.checkoutEndpoint, sub, showToast, navigate, refreshPlanDetails, finishZeroActivation])
+  }, [gate, plan, cycle, method, cardTrial?.checkoutEndpoint, sub, showToast, navigate, refreshPlanDetails, finishZeroActivation])
 
   // Paid checkout for the selected plan + cycle — the path for a card / bank
   // account that already had a trial. Same request + pending intent as every
   // other plan purchase; Mollie returns to /billing?upgraded=true (open to a
   // needs_plan account), where the existing reconcile confirms it.
   const startPaidCheckout = useCallback(async () => {
+    const refusal = purchaseGateLine(gate)
+    if (refusal !== null) throw new Error(refusal)
     try {
       const res = await createCheckoutSession({ plan, billing_cycle: cycle })
       if (res.activated) {
@@ -454,9 +473,9 @@ export function ChoosePlan() {
       if (classifyTrialCheckoutError(err) === 'billing_profile') {
         throw new Error('Add your billing details to subscribe.')
       }
-      throw new Error(userFriendlyError(err))
+      throw err
     }
-  }, [plan, cycle, sub, finishZeroActivation])
+  }, [gate, plan, cycle, sub, finishZeroActivation])
 
   /** The card path of the chooser: a €0 plan activates directly, anything else goes on to billing details. */
   function continueWithCard() {
@@ -468,7 +487,7 @@ export function ChoosePlan() {
           showToast({
             icon: 'x',
             title: 'Could not activate the plan',
-            description: err instanceof Error ? err.message : 'Please try again.',
+            description: userFriendlyError(err),
             danger: true,
           })
         })
@@ -494,7 +513,7 @@ export function ChoosePlan() {
   }
 
   const chargeDate = trialChargeDate(trialDays)
-  const todayLabel = zeroPrice ? '€0.00' : method === 'ideal' ? '€0.01' : '€0.00'
+  const todayLabel = formatMoneyCents(!zeroPrice && method === 'ideal' ? 1 : 0)
   const todayCaption = zeroPrice
     ? 'Nothing is charged — this plan is free right now'
     : method === 'ideal'
@@ -615,27 +634,49 @@ export function ChoosePlan() {
             <span className="font-mono text-ink">{trialPriceLabel(price, cycle)}</span>
             <span className="text-ink-3 text-[12px]">· charged today, cancel any time</span>
           </div>
-          <BBButton
-            variant="amber"
-            size="lg"
-            className="w-full justify-center mt-3"
-            onClick={subscribeNow}
-            data-testid="choose-plan-subscribe"
-          >
-            Subscribe to {selected.name}
-            <Icon name="chevron-right" size={13} className="ml-1" />
-          </BBButton>
-          <BBButton
-            variant="ghost"
-            size="lg"
-            className="w-full justify-center mt-2"
-            onClick={tryAgain}
-            data-testid="choose-plan-other-method"
-          >
-            Use a different payment method
-          </BBButton>
+          {mayBuy ? (
+            <>
+              <BBButton
+                variant="amber"
+                size="lg"
+                className="w-full justify-center mt-3"
+                onClick={subscribeNow}
+                data-testid="choose-plan-subscribe"
+              >
+                Subscribe to {selected.name}
+                <Icon name="chevron-right" size={13} className="ml-1" />
+              </BBButton>
+              <BBButton
+                variant="ghost"
+                size="lg"
+                className="w-full justify-center mt-2"
+                onClick={tryAgain}
+                data-testid="choose-plan-other-method"
+              >
+                Use a different payment method
+              </BBButton>
+            </>
+          ) : (
+            <div className="mt-3">{gateNotice}</div>
+          )}
           {footer}
         </div>
+      </AuthShell>
+    )
+  }
+
+  if (step === 'billing' && !mayBuy) {
+    return (
+      <AuthShell wide title="Billing details" hideTrust>
+        {gateNotice}
+        <button
+          type="button"
+          className="mt-3 text-[12.5px] text-ink-3 hover:text-ink cursor-pointer"
+          onClick={() => setStep('pick')}
+        >
+          Back to the plans
+        </button>
+        {footer}
       </AuthShell>
     )
   }
@@ -697,7 +738,7 @@ export function ChoosePlan() {
           onProceed={startCheckout}
           onBack={() => setStep('pick')}
           proceedLabel={startTrialLabel(trialDays)}
-          summaryNote={`First charged on ${chargeDate}, after your ${trialDays}-day trial. Cancel any time before and nothing is charged.`}
+          summaryNote={`First charged on ${chargeDate}, after your ${trialDays}-day trial. Your trial holds up to ${CARD_TRIAL_CAP_LABEL}; your full storage starts with that payment. Cancel any time before and nothing is charged.`}
           footnote={
             method === 'ideal'
               ? 'Next: iDEAL at Mollie. €0.01 verifies your account and is refunded automatically.'
@@ -740,21 +781,25 @@ export function ChoosePlan() {
               <p className="text-[11.5px] text-ink-2 leading-relaxed" data-testid="card-trial-terms">
                 {zeroPrice
                   ? `${selected.name} costs €0 right now. It activates immediately, with no payment method and no trial period.`
-                  : `${days}-day free trial with ${cardTrialMethodsPhrase(cardTrial.methods)}. Nothing is charged today. From ${trialChargeDate(days)} it is ${trialPriceLabel(price, cycle)}, unless you cancel before then.`}
+                  : `${days}-day free trial with ${cardTrialMethodsPhrase(cardTrial.methods)}. Up to ${CARD_TRIAL_CAP_LABEL} during the trial. Nothing is charged today. From ${trialChargeDate(days)} it is ${trialPriceLabel(price, cycle)}, unless you cancel before then.`}
               </p>
-              <BBButton
-                variant="amber"
-                size="lg"
-                className="w-full justify-center"
-                data-testid="choose-plan-continue"
-                disabled={activating}
-                onClick={continueWithCard}
-              >
-                {cardLabel}
-                <Icon name="chevron-right" size={13} className="ml-1" />
-              </BBButton>
-              {!zeroPrice && (
-                <p className="text-[11px] text-ink-4 text-center -mt-2">
+              {mayBuy ? (
+                <BBButton
+                  variant="amber"
+                  size="lg"
+                  className="w-full justify-center"
+                  data-testid="choose-plan-continue"
+                  disabled={activating}
+                  onClick={continueWithCard}
+                >
+                  {cardLabel}
+                  <Icon name="chevron-right" size={13} className="ml-1" />
+                </BBButton>
+              ) : (
+                gateNotice
+              )}
+              {!zeroPrice && mayBuy && (
+                <p className="text-[11px] text-ink-3 text-center -mt-2">
                   Next: billing details, then {method === 'ideal' ? 'iDEAL' : 'your card'} at Mollie.
                 </p>
               )}
@@ -795,12 +840,16 @@ export function ChoosePlan() {
             <TrialUnavailableNote offer={trialOffer} showPlansLink={false} />
           )}
 
-          <div className="border-t border-line pt-3.5 flex items-center justify-between gap-3 text-[12.5px] text-ink-3">
-            <span>Ready to pay instead? Plans start with a normal checkout.</span>
-            <Link to={PAID_CHECKOUT_PATH} className="font-medium text-amber-deep hover:underline" data-testid="choose-plan-subscribe-now">
-              Subscribe now
-            </Link>
-          </div>
+          {mayBuy ? (
+            <div className="border-t border-line pt-3.5 flex items-center justify-between gap-3 text-[12.5px] text-ink-3">
+              <span>Ready to pay instead? Plans start with a normal checkout.</span>
+              <Link to={payNowPath(plan, cycle)} className="font-medium text-amber-deep hover:underline" data-testid="choose-plan-subscribe-now">
+                Subscribe now
+              </Link>
+            </div>
+          ) : (
+            !cardTrial && gateNotice
+          )}
         </div>
         {footer}
       </AuthShell>
@@ -827,13 +876,15 @@ export function ChoosePlan() {
         {knownBlockReason && (
           <div className="rounded-md border border-line bg-paper-2 px-3.5 py-3" data-testid="choose-plan-block-note">
             <p className="text-[12.5px] text-ink-2 leading-relaxed">{trialBlockedCopy(knownBlockReason)}</p>
-            <button
-              type="button"
-              onClick={subscribeNow}
-              className="mt-1.5 text-[12.5px] font-medium text-amber-deep hover:underline cursor-pointer"
-            >
-              Subscribe to {selected.name} now
-            </button>
+            {mayBuy && (
+              <button
+                type="button"
+                onClick={subscribeNow}
+                className="mt-1.5 text-[12.5px] font-medium text-amber-deep hover:underline cursor-pointer"
+              >
+                Subscribe to {selected.name} now
+              </button>
+            )}
           </div>
         )}
         <TrialPlanPicker
@@ -862,7 +913,7 @@ export function ChoosePlan() {
             {selected.name} · {selected.storageLabel} ·{' '}
             {zeroPrice
               ? 'no payment needed while this plan stays free'
-              : 'charged automatically unless you cancel'}
+              : `up to ${CARD_TRIAL_CAP_LABEL} until then, charged automatically unless you cancel`}
             {cycle === 'yearly' && ` · ${formatEur(Math.round((price / 12) * 100) / 100)}/month equivalent`}
           </div>
         </div>
@@ -884,22 +935,28 @@ export function ChoosePlan() {
           </div>
         )}
 
-        <BBButton
-          variant="amber"
-          size="lg"
-          className="w-full justify-center"
-          data-testid="choose-plan-continue"
-          disabled={activating}
-          onClick={continueWithCard}
-        >
-          {zeroPrice ? 'Activate plan' : 'Continue'}
-          <Icon name="chevron-right" size={13} className="ml-1" />
-        </BBButton>
-        <p className="text-[11px] text-ink-4 text-center -mt-2.5">
-          {zeroPrice
-            ? 'Next: nothing else — this plan is free right now.'
-            : `Next: billing details, then ${method === 'ideal' ? 'iDEAL' : 'your card'} at Mollie.`}
-        </p>
+        {mayBuy ? (
+          <>
+            <BBButton
+              variant="amber"
+              size="lg"
+              className="w-full justify-center"
+              data-testid="choose-plan-continue"
+              disabled={activating}
+              onClick={continueWithCard}
+            >
+              {zeroPrice ? 'Activate plan' : 'Continue'}
+              <Icon name="chevron-right" size={13} className="ml-1" />
+            </BBButton>
+            <p className="text-[11px] text-ink-3 text-center -mt-2.5">
+              {zeroPrice
+                ? 'Next: nothing else — this plan is free right now.'
+                : `Next: billing details, then ${method === 'ideal' ? 'iDEAL' : 'your card'} at Mollie.`}
+            </p>
+          </>
+        ) : (
+          gateNotice
+        )}
       </div>
       {footer}
     </AuthShell>

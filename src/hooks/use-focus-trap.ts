@@ -8,10 +8,15 @@ const FOCUSABLE =
  * Traps focus within a container when `active` is true.
  * On activation, moves focus to the first focusable element, unless a field inside already has it.
  * On deactivation, returns focus to whatever was focused before.
+ * `onEscape`: closes the dialog; leave it out where Escape must do nothing.
  */
-export function useFocusTrap<T extends HTMLElement>(active: boolean) {
+export function useFocusTrap<T extends HTMLElement>(active: boolean, onEscape?: () => void) {
   const containerRef = useRef<T>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const onEscapeRef = useRef(onEscape)
+  useEffect(() => {
+    onEscapeRef.current = onEscape
+  })
 
   useEffect(() => {
     if (!active) return
@@ -31,6 +36,10 @@ export function useFocusTrap<T extends HTMLElement>(active: boolean) {
     })
 
     function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        onEscapeRef.current?.()
+        return
+      }
       if (e.key !== 'Tab' || !container) return
 
       const focusable = Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE))

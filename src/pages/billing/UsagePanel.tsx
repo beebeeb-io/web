@@ -8,8 +8,8 @@
  * copies drifting apart.
  */
 
-import { formatCentsAsEur } from '../../lib/billing/money'
-import { formatStorageSI } from '../../lib/format'
+import { formatMoneyCents } from '../../lib/billing/money'
+import { formatSize } from '../../lib/format'
 import { AnimatedProgress, MeterBar } from './ui'
 
 interface UsageMetersProps {
@@ -32,6 +32,10 @@ interface UsageProgressProps {
   readonly baseTb: number
   readonly canAddStorage: boolean
   readonly noCardTrial: boolean
+  /** The plan can hold extra storage, but not right now: why, and what to do. */
+  readonly storageBlockedLine?: string | null
+  /** Set while a card trial still has its storage cap: what lifts it. */
+  readonly trialCapLine?: string | null
 }
 
 export type UsagePanelProps = UsageMetersProps | UsageProgressProps
@@ -56,8 +60,8 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
       <div className="flex items-baseline justify-between mb-2">
         <span className="text-[13px] text-ink-2">Storage</span>
         <span className="font-mono text-[13px] font-semibold">
-          {formatStorageSI(usedBytes)}
-          <span className="text-ink-3 font-normal"> / {formatStorageSI(totalStorageBytes)}</span>
+          {formatSize(usedBytes)}
+          <span className="text-ink-3 font-normal"> / {formatSize(totalStorageBytes)}</span>
         </span>
       </div>
       <MeterBar percent={usedPercent} usagePercent={usedPercent} />
@@ -72,11 +76,11 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
           </div>
           <MeterBar percent={100} variant="secondary" />
           {/* Server-truth per-TB price (task 1064, D4) — was a hard-coded
-              "EUR 10.99" literal that could drift from what Mollie actually
+              "€10.99" literal that could drift from what Mollie actually
               bills; reuses the same `addonPerTbCents` breakdown computed
               above from the server's `addon_per_tb_cents` (task 0947). */}
-          <div className="font-mono text-[11px] text-ink-4 mt-1.5">
-            EUR {formatCentsAsEur(addonPerTbCents)} / extra TB · billed {billingCycle === 'yearly' ? 'annually' : 'monthly'}
+          <div className="font-mono text-[11px] text-ink-3 mt-1.5">
+            {formatMoneyCents(addonPerTbCents)} / extra TB / {billingCycle === 'yearly' ? 'year' : 'month'} · billed {billingCycle === 'yearly' ? 'annually' : 'monthly'}
           </div>
         </>
       )}
@@ -85,19 +89,19 @@ function UsageMeters({ usedBytes, totalStorageBytes, usedPercent, extraTb, addon
 }
 
 /** Change-plan card: one animated bar, base/extra split, over-quota nudge. */
-function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial }: UsageProgressProps) {
+function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, baseTb, canAddStorage, noCardTrial, storageBlockedLine, trialCapLine }: UsageProgressProps) {
   return (
     <div className="mb-4">
       <div className="flex items-baseline justify-between mb-2">
         <div className="text-[11px] text-ink-4 font-medium">Storage</div>
         <div className="font-mono text-sm font-semibold">
-          {formatStorageSI(usedBytes)}
-          <span className="text-ink-3 font-normal"> / {formatStorageSI(totalStorageBytes)}</span>
+          {formatSize(usedBytes)}
+          <span className="text-ink-3 font-normal"> / {formatSize(totalStorageBytes)}</span>
         </div>
       </div>
       {extraTb > 0 && (
         <div className="text-[11px] text-ink-3 mb-1.5">
-          {formatStorageSI(baseTb * 1_000_000_000_000)} base + {formatStorageSI(extraTb * 1_000_000_000_000)} extra
+          {formatSize(baseTb * 1_000_000_000_000)} base + {formatSize(extraTb * 1_000_000_000_000)} extra
         </div>
       )}
       <AnimatedProgress percent={usedPercent} />
@@ -105,9 +109,13 @@ function UsageProgress({ usedBytes, totalStorageBytes, usedPercent, extraTb, bas
         <div className="text-[11px] text-red mt-1.5">
           {noCardTrial
             ? 'Your trial is almost full. Choose a plan to store more.'
+            : trialCapLine
+            ? trialCapLine
             : canAddStorage
             ? 'Storage almost full. Add more storage below.'
-            : 'Storage almost full. Consider upgrading your plan.'}
+            : storageBlockedLine
+            ? `Storage almost full. ${storageBlockedLine}`
+            : 'Storage almost full. Delete files or choose a larger plan.'}
         </div>
       )}
     </div>

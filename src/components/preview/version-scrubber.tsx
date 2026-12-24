@@ -34,7 +34,7 @@ function shortDate(dateStr: string): string {
   if (diffHours < 24) return `${diffHours}h`
   const diffDays = Math.floor(diffHours / 24)
   if (diffDays < 7) return `${diffDays}d`
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
 }
 
 export function VersionScrubber({
@@ -80,7 +80,7 @@ export function VersionScrubber({
                   type="button"
                   onClick={() => onSelect(isCurrent ? null : v.id)}
                   className="group relative flex flex-col items-center gap-0.5"
-                  title={`v${v.version_number} · ${new Date(v.created_at).toLocaleString()}`}
+                  title={`v${v.version_number} · ${new Date(v.created_at).toLocaleString('en-GB')}`}
                 >
                   <span
                     className={`block rounded-full border transition-all ${

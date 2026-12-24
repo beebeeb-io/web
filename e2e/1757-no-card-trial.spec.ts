@@ -377,7 +377,7 @@ test('SUBSCRIBE — a trial without a card subscribes at checkout (mock Mollie):
   await page.getByLabel('Street and house number').fill('Hoofdstraat 1')
   await page.getByLabel('Postal code').fill('6602 AB')
   await page.getByLabel('City').fill('Wijchen')
-  await page.getByRole('button', { name: 'Continue to payment' }).click()
+  await page.getByRole('button', { name: 'Confirm your card' }).click()
   await page.waitForURL(/\/dev\/mock-mollie\/checkout\//, { timeout: 30_000 })
   await expect(page.getByTestId('mock-mollie-checkout')).toBeVisible()
   await page.getByTestId('mock-mollie-pay').click()

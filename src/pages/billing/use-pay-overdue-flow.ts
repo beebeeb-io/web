@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { getSubscription, payOverdue } from '../../lib/api'
+import { ApiError, getSubscription, payOverdue } from '../../lib/api'
 import {
   confirmIntentAction,
   CONFIRM_PAYMENT_PARAM,
@@ -136,6 +136,22 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
       if (!url) throw new Error('The payment page could not be opened. Please try again.')
       window.location.href = url
     } catch (err) {
+      // Already paid, while this page was behind: show the plan as it is now.
+      if (err instanceof ApiError && err.code === 'nothing_overdue') {
+        setConfirmOverdueIntent(false)
+        setPayOverdueReturn(null)
+        showToast({ icon: 'info', title: 'There is no open amount any more.' })
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        refreshPlanDetails()
+        void loadData()
+        setPayOverdueLoading(false)
+        return
+      }
+      if (err instanceof ApiError && err.code === 'payment_pending') {
+        showToast({ icon: 'clock', title: 'A payment is being processed', description: err.message })
+        setPayOverdueLoading(false)
+        return
+      }
       showToast({
         icon: 'x',
         title: 'Could not start payment',

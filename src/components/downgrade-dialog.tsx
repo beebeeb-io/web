@@ -7,7 +7,8 @@ import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { downgradePlan } from '../lib/api'
 import { PLAN_META } from '../lib/plan-constants'
-import { formatStorageSI } from '../lib/format'
+import { formatMoneyCents } from '../lib/billing/money'
+import { formatSize } from '../lib/format'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface DowngradeDialogProps {
@@ -15,6 +16,13 @@ interface DowngradeDialogProps {
   targetPlan: string
   currentUsageBytes: number
   effectiveDate: string | null
+  /** What the lower plan costs per billing cycle and holds, from the plan list the page loaded. */
+  targetPriceCents: number
+  targetQuotaBytes: number
+  interval: 'month' | 'year'
+  /** All storage of the account now, extra storage included. */
+  currentTotalBytes: number
+  extraStorageTb: number
   // Task 1057 — DOWNGRADES ARE NEVER GATED. The plan-change rate-limit props
   // (planChanges*/canChangePlan/cooldownUntil) were removed: a downgrade is
   // always allowed and applies at the next renewal. The upgrade cap is a
@@ -29,19 +37,25 @@ export function DowngradeDialog({
   targetPlan,
   currentUsageBytes,
   effectiveDate,
+  targetPriceCents,
+  targetQuotaBytes,
+  interval,
+  currentTotalBytes,
+  extraStorageTb,
   open,
   onClose,
   onSuccess,
 }: DowngradeDialogProps) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, () => {
+    if (!loading) onClose()
+  })
   const { showToast } = useToast()
   const navigate = useNavigate()
 
   const targetMeta = PLAN_META[targetPlan] ?? PLAN_META.free
   const currentMeta = PLAN_META[currentPlan] ?? PLAN_META.free
-  const targetQuotaBytes = targetMeta.storageGB * 1_000_000_000
   // Task 1061 (WP-C, decision 2): a downgrade below current usage is BLOCKED,
   // not scheduled with a 60-day grace + auto-delete. `isOverQuota` now drives a
   // hard blocking state — there is no path to confirm this switch until the
@@ -78,7 +92,7 @@ export function DowngradeDialog({
       <div className="absolute inset-0 bg-ink/40" onClick={onClose} />
 
       <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Switch to ${targetMeta.label}`}
-        className="relative w-[520px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
+        className="relative w-full max-w-[520px] mx-4 max-h-[90vh] bg-paper border border-line-2 rounded-xl shadow-3 overflow-y-auto">
 
         <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line">
           <h3 className="text-base font-bold">Switch to {targetMeta.label}</h3>
@@ -107,13 +121,19 @@ export function DowngradeDialog({
             <ul className="space-y-1.5 text-[12.5px] text-ink-2">
               <li className="flex gap-2">
                 <Icon name="cloud" size={12} className="text-ink-3 mt-0.5 shrink-0" />
-                <span>{targetMeta.label} (<span className="font-mono">{formatStorageSI(targetQuotaBytes)}</span>) at <span className="font-mono">EUR {targetMeta.priceMonthly.toFixed(2)}</span>/mo</span>
+                <span>{targetMeta.label} (<span className="font-mono">{formatSize(targetQuotaBytes)}</span>) for <span className="font-mono">{formatMoneyCents(targetPriceCents)} / {interval}</span></span>
               </li>
-              {targetMeta.storageGB < currentMeta.storageGB && (
+              {targetQuotaBytes < currentTotalBytes && (
                 <li className="flex gap-2">
                   {/* arrow-up rotated 180deg used as arrow-down — arrow-down is not in the icon set */}
                   <Icon name="arrow-up" size={12} className="text-ink-3 mt-0.5 shrink-0 rotate-180" />
-                  <span>Storage reduced from {formatStorageSI(currentMeta.storageGB * 1_000_000_000)} to {formatStorageSI(targetQuotaBytes)}</span>
+                  <span>Storage goes from {formatSize(currentTotalBytes)} to {formatSize(targetQuotaBytes)}</span>
+                </li>
+              )}
+              {extraStorageTb > 0 && (
+                <li className="flex gap-2">
+                  <Icon name="clock" size={12} className="text-ink-3 mt-0.5 shrink-0" />
+                  <span>Your extra storage of {extraStorageTb} TB ends on that date</span>
                 </li>
               )}
             </ul>
@@ -128,12 +148,12 @@ export function DowngradeDialog({
                 {/* alert-triangle is not in the icon set — using info as the closest warning indicator */}
                 <Icon name="info" size={14} className="text-red shrink-0" />
                 <span className="text-[13px] font-semibold text-ink">
-                  Free up {formatStorageSI(bytesToFreeUp)} to switch to {targetMeta.label}
+                  Free up {formatSize(bytesToFreeUp)} to switch to {targetMeta.label}
                 </span>
               </div>
               <p className="text-[12.5px] text-ink-2 ml-[22px] leading-relaxed">
-                You're using {formatStorageSI(currentUsageBytes)}, but {targetMeta.label} allows{' '}
-                {formatStorageSI(targetQuotaBytes)}. We won't delete anything to make this switch fit —
+                You're using {formatSize(currentUsageBytes)}, but {targetMeta.label} allows{' '}
+                {formatSize(targetQuotaBytes)}. We won't delete anything to make this switch fit —
                 delete or move files, then try again.
               </p>
             </div>

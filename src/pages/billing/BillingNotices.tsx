@@ -13,10 +13,13 @@
 import { BBButton, Icon } from '@beebeeb/shared'
 import { cardTrialCancelCopy } from '../../lib/no-card-trial'
 import { TrialEndedCard, TrialStartCard, TrialUnavailableNote } from '../../components/no-card-trial'
-import { formatStorageSI } from '../../lib/format'
+import { PurchaseGateNotice } from '../../components/billing/purchase-gate-notice'
+import { formatSize } from '../../lib/format'
 import { PLAN_META } from '../../lib/plan-constants'
 import {
   clearPendingCheckout,
+  isReactivation,
+  startedFromActivePlan,
 } from '../../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../../lib/trial-checkout'
 import { lapsedBannerCopy, lapsedHeading } from '../../lib/account-state'
@@ -49,6 +52,7 @@ export function BillingNotices() {
     trialEnded,
     startNoCardTrial,
     sub,
+    subscribedTrial,
     portalLoading,
     payOverdueLoading,
     trialCancelConfirm,
@@ -58,7 +62,8 @@ export function BillingNotices() {
     resumeCheckoutLoading,
     convertLoading,
     showUpgraded,
-    intentMandate,
+    intentRef,
+    returnIsReactivation,
     pendingCheckout,
     setPendingCheckoutState,
     dismissUpgraded,
@@ -67,7 +72,6 @@ export function BillingNotices() {
     accountState,
     apiPlan,
     totalStorageBytes,
-    checkoutIsSepa,
     heldUntil,
     handleCancelSubscription,
     handlePayNow,
@@ -85,9 +89,17 @@ export function BillingNotices() {
     payOverdueReturn,
     setPayNowReturn,
     setPayOverdueReturn,
+    canResumeCheckout,
+    resumeReactivates,
+    billedByApple,
+    purchase,
+    purchaseChecking,
+    recheckPurchase,
   } = useBillingModel()
   return (
     <>
+        {/* Why the purchase buttons on this page are gone. */}
+        <PurchaseGateNotice gate={purchase} checking={purchaseChecking} onRetry={recheckPurchase} />
         <div role="status" aria-live="polite">
         {payOverdueReturn && (
           <div
@@ -148,19 +160,13 @@ export function BillingNotices() {
               </svg>
               <div className="flex-1">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
-                  {intentMandate === 'directdebit' ? 'Upgrade on its way' : 'Finalizing your upgrade'}
+                  {returnIsReactivation ? 'Reactivating your plan' : 'Finalizing your plan'}
                 </div>
                 <h2 className="text-xl font-bold text-ink leading-snug mb-1">
-                  {intentMandate === 'directdebit' ? 'Your SEPA debit is settling' : 'Confirming your payment'}
+                  Confirming your payment
                 </h2>
-                {/* SEPA-aware copy from the FIRST frame (task 0946, F4): the
-                    intent's mandate_method is known before any refetch, so a
-                    directdebit charge never promises "a few seconds" — SEPA
-                    debits settle over the next few days. */}
                 <p className="text-[13.5px] text-ink-2 leading-relaxed">
-                  {intentMandate === 'directdebit'
-                    ? 'Your payment was charged to your SEPA mandate. SEPA debits settle over the next few days — your upgrade activates automatically once it clears. You can safely leave this page; it updates on its own.'
-                    : 'We are confirming your payment with our processor. This usually takes a few seconds — this page updates automatically.'}
+                  We are confirming your payment with our processor. This usually takes a few seconds — this page updates automatically.
                 </p>
               </div>
             </div>
@@ -173,15 +179,27 @@ export function BillingNotices() {
               <div className="flex items-start justify-between gap-4">
                 <div className="flex-1">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-amber-deep mb-1">
-                    Upgrade complete
+                    {returnIsReactivation ? 'Plan reactivated' : sub?.status === 'trialing' || subscribedTrial ? 'Subscription confirmed' : 'Upgrade complete'}
                   </div>
                   <h2 className="text-xl font-bold text-ink leading-snug mb-1">
-                    Welcome to {meta.label}
+                    {returnIsReactivation ? <>Your {meta.label} plan is active again</> : <>Welcome to {meta.label}</>}
                   </h2>
                   <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
-                    Your vault just got bigger. You now have{' '}
-                    <span className="font-semibold text-ink">{formatStorageSI(totalStorageBytes)}</span>{' '}
-                    of encrypted storage — stored in the EU.
+                    {returnIsReactivation ? (
+                      sub?.current_period_end && <>It renews on {formatDate(sub.current_period_end)}.</>
+                    ) : sub?.status === 'trialing' || subscribedTrial ? (
+                      <>
+                        Your trial goes on
+                        {sub?.trial_ends_at && <> and the first charge is on {formatDate(sub.trial_ends_at)}</>}. Your
+                        full storage starts with that payment.
+                      </>
+                    ) : (
+                      <>
+                        Your vault just got bigger. You now have{' '}
+                        <span className="font-semibold text-ink">{formatSize(totalStorageBytes)}</span>{' '}
+                        of encrypted storage — stored in the EU.
+                      </>
+                    )}
                   </p>
                   <BBButton
                     variant="amber"
@@ -211,27 +229,52 @@ export function BillingNotices() {
           </div>
         )}
 
-        {showUpgraded && upgradeConfirm === 'unconfirmed' && (
-          <div className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
+        {showUpgraded && upgradeConfirm === 'failed' && (
+          <div role="alert" className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
-                {/* Honest "still processing" state (task 0943). The redirect return
-                    cannot tell a deferred-SEPA charge (settles in a few days) from a
-                    slow webhook, so the copy never implies failure — it says the
-                    payment is settling and the page updates itself. A SEPA-mandate
-                    sub gets the explicit "charged to your SEPA mandate" wording. */}
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 mb-1">
-                  {checkoutIsSepa ? 'Upgrade pending' : 'Still processing'}
-                </div>
+                <h2 className="text-lg font-bold text-ink leading-snug mb-1">The payment was not completed</h2>
+                <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
+                  Your plan is not reactivated.
+                  {sub?.current_period_end && (
+                    remainingDays(sub.current_period_end) > 0
+                      ? <> It is still set to end on {formatDate(sub.current_period_end)}.</>
+                      : <> It ended on {formatDate(sub.current_period_end)}.</>
+                  )}
+                </p>
+                {intentRef.current && canResumeCheckout(intentRef.current) && (
+                  <BBButton
+                    size="sm"
+                    variant="amber"
+                    disabled={resumeCheckoutLoading}
+                    onClick={() => intentRef.current && void handleResumeCheckout(intentRef.current)}
+                  >
+                    {resumeCheckoutLoading ? 'Starting checkout...' : 'Try again'}
+                  </BBButton>
+                )}
+              </div>
+              <button
+                onClick={dismissUpgraded}
+                className="text-ink-3 hover:text-ink transition-colors mt-0.5 shrink-0"
+                aria-label="Dismiss"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {showUpgraded && upgradeConfirm === 'refunded' && (
+          <div role="alert" className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1">
                 <h2 className="text-lg font-bold text-ink leading-snug mb-1">
-                  {checkoutIsSepa
-                    ? 'Your upgrade is on its way'
-                    : 'We are still confirming your payment'}
+                  {intentRef.current?.kind === 'storage'
+                    ? 'This payment could not add storage'
+                    : effectivePlan === 'free' ? 'This payment could not start a plan' : 'This payment could not change your plan'}
                 </h2>
                 <p className="text-[13.5px] text-ink-2 leading-relaxed">
-                  {checkoutIsSepa
-                    ? 'Your payment was charged to your SEPA mandate. SEPA debits settle in a few days — your upgrade activates automatically once it clears. You can safely leave this page; this updates on its own.'
-                    : 'Your payment is still settling with our processor — this can take a moment. This page updates automatically the instant it confirms, so there is nothing else you need to do.'}
+                  Your payment will be refunded.{effectivePlan === 'free' && ' You can choose a plan again on this page.'}
                 </p>
               </div>
               <button
@@ -245,72 +288,87 @@ export function BillingNotices() {
           </div>
         )}
 
-        {/* Checkout watchdog. Two distinct realities share this slot (task 0946):
-            - A SEPA-mandate charge WAS made and is settling over a few days — it
-              is NOT an abandoned checkout, so it must never say "didn't complete
-              checkout" or offer a "Continue" CTA. Honest "settling" copy only.
-            - A genuinely abandoned hosted-checkout (no SEPA charge): offer to
-              resume. Plan vs storage intent get their own copy + resume action. */}
+        {showUpgraded && upgradeConfirm === 'unconfirmed' && (
+          <div className="rounded-xl border border-line-2 bg-paper-2 px-6 py-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1">
+                {/* The return cannot tell a payment that is settling from one that was never
+                    finished, so the copy claims neither. */}
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3 mb-1">
+                  Still processing
+                </div>
+                <h2 className="text-lg font-bold text-ink leading-snug mb-1">
+                  We are still confirming your payment
+                </h2>
+                <p className="text-[13.5px] text-ink-2 leading-relaxed">
+                  If you paid, there is nothing else you need to do: this page updates once the payment is confirmed. If you did not finish paying, you can start again from this page.
+                </p>
+              </div>
+              <button
+                onClick={dismissUpgraded}
+                className="text-ink-3 hover:text-ink transition-colors mt-0.5 shrink-0"
+                aria-label="Dismiss"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Checkout watchdog: a hosted payment page was opened and nothing confirmed the payment yet,
+            so nothing here says money was taken. Offers to go on; plan and storage get their own words. */}
         {pendingCheckout && !showUpgraded && (
-          pendingCheckout.pre.mandateMethod === 'directdebit' ? (
-            <div className="flex items-center gap-3 p-3.5 bg-amber-bg border border-amber/30 rounded-lg text-sm">
-              <Icon name="clock" size={14} className="text-amber-deep shrink-0" />
-              <span className="flex-1 text-ink-2">
-                Your payment was charged to your SEPA mandate and is settling — SEPA debits clear over the next few days, and your upgrade activates automatically once it does.
-              </span>
-              <button
-                onClick={() => { clearPendingCheckout(); setPendingCheckoutState(null) }}
-                className="text-ink-3 hover:text-ink transition-colors shrink-0"
-                aria-label="Dismiss"
-              >
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-3 p-3.5 bg-amber-bg border border-amber/30 rounded-lg text-sm">
-              <Icon name="clock" size={14} className="text-amber-deep shrink-0" />
-              <span className="flex-1 text-ink-2">
-                {pendingCheckout.kind === 'storage' ? (
-                  <>You started adding storage but didn't complete checkout.</>
-                ) : pendingCheckout.kind === 'trial' ? (
-                  <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
-                ) : pendingCheckout.plan !== effectivePlan ? (
-                  <>You started upgrading to <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't complete checkout.</>
-                ) : (
-                  <>You started switching to <span className="font-semibold text-ink">{pendingCheckout.cycle}</span> billing but didn't complete checkout.</>
-                )}
-              </span>
-              {(pendingCheckout.kind === 'plan' || pendingCheckout.kind === 'trial') && (
-                <BBButton
-                  size="sm"
-                  variant="amber"
-                  disabled={resumeCheckoutLoading}
-                  onClick={() => void handleResumeCheckout(pendingCheckout)}
-                >
-                  {resumeCheckoutLoading ? 'Starting checkout...' : 'Continue'}
-                </BBButton>
+          <div className="flex flex-wrap items-center gap-3 p-3.5 bg-amber-bg border border-amber/30 rounded-lg text-sm">
+            <Icon name="clock" size={14} className="text-amber-deep shrink-0" />
+            <span className="flex-1 min-w-[16rem] text-ink-2">
+              {pendingCheckout.kind === 'storage' ? (
+                <>You started adding storage but didn't complete checkout. To finish it, choose the same amount again under Manage storage.</>
+              ) : pendingCheckout.kind === 'trial' ? (
+                <>You started a free trial of <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish adding a payment method.</>
+              ) : isReactivation(pendingCheckout) ? (
+                <>The payment to reactivate your plan is not complete yet.</>
+              ) : resumeReactivates(pendingCheckout) ? (
+                <>Your <span className="font-semibold text-ink">{meta.label}</span> plan is cancelled. Reactivate it first, then change the cycle or plan.</>
+              ) : !startedFromActivePlan(pendingCheckout) || effectivePlan === 'free' ? (
+                <>You started buying <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't finish paying.</>
+              ) : pendingCheckout.plan !== effectivePlan ? (
+                <>You started upgrading to <span className="font-semibold text-ink">{PLAN_META[pendingCheckout.plan]?.label ?? pendingCheckout.plan}</span> but didn't complete checkout.</>
+              ) : (
+                <>You started switching to <span className="font-semibold text-ink">{pendingCheckout.cycle}</span> billing but didn't complete checkout.</>
               )}
-              <button
-                onClick={() => { clearPendingCheckout(); setPendingCheckoutState(null) }}
-                className="text-ink-3 hover:text-ink transition-colors shrink-0"
-                aria-label="Dismiss"
+            </span>
+            {(pendingCheckout.kind === 'plan' || pendingCheckout.kind === 'trial') && canResumeCheckout(pendingCheckout) && (
+              <BBButton
+                size="sm"
+                variant="amber"
+                disabled={resumeCheckoutLoading}
+                onClick={() => void handleResumeCheckout(pendingCheckout)}
               >
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-          )
+                {resumeCheckoutLoading
+                  ? 'Starting checkout...'
+                  : resumeReactivates(pendingCheckout) && !isReactivation(pendingCheckout) ? `Reactivate ${meta.label}` : 'Continue'}
+              </BBButton>
+            )}
+            <button
+              onClick={() => { clearPendingCheckout(); setPendingCheckoutState(null) }}
+              className="text-ink-3 hover:text-ink transition-colors shrink-0"
+              aria-label="Dismiss"
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
         )}
 
         {/* Past due warning banner — superseded by the read-only freeze banner
             below once billing_state reaches 'read_only' (more specific, more
             honest copy + the pay-overdue CTA), so this one only shows for the
             earlier grace window (day 0 through wk3). */}
-        {sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
-          <div className="flex items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
+        {!billedByApple && sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
+          <div className="flex flex-wrap items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
             <Icon name="x" size={14} className="text-red shrink-0" />
             {confirmOverdueIntent ? (
               <>
-                <span className="flex-1" data-testid="billing-past-due-confirm-copy">
+                <span className="flex-1 min-w-[16rem]" data-testid="billing-past-due-confirm-copy">
                   {CONFIRM_OVERDUE_COPY}
                 </span>
                 <BBButton
@@ -334,12 +392,21 @@ export function BillingNotices() {
               </>
             ) : (
               <>
-                <span className="flex-1">
-                  Your last payment failed. Update your payment method to avoid losing access.
+                <span className="flex-1 min-w-[16rem]">
+                  Your last payment failed. Pay the open amount or update your payment method to avoid losing access.
                 </span>
                 <BBButton
                   size="sm"
-                  variant="danger"
+                  variant="amber"
+                  data-testid="billing-past-due-pay"
+                  onClick={() => void handlePayOverdue()}
+                  disabled={payOverdueLoading}
+                >
+                  {payOverdueLoading ? 'Redirecting...' : 'Pay open amount'}
+                </BBButton>
+                <BBButton
+                  size="sm"
+                  variant="ghost"
                   onClick={() => void handleUpdatePaymentMethod()}
                   disabled={portalLoading}
                 >
@@ -435,7 +502,7 @@ export function BillingNotices() {
                 </div>
                 <h2 className="text-lg font-bold text-ink leading-snug mb-1.5">{lapsedHeading(sub?.lapse_kind)}</h2>
                 <p className="text-[13.5px] text-ink-2 leading-relaxed mb-4">
-                  {lapsedBannerCopy(sub?.data_deletion_at, sub?.lapse_kind)} You can still browse and download everything until then.
+                  {lapsedBannerCopy(sub?.data_deletion_at, sub?.lapse_kind)} You can still browse and download everything{sub?.data_deletion_at ? ' until then' : ''}.
                 </p>
                 {view !== 'change' && (
                   <BBButton variant="amber" size="md" onClick={() => setView('change')}>
@@ -608,15 +675,17 @@ export function BillingNotices() {
                   drops to a 5 GB quota (uploads pause above that; existing files
                   stay put). Your files stay encrypted either way.
                 </p>
-                <BBButton
-                  variant="amber"
-                  size="md"
-                  onClick={() => void handleConvertTrial()}
-                  disabled={convertLoading}
-                >
-                  {convertLoading ? 'Redirecting...' : 'Add payment method'}
-                  {!convertLoading && <Icon name="chevron-right" size={13} className="ml-1.5" />}
-                </BBButton>
+                {purchase === 'open' && (
+                  <BBButton
+                    variant="amber"
+                    size="md"
+                    onClick={() => void handleConvertTrial()}
+                    disabled={convertLoading}
+                  >
+                    {convertLoading ? 'Redirecting...' : 'Add payment method'}
+                    {!convertLoading && <Icon name="chevron-right" size={13} className="ml-1.5" />}
+                  </BBButton>
+                )}
               </div>
             </div>
           </div>

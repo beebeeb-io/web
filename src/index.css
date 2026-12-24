@@ -25,6 +25,8 @@
      use --color-amber (bright) on dark ink text, which passes separately. */
   --color-amber-deep: oklch(0.52 0.14 72);
   --color-amber-bg: oklch(0.96 0.04 88);
+  /* amber text on an ink box: ink is light in dark mode, so the amber there is the deep one */
+  --color-amber-on-ink: oklch(0.82 0.17 84);
   --color-green: oklch(0.72 0.16 155);
   --color-red: oklch(0.62 0.21 25);
   --color-green-bg: oklch(0.94 0.06 155);
@@ -101,6 +103,7 @@
   /* amber: deep is lightened vs light-mode for contrast on dark paper (≈5.5:1) */
   --color-amber-deep: oklch(0.76 0.15 72);
   --color-amber-bg: oklch(0.24 0.06 82);
+  --color-amber-on-ink: oklch(0.52 0.14 72);
   --color-green: oklch(0.72 0.16 155);
   --color-red: oklch(0.65 0.21 25);
   --color-green-bg: oklch(0.22 0.04 155);

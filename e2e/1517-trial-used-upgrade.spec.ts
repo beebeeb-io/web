@@ -135,6 +135,7 @@ function installMocks(page: Page, opts: MockOpts) {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, opts.sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })
@@ -203,8 +204,8 @@ test.describe('1517 — trial-already-used accounts can upgrade', () => {
     await expect(page.getByText(/14 days free\. No card required/i)).toHaveCount(0)
 
     // The paid-upgrade CTAs must be visible instead.
-    await expect(page.getByRole('button', { name: /Upgrade to Basic/i })).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByRole('button', { name: /Explore Pro/i })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Subscribe to Basic/i })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: /Subscribe to Pro/i })).toBeVisible()
 
     await page.screenshot({ path: 'e2e/screenshots/1517-gate1a-no-trial-cta.png', fullPage: true })
   })
@@ -213,7 +214,7 @@ test.describe('1517 — trial-already-used accounts can upgrade', () => {
     const counters = await installMocks(page, { sub: FREE_SUB_TRIAL_USED })
     await bootBilling(page, '/settings/billing?view=change')
 
-    await page.getByRole('button', { name: /Upgrade to Basic/i }).click()
+    await page.getByRole('button', { name: /Subscribe to Basic/i }).click()
 
     // The paid UpgradeDialog opens (its own "Continue"/cycle-selector chrome).
     await expect(page.getByText(/Basic/i).first()).toBeVisible({ timeout: 15_000 })

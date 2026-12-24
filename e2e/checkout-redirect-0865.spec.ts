@@ -130,6 +130,7 @@ function installMocks(
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
     // ── billing ──
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       const n = counters.subscriptionGets
       counters.subscriptionGets += 1
@@ -253,7 +254,7 @@ test.describe('0865 checkout redirect + poll-confirmed success', () => {
     // softened in task 0943 so it never implies failure (a deferred-SEPA charge
     // is indistinguishable from a slow webhook on the redirect return).
     await expect(page.getByText(/Still processing/i)).toBeVisible({ timeout: 45_000 })
-    await expect(page.getByText(/still settling with our processor/i)).toBeVisible()
+    await expect(page.getByText(/If you did not finish paying, you can start again/)).toBeVisible()
     // Must NOT claim success.
     await expect(page.getByText(/Upgrade complete/i)).toHaveCount(0)
     await page.screenshot({ path: 'e2e/screenshots/0865-gate4-unconfirmed.png', fullPage: true })
@@ -293,7 +294,7 @@ test.describe('0865 checkout redirect + poll-confirmed success', () => {
     // checkout, so this clicks "Start 14-day Pro trial" — mocked above to 409
     // trial_already_used, which billing.tsx falls back to `openUpgrade` for
     // (the real behavior for a user who already used their trial).
-    await page.getByRole('button', { name: /Upgrade to Basic/i }).first().click()
+    await page.getByRole('button', { name: /Subscribe to Basic/i }).first().click()
     await expect(page.getByRole('dialog')).toBeVisible({ timeout: 10_000 })
     // The dialog opens on the billing-cycle step; "Continue" advances to
     // BillingInfoStep, which holds the "Choose your payment method on the

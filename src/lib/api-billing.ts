@@ -621,8 +621,13 @@ export async function cancelSubscription(): Promise<{ message: string; cancel_at
   return request<{ message: string; cancel_at?: string }>('/api/v1/billing/cancel', { method: 'POST' })
 }
 
-export async function reactivateSubscription(): Promise<{ message?: string; action?: string; url?: string; payment_id?: string }> {
-  return request<{ message: string }>('/api/v1/billing/reactivate', { method: 'POST' })
+/** Either the server reactivated, or it needs a new payment first and returns its hosted checkout. */
+export type ReactivateResult =
+  | { message: string; requires_payment?: false }
+  | { requires_payment: true; url: string; payment_id: string }
+
+export async function reactivateSubscription(): Promise<ReactivateResult> {
+  return request<ReactivateResult>('/api/v1/billing/reactivate', { method: 'POST' })
 }
 
 /** POST /api/v1/billing/pause — pause billing for 30, 60, or 90 days (task 0544, B3). */

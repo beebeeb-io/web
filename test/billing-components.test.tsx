@@ -8,7 +8,7 @@
 import { beforeAll, describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { invoiceRow, invoiceRowChipVariant, invoiceRowLabel, InvoiceTable } from '../src/components/billing/InvoiceTable'
-import { formatCentsAsEur, formatMoneyCents } from '../src/lib/billing/money'
+import { formatEuros, formatMoneyCents } from '../src/lib/billing/money'
 import { ensureWasm } from '../src/lib/format'
 import type { BillingInvoice, PaymentMethod } from '../src/lib/api'
 import { PaymentMethodPanel } from '../src/pages/billing/PaymentMethodPanel'
@@ -39,20 +39,19 @@ function invoice(over: Partial<BillingInvoice> & { status: string; id: string })
 }
 
 describe('billing money formatting', () => {
-  test('formatCentsAsEur keeps the old bare-EUR ladder', () => {
-    expect(formatCentsAsEur(3900)).toBe('39')
-    expect(formatCentsAsEur(3995)).toBe('39.95')
-    expect(formatCentsAsEur(0)).toBe('0')
-    expect(formatCentsAsEur(Number.NaN)).toBe('0.00')
+  test('formatEuros takes a catalog price in whole euros', () => {
+    expect(formatEuros(39.95)).toBe('€39.95')
+    expect(formatEuros(39)).toBe('€39.00')
+    expect(formatEuros(Number.NaN)).toBe('€0.00')
   })
 
-  test('formatMoneyCents equals main for EUR, USD and GBP (sign + currency)', () => {
-    expect(formatMoneyCents(3995, 'EUR')).toBe('EUR 39.95')
+  test('formatMoneyCents writes the euro sign, and the code for another currency', () => {
+    expect(formatMoneyCents(3995, 'EUR')).toBe('€39.95')
     expect(formatMoneyCents(1200, 'USD')).toBe('USD 12.00')
     expect(formatMoneyCents(0, 'GBP')).toBe('GBP 0.00')
-    expect(formatMoneyCents(-1099, 'EUR')).toBe('− EUR 10.99')
-    expect(formatMoneyCents(150, '')).toBe('EUR 1.50')
-    expect(formatMoneyCents(Number.NaN, 'EUR')).toBe('EUR 0.00')
+    expect(formatMoneyCents(-1099, 'EUR')).toBe('-€10.99')
+    expect(formatMoneyCents(150, '')).toBe('€1.50')
+    expect(formatMoneyCents(Number.NaN, 'EUR')).toBe('€0.00')
   })
 })
 
@@ -79,7 +78,7 @@ describe('InvoiceRow', () => {
     const rows = ['paid', 'open', 'void'].map((status, i) => invoiceRow(invoice({ id: String(i), status })))
     const out = html(<InvoiceTable rows={rows} downloadingId={null} onDownload={() => {}} />)
     expect(out).toContain('INV-0')
-    expect(out).toContain('EUR 39.95')
+    expect(out).toContain('€39.95')
     expect(out).toContain('Paid')
     expect(out).toContain('Open')
     expect(out).toContain('Void')
@@ -127,8 +126,8 @@ describe('PlanCard', () => {
         footer={{ kind: 'period', label: 'Renews', dateLabel: '12 Nov 2026', cancelKind: null, extra: null, paymentBrand: 'Visa', includesAddon: true }}
       />,
     )
-    expect(out).toContain('EUR 39.95 / month')
-    expect(out).toContain('Pro EUR 29 + 2 TB')
+    expect(out).toContain('€39.95 / month')
+    expect(out).toContain('Pro €29.00 + 2 TB')
     expect(out).toContain('Change plan')
     expect(out).toContain('Cancel')
     expect(out).toContain('Renews')
@@ -166,10 +165,10 @@ describe('UsagePanel', () => {
     const out = html(
       <UsagePanel variant="meters" usedBytes={1_000_000_000_000} totalStorageBytes={3_000_000_000_000} usedPercent={33} extraTb={2} addonPerTbCents={1099} billingCycle="yearly" />,
     )
-    expect(out).toContain('1.0 TB')
-    expect(out).toContain('/ 3.0 TB')
+    expect(out).toContain('1 TB')
+    expect(out).toContain('/ 3 TB')
     expect(out).toContain('+2 TB')
-    expect(out).toContain('EUR 10.99 / extra TB')
+    expect(out).toContain('€10.99 / extra TB')
     expect(out).toContain('annually')
   })
 

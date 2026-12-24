@@ -91,9 +91,13 @@ export interface TrialCapFields {
   trial_storage_cap_bytes?: number | null
 }
 
-/** True only while an active mandated trial is still capped at 25 GB (server clears the field after the first successful charge). */
+/**
+ * True while a trial is still capped (the server clears the field after the first successful charge).
+ * Somebody who subscribed during the trial is 'active', and after a failed first charge 'past_due'.
+ */
 export function isTrialCapped(sub: TrialCapFields | null | undefined): boolean {
-  return !!sub && sub.status === 'trialing' && typeof sub.trial_storage_cap_bytes === 'number' && sub.trial_storage_cap_bytes > 0
+  if (!sub || !['trialing', 'active', 'past_due'].includes(sub.status ?? '')) return false
+  return typeof sub.trial_storage_cap_bytes === 'number' && sub.trial_storage_cap_bytes > 0
 }
 
 /** "25 GB during your trial — full Pro storage after your first payment." */

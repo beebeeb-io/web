@@ -2,11 +2,13 @@
 // SECTION_MARKER_END
 import type { AuditEvent, CreateTokenParams, CreateTokenResponse, CreateWebhookResponse, PersonalAccessToken, ReferralEntry, ReferralStats, Webhook } from './api'
 import { request, ApiError } from '@beebeeb/shared'
+import type { PendingStorageFields } from './storage-change'
 
 // ─── Storage add-on endpoints ──────────────────────
 
-export interface StorageAddonState {
+export interface StorageAddonState extends PendingStorageFields {
   plan: string
+  /** What is in use now; a scheduled lowering leaves it as it is until the renewal. */
   extra_storage_tb: number
   max_storage_tb: number
   storage_addon_price_cents: number | null
@@ -19,6 +21,8 @@ export interface StorageAddonState {
    * synchronous (credit-card) applies, which grant immediately.
    */
   pending?: boolean
+  /** The server schedules a lowering for the renewal; an older one lowers at once. */
+  schedules_lowering: boolean
 }
 
 /**
@@ -56,6 +60,12 @@ export function normalizeStorageAddonState(
     effective_storage_bytes: effectiveBytes,
     // SEPA deferred-apply marker (task 0941) — pass-through, task 1706 keeps it.
     pending: raw.pending === true,
+    schedules_lowering: 'pending_extra_storage_tb' in raw,
+    pending_extra_storage_tb: typeof raw.pending_extra_storage_tb === 'number' ? raw.pending_extra_storage_tb : null,
+    pending_storage_effective_at:
+      typeof raw.pending_storage_effective_at === 'string' ? raw.pending_storage_effective_at : null,
+    pending_storage_amount_cents:
+      typeof raw.pending_storage_amount_cents === 'number' ? raw.pending_storage_amount_cents : null,
   }
 }
 
@@ -73,7 +83,8 @@ export async function getStorageAddons(): Promise<StorageAddonState | null> {
 /** Preview response for storage add-on changes */
 export interface StorageAddonPreview {
   immediate_charge_cents: number
-  credit_cents: number
+  /** The cycle the three amounts below are for; an older server leaves it out and means monthly. */
+  billing_cycle?: string
   new_monthly_total_cents: number
   base_plan_cents: number
   extra_storage_cents: number
@@ -81,6 +92,8 @@ export interface StorageAddonPreview {
   remaining_days: number
   is_upgrade: boolean
   requires_payment_method?: boolean
+  /** RFC3339: when a lowering takes effect. An older server leaves it out and lowers at once. */
+  effective_date?: string | null
 }
 
 /** POST /api/v1/billing/addons/preview — preview proration without modifying */
