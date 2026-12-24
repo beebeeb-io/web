@@ -97,7 +97,6 @@ describe('upgrade-nudge-modal.tsx "Upgrade now" persists a pre-checkout intent (
       periodEnd: '2026-11-01T00:00:00Z',
       extraStorageTb: 0,
       storageTbQuantity: 0,
-      mandateMethod: 'directdebit',
     })
 
     expect(result.url).toBe('https://checkout.mollie.test/1469-nudge')

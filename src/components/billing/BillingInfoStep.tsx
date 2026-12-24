@@ -21,6 +21,7 @@ import {
   COMPANY_REG_TYPE_OPTIONS,
   defaultRegTypeForCountry,
 } from '../../lib/countries'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 
 type BillingCycle = 'monthly' | 'yearly'
@@ -42,11 +43,6 @@ interface BillingInfoStepProps {
   summaryNote?: string
   /** Footnote under the buttons (default: the payment-method-next-step hint). */
   footnote?: string
-}
-
-/** Money formatter — integer cents → "EUR 39.95". Amounts render in mono. */
-function eur(cents: number): string {
-  return `EUR ${(cents / 100).toFixed(2)}`
 }
 
 /** VIES feedback for a cross-border B2B VAT number. `valid`/`invalid`/`unreachable`
@@ -487,7 +483,7 @@ export function BillingInfoStep({
         <div className="flex items-baseline justify-between">
           <span className="text-[12px] text-ink-2">{planName} — net</span>
           <span className="font-mono text-[13px] text-ink">
-            {eur(preview?.net_cents ?? netCentsFallback)}
+            {formatMoneyCents(preview?.net_cents ?? netCentsFallback)}
           </span>
         </div>
         <div className="flex items-baseline justify-between">
@@ -495,13 +491,13 @@ export function BillingInfoStep({
             VAT{vatRatePct != null ? ` (${vatRatePct}%)` : ''}
           </span>
           <span className="font-mono text-[13px] text-ink-3">
-            {previewLoading && !preview ? '…' : eur(preview?.vat_amount_cents ?? 0)}
+            {previewLoading && !preview ? '…' : formatMoneyCents(preview?.vat_amount_cents ?? 0)}
           </span>
         </div>
         <div className="border-t border-line pt-1.5 mt-1.5 flex items-baseline justify-between">
           <span className="text-[13px] font-semibold text-ink">Total / {interval}</span>
           <span className="font-mono text-[15px] font-bold text-ink" data-testid="vat-gross">
-            {previewLoading && !preview ? '…' : eur(grossCents)}
+            {previewLoading && !preview ? '…' : formatMoneyCents(grossCents)}
           </span>
         </div>
         {preview?.treatment === 'reverse_charge' && (

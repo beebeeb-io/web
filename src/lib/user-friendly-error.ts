@@ -15,6 +15,7 @@ import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { FILE_CHANGED_SINCE_COPY, fileChangedSince, FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
+import { isReactivateFirstCode, reactivateFirstMessage } from './checkout-same-plan'
 import { strictRefusalMessage } from './storage-regions'
 import { shareRefusalCopy, startTrialErrorCopy, trialBillingRefusalCopy } from './no-card-trial'
 
@@ -248,8 +249,8 @@ export function userFriendlyError(err: unknown): string {
     }
     if (err.code === 'quota_exceeded') {
       // Task 1605 — the 25 GB TRIAL cap (not the account's real plan quota)
-      // carries its own actionable server message ("...Pay now to unlock
-      // your full plan storage.") via the additive `is_trial_cap` flag. An
+      // carries its own server message, which names what this person can do
+      // (pay now, subscribe, or wait for the first payment), via the additive `is_trial_cap` flag. An
       // ordinary plan-quota hit keeps the existing generic copy.
       // The no-card trial's sentence ("You've reached the 6 MB trial storage cap. Subscribe to
       // unlock your full plan storage.", task 1755) is longer than the 80-character cutoff
@@ -268,15 +269,7 @@ export function userFriendlyError(err: unknown): string {
       // exact amount and target tier.
       return looksUserFriendly(err.message) ? err.message : 'Free up storage before switching to this plan.'
     }
-    if (err.code === 'billing_reset_test_mode') {
-      // Task 1518 (server PR #94) — a subscription created while Mollie was
-      // in test mode gets reset server-side; the account falls back to the
-      // free plan and has to subscribe again. The server's own message is
-      // already the exact right copy, it's just 86 chars — over
-      // SHORT_MESSAGE_MAX (80) — so it needs its own branch here instead of
-      // falling through `looksUserFriendly` into the generic fallback.
-      return err.message
-    }
+    if (isReactivateFirstCode(err.code)) return reactivateFirstMessage(err)
     if (err.code === 'already_subscribed') {
       // Task 1707 — the same-plan re-purchase guard: the server refused a
       // checkout for the exact plan+cycle the user already has active. The
@@ -286,6 +279,9 @@ export function userFriendlyError(err: unknown): string {
       return err.message || 'You already have an active subscription on this plan. Manage it in Billing.'
     }
     if (err.code === 'shared_write_unsupported') return SHARED_WRITE_REFUSED_COPY
+    // Any other coded 409 is the server saying why it refused, in its own sentence: at any length.
+    if (status === 409 && err.code && err.message) return err.message
+    if (err.message.startsWith('billing_profile_required')) return 'Add your billing details first.'
     if (status === 401) return 'Your session expired. Sign in again.'
     if (status === 403) return "You don't have permission to do that."
     if (status === 404) return 'Not found.'

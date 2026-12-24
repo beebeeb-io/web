@@ -21,6 +21,8 @@ import { forgetSentUpload, newFileThatLanded, type SentUpload } from '../lib/sen
 import { ownedItem } from '../lib/owned-item'
 import { useToast } from '../components/toast'
 import { useDriveData } from '../lib/drive-data-context'
+import { trialsClosed } from '../lib/no-card-trial'
+import { trialStillPossible } from '../lib/trial-checkout'
 import { isLikelyAlbumArtOrIcon } from '../lib/photo-library'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { useSelfHealRefetch } from '../hooks/use-self-heal-refetch'
@@ -148,9 +150,11 @@ export function Photos() {
   const { showToast } = useToast()
   // Task 1037 — needs_plan / lapsed accounts cannot upload: say so clearly.
   const { blockUpload, handlePlanError } = usePlanBlock()
-  const { planDetails } = useDriveData()
+  const { planDetails, accountDocument } = useDriveData()
   const planSlug = planDetails.subscription?.plan ?? 'free'
   const isFree = planSlug === 'free'
+  const canTryFree =
+    !!planDetails.subscription && trialStillPossible(planDetails.subscription) && !trialsClosed(accountDocument)
   const { previewFile, openPreview, closePreview } = useFilePreview()
   const [dateRange, setDateRange] = useState<(typeof DATE_RANGES)[number]>('All time')
   const [dateDropdownOpen, setDateDropdownOpen] = useState(false)
@@ -575,7 +579,7 @@ export function Photos() {
                 surface="photos"
                 targetPlan="basic"
                 heading="Photo backup needs a paid plan."
-                body="Basic gives you 200 GB of encrypted storage and full photo and video sync from the apps — start a 14-day free trial, no charge until day 15."
+                body={`Basic gives you 200 GB of encrypted storage and full photo and video sync from the apps.${canTryFree ? ' You can try it free for 14 days.' : ''}`}
                 onUpgrade={() => navigate('/pricing?plan=basic')}
               />
             </div>

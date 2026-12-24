@@ -13,7 +13,7 @@ import { NoCardTrialPlanLines } from '../../components/no-card-trial'
 import type { AccountState } from '../../lib/account-state'
 import type { NoCardTrialStatus } from '../../lib/no-card-trial'
 import type { PayNowPhase } from '../../lib/trial-pay-now'
-import { formatCentsAsEur } from '../../lib/billing/money'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { Card, SectionLabel } from './ui'
 import { UsagePanel } from './UsagePanel'
 
@@ -77,6 +77,8 @@ export interface PlanCardProps {
   readonly badge: ReactNode
   readonly noCardTrial: NoCardTrialStatus | null
   readonly price: PlanCardPrice | null
+  /** Shown in place of the amount when somebody else sets the price (Apple), or there is none (a given plan). */
+  readonly priceNote?: string | null
   /** Free and plan-less: the "5 GB encrypted storage" line. */
   readonly isFreeWithoutPlan: boolean
   readonly accountState: AccountState
@@ -85,6 +87,8 @@ export interface PlanCardProps {
   readonly allowanceLine: string
   readonly uploadsBlockedNow: boolean
   readonly canCancel: boolean
+  /** Apple manages the plan: there is nothing to change here. */
+  readonly managedElsewhere?: boolean
   readonly usage: PlanCardUsage
   readonly footer: PlanCardFooter
   readonly payNow: PlanCardPayNow
@@ -110,7 +114,7 @@ export function PlanCard(props: PlanCardProps) {
           {noCardTrial && <NoCardTrialPlanLines status={noCardTrial} testIdPrefix="billing-current-plan" />}
           {price && (
             <div className="font-mono text-[13px] text-ink-2">
-              EUR {formatCentsAsEur(price.totalCents)} / {price.interval}
+              {formatMoneyCents(price.totalCents)} / {price.interval}
               <span className="text-ink-3">
                 {' · '}billed {price.cycle === 'yearly' ? 'annually' : 'monthly'}
               </span>
@@ -120,11 +124,12 @@ export function PlanCard(props: PlanCardProps) {
                   the server's storage_addon_price_cents (not hard-coded). */}
               {price.extraTb > 0 && (
                 <div className="text-[11px] text-ink-3 mt-0.5">
-                  {price.label} EUR {formatCentsAsEur(price.baseCents)} + {price.extraTb} TB × EUR {formatCentsAsEur(price.addonPerTbCents)}/{price.interval}
+                  {price.label} {formatMoneyCents(price.baseCents)} + {price.extraTb} TB × {formatMoneyCents(price.addonPerTbCents)}/{price.interval}
                 </div>
               )}
             </div>
           )}
+          {props.priceNote && <div className="text-[13px] text-ink-3">{props.priceNote}</div>}
           {isFreeWithoutPlan && (
             <div className="text-[13px] text-ink-3">5 GB encrypted storage</div>
           )}
@@ -148,10 +153,12 @@ export function PlanCard(props: PlanCardProps) {
           )}
 
           <div className="mt-5 flex items-center gap-3">
-            <BBButton variant="amber" size="md" onClick={props.onChangePlan} data-testid="billing-choose-plan">
-              <Icon name="arrow-up" size={13} className="mr-1.5" />
-              {price === null ? 'Choose a plan' : 'Change plan'}
-            </BBButton>
+            {!props.managedElsewhere && (
+              <BBButton variant="amber" size="md" onClick={props.onChangePlan} data-testid="billing-choose-plan">
+                <Icon name="arrow-up" size={13} className="mr-1.5" />
+                {price === null && !props.priceNote ? 'Choose a plan' : 'Change plan'}
+              </BBButton>
+            )}
             {props.canCancel && (
               <button
                 className="text-[13px] text-ink-3 hover:text-red-text transition-colors disabled:opacity-50"

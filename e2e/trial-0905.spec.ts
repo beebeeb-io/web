@@ -243,6 +243,7 @@ function installMocks(page: Page, opts: { sub: unknown }) {
     }
 
     // ── billing ──
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, opts.sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })
@@ -293,7 +294,7 @@ test.describe('0905 14-day free trial — web UI (UNIT C)', () => {
     // Task 2164: the subtext is trialTermsLine — the mandate line unless the account document
     // offers the no-card trial (then "No card or iDEAL needed to start"). This spec's server has
     // no onboarding offer, so the mandate line shows.
-    await expect(page.getByText('14-day free trial. Card or iDEAL needed to start. No charge until day 15; cancel any time before.').first()).toBeVisible()
+    await expect(page.getByText('14-day free trial, up to 25 GB. Card or iDEAL needed to start. No charge until day 15; cancel any time before.').first()).toBeVisible()
     await page.screenshot({ path: 'e2e/screenshots/0905-gate1-start-trial-cta.png', fullPage: true })
   })
 
@@ -448,10 +449,10 @@ test.describe('0905 14-day free trial — web UI (UNIT C)', () => {
     const note = page.getByTestId('cycle-switch-trial-note')
     await expect(note).toBeVisible({ timeout: 10_000 })
     // Pro yearly EUR 99.00 + (EUR 10.99/mo add-on × 12 = EUR 131.88) = EUR 230.88.
-    await expect(note).toContainText('EUR 230.88')
+    await expect(note).toContainText('€230.88')
     // The base-price-only number from the P1 bug must NOT appear as the
     // first-charge figure.
-    await expect(note).not.toContainText('first charge of EUR 99.00')
+    await expect(note).not.toContainText('first charge of €99.00')
     await page.screenshot({ path: 'e2e/screenshots/1604-gate11-mandated-trial-addon-switch-note.png', fullPage: true })
   })
 })

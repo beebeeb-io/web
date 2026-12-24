@@ -9,6 +9,11 @@
  */
 
 import { BBButton, Icon } from '@beebeeb/shared'
+import { useFocusTrap } from '../../hooks/use-focus-trap'
+import { formatMoneyCents } from '../../lib/billing/money'
+import { formatSize } from '../../lib/format'
+import { previewedStorageChange, storagePriceLabel, storageTotals } from '../../lib/storage-change'
+import { formatDate } from './upgrade-plans'
 import { useBillingModel } from './model-context'
 
 export function BillingAddonDialog() {
@@ -19,9 +24,36 @@ export function BillingAddonDialog() {
     addonInstantPayLoading,
     meta,
     isSepaMandate,
+    sub,
+    baseTB,
+    currentExtraTB,
+    currentTotalStorageBytes,
+    waitingStorage,
+    schedulesLowering,
     handleConfirmStorageAddon,
     handleStorageAddonInstantPay,
   } = useBillingModel()
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(addonPreview !== null, () => {
+    if (!addonSaving && !addonInstantPayLoading) setAddonPreview(null)
+  })
+  const yearly = addonPreview?.billing_cycle === 'yearly' || addonPreview?.billing_cycle === 'annual'
+  const change = addonPreview
+    ? previewedStorageChange(addonPreview, {
+        currentTB: currentExtraTB,
+        pendingTB: waitingStorage?.pendingTB ?? null,
+        schedules: schedulesLowering,
+      })
+    : null
+  const { nowBytes, thenBytes } = storageTotals({
+    currentTotalBytes: currentTotalStorageBytes,
+    baseTB,
+    currentTB: currentExtraTB,
+    requestedTB: addonPreview?.extra_storage_tb ?? currentExtraTB,
+  })
+  const startsAt = addonPreview?.effective_date ?? waitingStorage?.effectiveAt ?? sub?.current_period_end ?? null
+  const startLabel = startsAt ? formatDate(startsAt) : 'your next renewal'
+  const scheduled = change === 'schedule' || change === 'replace'
+  const cycleWord = yearly ? 'yearly' : 'monthly'
   return (
     <>
       {/* Storage addon confirmation modal */}
@@ -35,10 +67,11 @@ export function BillingAddonDialog() {
 
           {/* Modal card */}
           <div
+            ref={focusTrapRef}
             role="dialog"
             aria-modal="true"
             aria-label={addonPreview.is_upgrade ? 'Confirm storage upgrade' : 'Confirm storage change'}
-            className="relative w-full max-w-[440px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
+            className="relative w-full max-w-[440px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 max-h-[90vh] overflow-y-auto"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-line">
@@ -56,7 +89,7 @@ export function BillingAddonDialog() {
 
             {/* Body */}
             <div className="px-5 py-5 space-y-4">
-              {/* Prorated charge / credit. SEPA mandates (task 0941) settle off-session,
+              {/* Prorated charge. SEPA mandates (task 0941) settle off-session,
                   so we drop the "IMMEDIATE CHARGE" framing — the charge is to the SEPA
                   mandate and activates in a few days (the pay-now path below activates
                   instantly). creditcard / null keep the immediate-charge copy. */}
@@ -67,7 +100,7 @@ export function BillingAddonDialog() {
                       Prorated charge
                     </div>
                     <div className="font-mono text-xl font-bold text-ink">
-                      EUR {(addonPreview.immediate_charge_cents / 100).toFixed(2)}
+                      {formatMoneyCents(addonPreview.immediate_charge_cents)}
                     </div>
                     <div className="text-[12px] text-ink-3 mt-1">
                       Charged to your SEPA Direct Debit mandate, prorated for the
@@ -82,7 +115,7 @@ export function BillingAddonDialog() {
                       Immediate charge
                     </div>
                     <div className="font-mono text-xl font-bold text-ink">
-                      EUR {(addonPreview.immediate_charge_cents / 100).toFixed(2)}
+                      {formatMoneyCents(addonPreview.immediate_charge_cents)}
                     </div>
                     <div className="text-[12px] text-ink-3 mt-1">
                       Prorated for the remaining {addonPreview.remaining_days} day{addonPreview.remaining_days !== 1 ? 's' : ''} of your billing period.
@@ -91,30 +124,45 @@ export function BillingAddonDialog() {
                 )
               )}
 
-              {!addonPreview.is_upgrade && addonPreview.credit_cents > 0 && (
-                <div className="rounded-lg bg-green/5 border border-green/20 px-4 py-3">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-green-text mb-1">
-                    Credit applied
-                  </div>
-                  <div className="font-mono text-xl font-bold text-ink">
-                    EUR {(addonPreview.credit_cents / 100).toFixed(2)}
-                  </div>
-                  <div className="text-[12px] text-ink-3 mt-1">
-                    This credit will be applied to your next invoice.
-                  </div>
-                </div>
+              {change === 'buy' && waitingStorage && (
+                <p className="text-[13px] text-ink-2">
+                  Once the extra storage is yours, the planned change to {formatSize(waitingStorage.thenBytes)} no
+                  longer happens.
+                </p>
+              )}
+
+              {scheduled && (
+                <p className="text-[13px] text-ink-2" data-testid="addon-lowering-copy">
+                  Nothing is charged now. You keep {formatSize(nowBytes)} until {startLabel}. From then on you have{' '}
+                  {formatSize(thenBytes)} for {storagePriceLabel(addonPreview.new_monthly_total_cents, yearly)}. Going
+                  back to {formatSize(nowBytes)} before then is free.
+                </p>
+              )}
+
+              {change === 'take_back' && (
+                <p className="text-[13px] text-ink-2" data-testid="addon-keep-copy">
+                  You keep {formatSize(nowBytes)}. Nothing is charged for this
+                  {waitingStorage && <>, and the planned change to {formatSize(waitingStorage.thenBytes)} is cancelled</>}.
+                </p>
+              )}
+
+              {/* Only a server that does not schedule a lowering yet. */}
+              {change === 'lower_now' && (
+                <p className="text-[13px] text-ink-2">
+                  Your extra storage stops right away. The rest of this period isn't refunded.
+                </p>
               )}
 
               {/* Breakdown */}
               <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-4">
-                  New monthly breakdown
+                  {scheduled ? `New ${cycleWord} breakdown from ${startLabel}` : change === 'take_back' ? `Your ${cycleWord} breakdown` : `New ${cycleWord} breakdown`}
                 </div>
                 <div className="rounded-lg bg-paper-2 border border-line px-4 py-3 space-y-1.5">
                   <div className="flex items-baseline justify-between">
                     <span className="text-[12px] text-ink-2">{meta.label} plan</span>
                     <span className="font-mono text-[13px] text-ink">
-                      EUR {(addonPreview.base_plan_cents / 100).toFixed(2)}
+                      {formatMoneyCents(addonPreview.base_plan_cents)}
                     </span>
                   </div>
                   <div className="flex items-baseline justify-between">
@@ -122,14 +170,16 @@ export function BillingAddonDialog() {
                       Extra storage ({addonPreview.extra_storage_tb} TB)
                     </span>
                     <span className="font-mono text-[13px] text-ink">
-                      EUR {(addonPreview.extra_storage_cents / 100).toFixed(2)}
+                      {formatMoneyCents(addonPreview.extra_storage_cents)}
                     </span>
                   </div>
                   <div className="border-t border-line pt-1.5 mt-1.5">
                     <div className="flex items-baseline justify-between">
-                      <span className="text-[13px] font-semibold text-ink">Monthly total</span>
+                      <span className="text-[13px] font-semibold text-ink">
+                        {yearly ? 'Yearly total' : 'Monthly total'}
+                      </span>
                       <span className="font-mono text-[15px] font-bold text-ink">
-                        EUR {(addonPreview.new_monthly_total_cents / 100).toFixed(2)}
+                        {formatMoneyCents(addonPreview.new_monthly_total_cents)}
                       </span>
                     </div>
                   </div>

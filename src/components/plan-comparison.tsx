@@ -1,6 +1,7 @@
 // The plan comparison table used by pricing and upgrade.
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
+import { formatEuros } from '../lib/billing/money'
 import { MARKETED_PLAN_SLUGS, PLAN_LABELS, PLAN_PRICE_LABELS, PLAN_META, PLAN_RANK, STORAGE_ADDON_EUR_PER_TB } from '../lib/plan-constants'
 
 interface PlanComparisonProps {
@@ -14,6 +15,8 @@ interface PlanComparisonProps {
    * NEVER gated.
    */
   onDowngrade?: (plan: string) => void
+  /** Why no lower plan can be chosen right now; the buttons make way for this line. */
+  downgradeBlocked?: string | null
   /**
    * UPGRADE rate-limit eligibility (task 1057). When `false`, the UPGRADE CTA is
    * disabled with a "Next upgrade available {date}" tooltip — same gate as the
@@ -27,7 +30,12 @@ interface PlanComparisonProps {
    * no plan to upgrade from, so the billing page says "Choose" (task 1842).
    */
   ctaLabel?: string
+  /** The cycle the prices are shown for: a customer who pays per year reads yearly amounts. */
+  cycle?: 'monthly' | 'yearly'
 }
+
+/** Stands for the price per extra TB, which depends on the cycle shown. */
+const ADDON_PRICE = 'addon-price'
 
 // The marketed tiers (pricing v2: Starter, Basic, Pro, Teams). Free is removed.
 // Each row carries a value per marketed slug. Teams (slug `business`) is COMING
@@ -35,12 +43,13 @@ interface PlanComparisonProps {
 // 14-day trial; Starter/Basic/Pro do.
 const features: Array<{ name: string; starter: boolean | string; basic: boolean | string; pro: boolean | string; business: boolean | string }> = [
   { name: 'Encrypted storage', starter: '100 GB', basic: '200 GB', pro: '1 TB', business: '5 TB' },
-  { name: 'Extra storage add-on', starter: false, basic: false, pro: `€${STORAGE_ADDON_EUR_PER_TB}/TB`, business: `€${STORAGE_ADDON_EUR_PER_TB}/TB` },
+  { name: 'Extra storage add-on', starter: false, basic: false, pro: ADDON_PRICE, business: ADDON_PRICE },
   { name: '14-day free trial', starter: true, basic: true, pro: true, business: false },
   { name: 'Version history', starter: '30 days', basic: '30 days', pro: '30 days', business: '30 days' },
   { name: 'Link sharing', starter: true, basic: true, pro: true, business: true },
   { name: 'Passphrase protection', starter: true, basic: true, pro: true, business: true },
-  { name: 'Priority support', starter: false, basic: false, pro: true, business: true },
+  { name: 'Beebeeb Pass, synced', starter: true, basic: true, pro: true, business: true },
+  { name: 'Support', starter: 'Email support', basic: 'Priority email support', pro: 'Priority support', business: 'Priority support' },
   { name: 'EU data residency', starter: true, basic: true, pro: true, business: true },
 ]
 
@@ -52,10 +61,16 @@ export function PlanComparisonTable({
   currentPlan,
   onUpgrade,
   onDowngrade,
+  downgradeBlocked = null,
   canUpgrade,
   upgradeNextAvailableLabel,
   ctaLabel = 'Upgrade',
+  cycle = 'monthly',
 }: PlanComparisonProps) {
+  const addonPrice = cycle === 'yearly'
+    ? `${formatEuros(STORAGE_ADDON_EUR_PER_TB * 12)}/TB a year`
+    : `${formatEuros(STORAGE_ADDON_EUR_PER_TB)}/TB a month`
+  const offersLower = plans.some((p) => !PLAN_META[p]?.comingSoon && (PLAN_RANK[p] ?? 0) < (PLAN_RANK[currentPlan] ?? 0))
   return (
     <div className="overflow-x-auto" data-testid="plan-comparison">
       <table className="w-full text-sm">
@@ -66,7 +81,7 @@ export function PlanComparisonTable({
               <th key={p} className={`text-center py-3 px-3 text-xs font-semibold ${p === currentPlan ? 'text-amber-deep' : 'text-ink'}`}>
                 {planLabels[p]}
                 {p === currentPlan && <div className="text-[10px] text-amber-deep font-normal">Current</div>}
-                <div className="font-mono text-[10px] text-ink-3 font-normal mt-0.5">{`${planPrices[p]}/mo`}</div>
+                <div className="font-mono text-[10px] text-ink-3 font-normal mt-0.5">{PLAN_META[p]?.comingSoon ? planPrices[p] : cycle === 'yearly' ? `${formatEuros(PLAN_META[p].priceYearly)}/year` : `${planPrices[p]}/mo`}</div>
               </th>
             ))}
           </tr>
@@ -76,7 +91,7 @@ export function PlanComparisonTable({
             <tr key={f.name} className="border-b border-line/50">
               <td className="py-2.5 px-3 text-ink-2 text-xs">{f.name}</td>
               {plans.map((p) => {
-                const val = f[p]
+                const val = f[p] === ADDON_PRICE ? addonPrice : f[p]
                 return (
                   <td key={p} className={`text-center py-2.5 px-3 text-xs ${p === currentPlan ? 'bg-amber-bg/20' : ''}`}>
                     {val === true ? <Icon name="check" size={14} className="text-green-text mx-auto" /> :
@@ -112,6 +127,7 @@ export function PlanComparisonTable({
               const currentRank = PLAN_RANK[currentPlan] ?? 0
               const isDowngrade = targetRank < currentRank
               if (isDowngrade) {
+                if (downgradeBlocked) return <td key={p} className="text-center py-3 px-3" />
                 // Task 1057 — downgrades are NEVER gated; always enabled.
                 return (
                   <td key={p} className="text-center py-3 px-3">
@@ -151,6 +167,13 @@ export function PlanComparisonTable({
               )
             })}
           </tr>
+          {downgradeBlocked && offersLower && (
+            <tr>
+              <td colSpan={plans.length + 1} className="pt-1 px-3 text-[12.5px] text-ink-2" data-testid="downgrade-blocked">
+                {downgradeBlocked}
+              </td>
+            </tr>
+          )}
         </tfoot>
       </table>
     </div>

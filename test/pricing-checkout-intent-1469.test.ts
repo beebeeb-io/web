@@ -97,7 +97,6 @@ describe('pricing.tsx plan-purchase button persists a pre-checkout intent (task 
       periodEnd: '2026-10-01T00:00:00Z',
       extraStorageTb: 1,
       storageTbQuantity: 1,
-      mandateMethod: 'creditcard',
     })
 
     // Sanity: the caller still gets the redirect URL back.

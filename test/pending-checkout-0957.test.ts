@@ -59,7 +59,6 @@ describe('pending-checkout intent store (task 0957)', () => {
       periodEnd: '2026-10-01T00:00:00Z',
       extraStorageTb: 2,
       storageTbQuantity: 2,
-      mandateMethod: 'directdebit',
     })
   })
 
@@ -71,7 +70,6 @@ describe('pending-checkout intent store (task 0957)', () => {
       periodEnd: undefined,
       extraStorageTb: 0,
       storageTbQuantity: 0,
-      mandateMethod: undefined,
     })
     expect(makePreState(undefined)).toEqual(makePreState(null))
   })

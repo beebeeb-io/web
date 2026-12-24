@@ -35,6 +35,11 @@ export interface LastTrial {
 export interface Subscription {
   plan: string
   billing_cycle: string
+  /**
+   * The period end at the time of a monthly/yearly switch. The new cycle has not started while
+   * `current_period_end` is still that date. Absent on a server that does not send it.
+   */
+  cycle_switched_period_end?: string | null
   seats: number
   region: string
   status: string
@@ -181,11 +186,11 @@ export interface Subscription {
   data_deletion_at?: string | null
   /**
    * Task 1814 — what ended, while `account_state` is `lapsed`: `"gift"` for the end of a
-   * free coupon period (never a trial, never asked for a payment), `"trial"` otherwise,
-   * null when the account is not lapsed. Additive; absent on older servers (treat as
-   * `"trial"`, the only lapse they had).
+   * free coupon period (never a trial, never asked for a payment), `"trial"` for a trial,
+   * `"plan"` for the end of a plan that was paid for, null when the account is not lapsed.
+   * Additive; absent on older servers (treat as `"trial"`, the only lapse they had).
    */
-  lapse_kind?: 'gift' | 'trial' | null
+  lapse_kind?: 'gift' | 'trial' | 'plan' | null
   /**
    * True when a `trialing` row already has a Mollie mandate + subscription, so
    * it is charged automatically at `trial_ends_at` (task 1037). False/absent
@@ -231,7 +236,8 @@ export interface Subscription {
    * Mollie mandate/subscription (`trial_auto_converts: true`) AND (ii) has
    * never had a successful real charge — the storage quota is capped at this
    * many bytes (25 GB) until the first payment settles, after which the
-   * server drops the cap and this reads null on the next fetch. Never set for
+   * server drops the cap and this reads null on the next fetch. Also set while
+   * `active` for somebody who subscribed during the trial, until that first charge. Never set for
    * the legacy no-card trial pattern (that one keeps the full plan quota).
    */
   trial_storage_cap_bytes?: number | null

@@ -29,6 +29,6 @@ describe('dueTodayVatCaption() — finding 2, VAT-inclusive catalog price mislab
 
   test('still carries the amount, unit, and cancel-anytime copy', () => {
     const caption = dueTodayVatCaption('monthly', 10.99)
-    expect(caption).toBe('EUR 10.99 / month incl. VAT · cancel anytime')
+    expect(caption).toBe('€10.99 / month incl. VAT · cancel anytime')
   })
 })

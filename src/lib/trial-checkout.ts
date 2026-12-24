@@ -98,9 +98,16 @@ export function trialPriceLabel(amount: number, cycle: BillingCycle): string {
   return `${formatEur(amount)}/${cycle === 'yearly' ? 'year' : 'month'}`
 }
 
+/**
+ * What a card or iDEAL trial holds until its first payment, whatever the plan
+ * (server `signup_plan::TRIAL_STORAGE_CAP_BYTES`).
+ */
+export const CARD_TRIAL_CAP_BYTES = 25_000_000_000
+export const CARD_TRIAL_CAP_LABEL = `${CARD_TRIAL_CAP_BYTES / 1_000_000_000} GB`
+
 /** The honest one-liner shown next to every trial CTA. */
 export function trialTermsCopy(days: number): string {
-  return `${days}-day free trial. Card or iDEAL needed to start. No charge until day ${days + 1}; cancel any time before.`
+  return `${days}-day free trial, up to ${CARD_TRIAL_CAP_LABEL}. Card or iDEAL needed to start. No charge until day ${days + 1}; cancel any time before.`
 }
 
 /**
@@ -215,6 +222,18 @@ export function choosePlanEntry(input: ChoosePlanEntryInput): ChoosePlanEntry {
     return eligible ? { kind: 'pick' } : { kind: 'redirect', to: PAID_CHECKOUT_PATH }
   }
   return { kind: 'redirect', to: '/' }
+}
+
+/**
+ * Whether this account can still start a trial in the chooser, as far as its subscription says.
+ * An account whose plan or trial ended ('lapsed') cannot: the chooser sends it to a normal purchase.
+ */
+export function trialStillPossible(sub: Subscription | null | undefined): boolean {
+  if (!sub) return true
+  if (sub.has_used_trial === true || sub.status === 'trialing') return false
+  const state = resolveAccountState(sub)
+  if (state === 'lapsed') return false
+  return state === 'needs_plan' || sub.status === 'cancelled' || (sub.plan ?? 'free') === 'free'
 }
 
 export type MandatePaymentStatus =

@@ -1,5 +1,5 @@
 // Plan metadata and date/price helpers shared by the billing views.
-import { formatStorageSI } from '../../lib/format'
+import { formatSize } from '../../lib/format'
 import { PLAN_META, PLAN_RANK } from '../../lib/plan-constants'
 import type { Plan } from '../../lib/api'
 
@@ -20,6 +20,12 @@ export type UpgradePlanCard = {
   features: string[]
   sortOrder: number
 }
+
+/** In place of an amount: Apple sets its own price, which we do not have. */
+export const APPLE_PRICE_NOTE = 'Billed by Apple. Your price is on your iPhone or iPad under Subscriptions.'
+
+/** In place of an amount: staff gave this plan. */
+export const GIVEN_PLAN_NOTE = 'This plan was given to you. Nothing is charged.'
 
 export const fallbackUpgradePlanIds = ['basic', 'pro', 'business'] as const
 
@@ -86,7 +92,7 @@ export function upgradeCardFromFallback(planId: (typeof fallbackUpgradePlanIds)[
     label: meta.label,
     priceMonthly: meta.priceMonthly,
     priceYearly: meta.priceYearly,
-    storageLabel: formatStorageSI(meta.storageGB * 1_000_000_000),
+    storageLabel: formatSize(meta.storageGB * 1_000_000_000),
     features: meta.features,
     sortOrder: planRank[planId] ?? fallbackSortOrder,
   }
@@ -100,7 +106,7 @@ export function upgradeCardFromPlanMeta(planId: string): UpgradePlanCard | null 
     label: meta.label,
     priceMonthly: meta.priceMonthly,
     priceYearly: meta.priceYearly,
-    storageLabel: formatStorageSI(meta.storageGB * 1_000_000_000),
+    storageLabel: formatSize(meta.storageGB * 1_000_000_000),
     features: meta.features,
     sortOrder: planRank[planId] ?? 0,
   }

@@ -119,6 +119,8 @@ export interface PaymentStatusResult {
   payment_id: string
   status: 'open' | 'pending' | 'authorized' | 'paid' | 'failed' | 'canceled' | 'expired' | 'unknown'
   converged: boolean
+  /** Only with `converged`: the server pays this payment back. Older servers do not send it. */
+  refunding?: boolean
   cached: boolean
   checked: boolean
   timed_out?: boolean

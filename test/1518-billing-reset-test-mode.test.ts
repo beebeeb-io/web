@@ -24,7 +24,7 @@ const MESSAGE =
   'Your subscription was created in test mode and has been reset. Please subscribe again.'
 
 describe('userFriendlyError() — billing_reset_test_mode (1518)', () => {
-  test('the real server message is over SHORT_MESSAGE_MAX (80) — this is why it needs an explicit code branch', () => {
+  test('the real server message is over SHORT_MESSAGE_MAX (80), the cutoff for uncoded messages', () => {
     expect(MESSAGE.length).toBeGreaterThan(80)
   })
 
@@ -34,10 +34,10 @@ describe('userFriendlyError() — billing_reset_test_mode (1518)', () => {
     expect(userFriendlyError(err)).not.toBe('Something went wrong. Try again.')
   })
 
-  test('an unrelated 409 with a long message and a different code still falls through to the generic message (no over-broad match)', () => {
+  test('every coded 409 shows the server message; another status with a long message stays generic', () => {
     const longUnrelatedMessage =
       'This is a different long conflict message that also exceeds eighty characters in length.'
-    const err = new ApiError(longUnrelatedMessage, 409, 'some_other_code')
-    expect(userFriendlyError(err)).toBe('Something went wrong. Try again.')
+    expect(userFriendlyError(new ApiError(longUnrelatedMessage, 409, 'some_other_code'))).toBe(longUnrelatedMessage)
+    expect(userFriendlyError(new ApiError(longUnrelatedMessage, 422, 'some_other_code'))).toBe('Something went wrong. Try again.')
   })
 })

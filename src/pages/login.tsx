@@ -11,6 +11,7 @@ import { TwoFactorPrompt } from '../components/two-factor-prompt'
 import { LoginProvisionBranch } from '../components/login-provision-branch'
 import { resolveSignInUnlock } from '../lib/sign-in-unlock'
 import type { ProvisionAuthMethod } from '../lib/device-provision-logic'
+import { forgetProvision, rememberProvision, wasProvisioning } from '../lib/provision-resume'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { devAutoAuth } from '../lib/dev-auth'
@@ -34,7 +35,7 @@ export { LoginProvisionBranch }
 export function Login() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { refreshUser, verify2fa } = useAuth()
+  const { user, refreshUser, verify2fa } = useAuth()
   const { unlockVault, unlockVaultWithPasskey, vaultExists, cryptoReady, cryptoError, isUnlockedFor, getResidentUserId, setMasterKeyFromPasskey, holdPasskeyProof, getMasterKey, discardStalePasswordVault, lock } = useKeys()
 
   // Task 1525: the "you already have an account" signup-exists email links
@@ -81,6 +82,11 @@ export function Login() {
     navigate('/', { replace: true })
   }, [navigate, searchParams])
 
+  const finishProvision = useCallback(() => {
+    forgetProvision()
+    navigateAfterLogin()
+  }, [navigateAfterLogin])
+
   const handleDevSkip = useCallback(async () => {
     if (!import.meta.env.DEV) return
     setDevLoading(true)
@@ -103,6 +109,14 @@ export function Login() {
   const [provisionAuthMethod, setProvisionAuthMethod] = useState<ProvisionAuthMethod>('opaque')
   // Task 1810: the sign-in just discarded a vault sealed under the previous password.
   const [provisionStaleVault, setProvisionStaleVault] = useState(false)
+  // The page was loaded again while this account was at the 12 words (a phone
+  // closes a page in the background). GuestRoute mounts this page only once the
+  // session is known, so the first render can tell.
+  const [resumeProvision, setResumeProvision] = useState(() => wasProvisioning(user?.user_id))
+  const provisioningUserId = needsProvision && provisionAuthMethod === 'opaque' ? user?.user_id : undefined
+  useEffect(() => {
+    if (provisioningUserId) rememberProvision(provisioningUserId)
+  }, [provisioningUserId])
 
   // OPAQUE KSF migration prompt (task 0548) — the server returned
   // `opaque_ksf_outdated`, meaning this account's password file was written
@@ -760,9 +774,25 @@ export function Login() {
         password={password}
         authMethod={provisionAuthMethod}
         email={email}
-        onProvisioned={navigateAfterLogin}
+        onProvisioned={finishProvision}
         staleVault={provisionStaleVault}
         passkeyCopy={passkeyCopy}
+      />
+    )
+  }
+
+  if (resumeProvision && user) {
+    return (
+      <LoginProvisionBranch
+        password=""
+        authMethod="opaque"
+        onProvisioned={finishProvision}
+        resumed={{
+          onStartOver: () => {
+            forgetProvision()
+            setResumeProvision(false)
+          },
+        }}
       />
     )
   }

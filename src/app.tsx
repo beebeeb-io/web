@@ -14,6 +14,7 @@ import { SyncProvider } from './lib/sync-context'
 import { OnboardingProvider } from './lib/onboarding-context'
 import { FEATURE_TEAMS, FEATURE_ONBOARDING_DOCUMENT } from './lib/flags'
 import { isOfficeLabsEnabled, OFFICE_ROUTE_MARKER } from './lib/office/office-labs'
+import { forgetProvision } from './lib/provision-resume'
 import { ToastProvider, useToast } from './components/toast'
 import { ErrorBoundary } from './components/error-boundary'
 import { WasmGuard } from './components/wasm-guard'
@@ -178,6 +179,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   // the normal password form, not the no-key surface.
   useEffect(() => {
     if (isUnlocked && isPostResetLockedDevice()) clearPostResetLock()
+    if (isUnlocked) forgetProvision()
   }, [isUnlocked])
 
   if (loading || !vaultChecked) return null

@@ -167,6 +167,7 @@ function installMocks(page: Page, opts: MockOpts = {}) {
       return json(route, body ?? {}, status)
     }
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) {
       const n = counters.subscriptionGets
       counters.subscriptionGets += 1

@@ -63,7 +63,7 @@ test('trialing user switches to annual: no error toast, plan card shows Yearly',
   // assert that, not just the chip.
   await page.reload()
   await waitForCryptoReady(page)
-  await expect(page.getByText(/EUR 109\.90 \/ year/).first()).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText(/€109\.90 \/ year/).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('Yearly', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('Save on your plan')).toHaveCount(0)
 })

@@ -23,6 +23,7 @@ Modules 137–177, sorted by path.
 | `preview-load-policy.ts` | LD-0001 §4 row 5 — the whole-file media cap. | — |
 | `preview.ts` | Decides whether a MIME type can be previewed in the app. | — |
 | `progress-throttle.ts` | LD-0001 PR-C review item 12 — the preview re-renders at most once per 150 ms while a whole-file transfer runs, plus on every phase change an | — |
+| `provision-resume.ts` | Remembers, for this tab only, that a sign-in had reached "Set up this device". | — |
 | `publish-anchor.ts` | Task 2275 L15, option A: the web client publishes an owner's upload key only when the destination is anchored to something the user did IN T | — |
 | `qr-crypto.ts` | ─── QR provisioning crypto ───────────────────────── Web Crypto API helpers for encrypting/decrypting master key via a 6-digit code. | — |
 | `rate-limit-backoff.ts` | Generic 429 backoff for API-origin requests (rate-limit-backoff epic, Client pause rule). | — |

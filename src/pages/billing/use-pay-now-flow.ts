@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { getPaymentStatus, getSubscription, payTrialNow, ApiError, type Subscription } from '../../lib/api'
+import { paidWithoutPlan } from '../../lib/checkout-reconcile'
 import {
   type PayNowState,
   IDLE_STATE as PAY_NOW_IDLE_STATE,
@@ -133,9 +134,13 @@ export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
     const tick = async () => {
       if (cancelled) return
       let status: string | null = null
+      let refunded = false
       try {
         if (paymentId) {
-          status = (await getPaymentStatus(paymentId)).status
+          const payment = await getPaymentStatus(paymentId)
+          // Paid but not converged: the payment method is still being checked, so the plan is not there yet.
+          status = payment.status === 'paid' && payment.converged === false ? 'pending' : payment.status
+          if (status === 'paid') refunded = paidWithoutPlan(payment, await getSubscription().catch(() => null))
         } else {
           status = (await getSubscription()).status === 'active' ? 'paid' : null
         }
@@ -148,7 +153,7 @@ export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
         setTimeout(() => { void tick() }, PAY_NOW_POLL_INTERVAL_MS)
         return
       }
-      setPayNowReturn(payNowReturnView(decision))
+      setPayNowReturn(payNowReturnView(refunded ? 'refunded' : decision))
       if (shouldClearPayNowMarker(decision)) {
         try { sessionStorage.removeItem(PAY_NOW_PAYMENT_STORAGE_KEY) } catch { /* ignore */ }
       }

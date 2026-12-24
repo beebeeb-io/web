@@ -26,10 +26,13 @@ import {
   type UploadBlockedNotice,
 } from '../lib/account-state'
 import { trialEndedStatus } from '../lib/no-card-trial'
+import { firstChargeAhead, subscribedInTrial } from '../lib/first-charge'
+import { formatDocumentDate } from '../lib/format'
 
 export function usePlanBlock() {
   const { accountState, refreshPlanDetails, accountDocument, accountStateLabel, planDetails } = useDriveData()
-  const lapseKind = planDetails.subscription?.lapse_kind
+  const subscription = planDetails.subscription
+  const lapseKind = subscription?.lapse_kind
   const { showToast } = useToast()
   const navigate = useNavigate()
 
@@ -72,7 +75,12 @@ export function usePlanBlock() {
       // quota_exceeded (413). Neither is an `account_state` value, so this
       // is a separate branch, but the same "notice + refresh, no crash into
       // the generic Upload failed toast" contract.
-      const refusal = uploadRefusalNotice(err, { noCardTrial: accountDocument?.account?.trial?.kind === 'no_card' })
+      const firstCharge = firstChargeAhead(subscription)
+      const refusal = uploadRefusalNotice(err, {
+        noCardTrial: accountDocument?.account?.trial?.kind === 'no_card',
+        subscribed: subscribedInTrial(subscription),
+        firstChargeLabel: firstCharge ? formatDocumentDate(firstCharge) : null,
+      })
       if (refusal) {
         show(refusal)
         refreshPlanDetails()
@@ -80,7 +88,7 @@ export function usePlanBlock() {
       }
       return false
     },
-    [show, refreshPlanDetails, navigate, accountDocument, lapseKind],
+    [show, refreshPlanDetails, navigate, accountDocument, lapseKind, subscription],
   )
 
   return { accountState, blockUpload, handlePlanError }

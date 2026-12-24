@@ -675,6 +675,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
             usedBytes={usage.used_bytes}
             limitBytes={usage.plan_limit_bytes}
             planSlug={contextPlanDetails.subscription?.plan}
+            subscription={contextPlanDetails.subscription}
           />
         )}
         {children}
