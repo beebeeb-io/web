@@ -324,7 +324,8 @@ export async function abandonUpload(fileId: string): Promise<UploadAbandonRespon
 /**
  * True when this account's upload session is still open. The server renews its
  * lease with the same call; a finished, swept or unknown session answers 404 or
- * 409, and any other error is no answer and is thrown.
+ * 409, one in somebody else's folder is ended by this call and answers 403
+ * `shared_write_unsupported`, and any other error is no answer and is thrown.
  */
 export async function uploadSessionIsOpen(uploadSessionId: string): Promise<boolean> {
   try {
@@ -334,7 +335,7 @@ export async function uploadSessionIsOpen(uploadSessionId: string): Promise<bool
     })
     return true
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 409)) return false
+    if (err instanceof ApiError && (err.status === 404 || err.status === 409 || err.code === 'shared_write_unsupported')) return false
     throw err
   }
 }
