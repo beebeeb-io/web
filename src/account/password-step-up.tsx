@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ApiError, BBButton, BBInput, Icon, IncorrectPasswordError, SessionTooOldForConfirmationError } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
+import { useSignInSwitch } from '../lib/sign-in-switch'
 import { confirmPassword } from './confirm'
 
 interface Props {
@@ -18,6 +19,7 @@ export function PasswordStepUp({ open, onConfirmed, onClose, description, submit
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const switchOn = useSignInSwitch() === 'on'
 
   useEffect(() => {
     if (!open) return
@@ -41,7 +43,7 @@ export function PasswordStepUp({ open, onConfirmed, onClose, description, submit
         setError('For security, sign out and sign in again first.')
       } else if (err instanceof IncorrectPasswordError) {
         setError('Incorrect password')
-      } else if (err instanceof ApiError && err.status === 429) {
+      } else if (switchOn && err instanceof ApiError && err.status === 429) {
         setError('Too many attempts. Wait a minute and try again.')
       } else {
         setError('Could not confirm your identity. Try again.')

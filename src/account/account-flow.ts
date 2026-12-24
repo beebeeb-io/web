@@ -1,6 +1,7 @@
 // Core's AccountFlow for /password, /email and /passkeys: each flow asks for HTTP steps with the
 // held key handle; the steps are performed here and core's stable error codes are passed on.
 import { AccountFlow, WasmBreachCheck, passkeyPrfEvalInput } from 'beebeeb-wasm-account'
+import { ApiError } from '@beebeeb/shared'
 import { toBase64, zeroize } from '../lib/crypto/helpers'
 import {
   credentialToRegistrationJSON,
@@ -56,12 +57,14 @@ async function followSteps(flow: AccountFlow, first: HostStep): Promise<HostStep
     const init: RequestInit = { method, credentials: 'include', cache: 'no-store', headers }
     if (hasBody) init.body = step.body_json
     let res: Response
+    let text: string
     try {
       res = await fetch(`${API_ORIGIN}${step.path}`, init)
+      text = await res.text()
     } catch {
-      throw new AccountFlowError('network')
+      // After the last step the server may have changed the password although no answer came.
+      throw new AccountFlowError(step.path === '/api/v1/auth/change-password-finish' ? 'maybe_changed' : 'network')
     }
-    const text = await res.text()
     step = flow.resume(res.status, text) as HostStep
   }
   return step
@@ -151,7 +154,7 @@ async function fetchBreachBody(endpoint: string): Promise<string | null> {
 export interface ChangePasswordResult {
   /** Whether the other sessions ended; null when the server did not say. */
   othersEnded: boolean | null
-  /** True when a fresh password copy for the new password was stored for this browser. */
+  /** False when the account can have a password copy and none was stored for the new password. */
   passwordCopyStored: boolean
 }
 
@@ -223,8 +226,9 @@ export async function changePasswordWithFlow(input: {
   try {
     await storePasswordCopy(input.newPassword, input.accountId)
     passwordCopyStored = true
-  } catch {
-    passwordCopyStored = false
+  } catch (err) {
+    // 404: this account has no password copies yet, so there was nothing to refresh.
+    passwordCopyStored = err instanceof ApiError && err.status === 404
   }
   return { othersEnded: outcome.othersEnded ?? null, passwordCopyStored }
 }
@@ -251,7 +255,7 @@ export async function changeEmailWithFlow(newEmail: string, password: string): P
     (flow) => flow.changeEmail(newEmail, password, recoveryCheck, sharingPublicKey) as HostStep,
   )
   if (outcome.kind === 'done') return { email: newEmail, needsCode: false }
-  if (outcome.kind === 'email_changed') return { email: outcome.email ?? newEmail, needsCode: true }
+  if (outcome.kind === 'email_changed') return { email: newEmail.trim().toLowerCase(), needsCode: true }
   throw new AccountFlowError('protocol')
 }
 

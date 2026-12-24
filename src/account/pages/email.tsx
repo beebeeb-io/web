@@ -2,7 +2,7 @@
 // (its password step-up happens inside) and verifies the 8-digit code sent to the new address.
 // The key comes from this page's own sign-in flow and stays an opaque handle in key.ts; it is
 // freed on leaving, hiding and signing out.
-import { useState, type FormEvent } from 'react'
+import { type Dispatch, type FormEvent, type SetStateAction, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBInput, type AuthUser } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -59,23 +59,45 @@ export function Email() {
 
 function EmailFor({ user }: { user: AuthUser }) {
   useFreeKeyOnLeave()
+  const [step, setStep] = useState<'form' | 'verify' | 'done'>('form')
+  const [pendingEmail, setPendingEmail] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
   const [, setKeyTick] = useState(0)
-  if (!heldAccountKey()) {
+  if (step === 'form' && !heldAccountKey() && !busy && !error) {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => setKeyTick((n) => n + 1)} />
   }
-  return <EmailPage user={user} onKeyLost={() => setKeyTick((n) => n + 1)} />
+  return <EmailPage user={user} step={step} setStep={setStep} pendingEmail={pendingEmail} setPendingEmail={setPendingEmail} busy={busy} setBusy={setBusy} error={error} setError={setError} onKeyLost={() => setKeyTick((n) => n + 1)} />
 }
 
-function EmailPage({ user, onKeyLost }: { user: AuthUser; onKeyLost: () => void }) {
+function EmailPage({
+  user,
+  onKeyLost,
+  step,
+  setStep,
+  pendingEmail,
+  setPendingEmail,
+  busy,
+  setBusy,
+  error,
+  setError,
+}: {
+  user: AuthUser
+  onKeyLost: () => void
+  step: 'form' | 'verify' | 'done'
+  setStep: Dispatch<SetStateAction<'form' | 'verify' | 'done'>>
+  pendingEmail: string
+  setPendingEmail: Dispatch<SetStateAction<string>>
+  busy: boolean
+  setBusy: Dispatch<SetStateAction<boolean>>
+  error: string
+  setError: Dispatch<SetStateAction<string>>
+}) {
   const { refresh } = useSession()
   const { showToast } = useToast()
   const [newEmail, setNewEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
-  const [pendingEmail, setPendingEmail] = useState('')
-  const [step, setStep] = useState<'form' | 'verify' | 'done'>('form')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
 
   async function handleChange(e: FormEvent) {
     e.preventDefault()
@@ -95,8 +117,11 @@ function EmailPage({ user, onKeyLost }: { user: AuthUser; onKeyLost: () => void 
         showToast({ icon: 'check', title: 'Email changed' })
       }
     } catch (err) {
+      if (err instanceof AccountKeyError && (err.code === 'no_key' || err.code === 'expired')) {
+        onKeyLost()
+        return
+      }
       setError(emailError(err))
-      if (err instanceof AccountKeyError && (err.code === 'no_key' || err.code === 'expired')) onKeyLost()
     } finally {
       setBusy(false)
     }

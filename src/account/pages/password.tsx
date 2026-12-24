@@ -3,7 +3,7 @@
 // and the result. The key comes from this page's own sign-in flow and stays an opaque handle in
 // key.ts; it is freed on leaving, hiding and signing out. After the change the password copy is
 // stored again for this browser.
-import { useState, type FormEvent } from 'react'
+import { type Dispatch, type FormEvent, type SetStateAction, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBInput, type AuthUser } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -45,6 +45,8 @@ function passwordError(err: unknown): string {
       return 'Your session ended. Sign in again to change your password.'
     case 'network':
       return 'Could not reach Beebeeb. Check your connection and try again.'
+    case 'maybe_changed':
+      return 'The connection dropped at the last step, so your password may already be changed. Sign in with the new password; if that does not work, use the old one.'
     case 'no_key':
     case 'expired':
       return 'Your key is no longer open. Enter your password to open it again.'
@@ -59,22 +61,40 @@ export function Password() {
 
 function PasswordFor({ user }: { user: AuthUser }) {
   useFreeKeyOnLeave()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState<ChangePasswordResult | null>(null)
   const [, setKeyTick] = useState(0)
-  if (!heldAccountKey()) {
+  if (!heldAccountKey() && !busy && !done && !error) {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => setKeyTick((n) => n + 1)} />
   }
-  return <PasswordPage user={user} onKeyLost={() => setKeyTick((n) => n + 1)} />
+  return <PasswordPage user={user} busy={busy} setBusy={setBusy} error={error} setError={setError} done={done} setDone={setDone} onKeyLost={() => setKeyTick((n) => n + 1)} />
 }
 
-function PasswordPage({ user, onKeyLost }: { user: AuthUser; onKeyLost: () => void }) {
+function PasswordPage({
+  user,
+  onKeyLost,
+  busy,
+  setBusy,
+  error,
+  setError,
+  done,
+  setDone,
+}: {
+  user: AuthUser
+  onKeyLost: () => void
+  busy: boolean
+  setBusy: Dispatch<SetStateAction<boolean>>
+  error: string
+  setError: Dispatch<SetStateAction<string>>
+  done: ChangePasswordResult | null
+  setDone: Dispatch<SetStateAction<ChangePasswordResult | null>>
+}) {
   const { refresh } = useSession()
   const { showToast } = useToast()
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [done, setDone] = useState<ChangePasswordResult | null>(null)
 
   const mismatch = confirmPassword.length > 0 && newPassword !== confirmPassword
   const canSubmit = currentPassword.length > 0 && newPassword.length > 0 && newPassword === confirmPassword && !busy
@@ -97,8 +117,11 @@ function PasswordPage({ user, onKeyLost }: { user: AuthUser; onKeyLost: () => vo
       void refresh().catch(() => {})
       showToast({ icon: 'check', title: 'Password changed' })
     } catch (err) {
+      if (err instanceof AccountKeyError && (err.code === 'no_key' || err.code === 'expired')) {
+        onKeyLost()
+        return
+      }
       setError(passwordError(err))
-      if (err instanceof AccountKeyError && (err.code === 'no_key' || err.code === 'expired')) onKeyLost()
     } finally {
       setBusy(false)
     }
@@ -109,19 +132,21 @@ function PasswordPage({ user, onKeyLost }: { user: AuthUser; onKeyLost: () => vo
       <PageHeader title="Password" subtitle="Change the password you sign in to Drive and Pass with." />
       <Row
         label="Password"
-        hint="Your password also unlocks your encryption keys. Changing it signs you out on your other devices."
+        hint="Your password also unlocks your encryption keys."
       >
         {done ? (
           <div className="flex flex-col gap-3 max-w-[420px]">
             <Notice tone="green" icon="check">
               Your password was changed.{' '}
-              {done.othersEnded === false
-                ? 'Your other sessions stayed signed in.'
-                : 'All other sessions have been signed out.'}
+              {done.othersEnded === true
+                ? 'All other sessions have been signed out.'
+                : done.othersEnded === false
+                  ? 'Some of your other devices may still be signed in. Open Devices to check.'
+                  : 'Open Devices to see where you are still signed in.'}
             </Notice>
             {!done.passwordCopyStored && (
               <Notice tone="amber" icon="info">
-                This browser could not store a new password copy. Sign in again on this device to refresh it.
+                Your new password does not open your key on this page yet. The next time you need your key here, have your 12 words ready; after that your password is enough again.
               </Notice>
             )}
             <div className="flex flex-wrap gap-2">

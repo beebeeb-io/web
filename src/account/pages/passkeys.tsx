@@ -2,7 +2,7 @@
 // registers the passkey (WebAuthn with the PRF extension), and seals a copy of the open key under
 // its PRF output. The key comes from this page's own sign-in flow, stays an opaque handle in
 // key.ts, and is freed on leaving, hiding and signing out.
-import { useCallback, useEffect, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from 'react'
 import { BBButton, Icon, type AuthUser, type PasskeyInfo } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { passkeyErrorMessage } from '../../lib/passkey-errors'
@@ -22,21 +22,37 @@ export function Passkeys() {
 
 function PasskeysFor({ user }: { user: AuthUser }) {
   useFreeKeyOnLeave()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [, setKeyTick] = useState(0)
-  if (!heldAccountKey()) {
+  if (!heldAccountKey() && !busy && !notice && !error) {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => setKeyTick((n) => n + 1)} />
   }
-  return <PasskeysPage onKeyLost={() => setKeyTick((n) => n + 1)} />
+  return <PasskeysPage busy={busy} setBusy={setBusy} error={error} setError={setError} notice={notice} setNotice={setNotice} onKeyLost={() => setKeyTick((n) => n + 1)} />
 }
 
-function PasskeysPage({ onKeyLost }: { onKeyLost: () => void }) {
+function PasskeysPage({
+  onKeyLost,
+  busy,
+  setBusy,
+  error,
+  setError,
+  notice,
+  setNotice,
+}: {
+  onKeyLost: () => void
+  busy: boolean
+  setBusy: Dispatch<SetStateAction<boolean>>
+  error: string
+  setError: Dispatch<SetStateAction<string>>
+  notice: string
+  setNotice: Dispatch<SetStateAction<string>>
+}) {
   const { showToast } = useToast()
   const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null | 'error'>(null)
   const [removing, setRemoving] = useState<string | null>(null)
   const [stepUpOpen, setStepUpOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
 
   const load = useCallback(() => {
     listPasskeys().then(setPasskeys).catch(() => setPasskeys('error'))

@@ -9,7 +9,7 @@ import { ApiError, BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { TwoFactorPrompt } from '../../components/two-factor-prompt'
 import { opaqueLoginStart as wasmLoginStart, opaqueLoginFinish as wasmLoginFinish, toBase64, zeroize } from '../../lib/crypto'
-import { getMe, opaqueLoginFinish, opaqueLoginStart, verifyTwoStep } from '../api'
+import { getMe, opaqueLoginFinish, opaqueLoginStart, signOut as endThisSession, verifyTwoStep } from '../api'
 import { AccountKeyError, dropAccountKey, openAccountKey } from '../key'
 import { PasskeyCancelledError, signInWithPasskey } from '../passkey'
 import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit } from '../return'
@@ -46,6 +46,8 @@ export interface SignInFlowProps {
   onDone: () => void
   /** Called when the first attempt starts, so a page does not redirect on a focus refresh mid-flow. */
   onActive?: () => void
+  /** An attempt ended without a session: the page may follow a sign-in made elsewhere again. */
+  onIdle?: () => void
   /** The server's switch is off: the password and two-step form of main, with no passkey or other device. */
   legacy?: boolean
   /** Main's finishSignIn: load the session again after the cookie is set. */
@@ -53,7 +55,7 @@ export interface SignInFlowProps {
 }
 
 /** The sign-in card and everything behind its buttons. */
-export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = false, legacyRefresh }: SignInFlowProps) {
+export function SignInFlow({ needKey, lockedEmail, onDone, onActive, onIdle, legacy = false, legacyRefresh }: SignInFlowProps) {
   const visit = useVisit()
   const [params] = useSearchParams()
   const target = readReturn(params.get('return'))
@@ -94,16 +96,19 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
       // Main's finishSignIn: load the account again and say so when the session did not stick.
       pendingPassword.current = ''
       setPassword('')
+      setStage({ kind: 'form' })
       let u: unknown
       try {
         u = await legacyRefresh?.()
       } catch {
         // The password (and code) were right and the API set the cookie; only GET /auth/me failed.
         setError('You are signed in, but we could not load your account. Reload the page.')
+        onIdle?.()
         return
       }
       if (!u) {
         setError('You were signed in, but the session did not stick. Allow cookies for api.beebeeb.io and try again.')
+        onIdle?.()
         return
       }
       finished()
@@ -113,7 +118,9 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
     try {
       accountId = (await getMe()).user_id
     } catch {
+      setStage({ kind: 'form' })
       setError('You are signed in, but we could not load your account. Reload the page.')
+      onIdle?.()
       return
     }
     if (!needKey) return finished()
@@ -160,6 +167,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
       await afterCookie(password)
     } catch (err) {
       setError(signInError(err))
+      onIdle?.()
     } finally {
       setBusy(false)
     }
@@ -175,6 +183,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
         setStage({ kind: 'form' })
         setPassword('')
         setError('That took too long or too many tries. Enter your password again.')
+        onIdle?.()
         return
       }
       throw new Error('That code did not work. Check your authenticator app and try again.')
@@ -192,9 +201,12 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
     onActive?.()
     try {
       const res = await signInWithPasskey(email.trim())
+      // A plain sign-in needs no key: free it at once, as after another device.
+      if (!needKey) dropAccountKey()
       if (!needKey || res.key) return finished()
       setStage({ kind: 'key', accountId: res.userId })
     } catch (err) {
+      onIdle?.()
       if (err instanceof PasskeyCancelledError) return
       setError(err instanceof ApiError && err.status !== 401 ? signInError(err) : 'That passkey did not work. Try another way to sign in.')
     } finally {
@@ -212,6 +224,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
             setStage({ kind: 'form' })
             setPassword('')
             setError('')
+            onIdle?.()
           }}
         />
       </AuthShell>
@@ -224,7 +237,6 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
         accountId={stage.accountId}
         onKey={finished}
         onAnotherDevice={() => setStage({ kind: 'device', back: stage })}
-        onLost={() => window.location.assign(`${DRIVE_URL}/settings/support`)}
       />
     )
   }
@@ -233,7 +245,16 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = fa
       <AnotherDevice
         backLabel={stage.back.kind === 'key' ? 'Use my master key instead' : 'Use email and password instead'}
         onBack={() => setStage(stage.back)}
-        onSignedIn={() => {
+        onSignedIn={(who) => {
+          if (lockedEmail && who.email.toLowerCase() !== lockedEmail.toLowerCase()) {
+            // Another account answered: its session and its key do not belong on this page.
+            setStage({ kind: 'form' })
+            setPassword('')
+            setError(`That device is signed in with another account. Sign in with ${lockedEmail}.`)
+            setBusy(true)
+            void endThisSession().catch(() => {}).finally(() => setBusy(false))
+            return
+          }
           // The key is only wanted to approve something; a plain sign-in frees it at once.
           if (!needKey) dropAccountKey()
           finished()
@@ -370,6 +391,7 @@ export function SignIn() {
       legacyRefresh={refresh}
       needKey={false}
       onActive={() => setActive(true)}
+      onIdle={() => setActive(false)}
       onDone={() => {
         setDone(true)
         if (legacy) {
