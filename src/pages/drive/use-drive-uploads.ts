@@ -490,7 +490,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // DEDUP_HASH_MAX_BYTES (null): never buffer a huge file whole (task 1544
       // finding 4).
       const hash = await hashFile(f).catch(() => null)
-      const existing = hash === null ? null : checkDuplicate(hash)
+      const existing = hash === null ? null : checkDuplicate(`${owner}:${hash}`)
       if (existing) duplicates.push({ file: f, existingName: existing.name, place, folderName })
       else cleared.push(f)
       setChecking((n) => n - 1)
@@ -807,9 +807,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // Record hash for duplicate detection in this session (fire-and-forget).
       // hashFile returns null for files over DEDUP_HASH_MAX_BYTES — nothing
       // to record in that case (task 1544 finding 4).
+      // Kept per account, so the name is only shown to the one who uploaded it.
+      const account = getResidentUserId()
       hashFile(file)
         .then((hash) => {
-          if (hash !== null) recordUpload(hash, file.name)
+          if (hash !== null) recordUpload(`${account}:${hash}`, file.name)
         })
         .catch(() => {})
       // Refresh storage usage so quota warning updates
