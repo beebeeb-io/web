@@ -1,6 +1,6 @@
 // The /login route: password, passkey, and provisioning branches.
 import { type FormEvent, useState, useCallback, useRef } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthShell } from '../components/auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
@@ -24,6 +24,8 @@ import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
 import { consumeAccountDeletedNotice } from '../lib/account-deleted-notice'
 import { classifyTwoFactorFailure } from '../lib/two-factor-login'
+import { legacyLoginEnabled } from '../lib/account-signin'
+import { AccountSignIn } from './signin-return'
 
 // Task 1713 FIX B / task 1810: the needs-provision branch lives in
 // components/login-provision-branch.tsx (also used by /set-password); re-exported
@@ -33,8 +35,8 @@ export { LoginProvisionBranch }
 export function Login() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  const { refreshUser, verify2fa } = useAuth()
-  const { unlockVault, unlockVaultWithPasskey, vaultExists, cryptoReady, cryptoError, isUnlocked, isUnlockedFor, setMasterKeyFromPasskey, getMasterKey, discardStalePasswordVault, lock } = useKeys()
+  const { user, refreshUser, verify2fa } = useAuth()
+  const { unlockVault, unlockVaultWithPasskey, vaultExists, vaultChecked, cryptoReady, cryptoError, isUnlocked, isUnlockedFor, setMasterKeyFromPasskey, getMasterKey, discardStalePasswordVault, lock } = useKeys()
 
   // Task 1525: the "you already have an account" signup-exists email links
   // here with ?email=<address> so a user who mistakenly tries to sign up
@@ -585,6 +587,27 @@ export function Login() {
     } finally {
       setPasskeyLoading(false)
     }
+  }
+
+  // Epic account-signin (task 25): Drive signs in at the account page. The old form below stays behind
+  // VITE_LEGACY_LOGIN=1 for one release, so a problem with the account page cannot lock everyone out.
+  if (!legacyLoginEnabled()) {
+    const next = sanitizeRedirect(searchParams.get('next'))
+    if (user && !isUnlocked) {
+      if (!vaultChecked) return null
+      // Signed in at the account page, the vault still closed: open it in the app (the password for a vault this
+      // browser already has, the 12 words for a new one). Both stay in Drive.
+      if (vaultExists) return <Navigate to={next ?? '/'} replace />
+      return <LoginProvisionBranch password="" authMethod="passkey" email={user.email} onProvisioned={navigateAfterLogin} />
+    }
+    return (
+      <AccountSignIn
+        next={next}
+        onSignedIn={() => {
+          void refreshUser().then(navigateAfterLogin)
+        }}
+      />
+    )
   }
 
   // Show 2FA prompt when login returned requires_2fa

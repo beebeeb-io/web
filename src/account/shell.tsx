@@ -10,7 +10,7 @@ export const DRIVE_URL = 'https://app.beebeeb.io'
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: '/', label: 'Overview', icon: 'users' },
   { href: '/security', label: 'Security', icon: 'shield' },
-  { href: '/sessions', label: 'Sessions', icon: 'clock' },
+  { href: '/sessions', label: 'Devices', icon: 'clock' },
 ]
 
 function NavLinks({ mobile }: { mobile?: boolean }) {

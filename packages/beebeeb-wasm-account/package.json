@@ -1,0 +1,13 @@
+{
+  "name": "beebeeb-wasm-account",
+  "type": "module",
+  "description": "Core's WASM for account.beebeeb.io only (WasmAccountKey, WasmSignIn, WasmApproval), built from core account-signin/integ. Drive keeps packages/beebeeb-wasm until it is ported to core main's content API.",
+  "version": "0.1.0",
+  "files": [
+    "beebeeb_account_wasm_bg.wasm",
+    "beebeeb_account_wasm.js",
+    "beebeeb_account_wasm.d.ts"
+  ],
+  "main": "beebeeb_account_wasm.js",
+  "types": "beebeeb_account_wasm.d.ts"
+}

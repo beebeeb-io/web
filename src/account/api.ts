@@ -2,6 +2,7 @@
 // helpers store the session token and e-mail in localStorage after a sign-in. This origin keeps
 // nothing: the session is the httpOnly cookie on the API, and every call carries it.
 import {
+  ApiError,
   markSessionConfirmed,
   clearSessionConfirmed,
   request,
@@ -10,8 +11,10 @@ import {
   type AuthUser,
   type MySignInsResponse,
   type PasskeyInfo,
+  type PasskeyLoginStartResponse,
   type TotpSetupResponse,
 } from '@beebeeb/shared'
+import { dropAccountKey } from './key'
 
 export const API_URL: string = import.meta.env.VITE_API_URL || 'https://api.beebeeb.io'
 setApiUrl(API_URL)
@@ -24,8 +27,10 @@ export async function getMe(): Promise<AuthUser> {
   return user
 }
 
-/** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too. */
+/** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too.
+ *  The account key goes first, whatever the API answers (I8: freed on sign-out). */
 export async function signOut(): Promise<void> {
+  dropAccountKey()
   await request<void>('/api/v1/auth/logout', { method: 'POST' })
   clearSessionConfirmed()
 }
@@ -103,6 +108,87 @@ export async function getSessions(): Promise<AccountSession[]> {
   return data.sessions
 }
 
+/** Stations and Station apps connected to the account: their own table behind `/account/connected-devices`
+ *  (not in the sessions). A server without that route answers 404: the list is then only the sessions. */
+export async function getConnectedStations(): Promise<AccountSession[]> {
+  type Row = { id: string; name: string; claimed_at?: string | null; last_seen?: string | null; last_used?: string | null }
+  try {
+    const d = await request<{ devices?: Row[]; apps?: Row[] }>('/api/v1/account/connected-devices')
+    const row = (kind: string) => (r: Row): AccountSession => ({
+      id: r.id,
+      device_name: r.name,
+      device_kind: kind,
+      country_code: null,
+      last_active_at: (kind === 'station' ? r.last_seen : r.last_used) ?? null,
+      created_at: r.claimed_at ?? new Date().toISOString(),
+      is_current: false,
+    })
+    return [...(d.devices ?? []).map(row('station')), ...(d.apps ?? []).map(row('station-app'))]
+  } catch {
+    return []
+  }
+}
+
+type StationRow = { name: string; claimed_at?: string | null; scopes?: string[] | null }
+
+/** What the server says a Station was granted: the newest connected Station of that name. null when the
+ *  server does not say (an older server, or no such row). */
+export function pickGrantedScopes(devices: StationRow[], name: string, since?: number): string[] | null {
+  const mine = devices.filter(
+    (d) =>
+      d.name === name &&
+      Array.isArray(d.scopes) &&
+      // Only rows claimed after the approve started (the row appears when the box redeems it).
+      (since === undefined || (d.claimed_at ? Date.parse(d.claimed_at) >= since : false)),
+  )
+  mine.sort((a, b) => (b.claimed_at ?? '').localeCompare(a.claimed_at ?? ''))
+  return mine[0]?.scopes ?? null
+}
+
+/** Reads back the scopes the server stored for the Station just approved. */
+export async function getGrantedScopes(name: string, since?: number): Promise<string[] | null> {
+  try {
+    const d = await request<{ devices?: StationRow[] }>('/api/v1/account/connected-devices')
+    return pickGrantedScopes(d.devices ?? [], name, since)
+  } catch {
+    return null
+  }
+}
+
+/** The Station row exists only once the box redeems the approval (it polls every ~5 s), so read again
+ *  until it shows: every intervalMs, up to maxMs. Calls onScopes once; stops when cancelled(). */
+export async function pollGrantedScopes(
+  name: string,
+  since: number,
+  onScopes: (scopes: string[]) => void,
+  opts: {
+    cancelled: () => boolean
+    read?: (name: string, since: number) => Promise<string[] | null>
+    wait?: (ms: number) => Promise<void>
+    intervalMs?: number
+    maxMs?: number
+  },
+): Promise<void> {
+  const read = opts.read ?? getGrantedScopes
+  const wait = opts.wait ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
+  const interval = opts.intervalMs ?? 2000
+  for (let waited = 0; waited <= (opts.maxMs ?? 20000); waited += interval) {
+    if (opts.cancelled()) return
+    const s = await read(name, since)
+    if (opts.cancelled()) return
+    if (s) {
+      onScopes(s)
+      return
+    }
+    await wait(interval)
+  }
+}
+
+/** Removes a Station or a Station app; the box learns on its next beat and says it was removed. */
+export async function removeConnectedStation(id: string): Promise<void> {
+  await request<void>(`/api/v1/account/connected-devices/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
 export async function endSession(id: string): Promise<void> {
   await request<void>(`/api/v1/account/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
@@ -112,4 +198,63 @@ export async function endOtherSessions(): Promise<number> {
     method: 'POST',
   })
   return data.revoked
+}
+
+// ── The account key's copies (I8, task 08) ─────────────────────────────
+// Each answer is an opaque blob only core can open. Never log one.
+
+export interface PasswordCopyState {
+  /** A copy exists for the account's current password. */
+  stored: boolean
+  /** The account's password_counter: send it back with a PUT. */
+  passwordCounter: number
+  /** Base64, 93 bytes. Only for a session from a password sign-in in the last 10 minutes. */
+  passwordWrap: string | null
+}
+
+export async function getPasswordCopy(): Promise<PasswordCopyState> {
+  const data = await request<{ stored: boolean; password_counter: number; password_wrap?: string }>(
+    '/api/v1/auth/password-wrap',
+  )
+  return { stored: data.stored, passwordCounter: data.password_counter, passwordWrap: data.password_wrap ?? null }
+}
+
+/** Store a fresh password copy. Same step-up as change-password: a token from confirmPassword(). */
+export async function putPasswordCopy(passwordWrap: string, passwordCounter: number, confirmToken: string): Promise<void> {
+  await request<void>('/api/v1/auth/password-wrap', {
+    method: 'PUT',
+    headers: { 'X-Confirm-Token': confirmToken },
+    body: JSON.stringify({ password_wrap: passwordWrap, password_counter: passwordCounter }),
+  })
+}
+
+/** The passkey copy (escrow) of the master key for one credential, base64; null when there is none. */
+export async function getPasskeyCopy(credentialId: string): Promise<string | null> {
+  try {
+    const data = await request<{ encrypted_vault_key: string }>(
+      `/api/v1/auth/vault-key-escrow/${encodeURIComponent(credentialId)}`,
+    )
+    return data.encrypted_vault_key
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return null
+    throw err
+  }
+}
+
+// ── Passkey sign-in, the server half ───────────────────────────────────
+// The finish answer may carry a session_token: it is never read or kept here (the cookie is the session).
+
+export async function passkeyLoginStart(email: string): Promise<PasskeyLoginStartResponse> {
+  return request<PasskeyLoginStartResponse>('/api/v1/auth/passkey/login-start', {
+    method: 'POST',
+    body: JSON.stringify({ email }),
+  })
+}
+
+export async function passkeyLoginFinish(credential: unknown, authState: string, userId: string): Promise<{ userId: string | null }> {
+  const data = await request<{ user_id?: string }>('/api/v1/auth/passkey/login-finish', {
+    method: 'POST',
+    body: JSON.stringify({ credential, auth_state: authState, user_id: userId }),
+  })
+  return { userId: data.user_id ?? null }
 }
