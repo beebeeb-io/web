@@ -379,6 +379,18 @@ describe('a publish that fails is tried again', () => {
     expect(readDeferredPublishes(store)).toEqual([])
   })
 
+  test('a row of another account in this browser is neither sent nor dropped', async () => {
+    lookupFails = true
+    expect(await create(DEST)).toBe('unchecked')
+    lookupFails = false
+    const [row] = readDeferredPublishes(store)
+    store.setItem(PUBLISH_QUEUE_KEY, JSON.stringify([{ ...row, userId: 'another-account' }]))
+    delete rows[DEST]
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(0)
+    expect(published).toEqual([])
+    expect(readDeferredPublishes(store).map((r) => r.id)).toEqual([FILE])
+  })
+
   test('the same lookup, with the folder still where it was: published', async () => {
     lookupFails = true
     expect(await create(DEST)).toBe('unchecked')

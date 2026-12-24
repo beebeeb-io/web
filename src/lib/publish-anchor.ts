@@ -31,6 +31,8 @@ export interface DeferredPublish {
   trail?: readonly string[]
   /** When the deferral was made (7-day bound). */
   at: number
+  /** The account that made it; only that account sends or drops it. Older rows have none. */
+  userId?: string
   /** This client's own create, not a server report. */
   own: true
 }

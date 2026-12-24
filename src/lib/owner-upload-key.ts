@@ -8,6 +8,7 @@
  * invite to hang it on (`POST /shared-folders/:id/keys`, owner only,
  * insert-only).
  */
+import { getAuthStamp } from '@beebeeb/shared'
 import { ApiError, createFolder, getFile, listSharedFolderKeys, publishSharedFolderKeys, updateFile, type DriveFile } from './api'
 import { runEach, type BulkOutcome } from './bulk-outcome'
 import { collectAllChildItems, sealChildKey } from './folder-share-crypto'
@@ -417,7 +418,10 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
   const rows = readDeferredPublishes(store)
   if (rows.length === 0) return 0
   const done: string[] = []
+  const { userId } = getAuthStamp()
   for (const row of rows) {
+    // Another account in this browser: its folders cannot be looked up from here.
+    if (row.userId && row.userId !== userId) continue
     try {
       // The row's root is pinned. Nothing walks the parent chain again: only
       // (b)2 re-runs, against this root, and the seal uses the same key. A row
@@ -469,11 +473,11 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
 }
 
 /** Pin a deferral for (item, parent, root); 7 days, dropped with the item. */
-function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own'>): 'deferred' | 'not_published' {
+function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own' | 'userId'>): 'deferred' | 'not_published' {
   const store = localStorageQueue()
   if (!store) return 'not_published'
   try {
-    deferPublish(store, { ...row, at: Date.now(), own: true })
+    deferPublish(store, { ...row, at: Date.now(), own: true, userId: getAuthStamp().userId ?? undefined })
     return 'deferred'
   } catch {
     // The browser's storage is full or closed: nothing will try again.
