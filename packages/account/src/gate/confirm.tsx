@@ -1,5 +1,5 @@
 // The sheet that asks the password again: the handshake of the account page, with the keys it yields wiped at once.
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ApiError,
@@ -27,8 +27,32 @@ export function SheetFrame({
   children: ReactNode
 }) {
   const ref = useFocusTrap<HTMLDivElement>()
+  const pressedBeside = useRef(false)
+  const close = useRef(onClose)
+  close.current = onClose
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+        close.current()
+      } else if (e.key === 'Tab') {
+        cycleTab(ref.current, e)
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    return () => document.removeEventListener('keydown', onKey, true)
+  }, [ref])
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      onMouseDown={(e) => {
+        pressedBeside.current = !ref.current?.contains(e.target as Node)
+      }}
+      onClick={() => {
+        if (pressedBeside.current) onClose()
+      }}
+    >
       <div className="absolute inset-0 bg-ink/20" aria-hidden="true" />
       <div
         ref={ref}
@@ -37,15 +61,6 @@ export function SheetFrame({
         aria-label={title}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            e.preventDefault()
-            e.stopPropagation()
-            onClose()
-          } else if (e.key === 'Tab') {
-            cycleTab(ref.current, e)
-          }
-        }}
         className="relative w-full max-w-[440px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden outline-none"
       >
         <div className="px-xl py-lg border-b border-line">
@@ -83,10 +98,11 @@ export function ConfirmSheet({
   const [error, setError] = useState<string | null>(null)
   const [tooOld, setTooOld] = useState(false)
   const cancelled = useRef(false)
+  const running = useRef<AbortController | null>(null)
 
   const cancel = () => {
-    if (busy) return
     cancelled.current = true
+    running.current?.abort()
     setPassword('')
     setError(null)
     setTooOld(false)
@@ -98,23 +114,41 @@ export function ConfirmSheet({
     cancelled.current = false
     setBusy(true)
     setError(null)
+    const ctl = new AbortController()
+    running.current = ctl
+    let late = false
+    const timer = setTimeout(() => {
+      late = true
+      ctl.abort()
+    }, 60_000)
     try {
-      const token = await confirmPassword(account, password)
+      const token = await confirmPassword(account, password, ctl.signal)
       if (cancelled.current) return
       setPassword('')
       onDone(token)
     } catch (e) {
-      if (e instanceof SessionTooOldForConfirmationError) {
+      if (cancelled.current) return
+      if (late) {
+        setError("Connect to confirm it's you. Nothing was changed.")
+      } else if (e instanceof SessionTooOldForConfirmationError) {
         setPassword('')
         setTooOld(true)
       } else if (e instanceof IncorrectPasswordError) {
         setError("That password isn't right. Nothing was changed.")
       } else if ((e instanceof ApiError && e.status === 0) || e instanceof TypeError) {
         setError("Connect to confirm it's you. Nothing was changed.")
+      } else if (e instanceof ApiError && e.status === 429) {
+        const secs = Number(e.details?.retry_after)
+        const mins = Number.isFinite(secs) && secs > 0 ? Math.ceil(secs / 60) : null
+        const wait = mins === null ? 'a moment' : mins < 120 ? `${mins} ${mins === 1 ? 'minute' : 'minutes'}` : `${Math.ceil(mins / 60)} hours`
+        setError(`Too many attempts. Wait ${wait} and try again.`)
       } else {
         setError('Could not confirm your identity. Try again.')
       }
+      if (!(e instanceof SessionTooOldForConfirmationError)) document.getElementById('bb-confirm-password')?.focus()
     } finally {
+      clearTimeout(timer)
+      running.current = null
       setBusy(false)
     }
   }
@@ -145,6 +179,7 @@ export function ConfirmSheet({
             Enter the password of your Beebeeb account to confirm it's you.
           </p>
           <BBInput
+            id="bb-confirm-password"
             label="Password"
             type="password"
             placeholder="Your password"
@@ -161,7 +196,7 @@ export function ConfirmSheet({
             error={error ?? undefined}
           />
           <div className="flex justify-end gap-2 mt-4">
-            <BBButton type="button" onClick={cancel} disabled={busy}>
+            <BBButton type="button" onClick={cancel}>
               Cancel
             </BBButton>
             <BBButton

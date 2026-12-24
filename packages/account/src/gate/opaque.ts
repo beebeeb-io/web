@@ -1,6 +1,6 @@
 // What the gate's sheets share: the OPAQUE handshake of the password step-up, bytes in base64 and wiped, the focus trap, and the
 // queue and core that `createAccount` hands the gate on its client.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   ApiError,
   IncorrectPasswordError,
@@ -79,11 +79,12 @@ export function zeroize(bytes: Uint8Array): void {
 
 // ── The step-up ─────────────────────────────────────────────────────────
 
-function postJson(account: AccountClient, path: string, body: unknown): Promise<Response> {
+function postJson(account: AccountClient, path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   return account.fetch(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal,
   })
 }
 
@@ -102,8 +103,8 @@ async function fail(res: Response): Promise<never> {
 }
 
 /** Older accounts without an OPAQUE credential confirm with the password itself. */
-async function confirmPlaintext(account: AccountClient, password: string): Promise<string> {
-  const res = await postJson(account, '/api/v1/auth/confirm', { password })
+async function confirmPlaintext(account: AccountClient, password: string, signal?: AbortSignal): Promise<string> {
+  const res = await postJson(account, '/api/v1/auth/confirm', { password }, signal)
   if (res.status === 401) {
     const body = await readJson(res)
     if (body.error === 'session_too_old_for_confirmation') throw new SessionTooOldForConfirmationError()
@@ -129,16 +130,16 @@ interface OpaqueFinish {
  * Trades the password for a short-lived `X-Confirm-Token` with the OPAQUE handshake of the server. A wrong password fails here, on
  * this device; the keys the handshake yields are wiped at once and never leave this function.
  */
-export async function confirmPassword(account: AccountClient, password: string): Promise<string> {
+export async function confirmPassword(account: AccountClient, password: string, signal?: AbortSignal): Promise<string> {
   const core = await coreOf(account)
   const bytes = new TextEncoder().encode(password)
   let finish: OpaqueFinish | null = null
   try {
     const start = (await core.opaque_login_start(bytes)) as OpaqueStart
-    const startRes = await postJson(account, '/api/v1/auth/confirm-opaque-start', { client_message: toBase64(start.message) })
+    const startRes = await postJson(account, '/api/v1/auth/confirm-opaque-start', { client_message: toBase64(start.message) }, signal)
     if (startRes.status === 409) {
       const body = await readJson(startRes)
-      if (body.opaque_unavailable === true) return await confirmPlaintext(account, password)
+      if (body.opaque_unavailable === true) return await confirmPlaintext(account, password, signal)
       throw new ApiError((body.message ?? body.error ?? startRes.statusText) as string, 409)
     }
     if (!startRes.ok) await fail(startRes)
@@ -155,7 +156,7 @@ export async function confirmPassword(account: AccountClient, password: string):
     const finishRes = await postJson(account, '/api/v1/auth/confirm-opaque-finish', {
       client_message: toBase64(finish.message),
       server_state: server.server_state,
-    })
+    }, signal)
     if (finishRes.status === 401) throw new IncorrectPasswordError()
     if (!finishRes.ok) await fail(finishRes)
     const done = (await finishRes.json()) as { confirmation_token: string }
@@ -181,7 +182,7 @@ export function focusablesIn(root: HTMLElement): HTMLElement[] {
 }
 
 /** Tab and Shift+Tab go round inside the sheet. */
-export function cycleTab(root: HTMLElement | null, event: { shiftKey: boolean; preventDefault(): void }): void {
+export function cycleTab(root: HTMLElement | null, event: KeyboardEvent): void {
   if (!root) return
   const items = focusablesIn(root)
   if (items.length === 0) {
@@ -204,10 +205,10 @@ export function cycleTab(root: HTMLElement | null, event: { shiftKey: boolean; p
 /** The focus stays inside the element while it is mounted, and goes back to where it was when it goes. */
 export function useFocusTrap<T extends HTMLElement>() {
   const ref = useRef<T | null>(null)
+  const [previous] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
   useEffect(() => {
     const root = ref.current
     if (!root) return
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (!root.contains(document.activeElement)) {
       const preferred =
         root.querySelector<HTMLElement>('input:not([disabled]), textarea:not([disabled]), select:not([disabled])') ??
@@ -218,6 +219,6 @@ export function useFocusTrap<T extends HTMLElement>() {
     return () => {
       if (previous && document.contains(previous)) previous.focus()
     }
-  }, [])
+  }, [previous])
   return ref
 }

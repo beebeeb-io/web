@@ -1,5 +1,5 @@
 // The sheet that asks the 12 words from before a recovery. The keys open only while `onKey` runs and are closed at once after.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ClipboardEvent } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Note, errorText } from '../pages/parts'
@@ -27,8 +27,13 @@ export function OldMasterKeySheet({
   const [words, setWords] = useState<string[]>(emptyWords)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const stopped = useRef(false)
 
   const cancel = () => {
+    if (busy) {
+      stopped.current = true
+      return
+    }
     setWords(emptyWords())
     setError(null)
     onDone(false)
@@ -50,10 +55,12 @@ export function OldMasterKeySheet({
   }
 
   const submit = async () => {
-    const phrase = words.map((word) => word.trim()).join(' ').trim()
+    const phrase = words.join(' ').toLowerCase().split(/\s+/).filter(Boolean).join(' ')
     if (!phrase || busy) return
+    stopped.current = false
     setBusy(true)
     setError(null)
+    let worked = false
     try {
       const core = await coreOf(account)
       const state = account.state
@@ -76,7 +83,6 @@ export function OldMasterKeySheet({
           productKey: () => live.productKey(),
           recordsKey: () => live.recordsKey(),
         }
-        let worked = false
         try {
           worked = await question.onKey(usable)
         } catch (e) {
@@ -97,6 +103,11 @@ export function OldMasterKeySheet({
       setError(errorText(e))
     } finally {
       setBusy(false)
+      if (stopped.current && !worked) {
+        setWords(emptyWords())
+        setError(null)
+        onDone(false)
+      }
     }
   }
 
@@ -134,7 +145,7 @@ export function OldMasterKeySheet({
         ))}
       </div>
       <div className="flex justify-end gap-2">
-        <BBButton type="button" onClick={cancel}>
+        <BBButton type="button" onClick={cancel} disabled={busy}>
           Cancel
         </BBButton>
         <BBButton type="button" variant="amber" disabled={empty || busy} aria-busy={busy} onClick={() => void submit()}>
