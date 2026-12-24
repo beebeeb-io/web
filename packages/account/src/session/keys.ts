@@ -2,13 +2,8 @@
 // in localStorage. The 0-minute choice stores nothing and removes what stood there.
 import type { AccountCore, CoreProductKeys } from '../core'
 import { AccountLockedError, type StayUnlocked } from '../types'
-import type { KeyHolder } from './inner'
-
-/** The open keys of one account in this tab, and how to seal them for the browser. */
-export interface StoredKeyHolder extends KeyHolder {
-  /** Seals a copy for this browser with 32 random bytes; only while the holder is open. */
-  sealForStore(sealKey: Uint8Array): Uint8Array
-}
+import type { StoredKeyHolder } from './inner'
+export type { StoredKeyHolder } from './inner'
 
 export function createKeyHolder(keys: CoreProductKeys, userId: string, withDrive: boolean): StoredKeyHolder {
   let closed = false

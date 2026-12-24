@@ -173,7 +173,7 @@ export interface ForgetPlace {
   userKey: string
   /** The Web Lock name, so that one tab runs it. */
   lockName: string
-  run(userId: string): Promise<void> | undefined
+  run?: (userId: string) => Promise<void> | undefined
   read(key: string): string | null
   write(key: string, value: string): void
   remove(key: string): void
@@ -181,7 +181,8 @@ export interface ForgetPlace {
 
 export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean> {
   const body = async (): Promise<boolean> => {
-    if (!place.run) {
+    const run = place.run
+    if (!run) {
       place.remove(place.forgetKey)
       if (place.read(place.userKey) === userId) place.remove(place.userKey)
       return true
@@ -189,7 +190,7 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
     for (let i = 0; i < FORGET_TRIES; i++) {
       let ok = false
       try {
-        const p = Promise.resolve().then(() => place.run(userId) ?? Promise.resolve())
+        const p = Promise.resolve().then(() => run(userId) ?? Promise.resolve())
         ok = await timeoutOk(p, FORGET_EACH_MS)
       } catch {
         ok = false

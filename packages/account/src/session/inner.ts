@@ -40,7 +40,7 @@ export interface Installs extends Pick<AccountClient, 'install'> {
 
 /** What a finished trip brought. The token is used once, by `client.ts`, and never stored. */
 export type TripResult =
-  | { kind: 'done'; token: string; userId: string; email: string; keys: KeyHolder | null; next: string | null }
+  | { kind: 'done'; token: string; userId: string; email: string; keys: StoredKeyHolder | null; next: string | null }
   | { kind: 'ended'; reason: SignInEnd }
 
 /** `keys.ts`: the open keys of one account in this tab. */
@@ -51,4 +51,10 @@ export interface KeyHolder {
   driveKey(): Uint8Array
   /** Wipes them. Every call after it throws. */
   close(): void
+}
+
+/** `keys.ts`: the open keys, and how to seal a copy for this browser. */
+export interface StoredKeyHolder extends KeyHolder {
+  /** Seals a copy with 32 random bytes; only while the holder is open. */
+  sealForStore(sealKey: Uint8Array): Uint8Array
 }

@@ -373,6 +373,8 @@ export function createAccount(options: AccountOptions): AccountClient {
     askOldMasterKey: (question: OldMasterKeyQuestion) => sheets.askOldMasterKey(question),
     accountPageUrl,
   }
+  // The gate reaches the same queue and the core of this client (`gate/opaque.ts`).
+  Object.assign(client, { sheets, core: loadCore })
   sheetsByClient.set(client, sheets)
   ready = start().catch(() => undefined)
   return client
