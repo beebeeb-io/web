@@ -205,7 +205,7 @@ async function renderProtectedRoute(opts: { marker?: boolean; impersonating?: bo
       isUnlocked: false,           // the locked-vault branch is the thing under test
       vaultExists: true,
       vaultChecked: true,
-      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {},
+      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {}, holdPasskeyProof: () => {},
       unlockVault: async () => 'wrong_password' as const,
       unlockVaultWithPasskey: async () => false,
       unlock: async () => {},
@@ -383,7 +383,7 @@ describe('task 1704 SLICE 2: ProtectedRoute routes the fresh-password/no-key cas
       useKeys: (): unknown => ({
         cryptoReady: true, cryptoLoading: false, cryptoError: null,
         isUnlocked: false, vaultExists: true, vaultChecked: true,
-        setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {},
+        setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {}, holdPasskeyProof: () => {},
         unlockVault: async () => 'wrong_password' as const, unlockVaultWithPasskey: async () => false,
         unlock: async () => {}, isUnlockedFor: () => false, getResidentUserId: () => null,
         getFileKey: async () => new Uint8Array(0), getFileKeyForFile: async () => new Uint8Array(0),

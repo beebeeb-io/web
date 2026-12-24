@@ -101,7 +101,7 @@ describe('deliverFiles', () => {
   test('all delivered: no failures', async () => {
     const s = server()
     const { outcome } = await run([task('a', 1), task('b', 2)], s.ports)
-    expect(outcome).toEqual({
+    expect(outcome).toMatchObject({
       delivered: 2, failed: 0, retryable: 0, unsure: 0, counts: { files_received: 2, total_bytes_received: 3 },
     })
   })

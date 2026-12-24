@@ -61,6 +61,9 @@ class FakeObjectStore {
     this.rows.clear()
     return FakeIDBRequest.succeed(undefined)
   }
+
+  /** upload-resume.ts makes an index and never reads through it. */
+  createIndex(): void {}
 }
 
 class FakeTransaction {

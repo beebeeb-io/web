@@ -92,7 +92,7 @@ describe('FolderActivityList', () => {
       ),
     )
     const i1 = html.indexOf('12 files added via Family WhatsApp')
-    const i2 = html.indexOf('3 items deleted by Mum')
+    const i2 = html.indexOf('3 items moved to Trash by Mum')
     const i3 = html.indexOf('2 items renamed by Sam')
     expect(i1).toBeGreaterThan(-1)
     expect(i2).toBeGreaterThan(i1)

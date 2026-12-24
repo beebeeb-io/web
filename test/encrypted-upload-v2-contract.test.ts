@@ -94,7 +94,8 @@ describe('encryptedUpload v2: the client id is the id, or the write aborts (L13)
     expect(cap.uploadedChunks.map((c) => c.fileId)).toEqual(['own-id'])
     expect(cap.removedStates).toEqual([])
     expect(cap.ownerKeys).toEqual([])
-    expect(cap.addFolderKeysCalls).toEqual([])
+    // The folder's key for the file goes up before its content, under the client's id only.
+    expect(cap.addFolderKeysCalls.flatMap((c) => c.keys.map((k) => k.file_id))).toEqual(['own-id'])
   })
 })
 

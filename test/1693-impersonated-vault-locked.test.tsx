@@ -183,7 +183,7 @@ async function renderProtectedRoute(opts: { email?: string; adminId?: string; im
       isUnlocked: false,           // the locked-vault branch is the thing under test
       vaultExists: opts.vaultExists ?? true,
       vaultChecked: true,
-      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {},
+      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {}, holdPasskeyProof: () => {},
       unlockVault: async () => 'wrong_password' as const,
       unlockVaultWithPasskey: async () => false,
       unlock: async () => {},
