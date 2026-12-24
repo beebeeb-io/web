@@ -77,8 +77,8 @@ export type Loaded<T> =
   | { readonly kind: 'error'; readonly text: string }
   | { readonly kind: 'ready'; readonly value: T }
 
-/** Reads something for a page. `again` keeps what is on the screen until the new answer is there. A page that is gone gets no answer. */
-export function useLoaded<T>(read: () => Promise<T>): { state: Loaded<T>; again: () => Promise<void> } {
+/** Reads something for a page. `again` keeps what is on the screen until the new answer is there. `set` replaces it without asking. */
+export function useLoaded<T>(read: () => Promise<T>): { state: Loaded<T>; again: () => Promise<void>; set: (value: T) => void } {
   const [state, setState] = useState<Loaded<T>>({ kind: 'loading' })
   const latest = useRef(read)
   latest.current = read
@@ -92,28 +92,43 @@ export function useLoaded<T>(read: () => Promise<T>): { state: Loaded<T>; again:
       if (run.current === mine) setState((now) => (now.kind === 'ready' ? now : { kind: 'error', text: errorText(e) }))
     }
   }, [])
+  const set = useCallback((value: T) => {
+    run.current += 1
+    setState({ kind: 'ready', value })
+  }, [])
   useEffect(() => {
     void again()
     return () => {
       run.current += 1
     }
   }, [again])
-  return { state, again }
+  return { state, again, set }
 }
 
-/** The grey rows of a page that is loading, or its error with "Try again". */
-export function NotReady({ state, again, rows = 3 }: { state: Loaded<unknown>; again: () => Promise<void>; rows?: number }) {
+/** A heading over a group of rows and the rows themselves. */
+export function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div>
+      <h3 className="px-4 md:px-7 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">{title}</h3>
+      {children}
+    </div>
+  )
+}
+
+/** The grey rows of a page that is loading, or its error with "Try again". `inline` drops the page padding, for use inside a row. */
+export function NotReady({ state, again, rows = 3, inline }: { state: Loaded<unknown>; again: () => Promise<void>; rows?: number; inline?: boolean }) {
   if (state.kind === 'ready') return null
+  const pad = inline ? '' : 'px-4 md:px-7 py-4 '
   if (state.kind === 'error') {
     return (
-      <div className="px-4 md:px-7 py-4 flex flex-col items-start gap-3">
+      <div className={`${pad}flex flex-col items-start gap-3`}>
         <Note kind="error">{state.text}</Note>
-        <BBButton type="button" onClick={() => void again()}>Try again</BBButton>
+        <BBButton type="button" size={inline ? 'sm' : 'md'} onClick={() => void again()}>Try again</BBButton>
       </div>
     )
   }
   return (
-    <div className="px-4 md:px-7 py-4 flex flex-col gap-3" aria-busy="true" aria-label="Loading">
+    <div className={`${pad}flex flex-col gap-3`} aria-busy="true" aria-label="Loading">
       {Array.from({ length: rows }, (_, i) => (
         <div key={i} className="h-4 rounded-sm bg-paper-3 animate-pulse" style={{ width: `${70 - i * 12}%` }} />
       ))}

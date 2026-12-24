@@ -25,7 +25,7 @@ const SEND_AGAIN_MS = 60_000
 
 type Phase =
   | { readonly kind: 'main' }
-  | { readonly kind: 'code'; readonly error: string | null }
+  | { readonly kind: 'code'; readonly error: string | null; readonly storeKnown: boolean }
   | { readonly kind: 'store'; readonly store: 'apple' | 'google' | 'other'; readonly code: string | null }
   | { readonly kind: 'plan-first' }
 
@@ -49,11 +49,16 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
   const [tick, setTick] = useState(() => Date.now())
 
   const deletion = state.kind === 'ready' ? state.value : null
-  const scheduled: { cancelUntil: string | null; shredAfter: string } | null =
+  const scheduled: {
+    cancelUntil: string | null
+    shredAfter: string
+    storeSubscribes: boolean
+    onHold: boolean
+  } | null =
     deletion?.kind === 'scheduled'
-      ? { cancelUntil: deletion.cancelUntil, shredAfter: deletion.shredAfter }
+      ? { cancelUntil: deletion.cancelUntil, shredAfter: deletion.shredAfter, storeSubscribes: deletion.storeSubscribes, onHold: deletion.onHold }
       : deletion?.kind === 'none' && standingDeleted
-        ? { cancelUntil: null, shredAfter: standingDeleted }
+        ? { cancelUntil: null, shredAfter: standingDeleted, storeSubscribes: false, onHold: false }
         : null
   const requestedLinkExpires = deletion?.kind === 'requested' ? deletion.linkExpiresAt : null
   const isRequested = deletion?.kind === 'requested'
@@ -69,7 +74,11 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
   // The clock of "send the email again".
   useEffect(() => {
     if (sendAgainAt <= Date.now()) return
-    const timer = setInterval(() => setTick(Date.now()), 1000)
+    const timer = setInterval(() => {
+      const now = Date.now()
+      setTick(now)
+      if (now >= sendAgainAt) clearInterval(timer)
+    }, 1000)
     return () => clearInterval(timer)
   }, [sendAgainAt])
   const cooldown = Math.max(0, Math.ceil((sendAgainAt - tick) / 1000))
@@ -89,7 +98,7 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
       try {
         await requestDelete(account, token, { code: secondFactor, storeRenewalKnown: storeKnown })
         setPhase({ kind: 'main' })
-        setSendAgainAt(0)
+        setSendAgainAt(Date.now() + SEND_AGAIN_MS)
         setTick(Date.now())
         await again()
         setNotice({ kind: 'info', text: `We sent a link to ${email}. Nothing is deleted until you open it.` })
@@ -100,9 +109,9 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
           setNotice({ kind: 'info', text: 'The password was not right. Try again.' })
         } else if (name === 'second_factor_required') {
           setCode(secondFactor ?? '')
-          setPhase({ kind: 'code', error: null })
-        } else if (name === 'invalid_code') {
-          setPhase({ kind: 'code', error: 'That code did not work. Try again.' })
+          setPhase({ kind: 'code', error: null, storeKnown })
+        } else if (name === 'invalid_code' || name === 'invalid_totp_code') {
+          setPhase({ kind: 'code', error: 'That code did not work. Try again.', storeKnown })
         } else if (name === 'managed_by_apple' || name === 'managed_by_google' || name === 'managed_by_store') {
           const store = name === 'managed_by_apple' ? 'apple' : name === 'managed_by_google' ? 'google' : 'other'
           setPhase({ kind: 'store', store, code: secondFactor ?? null })
@@ -115,6 +124,9 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
         } else if (name === 'delete_email_failed') {
           setPhase({ kind: 'main' })
           setNotice({ kind: 'error', text: 'The email could not be sent. Try again in a moment.' })
+        } else if (name === 'account_frozen') {
+          setPhase({ kind: 'main' })
+          setNotice({ kind: 'error', text: 'Your account is frozen. It cannot be deleted now.' })
         } else {
           setNotice({ kind: 'error', text: errorText(e) })
         }
@@ -144,6 +156,8 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
       } else if (name === 'delete_email_failed') {
         setNotice({ kind: 'error', text: 'The email could not be sent. Try again in a moment.' })
       } else if (e instanceof ApiError && e.status === 429) {
+        setSendAgainAt(Date.now() + SEND_AGAIN_MS)
+        setTick(Date.now())
         setNotice({ kind: 'error', text: 'Wait a minute before sending the email again.' })
       } else {
         setNotice({ kind: 'error', text: errorText(e) })
@@ -172,7 +186,13 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
         if (errorCode(e) === 'delete_not_scheduled') {
           await account.refresh()
           await again()
-          setNotice({ kind: 'info', text: 'Your account is kept. Nothing will be deleted.' })
+          const fresh = await getDeletion(account)
+          const pastWindow = fresh.kind === 'scheduled' && fresh.cancelUntil !== null && new Date(fresh.cancelUntil) <= new Date()
+          setNotice(
+            pastWindow
+              ? { kind: 'error', text: 'The time to stop the deletion has passed.' }
+              : { kind: 'info', text: 'There is no deletion to cancel.' },
+          )
         } else if (errorCode(e) === 'wrong_password') {
           setNotice({ kind: 'error', text: 'The password was not right. Try again.' })
         } else {
@@ -200,6 +220,10 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
                 You can keep using your account until then. After that day, your files and versions, shared links, access for others and
                 account settings are gone for good.
               </p>
+              {scheduled.storeSubscribes && <Note>{STORE_UNKNOWN_RENEWAL_TEXT}</Note>}
+              {scheduled.onHold && (
+                <Note>Your deletion is on hold while your account is frozen.</Note>
+              )}
               {scheduled.cancelUntil && (
                 <p className="text-[12px] text-ink-3 leading-relaxed">You can stop the deletion until {day(scheduled.cancelUntil)}.</p>
               )}
@@ -283,7 +307,7 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
                   busyText="Checking…"
                   variant="amber"
                   disabled={code.length < 6}
-                  onClick={() => void startDelete(false, code)}
+                  onClick={() => void startDelete(phase.storeKnown, code)}
                 >
                   Continue
                 </WorkButton>

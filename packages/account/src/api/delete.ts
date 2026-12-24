@@ -17,20 +17,34 @@ export interface DeletionCancelAnswer {
 export type DeletionState =
   | { readonly kind: 'none' }
   | { readonly kind: 'requested'; readonly linkExpiresAt: string | null }
-  | { readonly kind: 'scheduled'; readonly cancelUntil: string | null; readonly shredAfter: string }
+  | {
+    readonly kind: 'scheduled'
+    readonly cancelUntil: string | null
+    readonly shredAfter: string
+    readonly storeSubscribes: boolean
+    readonly onHold: boolean
+  }
 
 interface DeletionAnswer {
   state?: string
   link_expires_at?: string | null
   cancel_until?: string | null
   shred_after?: string | null
+  store_subscription_active?: boolean
+  on_hold?: boolean
 }
 
 /** `GET /api/v1/auth/account/deletion`: where the signed-in account stands in deleting. */
 export async function getDeletion(account: AccountClient): Promise<DeletionState> {
   const answer = await account.json<DeletionAnswer>('/api/v1/auth/account/deletion')
   if (answer.state === 'scheduled' && answer.shred_after) {
-    return { kind: 'scheduled', cancelUntil: answer.cancel_until ?? null, shredAfter: answer.shred_after }
+    return {
+      kind: 'scheduled',
+      cancelUntil: answer.cancel_until ?? null,
+      shredAfter: answer.shred_after,
+      storeSubscribes: answer.store_subscription_active === true,
+      onHold: answer.on_hold === true,
+    }
   }
   if (answer.state === 'requested') return { kind: 'requested', linkExpiresAt: answer.link_expires_at ?? null }
   return { kind: 'none' }
@@ -203,7 +217,10 @@ export async function confirmDeleteLink(account: AccountClient, token: string): 
 /** `POST /api/v1/auth/account/delete-cancel` with the link: stops a scheduled deletion without a password. */
 export async function cancelDeleteLink(account: AccountClient, token: string): Promise<DeleteLinkCancel> {
   const result = await postLink<{ cancelled?: boolean }>(account, 'delete-cancel', token)
-  if (result.kind === 'ok') return { kind: 'cancelled' }
+  if (result.kind === 'ok') {
+    if (result.value.cancelled === true) return { kind: 'cancelled' }
+    return { kind: 'problem', text: LINK_FAILED }
+  }
   if (result.kind === 'subscription') return { kind: 'problem', text: LINK_FAILED }
   return result
 }

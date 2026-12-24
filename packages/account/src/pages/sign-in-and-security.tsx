@@ -1,26 +1,17 @@
 // Everything about getting in, where the account is signed in, and getting out.
-import type { ReactNode } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { useProfile } from '../gate/use-account'
-import { getTwoFactorStatus, listPasskeys, listSessions } from '../api/account'
-import { PageHead, LinkRow, Note, useLoaded } from './parts'
+import { getTwoFactorStatus, listPasskeys } from '../api/account'
+import { listDeviceRows } from '../api/devices'
+import { PageHead, LinkRow, Note, Group, useLoaded } from './parts'
 import { RecentActivity } from './activity'
 import type { PageProps } from './account-page'
-
-function Group({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div>
-      <h3 className="px-4 md:px-7 pt-5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-3">{title}</h3>
-      {children}
-    </div>
-  )
-}
 
 export function SignInAndSecurityPage({ account, onPage }: PageProps) {
   const profile = useProfile(account)
   const twoFactor = useLoaded(() => getTwoFactorStatus(account))
   const passkeys = useLoaded(() => listPasskeys(account))
-  const devices = useLoaded(() => listSessions(account))
+  const devices = useLoaded(() => listDeviceRows(account))
 
   // Each value by itself: a row whose value can't be loaded stands without one and still opens.
   const error =

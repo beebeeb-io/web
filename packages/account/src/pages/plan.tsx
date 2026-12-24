@@ -18,7 +18,7 @@ function sourceText(source: PlanSource): string {
 }
 
 function StorageLine({ plan }: { plan: PlanView }) {
-  if (plan.storageBytes === null) {
+  if (plan.storageBytes === null || plan.storageBytes <= 0) {
     return <span className="text-[13px] text-ink-2">{plan.usedBytes !== null ? `${formatBytes(plan.usedBytes)} used` : 'No storage limit'}</span>
   }
   const used = plan.usedBytes ?? 0
@@ -114,7 +114,7 @@ export function PlanPage({ account, onPage }: PageProps) {
             </div>
           )}
           <PlanDetails plan={plan} />
-          {plan.source === 'web' && (
+          {(plan.source === 'web' || plan.source === 'none') && (
             <LinkRow
               icon="link"
               label="Plans and billing on the website"

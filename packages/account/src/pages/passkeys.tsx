@@ -35,7 +35,7 @@ function PasskeyItem({ account, passkey, onChanged }: { account: AccountClient; 
       setError('Give the passkey a name.')
       return
     }
-    if (trimmed.length > 64) {
+    if ([...trimmed].length > 64) {
       setError('A name can be at most 64 characters.')
       return
     }
@@ -76,7 +76,7 @@ function PasskeyItem({ account, passkey, onChanged }: { account: AccountClient; 
     if (token === null) return
     setBusy(true)
     try {
-      await removePasskey(account, passkey.id)
+      await removePasskey(account, passkey.id, token)
       await onChanged()
     } catch (e) {
       if (e instanceof ApiError && e.status === 400) {
@@ -174,9 +174,10 @@ export function PasskeysPage({ account, onPage }: PageProps) {
             busy={false}
             variant="amber"
             onClick={() => {
-              const tab = window.open(account.accountPageUrl('passkeys'), '_blank', 'noopener')
+              const tab = window.open(account.accountPageUrl('passkeys'), '_blank')
+              if (tab !== null) { try { tab.opener = null } catch { /* noopener not assignable */ } }
               setBlocked(tab === null)
-              if (tab !== null) setOpened(true)
+              setOpened(tab !== null)
             }}
           >
             Open the account page

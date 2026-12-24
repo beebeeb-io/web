@@ -9,7 +9,9 @@ export const FILE_ACTIVITY_EVENT_TYPES = new Set([
   'file.downloaded',
   'file.delete',
   'file.trash',
+  'file.trash.bulk',
   'file.permanent_delete',
+  'file.permanent_delete.bulk',
   'file.restore',
   'file.rename',
   'file.conflict_created',
@@ -18,7 +20,10 @@ export const FILE_ACTIVITY_EVENT_TYPES = new Set([
 /** The event types the server writes for security changes (`audit_log`, `log_chained`). */
 export const SECURITY_EVENT_TYPES = new Set([
   'user.login',
+  'auth.login',
   'auth.login.success',
+  'auth.signin',
+  'auth.signin.passkey',
   'user.signup',
   'user.signup.passkey',
   'auth.opaque_silent_upgrade',
@@ -27,12 +32,20 @@ export const SECURITY_EVENT_TYPES = new Set([
   'user.logout_all',
   'auth.session.revoke',
   'auth.sessions.revoke_all',
+  'auth.device.revoke',
   'user.password_change',
   'auth.password.changed',
+  'account.password_change',
   'account.email_changed',
+  'account.email_change',
   'account.data_export_requested',
+  'account.export_requested',
+  'account.recovery_pdf_download',
+  'account.phrase_verified',
   'account.frozen',
   'account.unfrozen',
+  'share.create',
+  'share.revoke',
   'admin.user.impersonation_start',
   'admin.user.impersonation_session_created',
 ])
@@ -60,7 +73,10 @@ export interface ActionMeta {
 export function actionMeta(type: string): ActionMeta {
   switch (type) {
     case 'user.login':
+    case 'auth.login':
     case 'auth.login.success':
+    case 'auth.signin':
+    case 'auth.signin.passkey':
     case 'auth.opaque_silent_upgrade':
       return { label: 'Sign-in', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'user.signup':
@@ -75,13 +91,26 @@ export function actionMeta(type: string): ActionMeta {
       return { label: 'Session revoked', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'auth.sessions.revoke_all':
       return { label: 'All sessions revoked', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
+    case 'auth.device.revoke':
+      return { label: 'Device signed out', icon: 'lock', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'user.password_change':
     case 'auth.password.changed':
+    case 'account.password_change':
       return { label: 'Password changed', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'account.email_changed':
+    case 'account.email_change':
       return { label: 'Email changed', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'account.data_export_requested':
+    case 'account.export_requested':
       return { label: 'Export requested', icon: 'download', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'account.recovery_pdf_download':
+      return { label: 'Recovery phrase downloaded', icon: 'download', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'account.phrase_verified':
+      return { label: 'Recovery phrase verified', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+    case 'share.create':
+      return { label: 'Share link created', icon: 'link', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
+    case 'share.revoke':
+      return { label: 'Share link revoked', icon: 'link', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'account.frozen':
       return { label: 'Account frozen', icon: 'lock', badgeClass: 'bg-red/10 text-red' }
     case 'account.unfrozen':
@@ -99,11 +128,13 @@ export function actionMeta(type: string): ActionMeta {
     case 'file.rename':
       return { label: 'Renamed', icon: 'file', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'file.trash':
+    case 'file.trash.bulk':
       return { label: 'Moved to trash', icon: 'trash', badgeClass: 'bg-amber-bg text-amber-deep border border-amber-deep/20' }
     case 'file.restore':
       return { label: 'Restored', icon: 'file', badgeClass: 'bg-green/10 text-green border border-green/20' }
     case 'file.delete':
     case 'file.permanent_delete':
+    case 'file.permanent_delete.bulk':
       return { label: 'Deleted', icon: 'trash', badgeClass: 'bg-red/10 text-red border border-red/20' }
     case 'file.conflict_created':
       return { label: 'Conflict copy', icon: 'copy', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }

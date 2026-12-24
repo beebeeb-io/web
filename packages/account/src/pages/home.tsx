@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { useProfile } from '../gate/use-account'
 import { getMyProfile, updateProfile } from '../api/account'
-import { PageHead, Row, LinkRow, Note, WorkButton, useLoaded, errorText } from './parts'
+import { PageHead, Row, LinkRow, Note, NotReady, WorkButton, useLoaded, errorText } from './parts'
 import type { PageProps } from './account-page'
 
 export function HomePage({ account, onPage }: PageProps) {
@@ -69,13 +69,8 @@ export function HomePage({ account, onPage }: PageProps) {
     <>
       <PageHead title="Account" text={`Signed in as ${profile.email}.`} onPage={onPage} />
       <Row label="Name" hint="Shown to people you share with, in every Beebeeb app.">
-        {loaded.state.kind === 'loading' ? (
-          <div className="h-4 w-2/3 rounded-sm bg-paper-3 animate-pulse" aria-busy="true" aria-label="Loading" />
-        ) : loaded.state.kind === 'error' ? (
-          <div className="flex flex-col items-start gap-2">
-            <Note kind="error">{loaded.state.text}</Note>
-            <BBButton type="button" size="sm" onClick={() => void loaded.again()}>Try again</BBButton>
-          </div>
+        {loaded.state.kind !== 'ready' ? (
+          <NotReady state={loaded.state} again={loaded.again} rows={1} inline />
         ) : editing ? (
           <div className="flex flex-col gap-2 max-w-[340px]">
             <BBInput
@@ -119,6 +114,7 @@ export function HomePage({ account, onPage }: PageProps) {
       <LinkRow icon="shield" label="Sign-in and security" onClick={() => onPage('sign-in-and-security')} />
       <LinkRow icon="cloud" label="Plan and storage" onClick={() => onPage('plan')} />
       <LinkRow icon="download" label="Export a copy of your data" onClick={() => onPage('export')} />
+      <LinkRow icon="trash" label="Delete account" danger onClick={() => onPage('delete-account')} />
       <div className="px-4 md:px-7 py-5 flex flex-col items-start gap-3">
         {signOutError && <Note kind="error">{signOutError}</Note>}
         <WorkButton variant="danger" busy={signingOut} busyText="Signing out…" onClick={() => void signOut()}>Sign out</WorkButton>

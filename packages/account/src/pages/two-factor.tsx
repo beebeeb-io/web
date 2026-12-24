@@ -75,7 +75,7 @@ function BackupCodes({ codes, onSaved }: { codes: string[]; onSaved: () => void 
             <Icon name="copy" size={11} />
             Copy
           </BBButton>
-          <BBButton type="button" size="sm" variant="ghost" onClick={() => { downloadCodes(codes); onSaved() }} className="gap-1.5">
+          <BBButton type="button" size="sm" variant="ghost" onClick={() => { downloadCodes(codes) }} className="gap-1.5">
             <Icon name="download" size={11} />
             Download
           </BBButton>

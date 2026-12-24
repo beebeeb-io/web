@@ -83,7 +83,7 @@ async function accountDevicesOrSessions(account: AccountClient): Promise<Account
     if (e instanceof ApiError && (e.status === 404 || e.status === 405)) {
       const sessions = await listSessions(account)
       return sessions.map((s) => ({
-        id: s.id,
+        id: `s-${s.id}`,
         name: s.device_name,
         kind: s.device_kind,
         country_code: s.country_code,

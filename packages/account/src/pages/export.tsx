@@ -124,9 +124,15 @@ export function ExportPage({ account, onPage }: PageProps) {
     try {
       const response = await account.fetch(path)
       if (!response.ok) {
-        if (response.status === 410 || response.status === 404) {
+        const text = response.status === 400 || response.status === 401 ? await response.text().catch(() => '') : ''
+        if (response.status === 410 || response.status === 404 || response.status === 401 || /expired/i.test(text)) {
           setRequested({ ...job, status: 'expired' })
           setNotice({ kind: 'error', text: 'That export has expired. Request a new copy of your data.' })
+        } else if (/not ready \(status: failed\)/i.test(text)) {
+          setRequested({ ...job, status: 'failed' })
+          setNotice({ kind: 'error', text: 'The export failed. Request a new copy of your data.' })
+        } else if (/not ready/i.test(text)) {
+          setNotice({ kind: 'info', text: 'The export is still being prepared. Wait a moment and try again.' })
         } else if (response.status >= 500) {
           setNotice({ kind: 'error', text: 'Something went wrong on our side. Try again in a moment.' })
         } else {

@@ -91,7 +91,7 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
   const status = sub.status ?? null
   const trialing = status === 'trialing'
   const confirmPaymentBy = sub.confirm_payment_by ?? null
-  const trialAutoConverts = sub.trial_auto_converts === true || confirmPaymentBy !== null
+  const trialAutoConverts = sub.trial_auto_converts === true && confirmPaymentBy === null
   const freeTrial = trialing && !trialAutoConverts && numberOrNull(sub.trial_storage_cap_bytes) !== null
   const raw = billing.billing_source ?? null
   const source: PlanSource =
@@ -106,7 +106,9 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
     : bought
       ? bought.renews === true
       : sub.is_mock !== true && status !== null && RENEWING.has(status) && confirmPaymentBy === null
-  const endsAt = !hasPlan || billingRetry ? null : bought?.expires_at ?? sub.current_period_end ?? (trialing ? sub.trial_ends_at ?? null : null)
+  const endsAt = !hasPlan || billingRetry
+    ? null
+    : bought?.expires_at ?? (trialing ? sub.trial_ends_at ?? sub.current_period_end ?? null : sub.current_period_end ?? null)
   const trialEndsAt = hasPlan
     ? null
     : trialing
@@ -116,13 +118,13 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
         : null
   const deletesAt = sub.data_deletion_at ?? null
   const cancelAtPeriodEnd =
-    sub.cancel_at_period_end === true || status === 'cancelling' || status === 'cancelled' || (hasPlan && !renews && endsAt !== null)
+    hasPlan && (sub.cancel_at_period_end === true || status === 'cancelling' || status === 'cancelled')
   return {
     planId: id,
     name: planName(id, hasPlan),
     source,
     hasPlan,
-    storageBytes: numberOrNull(sub.quota_bytes) || null,
+    storageBytes: numberOrNull(sub.quota_bytes),
     usedBytes: numberOrNull(sub.used_bytes),
     period,
     renews,
@@ -149,6 +151,9 @@ export function periodLine(plan: PlanView): PeriodLine | null {
       const line: PeriodLine = { label, dateIso }
       return plan.deletesAt ? { ...line, extra: { text: 'Files deleted on', dateIso: plan.deletesAt } } : line
     }
+  }
+  if (plan.trialAutoConverts && plan.confirmPaymentBy) {
+    return { label: 'Trial · first charge on', dateIso: plan.confirmPaymentBy }
   }
   if (plan.cancelAtPeriodEnd && plan.endsAt) {
     const line: PeriodLine = { label: 'Access until', dateIso: plan.endsAt }

@@ -48,9 +48,10 @@ export function AtAccountPage({
           busy={false}
           variant="amber"
           onClick={() => {
-            const tab = window.open(account.accountPageUrl(page), '_blank', 'noopener')
+            const tab = window.open(account.accountPageUrl(page), '_blank')
+            if (tab !== null) { try { tab.opener = null } catch { /* noopener not assignable */ } }
             setBlocked(tab === null)
-            if (tab !== null) setOpened(true)
+            setOpened(tab !== null)
           }}
         >
           Open the account page

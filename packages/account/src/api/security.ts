@@ -52,8 +52,11 @@ export async function renamePasskey(account: AccountClient, id: string, name: st
 }
 
 /** `DELETE /api/v1/auth/passkeys/:id`: the credential can no longer sign in. */
-export async function removePasskey(account: AccountClient, id: string): Promise<void> {
-  await account.json<void>(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export async function removePasskey(account: AccountClient, id: string, confirmToken?: string): Promise<void> {
+  await account.json<void>(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    ...(confirmToken ? { headers: { 'X-Confirm-Token': confirmToken } } : {}),
+  })
 }
 
 // ── Activity, sign-ins, tracking ───────────────────────────────────────
@@ -85,12 +88,20 @@ export async function getTracking(account: AccountClient): Promise<TrackingPrefe
   return account.json<TrackingPreference>('/api/v1/me/tracking')
 }
 
+/** What `PUT /api/v1/me/tracking` answers: only the fields that changed, and what it erased when turned off. */
+export interface TrackingUpdate {
+  tracking_opted_in: boolean
+  opted_in_at?: string | null
+  opted_out_at?: string | null
+  data_erased?: { sign_ins: number; activity_events: number }
+}
+
 /**
  * `PUT /api/v1/me/tracking`. Turning it off erases the history and needs the token from `account.confirm` in `X-Confirm-Token`.
  * Turning it on needs no token.
  */
-export async function setTracking(account: AccountClient, optedIn: boolean, confirmToken?: string): Promise<TrackingPreference> {
-  return account.json<TrackingPreference>('/api/v1/me/tracking', {
+export async function setTracking(account: AccountClient, optedIn: boolean, confirmToken?: string): Promise<TrackingUpdate> {
+  return account.json<TrackingUpdate>('/api/v1/me/tracking', {
     method: 'PUT',
     body: { opted_in: optedIn },
     ...(confirmToken ? { headers: { 'X-Confirm-Token': confirmToken } } : {}),
