@@ -9,9 +9,9 @@
 import { getAuthStamp, type AuthStamp } from '@beebeeb/shared'
 import { isApiRequest } from './rate-limit-backoff'
 
-/** Drive's sign-in page. The keys are gone from this browser, so opening the files takes the 12 words. */
+/** Drive's sign-in page. The keys are gone from this browser, so opening the files takes the 12 words, or a passkey with a copy of the master key. */
 export const DEVICE_REVOKED_NOTICE =
-  'This browser was signed out from another device. Sign in again to continue. You need your master key to open your files here. Anything you had typed but not saved was not kept.'
+  'This browser was signed out from another device. Sign in again to continue. To open your files here you need your 12 words, or a passkey that opens your files. Anything you had typed but not saved was not kept.'
 
 /** The session that ended was a support view; the vault in this browser is the colleague's own. */
 export const SUPPORT_ENDED_NOTICE =
