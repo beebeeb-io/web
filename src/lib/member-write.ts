@@ -16,7 +16,7 @@
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
 import { ApiError, updateFile } from './api'
-import { deriveFileKey, encryptFileMetadata, sealRenameNameWithKey } from './crypto'
+import { deriveFileKey, encryptFileMetadata, readNameMetadata, sealRenameNameWithKey, VersionUnreadableError } from './crypto'
 import { addSharedFolderKey, encryptedUpload, uploadThumbnails, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
 import { createImportFolderTree } from './import-folders'
 import { withNetworkRetry } from './net-retry'
@@ -241,26 +241,31 @@ export async function memberUploadFiles(
 /** Seams for the unit test (bun's mock.module is process-global). */
 export interface MemberRenameDeps {
   openKey: (ctx: MemberContext, item: DriveFile) => Promise<Uint8Array>
+  readName: typeof readNameMetadata
   seal: typeof sealRenameNameWithKey
   update: typeof updateFile
 }
 
 /**
  * Core opens the current name and carries its version commitment into the new
- * one (a legacy name stays plain). A name that cannot be read throws
+ * one (a legacy name stays plain). The file type comes from the current name too:
+ * no listing sends it. A name that cannot be read throws
  * VersionUnreadableError before anything is sent; `writeErrorAction` maps it to 'report'.
  */
 export async function memberRename(
   ctx: MemberContext,
   item: DriveFile,
   newName: string,
-  deps: MemberRenameDeps = { openKey: itemFileKey, seal: sealRenameNameWithKey, update: updateFile },
+  deps: MemberRenameDeps = { openKey: itemFileKey, readName: readNameMetadata, seal: sealRenameNameWithKey, update: updateFile },
 ): Promise<DriveFile> {
   if (!memberPermissions(ctx.level).canRename) {
     throw new Error("This link can't rename files.")
   }
   const fileKey = await deps.openKey(ctx, item)
-  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, item.mime_type ?? undefined)
+  const current = await deps.readName(fileKey, item.name_encrypted).catch(() => {
+    throw new VersionUnreadableError()
+  })
+  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, current.mimeType ?? undefined)
   // Sealed with the item's own key, which the owner has: the call may say so.
   return deps.update(item.id, { name_encrypted: sealed }, undefined, true)
 }

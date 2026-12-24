@@ -40,6 +40,7 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
   // the same numeric form the assertions open with `decrypt_chunk`.
   serializeEncryptedBlob: async (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
+  readNameMetadata: async (_key: Uint8Array, name: string) => ({ name, mimeType: null, pin: 0 }),
   // The version seal is a worker crossing too; a legacy name stays a plain blob.
   sealRenameNameWithKey: async (key: Uint8Array, _current: string, newName: string) => {
     const out = wasm.encrypt_chunk(key, encoder.encode(newName))
