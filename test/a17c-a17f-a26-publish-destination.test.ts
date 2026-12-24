@@ -418,6 +418,7 @@ describe('a publish that fails is tried again', () => {
     expect(said).toHaveLength(1)
     // Queued for a later look: nothing to say. Without a click path nothing looks again.
     lookupFails = true
+    adoption.clearSharedFolderLookups()
     await add(DEST, dropAnchor(DEST))
     expect(said).toHaveLength(1)
     await add(DEST, dropAnchor(OUTSIDE))
