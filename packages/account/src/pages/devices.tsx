@@ -113,8 +113,10 @@ export function DevicesPage({ account, onPage }: PageProps) {
           await signOutInstall(account, access.id, token)
           token = null
         } catch (e) {
-          token = null
-          if (!isAlreadyGone(e)) throw e
+          if (!isAlreadyGone(e)) {
+            token = null
+            throw e
+          }
         }
       }
       if (currentEnded) await account.refresh()
@@ -130,8 +132,8 @@ export function DevicesPage({ account, onPage }: PageProps) {
 
   async function signOutEverywhere(rows: readonly DeviceRow[]) {
     setNotice(null)
-    const others = rows.filter((r) => !r.isThisDevice && r.access.length > 0)
-    if (others.length === 0) return
+    const pending = rows.filter((r) => !r.isThisDevice && r.access.length > 0)
+    if (pending.length === 0) return
     setBusy('everywhere')
     try {
       let token: string | null = await account.confirm({
@@ -141,6 +143,8 @@ export function DevicesPage({ account, onPage }: PageProps) {
         danger: true,
       })
       if (token === null) return
+      const fresh = await listDeviceRows(account)
+      const others = fresh.filter((r) => !r.isThisDevice && r.access.length > 0)
       let failed = false
       for (const row of others) {
         for (const access of row.access) {
@@ -153,22 +157,24 @@ export function DevicesPage({ account, onPage }: PageProps) {
           }
         }
       }
-      for (const row of others) {
+      ended: for (const row of others) {
         for (const access of row.access) {
           if (access.kind !== 'ended-app') continue
           if (!token) {
             token = await account.confirm({ title: `Sign out ${appName(access.product)} on ${row.name}?`, action: 'Sign out', danger: true })
             if (token === null) {
               failed = true
-              break
+              break ended
             }
           }
           try {
             await signOutInstall(account, access.id, token)
             token = null
           } catch (e) {
-            token = null
-            if (!isAlreadyGone(e)) failed = true
+            if (!isAlreadyGone(e)) {
+              token = null
+              failed = true
+            }
           }
         }
       }
@@ -191,7 +197,7 @@ export function DevicesPage({ account, onPage }: PageProps) {
       <PageHead
         title="Devices"
         text="Every device and browser signed in to your account. Sign out any you don't recognise, then change your password."
-        back="home"
+        back="sign-in-and-security"
         onPage={onPage}
       />
       {notice && (

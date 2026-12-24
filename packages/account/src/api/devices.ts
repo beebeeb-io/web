@@ -126,7 +126,7 @@ function timeOf(iso: string | null): number {
   return Number.isFinite(t) ? t : 0
 }
 
-/** Rows of one device together: a live device takes its ended installs with it, and the browser that asks is first. */
+/** Rows of one device together: a live device takes its ended installs with it; the browser that asks stands alone, and is first. */
 export function mergeDevices(devices: readonly AccountDevice[], installs: readonly DeviceInstall[]): DeviceRow[] {
   const groups = new Map<string, Group>()
   const add = (name: string, id: string): Group => {
@@ -159,7 +159,8 @@ export function mergeDevices(devices: readonly AccountDevice[], installs: readon
 
   for (const d of devices) {
     const name = cleanDeviceName(d.name)
-    const group = add(name, d.id)
+    const group = d.is_current ? add('', d.id) : add(name, d.id)
+    if (d.is_current) group.name = name || 'Unnamed device'
     group.access.push({ kind: 'device', id: d.id, product: null })
     if (!group.kind && d.kind) group.kind = d.kind
     if (!group.countryCode && d.country_code) group.countryCode = d.country_code
