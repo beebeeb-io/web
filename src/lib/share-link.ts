@@ -2,6 +2,7 @@
 import type { MyShare } from '@beebeeb/shared'
 import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto } from './crypto'
 import { buildFullShareLink } from './share-full-link'
+import { rebuildFolderLinkUrl } from './shared-folder-link-crypto'
 
 /**
  * Rebuild a full, working recipient link for one of the OWNER's shares.
@@ -46,6 +47,21 @@ export async function buildShareLink(share: MyShare, ctx: ShareLinkContext): Pro
   try {
     await initCrypto()
     const masterKey = ctx.getMasterKey()
+
+    // Folder links seal their owner copies under a key bound to the share id,
+    // so they rebuild through the folder path rather than the plain unwrap.
+    if (share.share_type === 'folder') {
+      return await rebuildFolderLinkUrl(
+        {
+          id: share.id,
+          owner_wrapped_key: share.owner_wrapped_key,
+          owner_wrapped_token: share.owner_wrapped_token,
+          passphrase_protected: share.has_passphrase,
+        },
+        masterKey,
+        ctx.origin ?? (typeof window !== 'undefined' ? window.location.origin : ''),
+      )
+    }
 
     // K_c — the per-share client key. Must be exactly 32 bytes.
     const kc = await unwrapKeyFromShare(masterKey, fromBase64(share.owner_wrapped_key))
