@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
 import { deleteAccountPermanently } from '../src/lib/api-account'
-import { classifyDeleteError, codeStillWorks, isPlausibleSecondFactorCode, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, isPlausibleSecondFactorCode, storeOfRefusal, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
 
 const realFetch = globalThis.fetch
 afterEach(() => {
@@ -57,6 +57,19 @@ describe('a plan that renews through Apple', () => {
     expect(storeRenewalAsksFirst(await refused({ ...apple, can_continue: true }))).toBe(true)
     expect(storeRenewalAsksFirst(await refused(apple))).toBe(false)
     expect(storeRenewalAsksFirst(new ApiError('x', 409, 'delete_subscription_active'))).toBe(false)
+    const google = { error: 'managed_by_google', message: 'x', store_subscription_active: true }
+    expect(storeRenewalAsksFirst(await refused({ ...google, can_continue: true }))).toBe(true)
+    expect(storeRenewalAsksFirst(await refused(google))).toBe(false)
+  })
+
+  test('the refusal names its store, Apple unless the server says Google', async () => {
+    const refused = async (body: object) => {
+      globalThis.fetch = (async () => new Response(JSON.stringify(body), { status: 409 })) as unknown as typeof fetch
+      return deleteAccountPermanently('DELETE', 'tok').catch((e: unknown) => e)
+    }
+    expect(storeOfRefusal(await refused({ error: 'managed_by_google', message: 'x', can_continue: true }))).toBe('google_play')
+    expect(storeOfRefusal(await refused({ error: 'managed_by_apple', message: 'x', can_continue: true }))).toBe('apple')
+    expect(storeOfRefusal(new ApiError('x', 409, 'delete_subscription_active'))).toBe('apple')
   })
 })
 

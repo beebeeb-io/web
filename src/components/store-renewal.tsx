@@ -1,35 +1,42 @@
-// A plan that renews through Apple does not stop with the account: the sentence that says so, and the notice before the account is deleted.
-import { useEffect, useState } from 'react'
+// A plan that renews through a store does not stop with the account: the sentence that says so, and the notice before the account is deleted.
+import { useEffect, Fragment, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
-import { APPLE_SUBSCRIPTIONS_URL, STORE_RENEWAL_LINK, STORE_RENEWAL_TEXT, STORE_RENEWAL_TEXT_BEFORE } from '../lib/account-delete-link'
+import { NOT_DELETED_YET, STORE_WORDS, type Store } from '../lib/account-delete-link'
 import { createPressGate } from '../lib/press-gate'
 
 /** `before`: the deletion is still to be asked for or confirmed. */
-export function StoreRenewalText({ before = false }: { before?: boolean }) {
+export function StoreRenewalText({ stores, before = false }: { stores: Store[]; before?: boolean }) {
   return (
     <>
-      {before ? STORE_RENEWAL_TEXT_BEFORE : STORE_RENEWAL_TEXT}{' '}
-      <a
-        href={APPLE_SUBSCRIPTIONS_URL}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="text-amber-deep font-medium hover:underline"
-        data-testid="store-renewal-link"
-      >
-        {STORE_RENEWAL_LINK}
-      </a>
+      {before && `${NOT_DELETED_YET} `}
+      {stores.map((store, i) => (
+        <Fragment key={store}>
+          {i > 0 && ' '}
+          {STORE_WORDS[store].text}{' '}
+          <a
+            href={STORE_WORDS[store].url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-amber-deep font-medium hover:underline"
+            data-testid="store-renewal-link"
+          >
+            {STORE_WORDS[store].link}
+          </a>
+        </Fragment>
+      ))}
     </>
   )
 }
 
 interface StoreRenewalNoticeProps {
+  stores: Store[]
   open: boolean
   onContinue: () => void
   onClose: () => void
 }
 
-export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNoticeProps) {
+export function StoreRenewalNotice({ stores, open, onContinue, onClose }: StoreRenewalNoticeProps) {
   const trapRef = useFocusTrap<HTMLDivElement>(open)
   const [gate] = useState(() => createPressGate())
 
@@ -66,7 +73,7 @@ export function StoreRenewalNotice({ open, onContinue, onClose }: StoreRenewalNo
         </div>
         <div className="p-xl">
           <p id="store-renewal-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-lg">
-            <StoreRenewalText before />
+            <StoreRenewalText stores={stores} before />
           </p>
           <div className="flex justify-end gap-2">
             <BBButton size="md" onClick={onClose}>

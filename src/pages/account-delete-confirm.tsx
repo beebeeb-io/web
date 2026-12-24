@@ -7,12 +7,13 @@ import { StoreRenewalText } from '../components/store-renewal'
 import {
   cancelDeleteByLink,
   confirmDeleteByLink,
-  STORE_RENEWAL_TEXT,
-  STORE_RENEWAL_TEXT_BEFORE,
+  NOT_DELETED_YET,
+  STORE_WORDS,
   storeRenewsByLink,
   type DeleteCancelResult,
   type DeleteConfirmResult,
   type DeleteLinkProblem,
+  type Store,
 } from '../lib/account-delete-link'
 import { formatDay } from '../lib/coupon'
 import { formatDue } from '../lib/erase-request'
@@ -25,7 +26,7 @@ import { createPressGate } from '../lib/press-gate'
  *
  * The token is read from the fragment, taken out of the address bar and the history entry, and
  * kept in memory only. Opening the page changes nothing (mail scanners open links and run their
- * JavaScript): it only asks whether the plan renews through Apple, and the confirm goes out on the
+ * JavaScript): it only asks whether the plan renews through a store, and the confirm goes out on the
  * press of the button.
  */
 export type KeepState = 'idle' | 'working' | 'invalid' | DeleteLinkProblem
@@ -38,7 +39,7 @@ export type DeleteConfirmView =
   /** The page cannot know whether this link was confirmed before, so it offers both ways. */
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
-  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: true; keep: KeepState; unsure: boolean }
+  | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: Store[]; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
@@ -73,7 +74,7 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   const titleRef = useRef<HTMLHeadingElement>(null)
   const acted = useRef(false)
   const [gate] = useState(() => createPressGate())
-  const [store, setStore] = useState({ renews: false, scheduled: false })
+  const [store, setStore] = useState<{ stores: Store[]; scheduled: boolean }>({ stores: [], scheduled: false })
   const checked = useRef(false)
 
   // Once per opened link: the call shares its limit with Delete and Keep. The buttons never wait for it.
@@ -81,7 +82,7 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
     if (!token || checked.current) return
     checked.current = true
     void storeRenewsByLink(token).then((answer) => {
-      if (!answer.renews) return
+      if (answer.stores.length === 0) return
       // The notice pushes Delete down to where Keep was.
       gate.pause()
       setStore(answer)
@@ -116,7 +117,7 @@ function DeleteConfirmFlow({ token }: { token: string | null }) {
   return (
     <DeleteConfirmContent
       view={view}
-      storeRenews={store.renews}
+      storeRenews={store.stores}
       alreadyScheduled={store.scheduled}
       onConfirm={() => void confirm()}
       onKeep={() => void keep()}
@@ -158,8 +159,8 @@ export function viewAfterKeep(
 
 export interface DeleteConfirmContentProps {
   view: DeleteConfirmView
-  /** The plan renews through Apple: said above every Delete button. A scheduled view carries its own answer. */
-  storeRenews?: boolean
+  /** The plan renews through a store: said above every Delete button. A scheduled view carries its own answer. */
+  storeRenews?: Store[]
   /** The deletion was confirmed before the page opened, so the notice does not call it still to be done. */
   alreadyScheduled?: boolean
   onConfirm: () => void
@@ -171,7 +172,7 @@ export interface DeleteConfirmContentProps {
 /** Pure presentation of every state. */
 export function DeleteConfirmContent({
   view,
-  storeRenews = false,
+  storeRenews = [],
   alreadyScheduled = false,
   onConfirm,
   onKeep,
@@ -194,15 +195,24 @@ export function DeleteConfirmContent({
   )
 }
 
+/** The words for a plan that renews through stores, joined. */
+function storeWords(stores: Store[] = []): string {
+  return stores.map((store) => STORE_WORDS[store].text).join(' ')
+}
+
 /**
- * The sentence the live region announces after an action, or when the notice about Apple appears.
+ * The sentence the live region announces after an action, or when the notice about a store plan appears.
  * Problems announce themselves (role="alert").
  */
-export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews = false, alreadyScheduled = false): string {
+export function deleteConfirmAnnouncement(
+  view: DeleteConfirmView,
+  storeRenews: Store[] = [],
+  alreadyScheduled = false,
+): string {
   switch (view.kind) {
     case 'scheduled':
       return view.keep === 'idle'
-        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.${view.storeRenews ? ` ${STORE_RENEWAL_TEXT}` : ''}`
+        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${formatDue(view.cancelUntil)}.${view.storeRenews?.length ? ` ${storeWords(view.storeRenews)}` : ''}`
         : ''
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
@@ -215,8 +225,8 @@ export function deleteConfirmAnnouncement(view: DeleteConfirmView, storeRenews =
     case 'ready':
     case 'working':
     case 'problem':
-      if (!storeRenews) return ''
-      return alreadyScheduled ? STORE_RENEWAL_TEXT : STORE_RENEWAL_TEXT_BEFORE
+      if (storeRenews.length === 0) return ''
+      return alreadyScheduled ? storeWords(storeRenews) : `${NOT_DELETED_YET} ${storeWords(storeRenews)}`
     default:
       return ''
   }
@@ -237,15 +247,15 @@ const outcomeLinkClass = `${linkClass} self-start`
 
 function content(
   view: DeleteConfirmView,
-  storeRenews: boolean,
+  storeRenews: Store[],
   alreadyScheduled: boolean,
   onConfirm: () => void,
   onKeep: () => void,
   onLink: (e: MouseEvent) => void,
 ): { title: string; body: ReactNode } {
-  const storeNotice = storeRenews && (
+  const storeNotice = storeRenews.length > 0 && (
     <p>
-      <StoreRenewalText before={!alreadyScheduled} />
+      <StoreRenewalText stores={storeRenews} before={!alreadyScheduled} />
     </p>
   )
   switch (view.kind) {
@@ -312,9 +322,9 @@ function content(
               device until <span className="text-ink font-medium">{formatDay(view.shredAfter)}</span>. Then your account
               and everything in it is deleted, and nothing can bring it back, not you, not Beebeeb.
             </p>
-            {view.storeRenews && (
+            {view.storeRenews && view.storeRenews.length > 0 && (
               <p>
-                <StoreRenewalText />
+                <StoreRenewalText stores={view.storeRenews} />
               </p>
             )}
             <p>

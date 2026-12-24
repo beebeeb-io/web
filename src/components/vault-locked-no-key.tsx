@@ -9,7 +9,8 @@ import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteCodePrompt } from './delete-code-prompt'
 import { StoreRenewalNotice } from './store-renewal'
-import { classifyDeleteError, codeStillWorks, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, storeOfRefusal, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import type { Store } from '../lib/account-delete-link'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { DeviceProvision } from './device-provision'
@@ -375,8 +376,8 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
 
   const [pendingDeleteToken, setPendingDeleteToken] = useState<string | null>(null)
   const [deleteCodeError, setDeleteCodeError] = useState<string | null>(null)
-  /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
-  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
+  /** What was typed when the server said that a plan renews through a store: "go on" sends it again. */
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number; store: Store } | null>(null)
   const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
 
@@ -396,7 +397,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     } catch (e) {
       if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
         setPendingDeleteToken(null)
-        setStoreNotice({ token, code, typedAt })
+        setStoreNotice({ token, code, typedAt, store: storeOfRefusal(e) })
         setAccountState('idle')
         return
       }
@@ -654,7 +655,12 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
         onClose={() => setPendingDeleteToken(null)}
       />
 
-      <StoreRenewalNotice open={storeNotice !== null} onContinue={goOnWithStorePlan} onClose={() => setStoreNotice(null)} />
+      <StoreRenewalNotice
+        stores={[storeNotice?.store ?? 'apple']}
+        open={storeNotice !== null}
+        onContinue={goOnWithStorePlan}
+        onClose={() => setStoreNotice(null)}
+      />
 
       <StepUpAuth
         open={stepUpKind !== null}

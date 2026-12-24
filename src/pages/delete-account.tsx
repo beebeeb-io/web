@@ -8,7 +8,8 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { StepUpAuth } from '../components/step-up-auth'
 import { DeleteCodePrompt } from '../components/delete-code-prompt'
 import { StoreRenewalNotice } from '../components/store-renewal'
-import { classifyDeleteError, codeStillWorks, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import { classifyDeleteError, codeStillWorks, storeOfRefusal, storeRenewalAsksFirst } from '../lib/delete-second-factor'
+import type { Store } from '../lib/account-delete-link'
 import { deleteAccountPermanently, ApiError } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 
@@ -29,8 +30,8 @@ export function DeleteAccount() {
   const [pwPromptOpen, setPwPromptOpen] = useState(false)
   const [pendingToken, setPendingToken] = useState<string | null>(null)
   const [codeError, setCodeError] = useState<string | null>(null)
-  /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
-  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
+  /** What was typed when the server said that a plan renews through a store: "go on" sends it again. */
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number; store: Store } | null>(null)
   const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
 
@@ -65,7 +66,7 @@ export function DeleteAccount() {
       } catch (e) {
         if (!storeRenewalKnown.current && storeRenewalAsksFirst(e)) {
           setPendingToken(null)
-          setStoreNotice({ token, code, typedAt })
+          setStoreNotice({ token, code, typedAt, store: storeOfRefusal(e) })
           setLoading(false)
           return
         }
@@ -139,7 +140,12 @@ export function DeleteAccount() {
         onSubmit={(code) => pendingToken && void runDelete(pendingToken, code)}
         onClose={() => setPendingToken(null)}
       />
-      <StoreRenewalNotice open={storeNotice !== null} onContinue={goOn} onClose={() => setStoreNotice(null)} />
+      <StoreRenewalNotice
+        stores={[storeNotice?.store ?? 'apple']}
+        open={storeNotice !== null}
+        onContinue={goOn}
+        onClose={() => setStoreNotice(null)}
+      />
       <div className="w-full max-w-[480px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
         {/* Header */}
         <div className="px-xl py-lg border-b border-line">

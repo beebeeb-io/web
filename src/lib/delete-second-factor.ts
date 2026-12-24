@@ -1,5 +1,6 @@
 // Pure helpers for the account-delete second-factor step.
 import { ApiError } from '@beebeeb/shared'
+import type { Store } from './account-delete-link'
 
 export function isPlausibleSecondFactorCode(code: string): boolean {
   return /^\d{6}$|^\d{8}$/.test(code.trim())
@@ -14,11 +15,16 @@ export function codeStillWorks(code: string, typedAt: number, now = Date.now()):
 }
 
 /**
- * A plan renews through Apple and the person can go on after reading so. A server that does not send
+ * A plan renews through a store and the person can go on after reading so. A server that does not send
  * `can_continue` refuses such a delete for good: its own message is shown then.
  */
 export function storeRenewalAsksFirst(err: unknown): boolean {
-  return err instanceof ApiError && err.code === 'managed_by_apple' && err.details?.can_continue === true
+  return err instanceof ApiError && (err.code === 'managed_by_apple' || err.code === 'managed_by_google') && err.details?.can_continue === true
+}
+
+/** Which store refused the delete, for the words and link the person reads. */
+export function storeOfRefusal(err: unknown): Store {
+  return err instanceof ApiError && err.code === 'managed_by_google' ? 'google_play' : 'apple'
 }
 
 /** What a refused delete means for the flow: ask for the code again, or start over with the password. */

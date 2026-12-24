@@ -5,8 +5,8 @@ import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { StoreRenewalNotice } from '../src/components/store-renewal'
 
-const render = (open: boolean) =>
-  renderToStaticMarkup(<StoreRenewalNotice open={open} onContinue={() => {}} onClose={() => {}} />).replace(/&#x27;/g, "'")
+const render = (open: boolean, stores: ('apple' | 'google_play')[] = ['apple']) =>
+  renderToStaticMarkup(<StoreRenewalNotice stores={stores} open={open} onContinue={() => {}} onClose={() => {}} />).replace(/&#x27;/g, "'")
 
 test('says who can stop the plan, links to the App Store, and lets the person go on', () => {
   const html = render(true)
@@ -18,6 +18,17 @@ test('says who can stop the plan, links to the App Store, and lets the person go
   expect(html).toContain('Cancel')
   expect(html).toContain('I know, go on')
   expect(render(false)).toBe('')
+})
+
+test('a plan through Google Play names Google Play and links there', () => {
+  const html = render(true, ['google_play'])
+  expect(html).toContain(
+    "Your account is not deleted yet. Your plan is paid through Google Play, and deleting your account doesn't stop it: only you can, in your Google Play subscriptions. Until you do, Google keeps charging you.",
+  )
+  expect(html).toMatch(/href="https:\/\/play\.google\.com\/store\/account\/subscriptions" target="_blank"/)
+  expect(html).toContain('Open Google Play subscriptions')
+  expect(html).not.toContain('App Store')
+  expect(html).not.toContain('Apple')
 })
 
 test.each(['pages/delete-account.tsx', 'components/vault-locked-no-key.tsx'])(
