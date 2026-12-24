@@ -12,6 +12,7 @@ import { useSignInSwitch } from './shell'
 import { SignIn } from './pages/sign-in'
 import { Authorize } from './pages/authorize'
 import { Device } from './pages/device'
+import { FullPageSpinner } from './pages/gate'
 import { Email } from './pages/email'
 import { Overview } from './pages/overview'
 import { Passkeys } from './pages/passkeys'
@@ -71,7 +72,8 @@ function Guard({ children }: { children: ReactNode }) {
 export function AccountApp() {
   // With the server's switch off, the routes and the frame are those of main: no /authorize,
   // /device, /password, /email or /passkeys.
-  const switchOn = useSignInSwitch() === 'on'
+  const signInSwitch = useSignInSwitch()
+  const switchOn = signInSwitch === 'on'
   return (
     <ErrorBoundary>
       <ThemeProvider>
@@ -86,6 +88,9 @@ export function AccountApp() {
                 {switchOn && <Route path="/password" element={<Password />} />}
                 {switchOn && <Route path="/email" element={<Email />} />}
                 {switchOn && <Route path="/passkeys" element={<Passkeys />} />}
+                {signInSwitch === 'checking' && ['/authorize', '/device', '/password', '/email', '/passkeys'].map((p) => (
+                  <Route key={p} path={p} element={<FullPageSpinner />} />
+                ))}
                 <Route path="/sign-out" element={<SignOut />} />
                 <Route path="/" element={<Guard><Overview /></Guard>} />
                 <Route path="/security" element={<Guard><Security /></Guard>} />

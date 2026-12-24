@@ -24,6 +24,12 @@ export function Device() {
 function DeviceFlow({ user }: { user: AuthUser }) {
   const ap = useApprover()
   const visit = useVisit()
+  const [stationName, setStationName] = useState<string | null>(null)
+  const [stationOff, setStationOff] = useState<Record<string, boolean>>({})
+  function forgetStation() {
+    setStationName(null)
+    setStationOff({})
+  }
   const [code, setCode] = useState('')
   const [wrong, setWrong] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
@@ -57,7 +63,17 @@ function DeviceFlow({ user }: { user: AuthUser }) {
     }
   }, [s, ap])
 
+  useEffect(() => {
+    if (blockedMinutes === null) return
+    const t = window.setTimeout(() => {
+      setBlockedMinutes(null)
+      setWrong(0)
+    }, blockedMinutes * 60_000)
+    return () => window.clearTimeout(t)
+  }, [blockedMinutes])
+
   function again() {
+    forgetStation()
     setCode('')
     setProblem(null)
     setStationOk(false)
@@ -66,6 +82,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   }
 
   function lookUp(typed: string) {
+    forgetStation()
     setProblem(null)
     setNotStation(false)
     void ap.begin(() => WasmApproval.fromTyped(typed))
@@ -75,6 +92,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
     e.preventDefault()
     if (blockedMinutes !== null) return
     if (code.length === 12) {
+      forgetStation()
       setProblem(null)
       setNotStation(false)
       setStationOk(false)
@@ -108,7 +126,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   if (s.kind === 'confirm-station') return <StationConfirm ap={ap} />
   if (s.kind === 'review') {
     return isStationFacts(s.facts) ? (
-      <StationCard facts={s.facts} onConnect={(name, scopes) => ap.askStationPassword(name, scopes ?? undefined)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
+      <StationCard facts={s.facts} name={stationName ?? s.facts.device_name} setName={setStationName} off={stationOff} setOff={setStationOff} onConnect={(name, scopes) => ap.askStationPassword(name, scopes ?? undefined)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
     ) : (
       <ReviewCard facts={s.facts} error={s.error} onApprove={() => void ap.approve(user.user_id)} onDeny={() => void ap.deny('refused')} onOther={again} />
     )
@@ -121,8 +139,22 @@ function DeviceFlow({ user }: { user: AuthUser }) {
     )
   }
   if (s.kind === 'approved') return <ResultCard kind="approved" facts={s.facts} scopes={s.scopes} onAgain={again} />
-  if (s.kind === 'ended') return <ResultCard kind={s.reason} facts={s.facts} onAgain={again} />
+  if (s.kind === 'ended') {
+    const kind = s.reason === 'wrong_code' && s.facts && isStationFacts(s.facts) ? 'denied' : s.reason
+    return <ResultCard kind={kind} facts={s.facts} onAgain={again} />
+  }
   if (s.kind === 'failed') {
+    if (s.code === 'approve_unknown') {
+      return (
+        <AuthShell title="We did not hear whether it worked" subtitle="Look at the other device.">
+          <div data-testid="signin-refused" className="mb-5">
+            <Notice tone="neutral" icon="info">If it is not signed in, ask for a new code there.</Notice>
+          </div>
+          <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={again}>Type a new code</BBButton>
+          <TextAction href={withClient('/sessions')}>See your devices</TextAction>
+        </AuthShell>
+      )
+    }
     if (s.deny) {
       return <ResultCard kind="failed" facts={null} onAgain={again} onRetry={() => void ap.deny(s.deny!)} retryLabel="Refuse again" />
     }
@@ -159,7 +191,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
             setCode(next)
             setProblem(null)
             setNotStation(false)
-            if (next.length !== 8) setStationOk(false)
+            if (next !== code) setStationOk(false)
           }}
           placeholder="XXXX-XXXX-XXXX"
           autoComplete="off"

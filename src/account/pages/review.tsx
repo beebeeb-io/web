@@ -1,6 +1,5 @@
 // The review of a request (AS-07, AS-07b, AS-08) and its results (AS-09 to AS-09d). What Beebeeb
 // measured is kept apart from what the device says about itself, which can be wrong.
-import { useState } from 'react'
 import { BBButton, BBInput, BBToggle, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { withClient } from '../return'
@@ -115,7 +114,8 @@ export const STATION_SCOPES: Record<string, { title: string; hint: string; alway
   'account:device': { title: 'Keep its own record', hint: 'Name, model and version', always: true },
   'app:status': { title: 'Send its status', hint: 'Online, and open alarms' },
   'app:alerts': { title: 'Send alerts', hint: 'Kind and count, no text' },
-  'account:stations': { title: 'List your Stations', hint: 'And pair with them' },
+  'account:stations': { title: 'List your Stations', hint: 'And pair with them', always: true },
+  'drive:backup': { title: 'Keep sealed backups', hint: 'Encrypted, it cannot read your files' },
 }
 
 /** The scopes left on: every one asked for except those toggled off. null when none were asked for. */
@@ -140,18 +140,24 @@ export function scopesToSend(asked: string[] | null, chosen: string[] | null): s
 /** A Station asks for no keys (AS-08): check its name and words, name it, connect. */
 export function StationCard({
   facts,
+  name,
+  setName,
+  off,
+  setOff,
   onConnect,
   onDiffer,
   onOther,
 }: {
   facts: RequestFacts
+  name: string
+  setName: (name: string) => void
+  off: Record<string, boolean>
+  setOff: (off: Record<string, boolean>) => void
   onConnect: (name: string, scopes: string[] | null) => void
   onDiffer: () => void
   onOther?: () => void
 }) {
-  const [name, setName] = useState(facts.device_name)
   const words = facts.check_words ?? []
-  const [off, setOff] = useState<Record<string, boolean>>({})
   return (
     <AuthShell wide title="Is this a Station of yours?" subtitle="It gets no keys. It cannot open your files, your passwords or your notes.">
       <div data-testid="station-review" className="rounded-md border border-line bg-paper-2 px-3.5 py-3 mb-5">
@@ -195,7 +201,7 @@ export function StationCard({
                     {m?.always ? (
                       <span className="text-[12px] text-ink-3 shrink-0">Always</span>
                     ) : (
-                      <BBToggle on={!off[s]} onChange={(on) => setOff((o) => ({ ...o, [s]: !on }))} aria-label={m?.title ?? s} />
+                      <BBToggle on={!off[s]} onChange={(on) => setOff({ ...off, [s]: !on })} aria-label={m?.title ?? s} />
                     )}
                   </li>
                 )
@@ -281,6 +287,17 @@ export function ResultCard({
     return (
       <AuthShell title="That app is not available" subtitle="Nothing was signed in.">
         <div data-testid="signin-refused" className="mb-5"><Notice tone="neutral" icon="info">Beebeeb is not on for that app for your account. You can close this window.</Notice></div>
+        <TextAction href={devicesHref}>Back to Devices</TextAction>
+      </AuthShell>
+    )
+  }
+  if (kind === 'key_in_use') {
+    return (
+      <AuthShell title="This Station has another account" subtitle="Nothing was connected.">
+        <div data-testid="signin-refused" className="mb-5">
+          <Notice tone="neutral" icon="info">It is still connected to another Beebeeb account. Remove it there first, then ask for a new code on the Station.</Notice>
+        </div>
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
         <TextAction href={devicesHref}>Back to Devices</TextAction>
       </AuthShell>
     )

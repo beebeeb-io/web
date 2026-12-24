@@ -16,6 +16,44 @@ function setSwitchState(next: SignInSwitch): void {
   for (const l of switchListeners) l()
 }
 
+/** How long one try may take, and the waits before the second and the third. */
+const SWITCH_TIMEOUT_MS = 8_000
+const SWITCH_WAITS_MS = [500, 1_000]
+
+/** One try. null: no clear answer (no network, too slow, 429, 5xx), so it is worth asking again. */
+async function askSwitch(url: string): Promise<'on' | 'off' | null> {
+  // Not `AbortSignal.timeout`: Safari 15 does not have it.
+  const abort = new AbortController()
+  const timer = setTimeout(() => abort.abort(), SWITCH_TIMEOUT_MS)
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: abort.signal,
+    })
+    if (res.status === 429 || res.status >= 500) return null
+    if (!res.ok) return 'off'
+    const d = (await res.json()) as {
+      authorization_endpoint?: unknown
+      grant_types_supported?: unknown
+      scopes_supported?: unknown
+    }
+    const grants = Array.isArray(d.grant_types_supported) ? d.grant_types_supported : []
+    const scopes = Array.isArray(d.scopes_supported) ? d.scopes_supported : []
+    const on =
+      typeof d.authorization_endpoint === 'string' &&
+      d.authorization_endpoint.length > 0 &&
+      grants.includes('authorization_code') &&
+      scopes.includes('account:session')
+    return on ? 'on' : 'off'
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 function startSwitchCheck(): void {
   if (switchStarted) return
   const base = (import.meta.env.VITE_API_URL as string | undefined) || 'https://api.beebeeb.io'
@@ -24,29 +62,16 @@ function startSwitchCheck(): void {
     switchStarted = Promise.resolve()
     return
   }
-  switchStarted = fetch(`${base}/.well-known/oauth-authorization-server`, {
-    headers: { Accept: 'application/json' },
-    credentials: 'omit',
-    cache: 'no-store',
-  })
-    .then(async (res) => {
-      if (!res.ok) return 'off' as const
-      const d = (await res.json()) as {
-        authorization_endpoint?: unknown
-        grant_types_supported?: unknown
-        scopes_supported?: unknown
-      }
-      const grants = Array.isArray(d.grant_types_supported) ? d.grant_types_supported : []
-      const scopes = Array.isArray(d.scopes_supported) ? d.scopes_supported : []
-      const on =
-        typeof d.authorization_endpoint === 'string' &&
-        d.authorization_endpoint.length > 0 &&
-        grants.includes('authorization_code') &&
-        scopes.includes('account:session')
-      return on ? ('on' as const) : ('off' as const)
-    })
-    .catch(() => 'off' as const)
-    .then(setSwitchState)
+  const url = `${base}/.well-known/oauth-authorization-server`
+  switchStarted = (async () => {
+    let answer = await askSwitch(url)
+    for (const wait of SWITCH_WAITS_MS) {
+      if (answer !== null) break
+      await new Promise((resolve) => setTimeout(resolve, wait))
+      answer = await askSwitch(url)
+    }
+    setSwitchState(answer ?? 'off')
+  })()
 }
 
 function subscribeSwitch(cb: () => void): () => void {

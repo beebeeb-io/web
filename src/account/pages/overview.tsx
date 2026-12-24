@@ -53,13 +53,18 @@ export function Overview() {
         title="Your account"
         subtitle={
           <>
-            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>. Drive and Station
-            share this sign-in; Pass signs in and out on its own.
+            Signed in as <span className="text-ink-2 font-medium break-all">{user?.email}</span>.{' '}
+            {switchOn
+              ? 'You sign in to Drive and Pass with this account.'
+              : 'Drive and Station share this sign-in; Pass signs in and out on its own.'}
           </>
         }
       />
 
-      <Row label="Your apps" hint="Open an app. Drive asks for your password once more on a new device, to unlock your keys; Pass has its own sign-in.">
+      <Row
+        label="Your apps"
+        hint={switchOn ? 'Open an app. You sign in to Drive and Pass here.' : 'Open an app. Drive asks for your password once more on a new device, to unlock your keys; Pass has its own sign-in.'}
+      >
         <ul className="flex flex-col gap-2 max-w-[560px]">
           {APPS.map((app) => (
             <li key={app.name}>
@@ -134,7 +139,7 @@ export function Overview() {
         hint={switchOn ? 'Your plan, invoices and account removal are in Drive.' : 'These use your encryption keys, so for now you change them in Drive.'}
       >
         <ul className="flex flex-col max-w-[560px] border border-line rounded-md overflow-hidden">
-          {(switchOn ? IN_DRIVE_SWITCH_ON : IN_DRIVE).filter((item) => !(switchOn && ios && item.path === '/settings/billing')).map((item) => (
+          {(switchOn ? IN_DRIVE_SWITCH_ON : IN_DRIVE).filter((item) => !(ios && item.path === '/settings/billing')).map((item) => (
             <li key={item.path} className="border-b border-line last:border-b-0">
               <a
                 href={`${DRIVE_URL}${item.path}`}

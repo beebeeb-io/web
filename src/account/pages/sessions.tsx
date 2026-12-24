@@ -13,8 +13,7 @@ function kindIcon(kind: string): IconName {
     case 'cli': return 'file-code'
     case 'desktop': return 'settings'
     case 'station':
-    case 'station-app':
-    case 'app': return 'cloud'
+    case 'station-app': return 'cloud'
     case 'api': return 'link'
     case 'ios':
     case 'android': return 'shield'
@@ -22,7 +21,7 @@ function kindIcon(kind: string): IconName {
   }
 }
 
-const KIND_LABEL: Record<string, string> = { cli: 'Command line', desktop: 'Desktop app', api: 'Access token', ios: 'iPhone app', android: 'Android app', station: 'Station', 'station-app': 'Station app', app: 'Station app', web: 'Browser', browser: 'Browser' }
+const KIND_LABEL: Record<string, string> = { cli: 'Command line', desktop: 'Desktop app', api: 'Access token', ios: 'iPhone app', android: 'Android app', station: 'Station', 'station-app': 'Station app', app: 'App', web: 'Browser', browser: 'Browser' }
 function kindLabel(kind: string): string {
   return KIND_LABEL[kind] ?? 'Browser'
 }
@@ -44,8 +43,8 @@ function lastActive(iso: string): string {
   return `Active ${new Date(iso).toLocaleDateString()}`
 }
 
-function isStation(s: AccountSession): boolean {
-  return ['station', 'station-app', 'app'].includes(s.device_kind)
+export function isStation(s: AccountSession): boolean {
+  return ['station', 'station-app'].includes(s.device_kind)
 }
 
 export function Sessions() {
