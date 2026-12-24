@@ -15,7 +15,7 @@ import type { usePlanBlock } from '../../hooks/use-plan-block'
 import type { useOnboarding } from '../../lib/onboarding-context'
 import type { UploadQuotaLedger, QuotaCheckItem } from '../../lib/upload-quota'
 import type { StoredRow, UploadState } from '../../lib/upload-resume'
-import { computeFingerprint, findByFingerprint, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
+import { computeFingerprint, findByFingerprint, getActiveUploads, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
 import { holdUpload, runningUploads } from '../../lib/running-uploads'
 import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
 import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
@@ -231,6 +231,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
     return (await ownedItem.isForeign(fileId).catch(() => false))
       ? contentKeyBytes(await getFileKeyForFile(await getFile(fileId)))
       : getFileKey(fileId)
+  }
+
+  /** An upload that starts ends the record of an earlier one of the same file: that one is not offered any more. */
+  async function dropEndedPaused() {
+    const kept = await getActiveUploads(getResidentUserId()).catch(() => null)
+    if (kept) setPausedUploads((prev) => prev.filter((u) => kept.some((k) => k.fileId === u.fileId)))
   }
 
   async function handleResumeFile(selectedFiles: File[]) {
@@ -756,7 +762,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
         baseVersionNumber,
         replaces: upload.replaces,
         newItemId: identity ? { idText: identity.idText, tag: identity.tag } : undefined,
-        onSession: (session) => { upload.sent = { fileId, isNew: !replaceFileId, ...session } },
+        onSession: (session) => {
+          upload.sent = { fileId, isNew: !replaceFileId, ...session }
+          void dropEndedPaused()
+        },
       })
       // L15 (2275): publish only from an anchored call site — this tab's click
       // trail at the drop must lead to the destination; otherwise nothing is sent
@@ -1124,7 +1133,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       upload.sent.set(ff, sent)
       await encryptedUpload(
         ff.file, fileId, await getFileKey(fileId), getMasterKey(), parentId, onProgress, undefined, undefined, signal,
-        { newItemId, onSession: (session) => { Object.assign(sent, session) } },
+        { newItemId, onSession: (session) => { Object.assign(sent, session); void dropEndedPaused() } },
       )
     }
     upload.sent.delete(ff)
