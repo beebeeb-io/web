@@ -7,20 +7,21 @@ import type { AccountBannerProps } from '../types'
 
 export function AccountBanner({ account, onPage }: AccountBannerProps) {
   const state = useAccount(account)
-  const standing = useSyncExternalStore(
+  // The snapshot is a string, so a fresh standing object with the same values never re-renders the banner for ever.
+  const key = useSyncExternalStore(
     (listener) => account.subscribe(listener),
-    () => account.standing,
+    () => `${account.standing.frozen}\u0000${account.standing.deletedAfter ?? ''}`,
   )
 
-  if (state.kind !== 'signedIn') return null
-  if (!standing.frozen && standing.deletedAfter === null) return null
+  if (state.kind !== 'signedIn' || key === 'false\u0000') return null
 
-  const deletedAfter = standing.deletedAfter
+  const frozen = key.startsWith('true')
+  const deletedAfter = key.endsWith('\u0000') ? null : key.slice(key.indexOf('\u0000') + 1)
   const overdue = deletedAfter !== null && new Date(deletedAfter).getTime() < Date.now()
 
   return (
     <div className="flex flex-col gap-2">
-      {standing.frozen && (
+      {frozen && (
         <div role="status" className="flex items-start gap-2.5 px-3.5 py-3 rounded-md bg-amber-bg border border-amber/20">
           <Icon name="lock" size={14} className="text-amber-deep shrink-0 mt-px" />
           <div className="min-w-0">
@@ -42,7 +43,7 @@ export function AccountBanner({ account, onPage }: AccountBannerProps) {
             onClick={() => onPage('delete-account')}
             className="shrink-0 text-[12px] font-medium text-amber-deep hover:underline cursor-pointer rounded-sm focus-visible:ring-2 focus-visible:ring-amber-deep"
           >
-            {overdue ? 'Details' : 'Undo'}
+            {overdue ? 'Details' : 'Keep my account'}
           </button>
         </div>
       )}

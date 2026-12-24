@@ -24,6 +24,7 @@ export function AtAccountPage({
   back: AccountPageName
 }) {
   const [opened, setOpened] = useState(false)
+  const [blocked, setBlocked] = useState(false)
 
   useEffect(() => {
     if (!opened) return
@@ -47,13 +48,19 @@ export function AtAccountPage({
           busy={false}
           variant="amber"
           onClick={() => {
-            window.open(account.accountPageUrl(page), '_blank', 'noopener')
-            setOpened(true)
+            const tab = window.open(account.accountPageUrl(page), '_blank', 'noopener')
+            setBlocked(tab === null)
+            if (tab !== null) setOpened(true)
           }}
         >
           Open the account page
         </WorkButton>
-        {opened && <Note>Finish in the tab that opens. When you come back here, this page looks again.</Note>}
+        {opened && !blocked && <Note>Finish in the tab that opens. When you come back here, this page looks again.</Note>}
+        {blocked && (
+          <Note kind="error">
+            Your browser blocked the new tab. Allow this page to open a tab, or open the account page yourself.
+          </Note>
+        )}
       </div>
     </>
   )

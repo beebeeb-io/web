@@ -89,7 +89,7 @@ export function HomePage({ account, onPage }: PageProps) {
               error={error ?? undefined}
             />
             <div className="flex gap-2">
-              <WorkButton busy={busy} busyText="Saving…" variant="amber" size="sm" onClick={() => void saveName()} disabled={!name.trim()}>Save</WorkButton>
+              <WorkButton busy={busy} busyText="Saving…" variant="amber" size="sm" onClick={() => void saveName()}>Save</WorkButton>
               <BBButton type="button" size="sm" variant="ghost" disabled={busy} onClick={() => { setEditing(false); setError(null) }}>Cancel</BBButton>
             </div>
           </div>
@@ -123,7 +123,8 @@ export function HomePage({ account, onPage }: PageProps) {
         {signOutError && <Note kind="error">{signOutError}</Note>}
         <WorkButton variant="danger" busy={signingOut} busyText="Signing out…" onClick={() => void signOut()}>Sign out</WorkButton>
         <p className="text-[11px] text-ink-3 leading-relaxed max-w-[560px]">
-          This signs this browser out of Beebeeb here. Other devices stay signed in.
+          This signs out of every Beebeeb app in this browser. This browser forgets your keys: to open your data here
+          again you need your password and your master key (the 12 words), or another signed-in device.
         </p>
       </div>
     </>
