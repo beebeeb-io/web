@@ -26,6 +26,12 @@ import { userFriendlyError } from '../../lib/user-friendly-error'
 
 type BillingCycle = 'monthly' | 'yearly'
 
+/** The paid checkout label. The law asks for words like these; a trial passes its own label. */
+const ORDER_AND_PAY_LABEL = 'Order and pay'
+
+/** The right of withdrawal, for a paid order placed as a person in the EU. */
+const WITHDRAW_URL = 'https://beebeeb.io/withdraw/'
+
 interface BillingInfoStepProps {
   planId: string
   planName: string
@@ -36,8 +42,9 @@ interface BillingInfoStepProps {
   /** Called once the profile is persisted; the parent then redirects to Mollie. */
   onProceed: (profile: BillingProfile) => void | Promise<void>
   onBack?: () => void
-  /** Primary button label (default "Continue to payment"). Task 1037: the
-   *  trial flow uses "Start {N}-day free trial". */
+  /** Primary button label (default "Order and pay"). Task 1037: the
+   *  trial flow uses "Start {N}-day free trial" or "Confirm your card" and
+   *  does not lead to a payment today. */
   proceedLabel?: string
   /** Line under the price summary, e.g. when the total is first charged. */
   summaryNote?: string
@@ -79,7 +86,7 @@ export function BillingInfoStep({
   netCentsFallback,
   onProceed,
   onBack,
-  proceedLabel = 'Continue to payment',
+  proceedLabel = ORDER_AND_PAY_LABEL,
   summaryNote,
   footnote = 'You will be charged local VAT where it applies. Choose your payment method on the next step.',
 }: BillingInfoStepProps) {
@@ -513,6 +520,19 @@ export function BillingInfoStep({
         {summaryNote && (
           <div className="text-[11px] text-ink-3 pt-0.5" data-testid="vat-preview-note">
             {summaryNote}
+          </div>
+        )}
+        {customerType === 'b2c' && proceedLabel === ORDER_AND_PAY_LABEL && (
+          <div className="text-[11px] text-ink-3 pt-0.5" data-testid="withdraw-notice">
+            You can withdraw within 14 days and get everything back.{' '}
+            <a
+              href={WITHDRAW_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-ink-2 hover:text-ink underline transition-colors"
+            >
+              How it works
+            </a>
           </div>
         )}
       </div>
