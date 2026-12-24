@@ -117,13 +117,13 @@ export function createAccount(options: AccountOptions): AccountClient {
     if (product.keys === 'none') return null
     try { return await keyStore.restore(await loadCore(), product.id, userId, withDrive) } catch { return null }
   }
-  /** The app is of this account from here on: what an earlier one kept goes first. */
+  /** The app is of this account from here on: what an earlier one kept goes first, unless the app keeps each account apart (`keepsEarlier`). */
   async function claim(userId: string): Promise<void> {
     await flushStartPending(userId)
     const prior = readRaw(USER)
     if (prior && prior !== userId) {
       tabs.post('signed-in') // the other tabs look who is signed in, and let go of the earlier account
-      await forget(prior)
+      if (!product.keepsEarlier) await forget(prior)
       await keyStore.clear()
     }
     writeRaw(USER, userId)

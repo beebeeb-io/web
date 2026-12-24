@@ -81,7 +81,8 @@ What happens with the result:
 | another account was signed in | nothing changes: `other-account`. The gate says who is signed in and offers "Sign out first" |
 
 Then the keys are taken, `afterSignIn` runs, and the state becomes `signedIn`. When the account is another one than last time in this app, `onForget`
-runs before that with the earlier account.
+runs before that with the earlier account. An app that keeps each account apart, sealed under a key of its own, sets `keepsEarlier: true`: then what the
+earlier account had stays, because it never signed out, and `onForget` runs only after signing out.
 
 A sign-in can be used once. Two tabs that sign in at the same time don't disturb each other. An address of `/signin` that this tab knows nothing of ends
 as `lost`. Codes, addresses of the trip and tokens are never in a log, an error or a history entry.

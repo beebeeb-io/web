@@ -37,10 +37,16 @@ export interface Product {
   readonly beforeSignOut?: () => Promise<boolean>
   /**
    * What the app keeps of this account in the browser has to go: after signing out, after this browser was signed out from another device,
-   * and when another account signs in. It gets 15 seconds, three times; `state` is `loading` meanwhile. When it still fails, it is called
-   * again at the next start, before anything else. Runs in one tab; `userId` is the account it was.
+   * and when another account signs in (not with `keepsEarlier`). It gets 15 seconds, three times; `state` is `loading` meanwhile. When it
+   * still fails, it is called again at the next start, before anything else. Runs in one tab; `userId` is the account it was.
    */
   readonly onForget?: (userId: string) => Promise<void>
+  /**
+   * `true`: when another account signs in and the earlier one never signed out, what the earlier one had stays and `onForget` does not run
+   * for it. Its session may have ended by itself, with text that was not sent yet. Only for an app that keeps each account apart, sealed
+   * under a key and a name of its own, and shows nothing of the other. After signing out `onForget` always runs.
+   */
+  readonly keepsEarlier?: boolean
 }
 
 /** Where the server and the pages are. All without a slash at the end. */
