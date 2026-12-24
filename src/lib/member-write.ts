@@ -23,6 +23,7 @@ import { withNetworkRetry } from './net-retry'
 import { ownedItem } from './owned-item'
 import { createOwnerFolder } from './owner-upload-key'
 import { newFileThatLanded, type SentUpload } from './sent-upload'
+import { removeUploadState } from './upload-resume'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
 import { openFolderChild, type FolderWrapFormat } from './folder-share-crypto'
 
@@ -179,7 +180,11 @@ async function sendMemberFile(
       task.unsure = true
       return false
     })
-    if (!arrived) throw err
+    if (!arrived) {
+      // Its own "Try again" starts it over: Drive must not offer it as a paused upload as well.
+      await removeUploadState(identity.idText).catch(() => {})
+      throw err
+    }
   }
 }
 
