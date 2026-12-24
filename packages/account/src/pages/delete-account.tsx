@@ -62,7 +62,8 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
     if (tried.current === now) return
     tried.current = now
     void account.refresh()
-  }, [deletion, standingDeleted, account])
+    void again()
+  }, [deletion, standingDeleted, account, again])
 
   // A link that was sent no longer fits once the account is set to go.
   useEffect(() => {

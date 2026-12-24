@@ -88,15 +88,12 @@ export function createAccount(options: AccountOptions): AccountClient {
     taken += 1; closeHolder()
     if (profile) setState({ kind: 'locked', profile })
   }
-  /** `onForget` that failed before this start, once for each account, never for the one that is signed in. */
+  /** `onForget` that failed before this start, never for who is signed in: that one stays on the list until it opens the app (`claim`). */
   async function flushStartPending(signedInId: string | null): Promise<void> {
-    const ids = startPending
-    startPending = []
+    const ids = startPending; startPending = []
     for (const id of ids) {
-      if (id === signedInId) { dropPending(forgetPlace, id); continue }
-      if (!pendingForget(forgetPlace).includes(id)) continue
-      setState({ kind: 'loading' })
-      await forget(id)
+      if (id === signedInId || !pendingForget(forgetPlace).includes(id)) continue
+      setState({ kind: 'loading' }); await forget(id)
     }
   }
   let http: Http
@@ -144,7 +141,9 @@ export function createAccount(options: AccountOptions): AccountClient {
       let ok = true
       try { await product.afterSignIn({ userId, email }) } catch { ok = false } finally { afterSignInActive = false }
       if (pendingProfile !== profile) {
-        if (idOf(state) === null && hasSignedOutCookie()) await forget(userId) // it may have written after the sign-out
+        // It may have written after `onForget` had run: `user` is gone then, or it is another account.
+        const back = idOf(state) === userId || pendingProfile?.userId === userId
+        if (!back && (readRaw(USER) !== userId || hasSignedOutCookie())) await forget(userId)
         return false
       }
       afterSignInPending = !ok; setAfterSignInFailed(!ok)
@@ -166,7 +165,9 @@ export function createAccount(options: AccountOptions): AccountClient {
   }
   /** The state for this account: locked, or signedIn with the stored keys, or signedIn without keys. */
   async function settle(me: Me): Promise<void> {
-    if (state.kind === 'loading' && pendingProfile?.userId === me.userId && !afterSignInFailed) return // it is opening
+    // It is opening, or it failed and waits for "Try again": a refused call inside `afterSignIn` never runs that again.
+    const opening = () => state.kind === 'loading' && pendingProfile?.userId === me.userId
+    if (opening()) return
     const round = ended
     dropOther(me.userId)
     if (holder && holder.userId !== me.userId) closeHolder()
@@ -179,7 +180,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     const prior = readRaw(USER)
     if (prior && prior !== me.userId) await keyStore.clear()
     await flushStartPending(me.userId)
-    if (round !== ended) return
+    if (round !== ended || opening()) return
     if (state.kind === 'signedIn' && idOf(state) === me.userId && (product.keys === 'none' || holder?.userId === me.userId)) {
       if (standing.unpaid) standing.look(me.userId)
       return setState({ kind: 'signedIn', profile })
@@ -189,7 +190,7 @@ export function createAccount(options: AccountOptions): AccountClient {
       if (holder?.userId !== me.userId) {
         const before = taken
         const kept = await restoreKeys(me.userId)
-        if (round !== ended) return kept?.close()
+        if (round !== ended || holder || opening()) return kept?.close()
         if (before !== taken) kept?.close()
         else { holder = kept; fromStore = kept !== null }
       }
@@ -208,7 +209,8 @@ export function createAccount(options: AccountOptions): AccountClient {
       forget,
       dropUser: () => { if (userId !== null && readRaw(USER) === userId) removeRaw(USER) },
       loading: () => setState({ kind: 'loading' }),
-      signedOut: (notice) => { currentUserId = null; setState(notice ? { kind: 'signedOut', notice } : { kind: 'signedOut' }) },
+      signedOut: (notice) => { if (currentUserId === null) setState( // else somebody signed in while `onForget` ran
+        notice ? { kind: 'signedOut', notice } : { kind: 'signedOut' }) },
     })
   }
   const handleRefused = makeRefusalHandler({
@@ -255,12 +257,11 @@ export function createAccount(options: AccountOptions): AccountClient {
     }
     const round = ended
     const meNow = await readMe(http)
-    if (meNow.kind !== 'ok' || meNow.me.userId !== result.userId) return failKeys(result.keys)
+    if (meNow.kind !== 'ok' || meNow.me.userId !== result.userId) { await endNew(); return failKeys(result.keys) }
     if (product.keys !== 'none' && !result.keys) return failKeys(null)
     const about = await readAbout(meNow.me)
     if (round !== ended) { result.keys?.close(); return { kind: 'done' } }
-    closeHolder()
-    if (product.keys === 'none') result.keys?.close(); else holder = result.keys
+    closeHolder(); if (product.keys === 'none') result.keys?.close(); else holder = result.keys
     currentUserId = result.userId
     standing.take(result.userId, about.standing)
     if (await openApp(about.profile, false)) { setLast(null); tabs.post('signed-in') }
@@ -333,8 +334,7 @@ export function createAccount(options: AccountOptions): AccountClient {
   }
   function handleTab(type: TabMessage): void {
     if (type === 'locked') {
-      if (product.keys === 'none') return
-      keyStore.invalidate(); toLocked()
+      if (product.keys !== 'none') { keyStore.invalidate(); toLocked() }
     } else if (type === 'signed-out') {
       ended += 1; keyStore.invalidate(); closeHolder(); currentUserId = null; dropOther(null)
       if (state.kind !== 'signedOut') setState({ kind: 'signedOut' })
@@ -352,7 +352,7 @@ export function createAccount(options: AccountOptions): AccountClient {
       tabs.post('signed-out')
       if (last === null || last === uid) installs.forget()
       if (uid) await forget(uid)
-      setLast(null); setState({ kind: 'signedOut' })
+      setLast(null); if (currentUserId === null) setState({ kind: 'signedOut' })
     },
   })
   async function lock(): Promise<void> {
