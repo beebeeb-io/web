@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, expect, type Locator, type Page } from '@playwright/test'
 import { createAccount, fillSignupForm, reachPasswordStep, uniqueEmail } from './helpers/signup'
+import { passkeyStart, pastCopyNotice } from './helpers/passkey'
 import { waitForSignupCode } from './helpers/mail-sink'
 
 /**
@@ -128,7 +129,9 @@ test.describe('Sign-up: passkey (step 3) and first files (step 4)', () => {
     await addVirtualAuthenticator(page)
     await throughSteps1And2(page, 'mk-passkey')
     await shot13(page, 'WB-K05')
+    const start = passkeyStart(page)
     await page.getByRole('button', { name: /^add a passkey$/i }).click()
+    await pastCopyNotice(page, start)
 
     // Step 4: the first-files card on the first drive load (after the account steps, if any).
     const card = page.getByTestId('first-files')
