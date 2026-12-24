@@ -153,7 +153,7 @@ describe('L7b: a custody folder is strictly L7 on every path', () => {
     noteFolderClick(ROOT)
     expect(
       await publishOrDeferOwnerUpload({ masterKey: MASTER, parentId: ROOT, fileId: FILE_ID, fileKey: FILE_KEY }),
-    ).toBe('not_published')
+    ).toBe('needs_link')
     expect(published).toHaveLength(0)
   })
 

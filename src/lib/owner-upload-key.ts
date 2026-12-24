@@ -8,6 +8,7 @@
  * invite to hang it on (`POST /shared-folders/:id/keys`, owner only,
  * insert-only).
  */
+import { getAuthStamp } from '@beebeeb/shared'
 import { ApiError, createFolder, getFile, listSharedFolderKeys, publishSharedFolderKeys, updateFile, type DriveFile } from './api'
 import { runEach, type BulkOutcome } from './bulk-outcome'
 import { collectAllChildItems, sealChildKey } from './folder-share-crypto'
@@ -93,6 +94,8 @@ export async function createOwnerFolder(args: {
   newItemId?: { idText: string; tag: Uint8Array }
   /** Set for a folder inside a dropped one. */
   anchor?: DropAnchor
+  /** Called when the people in the shared folder can't read the new folder's name yet. */
+  say?: (notice: UnpublishedNotice) => void
   /** The folder is made in somebody else's folder, and its name key goes to the owner (member-write.ts). */
   sharedWrite?: boolean
 }): Promise<DriveFile> {
@@ -137,14 +140,16 @@ export async function createOwnerFolder(args: {
     // not show R (an import) is owner-only — nothing is sent, and
     // nothing is queued. Only an ANCHORED create whose destination is not yet
     // proven is deferred.
-    await publishOrDeferOwnerUpload({
+    const anchor = args.anchor ?? dropAnchor(args.parentId)
+    const outcome = await publishOrDeferOwnerUpload({
       masterKey: args.masterKey,
       parentId: args.parentId,
       fileId: created.id,
       fileKey: args.nameKey,
       isFolder: true,
-      anchor: args.anchor,
+      anchor,
     })
+    if (args.say) sayUnpublished(outcome, anchor, args.say)
   }
   return created
 }
@@ -184,6 +189,8 @@ export const MOVED_BUT_UNPUBLISHED = "Moved, but it isn't readable in the shared
 /** Which items moved, and whether a shared folder's members cannot open them yet. */
 export interface MoveOutcome extends BulkOutcome {
   unpublished: boolean
+  /** Set when something was moved into a shared folder without its key: a move there publishes only from the move dialog. */
+  notOpenable?: 'not_published' | 'needs_link'
 }
 
 /** A moved row: enough to know its kind, who added it, and its sealed name. */
@@ -226,7 +233,7 @@ export async function moveOwnerItems(args: {
 }): Promise<MoveOutcome> {
   // L12 (2275): moving out of a shared root adopts every F item it takes along
   // FIRST, and a failed adoption refuses the move entirely (before any update).
-  if (args.masterKey) await adoptBeforeLeavingRoot(args)
+  const stayed = args.masterKey ? await adoptBeforeLeavingRoot(args) : new Set<string>()
   const { done, failed } = await runEach(args.ids, async (id) => {
     try {
       await updateFile(id, { parent_id: args.destinationId })
@@ -241,7 +248,7 @@ export async function moveOwnerItems(args: {
   if (queue) dropDeferredForItems(queue, done)
   if (done.length === 0 || !args.destinationId || !args.masterKey) return { done, failed, unpublished: false }
   try {
-    await publishMovedItems({
+    const outcome = await publishMovedItems({
       masterKey: args.masterKey,
       destinationId: args.destinationId,
       ids: done,
@@ -249,7 +256,9 @@ export async function moveOwnerItems(args: {
       viewerId: args.viewerId ?? null,
       pickerRootId: args.pickerRootId,
     })
-    return { done, failed, unpublished: false }
+    // What was in this shared folder already keeps the key it has there.
+    const notOpenable = outcome !== 'published' && done.some((id) => !stayed.has(id)) ? outcome : null
+    return { done, failed, unpublished: false, ...(notOpenable ? { notOpenable } : {}) }
   } catch (error) {
     console.warn('[move] shared-folder keys not published after a move', {
       status: error instanceof ApiError ? error.status : undefined,
@@ -265,23 +274,28 @@ async function movedAfterAll(id: string, destinationId: string | null, err: unkn
   return row !== null && row.id === id && (row.parent_id ?? null) === destinationId
 }
 
-/** The source root an item is leaving, when the move crosses a root boundary. */
+/**
+ * Adopts what leaves its shared root, when the move crosses a root boundary.
+ * Returns the items that stay inside the shared root they are in.
+ */
 async function adoptBeforeLeavingRoot(args: {
   ids: string[]
   destinationId: string | null
   rows?: ReadonlyMap<string, MovableRow> | MovableRow[]
   masterKey?: Uint8Array
-}): Promise<void> {
-  if (!args.masterKey) return
+}): Promise<Set<string>> {
+  const stayed = new Set<string>()
+  if (!args.masterKey) return stayed
   // Only with the flag reading ON: an unanswered read must not add requests
   // (rv-web198e P3), and with it off there is no custody to adopt out of.
-  if (!(await sharedFoldersEnabled())) return
+  if (!(await sharedFoldersEnabled())) return stayed
   const destinationRoot = args.destinationId ? await sharedRootFor(args.destinationId, args.destinationId) : null
   const byId: ReadonlyMap<string, MovableRow> = Array.isArray(args.rows)
     ? new Map(args.rows.map((row) => [row.id, row]))
     : (args.rows ?? new Map())
   for (const id of args.ids) {
     const source = await sharedRootFor(null, id)
+    if (source && source === destinationRoot) stayed.add(id)
     if (!source || source === destinationRoot) continue
     const row = byId.get(id)
     await adoptForeignTreeBeforeMove({
@@ -292,17 +306,22 @@ async function adoptBeforeLeavingRoot(args: {
       items: row ? [{ id, is_folder: !!row.is_folder }] : undefined,
     })
   }
+  return stayed
 }
 
 /**
  * - `published`: the people in the shared folder can open the item.
  * - `deferred`: not yet; it is tried again (`flushDeferredOwnerPublishes`).
  * - `not_published`: it is in a shared folder, and only the owner can open it.
+ * - `needs_link`: the same, in a folder shared by invite only, whose key is not
+ *   kept with the account yet. Making a link in Share does that.
  * - `not_shared`: the item is not in a shared folder.
- * - `unchecked`: whether the folder is shared could not be looked up. An
- *   anchored create is looked at again with the deferred ones.
+ * - `unchecked`: whether the folder is shared could not be looked up; it is
+ *   looked at again with the deferred ones.
+ * - `unknown`: the same, and nothing looks again.
  */
-export type OwnerPublishOutcome = 'published' | 'deferred' | 'not_published' | 'not_shared' | 'unchecked'
+export type OwnerPublishOutcome =
+  | 'published' | 'deferred' | 'not_published' | 'needs_link' | 'not_shared' | 'unchecked' | 'unknown'
 
 /**
  * L15 (2275) publish-or-defer for an anchored create. The destination must
@@ -333,10 +352,10 @@ export async function publishOrDeferOwnerUpload(args: {
   // owner-only. It is NOT deferred: deferral is only for an anchored create
   // whose destination is still unproven (a pinned folder), and a queued row is
   // published later without the user ever having seen R.
-  if (!anchor.trail.includes(root)) return 'not_published'
+  if (!anchor.trail.includes(root)) return whyUnpublished(root, parentId).catch(() => 'not_published' as const)
   let folderKey: Uint8Array | null = null
   try {
-    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'not_published'
+    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'needs_link'
     // L15 (b)2: the root is the one this client can PROVE it holds — the custody
     // key unwrapped with the master key — never merely the id the server's parent
     // walk named. Without that proof there is nothing to prove the destination
@@ -360,11 +379,50 @@ export async function publishOrDeferOwnerUpload(args: {
   }
 }
 
+/** What the owner has to do before the people in `root` can open an item that was not published. */
+async function whyUnpublished(root: string, parentId: string): Promise<'not_published' | 'needs_link'> {
+  return (await folderWrapFormat(root, parentId)) === 'l7' ? 'not_published' : 'needs_link'
+}
+
 /** Said when the people in a shared folder can't open what the owner just added. */
 export interface UnpublishedNotice {
   icon: 'lock'
   title: string
   description: string
+}
+
+/** What the person reads for an outcome; null when there is nothing to say. */
+export function unpublishedNotice(outcome: OwnerPublishOutcome): UnpublishedNotice | null {
+  const title = "Others can't open it yet"
+  const cannotOpen = "The people in this shared folder can't open what you added yet."
+  switch (outcome) {
+    case 'deferred':
+      return { icon: 'lock', title, description: `${cannotOpen} Beebeeb tries again when you open a folder.` }
+    case 'not_published':
+      return { icon: 'lock', title, description: `${cannotOpen} Open Share on the shared folder and share it there.` }
+    case 'needs_link':
+      return {
+        icon: 'lock',
+        title,
+        description: `${cannotOpen} Open Share on the shared folder and create a link. Then open Share again and share it there.`,
+      }
+    case 'unknown':
+      return {
+        icon: 'lock',
+        title: 'Others may not be able to open it',
+        description: "We couldn't check whether this folder is shared. If it is, open Share on it to let the others open what you added.",
+      }
+    default:
+      return null
+  }
+}
+
+/** Says it once per drop. */
+function sayUnpublished(outcome: OwnerPublishOutcome, anchor: DropAnchor, say: (notice: UnpublishedNotice) => void): void {
+  const notice = unpublishedNotice(outcome)
+  if (!notice || anchor.told) return
+  anchor.told = true
+  say(notice)
 }
 
 /**
@@ -387,15 +445,28 @@ export async function publishForMembers(args: {
   } catch {
     outcome = deferUnchecked(fileId, parentId, anchor)
   }
-  if (anchor.told || (outcome !== 'deferred' && outcome !== 'not_published')) return
-  anchor.told = true
-  args.say({
-    icon: 'lock',
-    title: "Others can't open it yet",
-    description: outcome === 'deferred'
-      ? "The people in this shared folder can't open what you added yet. Beebeeb tries again when you open a folder."
-      : "The people in this shared folder can't open what you added yet. Open Share on the shared folder and share it there.",
-  })
+  sayUnpublished(outcome, anchor, args.say)
+}
+
+/**
+ * "Keep both" in an editor makes a new file next to the old one. Its key is
+ * never published from there; this says so when `parentId` is in a shared folder.
+ */
+export async function sayCopyUnpublished(
+  parentId: string | null | undefined,
+  say: (notice: UnpublishedNotice) => void,
+): Promise<void> {
+  if (!parentId) return
+  let outcome: OwnerPublishOutcome = 'not_shared'
+  try {
+    if (!(await sharedFoldersEnabledForWrite())) return
+    const root = await sharedRootFor(parentId, parentId, true)
+    if (root) outcome = await whyUnpublished(root, parentId)
+  } catch {
+    outcome = 'unknown'
+  }
+  const notice = unpublishedNotice(outcome)
+  if (notice) say(notice)
 }
 
 /**
@@ -417,7 +488,10 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
   const rows = readDeferredPublishes(store)
   if (rows.length === 0) return 0
   const done: string[] = []
+  const { userId } = getAuthStamp()
   for (const row of rows) {
+    // Another account in this browser: its folders cannot be looked up from here.
+    if (row.userId && row.userId !== userId) continue
     try {
       // The row's root is pinned. Nothing walks the parent chain again: only
       // (b)2 re-runs, against this root, and the seal uses the same key. A row
@@ -469,11 +543,11 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
 }
 
 /** Pin a deferral for (item, parent, root); 7 days, dropped with the item. */
-function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own'>): 'deferred' | 'not_published' {
+function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own' | 'userId'>): 'deferred' | 'not_published' {
   const store = localStorageQueue()
   if (!store) return 'not_published'
   try {
-    deferPublish(store, { ...row, at: Date.now(), own: true })
+    deferPublish(store, { ...row, at: Date.now(), own: true, userId: getAuthStamp().userId ?? undefined })
     return 'deferred'
   } catch {
     // The browser's storage is full or closed: nothing will try again.
@@ -482,9 +556,9 @@ function deferOwnerCreate(row: Omit<DeferredPublish, 'at' | 'own'>): 'deferred' 
 }
 
 /** The shared root could not be looked up: an anchored create is looked at again, against the same path. */
-function deferUnchecked(fileId: string, parentId: string, anchor: DropAnchor): 'unchecked' {
-  if (anchor.trail.length > 0) deferOwnerCreate({ id: fileId, parentId, rootId: '', trail: anchor.trail })
-  return 'unchecked'
+function deferUnchecked(fileId: string, parentId: string, anchor: DropAnchor): 'unchecked' | 'unknown' {
+  const queued = anchor.trail.length > 0 && deferOwnerCreate({ id: fileId, parentId, rootId: '', trail: anchor.trail }) === 'deferred'
+  return queued ? 'unchecked' : 'unknown'
 }
 
 /**
@@ -542,6 +616,7 @@ async function destinationProven(
 /** Origins whose key the resolver proved against the row's own name. */
 const PROVEN_ORIGINS: ReadonlySet<KeyOrigin> = new Set(['derived', 'derived_binary', 'owner_wrap', 'folder_wrap'])
 
+/** `published` also when there was nothing to publish. */
 async function publishMovedItems(args: {
   masterKey: Uint8Array
   destinationId: string
@@ -549,23 +624,23 @@ async function publishMovedItems(args: {
   rows: ReadonlyMap<string, MovableRow> | MovableRow[] | undefined
   viewerId: string | null
   pickerRootId: string | null | undefined
-}): Promise<void> {
+}): Promise<'published' | 'not_published' | 'needs_link'> {
   const { masterKey, destinationId, ids, rows, viewerId } = args
   if (!(await sharedFoldersEnabled())) {
     // rv-web198d N2, as for an upload (after the move committed): skip, but
     // never silently under a folder seen with custody.
     await assertNoSeenCustodyAbove(destinationId)
-    return
+    return 'published'
   }
   const root = await sharedRootFor(destinationId, destinationId)
-  if (!root) return
-  if ((await folderWrapFormat(root, destinationId)) !== 'l7') return
+  if (!root) return 'published'
+  if ((await folderWrapFormat(root, destinationId)) !== 'l7') return 'needs_link'
   // L15 (b)3: only a destination the move picker showed inside R. Its answer
   // is the only proof that the user saw R for this destination: a local custody
   // record says no more than that R was seen before, and the root above comes
   // from the server's parent walk. No answer (undefined or null) means the
   // destination was not shown inside a known root, so nothing is published.
-  if (args.pickerRootId !== root) return
+  if (args.pickerRootId !== root) return 'not_published'
   const byId: ReadonlyMap<string, MovableRow> = Array.isArray(rows)
     ? new Map(rows.map((row) => [row.id, row]))
     : (rows ?? new Map())
@@ -637,6 +712,7 @@ async function publishMovedItems(args: {
     for (let start = 0; start < entries.length; start += PUBLISH_BATCH) {
       await publishSharedFolderKeys(root, entries.slice(start, start + PUBLISH_BATCH))
     }
+    return 'published'
   } finally {
     zeroize(folderKey)
   }

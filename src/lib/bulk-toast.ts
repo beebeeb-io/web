@@ -1,7 +1,7 @@
 /** The one way to say what an action on several items did: "3 of 5 moved", and which ones did not. */
 import type { Toast } from '../components/toast'
 import { listNames, UNREADABLE_FILE, type BulkFailure, type BulkOutcome } from './bulk-outcome'
-import { MOVED_BUT_UNPUBLISHED, type MoveOutcome } from './owner-upload-key'
+import { MOVED_BUT_UNPUBLISHED, unpublishedNotice, type MoveOutcome } from './owner-upload-key'
 import { userFriendlyError } from './user-friendly-error'
 
 type ToastInput = Omit<Toast, 'id'>
@@ -63,10 +63,16 @@ export function moveToast(
   copy: {
     all: { title: string; description?: string }
     nameOf: (id: string) => string | null | undefined
-    note?: string
   },
 ): ToastInput {
-  const toast = bulkToast(outcome, { icon: 'folder', none: 'Move failed', did: 'moved', ...copy })
+  const notice = outcome.notOpenable && unpublishedNotice(outcome.notOpenable)
+  const toast = bulkToast(outcome, {
+    icon: 'folder',
+    none: 'Move failed',
+    did: 'moved',
+    ...copy,
+    ...(notice ? { icon: notice.icon, all: { title: copy.all.title, description: notice.description }, note: notice.description } : {}),
+  })
   if (!outcome.unpublished) return toast
   const unpublished = outcome.done.length === 1 && outcome.failed.length === 0
     ? MOVED_BUT_UNPUBLISHED

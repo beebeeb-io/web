@@ -199,7 +199,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
   },
 }))
 
-const { flushDeferredOwnerPublishes, publishForMembers, publishOrDeferOwnerUpload } = await import('../src/lib/owner-upload-key')
+const { flushDeferredOwnerPublishes, publishForMembers, publishOrDeferOwnerUpload, sayCopyUnpublished } = await import('../src/lib/owner-upload-key')
 const { dropAnchor, noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
   await import('../src/lib/publish-anchor')
 const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
@@ -379,6 +379,18 @@ describe('a publish that fails is tried again', () => {
     expect(readDeferredPublishes(store)).toEqual([])
   })
 
+  test('a row of another account in this browser is neither sent nor dropped', async () => {
+    lookupFails = true
+    expect(await create(DEST)).toBe('unchecked')
+    lookupFails = false
+    const [row] = readDeferredPublishes(store)
+    store.setItem(PUBLISH_QUEUE_KEY, JSON.stringify([{ ...row, userId: 'another-account' }]))
+    delete rows[DEST]
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(0)
+    expect(published).toEqual([])
+    expect(readDeferredPublishes(store).map((r) => r.id)).toEqual([FILE])
+  })
+
   test('the same lookup, with the folder still where it was: published', async () => {
     lookupFails = true
     expect(await create(DEST)).toBe('unchecked')
@@ -404,6 +416,26 @@ describe('a publish that fails is tried again', () => {
     expect(said[0]).toContain('tries again')
     await add(OUTSIDE, dropAnchor(OUTSIDE))
     expect(said).toHaveLength(1)
+    // Queued for a later look: nothing to say. Without a click path nothing looks again.
+    lookupFails = true
+    adoption.clearSharedFolderLookups()
+    await add(DEST, dropAnchor(DEST))
+    expect(said).toHaveLength(1)
+    await add(DEST, dropAnchor(OUTSIDE))
+    expect(said[1]).toContain("couldn't check")
+  })
+})
+
+describe('a copy an editor made', () => {
+  test('in a shared folder: said, and not published; elsewhere nothing', async () => {
+    const said: string[] = []
+    await sayCopyUnpublished(DEST, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain("can't open what you added yet")
+    await sayCopyUnpublished(OUTSIDE, (notice) => said.push(notice.description))
+    await sayCopyUnpublished(null, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(published).toEqual([])
   })
 })
 

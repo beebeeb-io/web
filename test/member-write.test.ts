@@ -40,6 +40,7 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
   // the same numeric form the assertions open with `decrypt_chunk`.
   serializeEncryptedBlob: async (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
+  readNameMetadata: async (_key: Uint8Array, name: string) => ({ name, mimeType: null, pin: 0 }),
   // The version seal is a worker crossing too; a legacy name stays a plain blob.
   sealRenameNameWithKey: async (key: Uint8Array, _current: string, newName: string) => {
     const out = wasm.encrypt_chunk(key, encoder.encode(newName))
@@ -110,7 +111,8 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
 
 const patches: Array<{ id: string; body: unknown; sharedWrite: unknown }> = []
 
-await mockModuleScoped('../src/lib/upload-resume', import.meta.dir, { removeUploadState: async () => undefined })
+const forgotten: string[] = []
+await mockModuleScoped('../src/lib/upload-resume', import.meta.dir, { removeUploadState: async (id: string) => { forgotten.push(id) } })
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
   getFile: async (id: string) => {
@@ -212,6 +214,7 @@ describe('memberUploadFiles', () => {
 
   beforeEach(() => {
     uploadCalls.length = 0
+    forgotten.length = 0
     folders.length = 0
     folderKeys.length = 0
     answerLost = false
@@ -245,6 +248,8 @@ describe('memberUploadFiles', () => {
     const result = await send(context('add'), [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'))])
     expect(result.added).toBe(1)
     expect(names(result)).toEqual(['a.txt'])
+    // Only this page offers it again, not Drive as a paused upload.
+    expect(forgotten).toEqual([uploadCalls[0].args[1] as string])
 
     const again = await memberUploadFiles(context('add'), result.failed, () => undefined)
     expect(again).toEqual({ added: 1, failed: [] })
