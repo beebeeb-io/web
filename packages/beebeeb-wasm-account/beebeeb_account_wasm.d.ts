@@ -413,6 +413,29 @@ export class WasmAccountKey {
      */
     msLeft(): number;
     /**
+     * The keys of the app named by `slug` for `account_id`, as a `WasmProductKeys` handle. The
+     * master key is inside it only when `withDrive` is true; without it `driveKey()` throws
+     * `drive_not_asked`. Throws `bad_input` for a slug that cannot name an app or an empty or
+     * over-long account id, and `account_key_expired` when this handle is past its ten minutes.
+     */
+    productKeys(slug: string, account_id: string, with_drive: boolean): WasmProductKeys;
+    /**
+     * The recovery check of this key, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     */
+    recoveryCheck(): string;
+    /**
+     * The X25519 public key for user-to-user sharing, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     */
+    sharingPublicKey(): string;
+    /**
+     * Seal a passkey copy of this key under a passkey's PRF output (32 bytes): the escrow blob
+     * `nonce(12) || ciphertext(32) || tag(16)`, for `POST /api/v1/auth/vault-key-escrow`. Throws
+     * `invalid_input` for a PRF output that is not 32 bytes.
+     */
+    toPasskeyCopy(prf_output: Uint8Array): Uint8Array;
+    /**
      * Seal a fresh password copy (93 bytes) for `PUT /api/v1/auth/password-wrap`, so the next
      * sign-in needs only the password.
      */
@@ -1116,6 +1139,43 @@ export class WasmNewItemId {
      * The resume tag to persist with the upload session (32 bytes).
      */
     readonly tag: Uint8Array;
+}
+
+/**
+ * The keys of one app for one account: the product key, the records key and, only with
+ * `withDrive`, the master key. Wiped on `free()` and drop. No `Debug`.
+ */
+export class WasmProductKeys {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The 32-byte master key, for Drive's own functions. Throws `drive_not_asked` when the handle
+     * was made without `withDrive`: the master key is not inside it.
+     */
+    driveKey(): Uint8Array;
+    /**
+     * Open a blob made by `seal` for this `slug` and `accountId` with the same 32-byte `sealKey`.
+     * `withDrive` is read from inside the blob. Throws `keys_did_not_open` for another seal key,
+     * slug, account or version, or for changed or shortened bytes.
+     */
+    static open(sealed: Uint8Array, seal_key: Uint8Array, slug: string, account_id: string): WasmProductKeys;
+    /**
+     * The 32-byte product key of this app, the same in every app of that slug
+     * (`beebeeb_core::product_keys::derive_product_key_for`).
+     */
+    productKey(): Uint8Array;
+    /**
+     * The 32-byte key that seals this app's encrypted records
+     * (`beebeeb_core::product_keys::derive_records_key`).
+     */
+    recordsKey(): Uint8Array;
+    /**
+     * Seal these keys under a 32-byte `sealKey` the host keeps apart from the blob: AES-256-GCM
+     * with a random nonce, bound to this app's slug, its account id and the format version.
+     * Throws `invalid_input` for a seal key that is not 32 bytes.
+     */
+    seal(seal_key: Uint8Array): Uint8Array;
 }
 
 /**
@@ -3068,6 +3128,7 @@ export interface InitOutput {
     readonly __wbg_wasmextractionplan_free: (a: number, b: number) => void;
     readonly __wbg_wasmnewdevicelink_free: (a: number, b: number) => void;
     readonly __wbg_wasmnewitemid_free: (a: number, b: number) => void;
+    readonly __wbg_wasmproductkeys_free: (a: number, b: number) => void;
     readonly __wbg_wasmrequestcontentreader_free: (a: number, b: number) => void;
     readonly __wbg_wasmscannedlink_free: (a: number, b: number) => void;
     readonly __wbg_wasmsearchindex_free: (a: number, b: number) => void;
@@ -3364,6 +3425,10 @@ export interface InitOutput {
     readonly wasmaccountkey_fromPasswordCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmaccountkey_fromPhrase: (a: number, b: number, c: number) => void;
     readonly wasmaccountkey_msLeft: (a: number) => number;
+    readonly wasmaccountkey_productKeys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly wasmaccountkey_recoveryCheck: (a: number, b: number) => void;
+    readonly wasmaccountkey_sharingPublicKey: (a: number, b: number) => void;
+    readonly wasmaccountkey_toPasskeyCopy: (a: number, b: number, c: number, d: number) => void;
     readonly wasmaccountkey_toPasswordCopy: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmaccountkeymaterial_answerApprovalKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly wasmaccountkeymaterial_answerRecoveryKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
@@ -3463,6 +3528,11 @@ export interface InitOutput {
     readonly wasmnewdevicelink_typedCode: (a: number, b: number) => void;
     readonly wasmnewitemid_idText: (a: number, b: number) => void;
     readonly wasmnewitemid_tag: (a: number, b: number) => void;
+    readonly wasmproductkeys_driveKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_open: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly wasmproductkeys_productKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_recordsKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_seal: (a: number, b: number, c: number, d: number) => void;
     readonly wasmrequestcontentreader_chunkFormat: (a: number) => number;
     readonly wasmrequestcontentreader_decryptor: (a: number) => number;
     readonly wasmrequestcontentreader_fileId: (a: number, b: number) => void;
