@@ -200,6 +200,24 @@ export class ClientMetaKey {
 }
 
 /**
+ * One call at a time. `masterKey` is the 32-byte account key; `nowMs` is `Date.now()`.
+ */
+export class KeyEntryFlow {
+    free(): void;
+    [Symbol.dispose](): void;
+    abandon(): void;
+    constructor();
+    resume(status: number | null | undefined, body_text: string): any;
+    reveal(master_key: Uint8Array): any;
+    status(master_key: Uint8Array, now_ms: number): any;
+    /**
+     * `draft`: the bytes of `WasmSignupCeremony.keyEntryDraft`.
+     */
+    storeDraft(master_key: Uint8Array, draft: Uint8Array, now_ms: number): any;
+    storeWords(master_key: Uint8Array, words: string, email: string, api_base: string, user_id: string, now_ms: number): any;
+}
+
+/**
  * `new PhraseRecovery(policyStatus, policyBody, email, phrase)`; `start()` then
  * `onStartResponse`, `evaluate`, `breachRequest` / `onBreachResponse`, `setPassword` (a request),
  * `onRegisterResponse` (a request), `onFinalizeResponse` (`{kind: "signed_in", sessionToken,
@@ -502,9 +520,7 @@ export class WasmApproval {
      */
     static fromScan(scanned: string): WasmApproval;
     /**
-     * A typed code: 12 characters (only 4 are sent) or a Station code of 8. Throws `invalid_input`
-     * for 8 that no Station code has, and for any two groups of a code of 12.
-     * Ask whether the new device is a Station before giving 8.
+     * A typed code: 12 characters, or a Station code of 8. Throws `invalid_input` for anything else.
      */
     static fromTyped(typed: string): WasmApproval;
     /**
@@ -1418,7 +1434,9 @@ export class WasmSignupCeremony {
     /**
      * The server accepted `register-finish`. Returns the 32-byte master key as
      * `Uint8Array`; the caller owns it and must wipe it when done (the same
-     * contract as `generate_recovery_phrase`). The ceremony wipes the rest.
+     * contract as `generate_recovery_phrase`). The ceremony wipes the password and keeps the
+     * confirmed words, unreadable, for `keyEntryDraft`: until that is called, or `abandon` or
+     * `free`. A page that makes no key entry calls `abandon` right after this.
      * The only Rust-side copy of the key is a `Zeroizing` temporary that is
      * wiped as soon as the bytes have been copied into the JS array.
      */
@@ -1475,6 +1493,12 @@ export class WasmSignupCeremony {
      * `{ upload, x25519_public, recovery_check }` (all `Uint8Array`).
      */
     finishRegistration(server_message: Uint8Array): any;
+    /**
+     * The new account's key entry, sealed, for `KeyEntryFlow.storeDraft`. Given once, after
+     * `accountCreated`; `undefined` before that and on every later call. It holds no readable
+     * word. `nowMs` is `Date.now()`.
+     */
+    keyEntryDraft(email: string, api_base: string, user_id: string, now_ms: number): Uint8Array | undefined;
     /**
      * `min_length` = `policy.password.min_length`; `email_verification_required`
      * = the document lists a required `verify_email_code`; `verify_word_count`
@@ -2431,6 +2455,12 @@ export function openLegacyChildKey(folder_key: Uint8Array, wrapped: Uint8Array):
 export function openLegacyInviteOwnerCopy(master_key: Uint8Array, folder_id: string, legacy_copy: Uint8Array, rows: any): Uint8Array | undefined;
 
 /**
+ * Open a `preview_sealed` text and return the BlurHash. Throws when it is not
+ * this file's preview: show none.
+ */
+export function openPhotoPreview(file_key: Uint8Array, file_id: string, preview_sealed: string): string;
+
+/**
  * Open a sealed request upload (owner decrypt path). Recovers the content key.
  * `r_priv` and `e_pub` are 32 bytes; `file_id` is arbitrary bytes. Returns
  * 32-byte `Uint8Array`.
@@ -2814,6 +2844,14 @@ export function sealDeviceLink(master_key: Uint8Array, scanned_qr: string, relay
 export function sealFolderActorName(folder_key: Uint8Array, shared_folder_id: string, name: string): string;
 
 /**
+ * Seal a file's BlurHash into the text for `preview_sealed`: always 124
+ * base64url characters. `fileKey` is the 32-byte key the thumbnail is sealed
+ * with, `fileId` the server's id (lowercase). Throws when `blurhash` is not a
+ * BlurHash of at most 64 characters: upload the thumbnail without a preview.
+ */
+export function sealPhotoPreview(file_key: Uint8Array, file_id: string, blurhash: string): string;
+
+/**
  * Seal a request-row rename under the section 15 string-convention key derived
  * from `item_id`, keeping the row's recorded `pin` (`chunkFormat` from
  * `resolveRequestRow`). This is the only sealing path a request-row result
@@ -3107,6 +3145,7 @@ export interface InitOutput {
     readonly __wbg_authsignin_free: (a: number, b: number) => void;
     readonly __wbg_authstepup_free: (a: number, b: number) => void;
     readonly __wbg_clientmetakey_free: (a: number, b: number) => void;
+    readonly __wbg_keyentryflow_free: (a: number, b: number) => void;
     readonly __wbg_phraserecovery_free: (a: number, b: number) => void;
     readonly __wbg_recordsrun_free: (a: number, b: number) => void;
     readonly __wbg_sharecreatelink_free: (a: number, b: number) => void;
@@ -3273,6 +3312,13 @@ export interface InitOutput {
     readonly isForeignItemId: (a: number, b: number, c: number) => void;
     readonly is_previewable: (a: number, b: number) => number;
     readonly is_previewable_by_extension: (a: number, b: number) => number;
+    readonly keyentryflow_abandon: (a: number) => void;
+    readonly keyentryflow_new: () => number;
+    readonly keyentryflow_resume: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_reveal: (a: number, b: number, c: number, d: number) => void;
+    readonly keyentryflow_status: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_storeDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly keyentryflow_storeWords: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly maxInFlightBytes: (a: number, b: number, c: number) => void;
     readonly mintGuestItemId: (a: number) => void;
     readonly newForeignItemId: (a: number, b: number, c: number) => void;
@@ -3286,6 +3332,7 @@ export interface InitOutput {
     readonly openFolderActorName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly openLegacyChildKey: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly openLegacyInviteOwnerCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly openPhotoPreview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly open_request_upload: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ownerFileKeyForContent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ownerFileKeyForName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -3351,6 +3398,7 @@ export interface InitOutput {
     readonly scrubText: (a: number, b: number, c: number) => void;
     readonly sealDeviceLink: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly sealFolderActorName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly sealPhotoPreview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly sealRequestRename: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly sealRequestRenameWithVersion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly seal_to_request: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -3578,6 +3626,7 @@ export interface InitOutput {
     readonly wasmsignupceremony_emailTicketInvalidated: (a: number) => void;
     readonly wasmsignupceremony_emailVerified: (a: number) => void;
     readonly wasmsignupceremony_finishRegistration: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsignupceremony_keyEntryDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsignupceremony_new: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly wasmsignupceremony_pendingSteps: (a: number, b: number) => void;
     readonly wasmsignupceremony_phrase: (a: number, b: number) => void;

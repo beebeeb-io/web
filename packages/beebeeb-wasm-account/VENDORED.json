@@ -1,9 +1,9 @@
 {
-  "note": "Built with `wasm-pack build beebeeb-wasm --target web` from core 0b55fb97 plus the beebeeb-wasm change of 3926633 (WasmAccountKey.productKeys, recoveryCheck, sharingPublicKey, toPasskeyCopy). Files renamed beebeeb_wasm* -> beebeeb_account_wasm* (and the ts-self-types path and .wasm URL inside beebeeb_account_wasm.js) so the account page's wasm loads under its own name. Imported only by src/account/key.ts and src/account/passkey.ts.",
+  "note": "Built with `wasm-pack build beebeeb-wasm --target web` from core. Files renamed beebeeb_wasm* -> beebeeb_account_wasm* (and the ts-self-types path and .wasm URL inside beebeeb_account_wasm.js) so the account page's wasm loads under its own name.",
   "core_repo": "github.com/beebeeb-io/core",
   "core_branch": "suite/integ",
-  "core_sha": "0b55fb97",
-  "wasm_sha256": "5a81845fa333395c45be2f25a0daf123082c8d730afd706ba7aed01db1655a9b",
+  "core_sha": "e61e0b60",
+  "wasm_sha256": "a12db9f5152ebce2c64a4a5e964b688b9c8f7e8b2d1b0bb9806db9535e87cd9b",
   "wasm_pack": "0.14.0",
   "built_at": "2026-12-24"
 }
