@@ -2,8 +2,8 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
 import { requestAccountDeletion, resendAccountDeletion } from '../src/lib/api-account'
-import { STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
-import { codeStillWorks, confirmationStillWorks, deleteRefusal, isPlausibleSecondFactorCode } from '../src/lib/delete-second-factor'
+import { GOOGLE_RENEWAL_TEXT, STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
+import { codeStillWorks, confirmationStillWorks, deleteRefusal, isPlausibleSecondFactorCode, storeOfRefusal, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
 
 function recorder(status: number, body: unknown) {
   const calls: Array<{ url: string; init: RequestInit }> = []
@@ -119,6 +119,18 @@ describe('deleteRefusal', () => {
     expect(refusal.askAgain).toBeUndefined()
     expect(refusal.billing).toBeUndefined()
     expect(refusal.message).toContain(STORE_RENEWAL_TEXT)
+  })
+
+  test('a plan through Google Play says so and names its store', () => {
+    const refusal = of(409, 'managed_by_google')
+    expect(refusal.storeRenews).toBe(true)
+    expect(refusal.message).toContain(GOOGLE_RENEWAL_TEXT)
+    expect(refusal.message).not.toContain(STORE_RENEWAL_TEXT)
+    expect(storeOfRefusal(new ApiError('x', 409, 'managed_by_google'))).toBe('google_play')
+    expect(storeOfRefusal(new ApiError('x', 409, 'managed_by_apple'))).toBe('apple')
+    expect(storeOfRefusal(new ApiError('x', 409, 'delete_subscription_active'))).toBe('apple')
+    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'managed_by_google', { can_continue: true }))).toBe(true)
+    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'managed_by_google'))).toBe(false)
   })
 
   test('a code typed before the notice is sent again only while it works; a backup code always', () => {

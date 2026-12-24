@@ -13,9 +13,10 @@ const BEFORE = Date.parse('2027-01-10T00:00:00Z')
 describe('reading it', () => {
   test('maps every answer', () => {
     expect(parseDeletion(BODY)).toEqual(SCHEDULED)
-    expect(parseDeletion({ ...BODY, store_subscription_active: false })).toEqual({ ...SCHEDULED, storeRenews: false })
+    expect(parseDeletion({ ...BODY, store_subscription_active: false })).toEqual({ ...SCHEDULED, storeRenews: [] })
     for (const other of [null, 'true', 1]) expect(parseDeletion({ ...BODY, store_subscription_active: other })).toEqual(SCHEDULED)
-    expect(parseDeletion({ ...BODY, store_subscription_active: true })).toEqual({ ...SCHEDULED, storeRenews: true })
+    expect(parseDeletion({ ...BODY, store_subscription_active: true })).toEqual({ ...SCHEDULED, storeRenews: ['apple'] })
+    expect(parseDeletion({ ...BODY, store_subscription_active: true, store_subscriptions: ['google_play'] })).toEqual({ ...SCHEDULED, storeRenews: ['google_play'] })
     expect(parseDeletion({ state: 'none' })).toBeNull()
     expect(parseDeletion({ state: 'requested', link_expires_at: BODY.cancel_until })).toBeNull()
     for (const unclear of [null, {}, { state: 'scheduled' }]) expect(parseDeletion(unclear)).toBeUndefined()
@@ -128,7 +129,7 @@ test('well past the day, the texts say it has not happened and what to do', () =
     expect(text).not.toContain('is scheduled for deletion')
   }
   // A server that says whether a plan renews through Apple does not wait for it.
-  for (const storeRenews of [true, false]) {
+  for (const storeRenews of [['apple'], []] as const) {
     const text = scheduledText({ ...SCHEDULED, storeRenews }, late)
     expect(text).toContain('subscription with us')
     expect(text).not.toContain('Apple')

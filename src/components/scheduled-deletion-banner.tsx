@@ -78,9 +78,9 @@ export function ScheduledDeletionBanner() {
       <Icon name="trash" size={12} className="text-red-text shrink-0" />
       <span role="status" className="flex-1 min-w-[16rem] text-ink-2">
         {scheduledText(scheduled)}
-        {scheduled.storeRenews && (
+        {scheduled.storeRenews && scheduled.storeRenews.length > 0 && (
           <span className="block mt-1">
-            <StoreRenewalText />
+            <StoreRenewalText stores={scheduled.storeRenews} />
           </span>
         )}
       </span>

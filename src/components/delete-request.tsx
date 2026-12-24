@@ -6,9 +6,9 @@ import { DeleteCodePrompt } from './delete-code-prompt'
 import { StoreRenewalNotice } from './store-renewal'
 import { requestAccountDeletion, resendAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
-import { DELETE_AFTER_CONFIRM } from '../lib/account-delete-link'
+import { DELETE_AFTER_CONFIRM, type Store } from '../lib/account-delete-link'
 import { accountDeletion, useScheduledDeletion, type ScheduledDeletion } from '../lib/account-deletion'
-import { codeStillWorks, confirmationStillWorks, deleteRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
+import { codeStillWorks, confirmationStillWorks, deleteRefusal, storeOfRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
 import { formatDue } from '../lib/erase-request'
 
 const STEP_UP_TEXT = 'Confirm that it is you. We then email you a link to confirm the deletion. Nothing is deleted until you confirm with that link.'
@@ -39,8 +39,8 @@ export function useDeleteRequest(): DeleteRequest {
   const { user } = useAuth()
   const [stepUpText, setStepUpText] = useState<string | null>(null)
   const [tokenForCode, setTokenForCode] = useState<string | null>(null)
-  /** What was typed when the server said that a plan renews through Apple: "go on" sends it again. */
-  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number } | null>(null)
+  /** What was typed when the server said that a plan renews through a store: "go on" sends it again. */
+  const [storeNotice, setStoreNotice] = useState<{ token: string; code?: string; typedAt: number; store: Store } | null>(null)
   const [codeRanOut, setCodeRanOut] = useState(false)
   const storeRenewalKnown = useRef(false)
   /** When the person last confirmed with the password or a passkey. */
@@ -74,7 +74,7 @@ export function useDeleteRequest(): DeleteRequest {
       const refusal = deleteRefusal(err)
       if (refusal.needsCode) setNeedsCode(true)
       if (refusal.scheduled && user) void accountDeletion.refresh(user.user_id)
-      if (refusal.storeRenews && !storeRenewalKnown.current) setStoreNotice({ token, code, typedAt })
+      if (refusal.storeRenews && !storeRenewalKnown.current) setStoreNotice({ token, code, typedAt, store: storeOfRefusal(err) })
       else if (refusal.askAgain) setStepUpText(refusal.message)
       else setError(refusal)
     } finally {
@@ -152,7 +152,12 @@ export function useDeleteRequest(): DeleteRequest {
           onSubmit={(code) => tokenForCode && void send(tokenForCode, code)}
           onClose={() => setTokenForCode(null)}
         />
-        <StoreRenewalNotice open={storeNotice !== null} onContinue={goOn} onClose={() => setStoreNotice(null)} />
+        <StoreRenewalNotice
+          stores={[storeNotice?.store ?? 'apple']}
+          open={storeNotice !== null}
+          onContinue={goOn}
+          onClose={() => setStoreNotice(null)}
+        />
       </>
     ),
   }
