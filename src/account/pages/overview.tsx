@@ -4,7 +4,7 @@ import { BBChip, BBProductIcon, Icon, type IconName } from '@beebeeb/shared'
 import { useVisit } from '../return'
 import { useSession } from '../session'
 import { StationMark } from '../station-mark'
-import { AccountShell, DRIVE_URL, PageHeader, Row } from '../shell'
+import { AccountShell, DRIVE_URL, PageHeader, Row, useSignInSwitch } from '../shell'
 
 interface App {
   name: string
@@ -32,8 +32,17 @@ const IN_DRIVE: { label: string; what: string; path: string; icon: IconName }[] 
   { label: 'Delete account', what: 'Remove your account and everything in it', path: '/settings/delete-account', icon: 'trash' },
 ]
 
+/** With the server's switch on, the password and the email are changed here; the rest stays in Drive. */
+const IN_DRIVE_SWITCH_ON = IN_DRIVE.filter((item) => item.path !== '/settings/security' && item.path !== '/settings/profile')
+
+const HERE: { label: string; what: string; to: string; icon: IconName }[] = [
+  { label: 'Change password', what: 'Change the password you sign in with', to: '/password', icon: 'key' },
+  { label: 'Change email', what: 'The email you sign in with', to: '/email', icon: 'mail' },
+]
+
 export function Overview() {
   const { user } = useSession()
+  const switchOn = useSignInSwitch() === 'on'
   const twoStep = !!user?.totp_enabled
   // A visit from an -ios app shows no plan or price link (App Review 3.1.1).
   const { ios } = useVisit()
@@ -98,9 +107,34 @@ export function Overview() {
         </div>
       </Row>
 
-      <Row label="In Drive settings" hint="These use your encryption keys, so for now you change them in Drive.">
+      {switchOn && (
+        <Row label="Your account" hint="Change the password and the email you sign in with.">
+          <ul className="flex flex-col max-w-[560px] border border-line rounded-md overflow-hidden">
+            {HERE.map((item) => (
+              <li key={item.to} className="border-b border-line last:border-b-0">
+                <Link
+                  to={item.to}
+                  className="flex items-center gap-3 px-3 py-2.5 hover:bg-paper-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-deep"
+                >
+                  <Icon name={item.icon} size={13} className="text-ink-3 shrink-0" />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[13px] text-ink">{item.label}</span>
+                    <span className="block text-[11.5px] text-ink-3">{item.what}</span>
+                  </span>
+                  <Icon name="chevron-right" size={14} className="text-ink-4 shrink-0" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Row>
+      )}
+
+      <Row
+        label={switchOn ? 'In Drive' : 'In Drive settings'}
+        hint={switchOn ? 'Your plan, invoices and account removal are in Drive.' : 'These use your encryption keys, so for now you change them in Drive.'}
+      >
         <ul className="flex flex-col max-w-[560px] border border-line rounded-md overflow-hidden">
-          {IN_DRIVE.filter((item) => !(ios && item.path === '/settings/billing')).map((item) => (
+          {(switchOn ? IN_DRIVE_SWITCH_ON : IN_DRIVE).filter((item) => !(ios && item.path === '/settings/billing')).map((item) => (
             <li key={item.path} className="border-b border-line last:border-b-0">
               <a
                 href={`${DRIVE_URL}${item.path}`}

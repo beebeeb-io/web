@@ -41,6 +41,7 @@ import { SessionTimeoutWarning } from './components/session-timeout-warning'
 // ── Eager: needed on every first load ────────────────────────────────────────
 import { Signup } from './pages/signup'
 import { Login, useSignInSwitch } from './pages/login'
+import { signInSwitchState } from './lib/sign-in-switch'
 import { SignInReturn } from './pages/signin-return'
 import { Onboarding } from './pages/onboarding'
 import { Coupon } from './pages/coupon'
@@ -419,7 +420,6 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/invite\//,
   /^\/auth\/impersonate(\/|$)/,
   /^\/cookies(\/|$)/,
-  /^\/signin(\/|$)/, // the account page's return address (account-signin 25)
   /^\/return-to-app(\/|$)/, // checkout return page for native apps (task 1743)
   /^\/surveys\//, // exit survey: the emailed link is the credential (task 1920)
   /^\/erase-request\/cancel(\/|$)/, // erase-request cancel link (task 1918)
@@ -427,6 +427,8 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/account\/delete\/confirm(\/|$)/, // the link in the account deletion email
 ]
 function isPublicPath(pathname: string): boolean {
+  // The account page's return address is public only while the server's switch is on.
+  if (/^\/signin(\/|$)/.test(pathname)) return signInSwitchState() === 'on'
   return PUBLIC_ROUTE_PATTERNS.some((re) => re.test(pathname))
 }
 

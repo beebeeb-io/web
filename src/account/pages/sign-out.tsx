@@ -4,9 +4,11 @@ import { Link, useNavigate } from 'react-router-dom'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { useSession } from '../session'
+import { useSignInSwitch } from '../shell'
 
 export function SignOut() {
   const { user, loading, signOut } = useSession()
+  const switchOn = useSignInSwitch() === 'on'
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
@@ -43,7 +45,7 @@ export function SignOut() {
         <Icon name="info" size={14} className="text-amber-deep shrink-0 mt-px" />
         <p className="text-xs text-ink-2 leading-relaxed">
           Drive and Station share this sign-in, so this signs this browser out of both. Pass signs in and out on its own. Other devices stay signed in;
-          end them on the <Link to="/sessions" className="text-amber-deep hover:underline">Devices</Link> page.
+          end them on the <Link to="/sessions" className="text-amber-deep hover:underline">{switchOn ? 'Devices' : 'Sessions'}</Link> page.
         </p>
       </div>
       {error && <p role="alert" className="text-xs text-red mb-3">{error}</p>}

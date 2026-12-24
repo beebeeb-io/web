@@ -1,6 +1,6 @@
 // The account app: theme, router, session, toasts and the routes of account.beebeeb.io.
 // No Drive provider is mounted here (no keys, vault, sync or drive data).
-import { Component, useEffect, type ReactNode } from 'react'
+import { Component, useLayoutEffect, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ThemeProvider } from '../lib/theme-context'
 import { reportError } from '@beebeeb/shared'
@@ -20,15 +20,11 @@ import { Security } from './pages/security'
 import { Sessions } from './pages/sessions'
 import { SignOut } from './pages/sign-out'
 
-// The part after # of /authorize is taken out of the address bar before anything renders, once the
-// server's switch is known to be on. With it off (or while it is checked), the bar is left alone.
-let visitCaptured = false
-
-/** The key is freed when the route leaves the sign-in flow; a new # or ?code= is taken out of the bar.
- *  Only while the server's switch is on: with it off the address bar is left as it was. */
+/** The key is freed when the route leaves the sign-in flow; a new # or ?code= is taken out of the bar
+ *  before the page paints. Only while the server's switch is on: with it off the address bar is left as it was. */
 function RouteWatcher({ on }: { on: boolean }) {
   const location = useLocation()
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!on) return
     captureVisit()
     onRouteChange(location.pathname)
@@ -76,10 +72,6 @@ export function AccountApp() {
   // With the server's switch off, the routes and the frame are those of main: no /authorize,
   // /device, /password, /email or /passkeys.
   const switchOn = useSignInSwitch() === 'on'
-  if (switchOn && !visitCaptured) {
-    visitCaptured = true
-    captureVisit()
-  }
   return (
     <ErrorBoundary>
       <ThemeProvider>
