@@ -127,7 +127,7 @@ export function BillingSummaryView() {
                         extra: periodLine.extra
                           ? { text: periodLine.extra.text, dateLabel: formatDate(periodLine.extra.dateIso) }
                           : null,
-                        paymentBrand: paymentMethod?.brand ?? null,
+                        paymentBrand: billedByApple ? null : paymentMethod?.brand ?? null,
                         includesAddon: (periodLine.label === 'Renews' ? renewalExtraTB : currentExtraTB) > 0,
                       }
                     : { kind: 'none' }
