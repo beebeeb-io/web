@@ -41,9 +41,11 @@ import { DOWNLOAD_CARD_COPY, mediaKindFor } from '../../lib/media-stream/path'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, pickRenderer, type ImageControlProps } from './pick-renderer'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
 import { Icon } from '@beebeeb/shared'
+import { useToast } from '../toast'
 import { useKeys } from '../../lib/key-context'
 import { contentKeyBytes, isRequestUpload, type ContentKey } from '../../lib/request-row'
 import { needsOwnership, sharedRootFor } from '../../lib/owner-adoption'
+import { sayCopyUnpublished } from '../../lib/owner-upload-key'
 import { sharedFoldersEnabled } from '../../lib/use-feature-flag'
 import { useAuth } from '../../lib/auth-context'
 import { decryptFileMetadata } from '../../lib/crypto'
@@ -202,6 +204,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // `null` = cannot open with no known label.
   const [shareOrigin, setShareOrigin] = useState<string | null | undefined>(undefined)
   const { user } = useAuth()
+  const { showToast } = useToast()
   const sharedFile = needsOwnership(file, user?.user_id)
 
   /** Every load path asks here: an ordinary file derives from the master key,
@@ -700,6 +703,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     setDirty(false)
     setEditing(false)
     onVersionRestored?.()
+    void sayCopyUnpublished(file.parent_id, showToast)
   }
 
 

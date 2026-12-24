@@ -449,6 +449,27 @@ export async function publishForMembers(args: {
 }
 
 /**
+ * "Keep both" in an editor makes a new file next to the old one. Its key is
+ * never published from there; this says so when `parentId` is in a shared folder.
+ */
+export async function sayCopyUnpublished(
+  parentId: string | null | undefined,
+  say: (notice: UnpublishedNotice) => void,
+): Promise<void> {
+  if (!parentId) return
+  let outcome: OwnerPublishOutcome = 'not_shared'
+  try {
+    if (!(await sharedFoldersEnabledForWrite())) return
+    const root = await sharedRootFor(parentId, parentId, true)
+    if (root) outcome = await whyUnpublished(root, parentId)
+  } catch {
+    outcome = 'unknown'
+  }
+  const notice = unpublishedNotice(outcome)
+  if (notice) say(notice)
+}
+
+/**
  * L15 (b) / A14: send the wraps that were deferred, for every row whose pinned
  * (parent, root) the tab's trail now anchors. Runs from the drive's own wiring
  * (src/lib/drive-anchors.ts) after a folder click lands.

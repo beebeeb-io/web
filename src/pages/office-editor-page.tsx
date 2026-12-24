@@ -37,6 +37,8 @@ import { decryptToBlob } from '../lib/encrypted-download'
 import { decryptFileMetadata } from '../lib/crypto'
 import { fetchAndDecryptThumbnail } from '../lib/thumbnail'
 import { useKeys } from '../lib/key-context'
+import { sayCopyUnpublished } from '../lib/owner-upload-key'
+import { useToast } from '../components/toast'
 import { isRequestContentSource } from '../lib/request-row'
 import { resolveOfficeFileKind } from '../lib/office/office-file-kind'
 import { checkOfficeBytes, extensionOf } from '../lib/office/office-magic'
@@ -63,6 +65,7 @@ type LoadState =
 export function OfficeEditorPage() {
   const { fileId } = useParams<{ fileId: string }>()
   const { getFileKeyForFile, getMasterKey, isUnlocked } = useKeys()
+  const { showToast } = useToast()
   const [state, setState] = useState<LoadState>({ stage: 'loading' })
   const [closedHint, setClosedHint] = useState(false)
   // Ship-prep Codex review (PR #113, P1): this route's own top-level
@@ -183,6 +186,7 @@ export function OfficeEditorPage() {
   // needed — the engine's own in-memory document is already the sibling's
   // correct content, it just didn't know its own new identity yet).
   function handleSiblingCreated(newFile: DriveFile, plaintextName: string) {
+    if (state.stage === 'ready') void sayCopyUnpublished(state.file.parent_id, showToast)
     setState((prev) =>
       prev.stage === 'ready'
         ? { ...prev, file: newFile, decryptedName: plaintextName, openedVersionNumber: newFile.version_number ?? 1 }

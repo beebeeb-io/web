@@ -199,7 +199,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
   },
 }))
 
-const { flushDeferredOwnerPublishes, publishForMembers, publishOrDeferOwnerUpload } = await import('../src/lib/owner-upload-key')
+const { flushDeferredOwnerPublishes, publishForMembers, publishOrDeferOwnerUpload, sayCopyUnpublished } = await import('../src/lib/owner-upload-key')
 const { dropAnchor, noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
   await import('../src/lib/publish-anchor')
 const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
@@ -422,6 +422,19 @@ describe('a publish that fails is tried again', () => {
     expect(said).toHaveLength(1)
     await add(DEST, dropAnchor(OUTSIDE))
     expect(said[1]).toContain("couldn't check")
+  })
+})
+
+describe('a copy an editor made', () => {
+  test('in a shared folder: said, and not published; elsewhere nothing', async () => {
+    const said: string[] = []
+    await sayCopyUnpublished(DEST, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain("can't open what you added yet")
+    await sayCopyUnpublished(OUTSIDE, (notice) => said.push(notice.description))
+    await sayCopyUnpublished(null, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(published).toEqual([])
   })
 })
 
