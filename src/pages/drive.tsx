@@ -116,7 +116,7 @@ export function Drive() {
   const officeAvailable = FEATURE_OFFICE_EDITOR
   const {
     uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
-    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking,
+    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking, onScreenRef,
   } = useDriveUploadsState()
   const [syncedAgo, setSyncedAgo] = useState(0)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
@@ -676,6 +676,7 @@ export function Drive() {
     setPendingConflict,
     setDedupWarnings,
     setChecking,
+    onScreenRef,
     setRecentlyUploaded,
     markTourStepDone,
     // An upload can end after another folder was opened: refresh that one.

@@ -25,6 +25,8 @@ interface DriveUploadsState {
   /** How many selected files are still being compared with what is there. */
   checking: number
   setChecking: Dispatch<SetStateAction<number>>
+  /** Above 0 while Drive, where the questions are asked, is on screen. */
+  onScreenRef: MutableRefObject<number>
 }
 
 const DriveUploadsContext = createContext<DriveUploadsState | null>(null)
@@ -44,6 +46,7 @@ export function DriveUploadsProvider({ children }: { children: ReactNode }) {
   const [pendingConflict, setPendingConflict] = useState<PendingConflictUpload | null>(null)
   const [dedupWarnings, setDedupWarnings] = useState<DedupWarning[]>([])
   const [checking, setChecking] = useState(0)
+  const onScreenRef = useRef(0)
 
   // Another account never sees the files of the one before it.
   useEffect(() => () => {
@@ -63,7 +66,7 @@ export function DriveUploadsProvider({ children }: { children: ReactNode }) {
   return (
     <DriveUploadsContext.Provider value={{
       uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
-      pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking,
+      pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking, onScreenRef,
     }}>
       {children}
     </DriveUploadsContext.Provider>

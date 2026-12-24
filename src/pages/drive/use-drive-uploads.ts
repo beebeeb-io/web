@@ -1,5 +1,5 @@
 // The drive's upload queue, conflict resolution, and progress.
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { mintUploadIdentity } from '../../lib/upload-identity'
 import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
@@ -125,6 +125,7 @@ export interface DriveUploadsParams {
   setPendingConflict: Dispatch<SetStateAction<PendingConflictUpload | null>>
   setDedupWarnings: Dispatch<SetStateAction<DedupWarning[]>>
   setChecking: Dispatch<SetStateAction<number>>
+  onScreenRef: MutableRefObject<number>
   setRecentlyUploaded: Dispatch<SetStateAction<Set<string>>>
   markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   fetchFiles: () => Promise<void>
@@ -152,6 +153,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setPendingConflict,
     setDedupWarnings,
     setChecking,
+    onScreenRef,
     setRecentlyUploaded,
     markTourStepDone,
     fetchFiles,
@@ -168,11 +170,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
   const { refreshUsage: refreshDriveUsage } = driveData
   const noCardTrial = noCardTrialStatus(driveData.accountDocument)
   const { showToast } = useToast()
-  const onPage = useRef(false)
   useEffect(() => {
-    onPage.current = true
-    return () => { onPage.current = false }
-  }, [])
+    onScreenRef.current++
+    return () => { onScreenRef.current-- }
+  }, [onScreenRef])
 
   function currentPlace(): UploadPlace & { path: string } {
     return {
@@ -538,7 +539,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
   /** The person opened another page while the files were checked: the question is on this one. */
   function sayQuestionWaits() {
-    if (onPage.current) return
+    if (onScreenRef.current > 0) return
     showToast({ icon: 'upload', title: 'Not everything is uploaded yet', description: 'There is a question about your files. Open All files to answer it.' })
   }
 
@@ -620,12 +621,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setPendingConflict((prev) => prev
       ? { ...prev, conflicts: [...prev.conflicts, conflict] }
       : { conflicts: [conflict], autoVersioned: [], nonConflicting: [] })
+    const choose = onScreenRef.current > 0 ? 'Choose what to do.' : 'Open All files to choose what to do.'
     showToast({
       icon: 'upload',
       title: 'Not uploaded yet',
       description: upload.replaces
-        ? `${file.name} was changed or renamed in the meantime. Choose what to do.`
-        : `${file.name} may have been changed since this upload was paused. Choose what to do.`,
+        ? `${file.name} was changed or renamed in the meantime. ${choose}`
+        : `${file.name} may have been changed since this upload was paused. ${choose}`,
     })
   }
 
