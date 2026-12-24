@@ -1,10 +1,12 @@
 // Everything about getting in, where the account is signed in, and getting out.
+import { useSyncExternalStore } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { useProfile } from '../gate/use-account'
 import { getTwoFactorStatus, listPasskeys } from '../api/account'
 import { listDeviceRows } from '../api/devices'
 import { PageHead, LinkRow, Note, Group, useLoaded } from './parts'
 import { RecentActivity } from './activity'
+import { choiceLabel } from './app-lock'
 import type { PageProps } from './account-page'
 
 export function SignInAndSecurityPage({ account, onPage }: PageProps) {
@@ -30,7 +32,7 @@ export function SignInAndSecurityPage({ account, onPage }: PageProps) {
   const twoFactorValue = twoFactor.state.kind === 'ready' ? (twoFactor.state.value.enabled ? 'On' : 'Off') : undefined
   const passkeysValue = passkeys.state.kind === 'ready' ? String(passkeys.state.value.length) : undefined
   const devicesValue = devices.state.kind === 'ready' ? String(devices.state.value.length) : undefined
-  const appLockValue = account.stayUnlocked > 0 ? 'On' : 'Off'
+  const appLockValue = choiceLabel(useSyncExternalStore((listener) => account.subscribe(listener), () => account.stayUnlocked))
 
   return (
     <>

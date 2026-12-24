@@ -31,15 +31,15 @@ export function HomePage({ account, onPage }: PageProps) {
       setError("A name can't be empty.")
       return
     }
-    if (value.length > 64) {
-      setError('This name is too long. Use at most 64 characters.')
+    if (new TextEncoder().encode(value).length > 64) {
+      setError('This name is too long. Make it shorter.')
       return
     }
     setBusy(true)
     setError(null)
     try {
-      // The profile call writes both fields: keep the username that stands there.
-      const current = loaded.state.kind === 'ready' ? loaded.state.value : await getMyProfile(account)
+      // The profile call writes both fields: read the username fresh so a change made elsewhere stays.
+      const current = await getMyProfile(account)
       await updateProfile(account, { username: current.username ?? '', display_name: value })
       await account.refresh()
       setBusy(false)
@@ -119,8 +119,9 @@ export function HomePage({ account, onPage }: PageProps) {
         {signOutError && <Note kind="error">{signOutError}</Note>}
         <WorkButton variant="danger" busy={signingOut} busyText="Signing out…" onClick={() => void signOut()}>Sign out</WorkButton>
         <p className="text-[11px] text-ink-3 leading-relaxed max-w-[560px]">
-          This signs out of every Beebeeb app in this browser. This browser forgets your keys: to open your data here
-          again you need your password and your master key (the 12 words), or another signed-in device.
+          {account.product.keys === 'none'
+            ? 'This signs you out of every Beebeeb web app in this browser.'
+            : 'This signs you out of every Beebeeb web app in this browser, and the browser forgets the keys. Signing in brings them back. Keep your 12 words: you may be asked for them.'}
         </p>
       </div>
     </>

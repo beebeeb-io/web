@@ -13,7 +13,7 @@ const CHOICES: readonly { readonly label: string; readonly value: StayUnlocked }
   { label: '1 hour', value: 60 },
 ]
 
-function choiceLabel(value: StayUnlocked): string {
+export function choiceLabel(value: StayUnlocked): string {
   return CHOICES.find((c) => c.value === value)?.label ?? CHOICES[0].label
 }
 
