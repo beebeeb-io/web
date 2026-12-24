@@ -1,7 +1,7 @@
 // /authorize: an app on THIS device sent the person here to sign in (AS-04, AS-05). The proof that
 // the request is real is the QR text after #, kept in memory (return.ts) and handed to core. The
 // page always approves with `redirect` and goes only to the address the server returns.
-import { useEffect, useRef } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { WasmApproval } from 'beebeeb-wasm-account'
 import { BBButton, BBChip, type AuthUser } from '@beebeeb/shared'
@@ -13,20 +13,23 @@ import { Notice } from './card'
 import { SignInGate } from './gate'
 import { SignInFlow } from './sign-in'
 import { accountName, clientLabel, clientName, firstName } from './flow'
+import { ResultCard } from './review'
+
+function LinkIncomplete() {
+  return (
+    <AuthShell title="This link is not complete" subtitle="Go back to the app and choose Sign in again.">
+      <Notice tone="neutral" icon="info" className="mb-5">The sign-in request lives only on the page the app opened.</Notice>
+      <a href={withClient('/')}><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
+    </AuthShell>
+  )
+}
 
 export function Authorize() {
   const [params] = useSearchParams()
   const visit = useVisit()
   // The part after # is kept in memory through sign-in, the key step and approve, and forgotten when the
   // request ends. Only a visit that never had it is incomplete (a reload loses it on purpose).
-  if (!params.get('request') || !visit.requestSeen) {
-    return (
-      <AuthShell title="This link is not complete" subtitle="Go back to the app and choose Sign in again.">
-        <Notice tone="neutral" icon="info" className="mb-5">The sign-in request lives only on the page the app opened.</Notice>
-        <a href={withClient('/')}><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>
-      </AuthShell>
-    )
-  }
+  if (!params.get('request') || !visit.requestSeen) return <LinkIncomplete />
   return <SignInGate>{(user) => <AuthorizeFlow user={user} />}</SignInGate>
 }
 
@@ -34,13 +37,15 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
   const ap = useApprover()
   const { signOut } = useSession()
   const visit = useVisit()
-  const started = useRef(false)
+  const [lost, setLost] = useState(false)
+  const [outError, setOutError] = useState(false)
 
   useEffect(() => {
-    if (started.current) return
-    started.current = true
     const fragment = visitFragment()
-    if (fragment === null) return
+    if (fragment === null) {
+      setLost(true)
+      return
+    }
     void ap.begin(() => WasmApproval.fromAuthorizeUrl(`${window.location.origin}/authorize${window.location.search}#${fragment}`))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -53,6 +58,7 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
     return () => window.clearTimeout(t)
   }, [done])
 
+  if (lost) return <LinkIncomplete />
   if (s.kind === 'need-key') {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => void ap.keyReady(user.user_id)} />
   }
@@ -77,10 +83,11 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
           </div>
         </div>
         {s.error && <Notice tone="red" icon="shield" className="mb-3">{s.error}</Notice>}
+        {outError && <Notice tone="red" icon="shield" className="mb-3">Could not sign you out. Try again.</Notice>}
         <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void ap.approve(user.user_id)}>
           {full ? `Continue as ${firstName(full)}` : `Continue as ${user.email}`}
         </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => void signOut().then(() => ap.reset())}>
+        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => { setOutError(false); void signOut().catch(() => setOutError(true)) }}>
           Not me
         </BBButton>
         {visit.ios && <p className="text-[11px] text-ink-3 text-center mt-4 leading-relaxed">Only continue if you just opened {app} yourself.</p>}
@@ -105,13 +112,16 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
       </AuthShell>
     )
   }
+  if (s.kind === 'ended' && s.reason === 'product_off') return <ResultCard kind="product_off" facts={s.facts} onAgain={() => {}} />
   if (s.kind === 'ended' || s.kind === 'failed') {
     const expired = s.kind === 'ended' && s.reason === 'expired'
     return (
       <AuthShell title={expired ? 'This request expired' : 'That did not work'} subtitle="Nothing was signed in.">
         <div data-testid="signin-refused" className="mb-5">
           <Notice tone={expired ? 'neutral' : 'red'} icon={expired ? 'clock' : 'shield'}>
-            Go back to the app and choose Sign in again.
+            {s.kind === 'failed' && s.code === 'request_not_found'
+              ? 'This request was opened with another account, or it is gone. Go back to the app and choose Sign in again.'
+              : 'Go back to the app and choose Sign in again.'}
           </Notice>
         </div>
         <a href={withClient('/')}><BBButton type="button" variant="amber" size="lg" className="w-full">Go to your account</BBButton></a>

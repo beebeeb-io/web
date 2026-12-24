@@ -98,6 +98,9 @@ export function useApprover(): Approver {
   // The proof of this page's own session, good for this page view (cleared by a new sign-in).
   const proved = useRef(false)
   const runId = useRef(0)
+  const sending = useRef(false)
+  const cancelledWhileSending = useRef(false)
+  const pendingDeny = useRef<DenyReason | null>(null)
 
   const set = useCallback((next: ApproverState) => {
     if (mounted.current) setState(next)
@@ -107,7 +110,10 @@ export function useApprover(): Approver {
   // Signing out goes through /sign-out, which unmounts this hook and runs this cleanup as well.
   useEffect(() => {
     mounted.current = true
-    const cancelNow = () => cancelApproval(approval.current)
+    const cancelNow = () => {
+      if (sending.current) cancelledWhileSending.current = true
+      cancelApproval(approval.current)
+    }
     const onHidden = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') cancelNow()
     }
@@ -183,6 +189,11 @@ export function useApprover(): Approver {
       } else {
         ;({ code, retryAfter } = errorCode(err))
       }
+      if (code === 'wrong_state' && cancelledWhileSending.current && f) {
+        cancelledWhileSending.current = false
+        set({ kind: 'review', facts: f })
+        return
+      }
       if (code === 'account_key_expired' && f) {
         // The key past its ten minutes: open the key again, then approve once more.
         proved.current = false
@@ -195,9 +206,14 @@ export function useApprover(): Approver {
         set({ kind: 'ended', reason: 'already_handled', facts: f, atLookup })
         return
       }
+      if (code === 'approve_unknown' || (code === 'wrong_state' && f && meta?.mode !== 'deny')) {
+        set({ kind: 'failed', code: 'approve_unknown', facts: f, atLookup: false })
+        return
+      }
       if (code === 'session_locked' && f && !heldAccountKey()) {
         // This session must prove the account key, and no key is open here.
         proved.current = false
+        pendingDeny.current = meta?.mode === 'deny' ? (meta.deny ?? 'refused') : null
         set({ kind: 'need-key', facts: f })
         return
       }
@@ -223,15 +239,16 @@ export function useApprover(): Approver {
 
   const begin = useCallback(
     async (make: () => WasmApproval) => {
+      pendingDeny.current = null
       const id = ++runId.current
       facts.current = null
       pendingMake.current = make
-      forgetFragment()
       set({ kind: 'lookup' })
       try {
         // Point 7: finish the key proof of this page's own session before asking the server.
         await proveOwn()
-        ensureKeyWasm()
+        await ensureKeyWasm()
+        if (id !== runId.current) return
         freeApproval(approval.current)
         approval.current = null
         const a = make()
@@ -265,6 +282,8 @@ export function useApprover(): Approver {
       const f = facts.current
       if (!a || !f) return false
       const since = Date.now() - 30_000
+      cancelledWhileSending.current = false
+      sending.current = true
       set({ kind: 'working', facts: f })
       try {
         // No automatic poll retry after a review: approve, deny and connect go out as asked.
@@ -287,6 +306,8 @@ export function useApprover(): Approver {
       } catch (err) {
         fail(err, false, meta)
         return false
+      } finally {
+        sending.current = false
       }
     },
     [fail, set, settle],
@@ -294,6 +315,7 @@ export function useApprover(): Approver {
 
   const approve = useCallback(
     async (accountId: string) => {
+      pendingDeny.current = null
       const a = approval.current
       const f = facts.current
       if (!a || !f) return
@@ -332,20 +354,6 @@ export function useApprover(): Approver {
       }
     },
     [fail, proveOwn, send, set],
-  )
-
-  const keyReady = useCallback(
-    async (accountId: string) => {
-      // A new sign-in may have changed this page's session: prove it again before the next request.
-      proved.current = false
-      if (!facts.current && pendingMake.current) {
-        const make = pendingMake.current
-        await begin(make)
-        return
-      }
-      await approve(accountId)
-    },
-    [approve, begin],
   )
 
   const askStationPassword = useCallback(
@@ -392,10 +400,16 @@ export function useApprover(): Approver {
       const name = cur.name.trim() || f.device_name
       // Core builds the request; scopes the person turned off ride in its body (the server grants only these).
       const scopes = scopesToSend(f.scopes, cur.scopes)
-      const req = withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, scopes)
+      let req: WireRequest
+      try {
+        req = withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, scopes)
+      } catch (err) {
+        fail(err, false, { mode: 'station', name, scopes: cur.scopes })
+        return
+      }
       await send(req, { mode: 'station', name, scopes })
     },
-    [proveOwn, send, set, state],
+    [fail, proveOwn, send, set, state],
   )
 
   const deny = useCallback(
@@ -416,11 +430,37 @@ export function useApprover(): Approver {
     [fail, send],
   )
 
+  const keyReady = useCallback(
+    async (accountId: string) => {
+      // A new sign-in may have changed this page's session: prove it again before the next request.
+      proved.current = false
+      if (!facts.current && pendingMake.current) {
+        const make = pendingMake.current
+        await begin(make)
+        return
+      }
+      const reason = pendingDeny.current
+      if (reason) {
+        pendingDeny.current = null
+        try {
+          await proveOwn()
+        } catch (err) {
+          if (isAbort(err)) return
+        }
+        await deny(reason)
+        return
+      }
+      await approve(accountId)
+    },
+    [approve, begin, deny, proveOwn],
+  )
+
   const backToReview = useCallback(() => {
     if (facts.current) set({ kind: 'review', facts: facts.current })
   }, [set])
 
   const reset = useCallback(() => {
+    pendingDeny.current = null
     runId.current++
     freeApproval(approval.current)
     approval.current = null
