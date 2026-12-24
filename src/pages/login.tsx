@@ -1,5 +1,5 @@
 // The /login route: password, passkey, and provisioning branches.
-import { type FormEvent, useState, useCallback, useRef } from 'react'
+import { type FormEvent, useState, useCallback, useRef, useSyncExternalStore } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthShell } from '../components/auth-shell'
 import { BBButton } from '@beebeeb/shared'
@@ -27,6 +27,66 @@ import { classifyTwoFactorFailure } from '../lib/two-factor-login'
 import { legacyLoginEnabled } from '../lib/account-signin'
 import { AccountSignIn } from './signin-return'
 
+// The server's switch for the one sign-in (BB_ACCOUNT_SIGNIN), read once per page load from the
+// API's public discovery document: authorization_endpoint, authorization_code and account:session
+// are there only while the switch is on. While checking, or when anything fails, this is 'off'.
+export type SignInSwitch = 'checking' | 'on' | 'off'
+
+let switchState: SignInSwitch = 'checking'
+let switchStarted: Promise<void> | null = null
+const switchListeners = new Set<() => void>()
+
+function setSwitchState(next: SignInSwitch): void {
+  switchState = next
+  for (const l of switchListeners) l()
+}
+
+function startSwitchCheck(): void {
+  if (switchStarted) return
+  const base = (import.meta.env.VITE_API_URL as string | undefined) || 'https://api.beebeeb.io'
+  if (typeof fetch !== 'function') {
+    setSwitchState('off')
+    switchStarted = Promise.resolve()
+    return
+  }
+  switchStarted = fetch(`${base}/.well-known/oauth-authorization-server`, {
+    headers: { Accept: 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+  })
+    .then(async (res) => {
+      if (!res.ok) return 'off' as const
+      const d = (await res.json()) as {
+        authorization_endpoint?: unknown
+        grant_types_supported?: unknown
+        scopes_supported?: unknown
+      }
+      const grants = Array.isArray(d.grant_types_supported) ? d.grant_types_supported : []
+      const scopes = Array.isArray(d.scopes_supported) ? d.scopes_supported : []
+      const on =
+        typeof d.authorization_endpoint === 'string' &&
+        d.authorization_endpoint.length > 0 &&
+        grants.includes('authorization_code') &&
+        scopes.includes('account:session')
+      return on ? ('on' as const) : ('off' as const)
+    })
+    .catch(() => 'off' as const)
+    .then(setSwitchState)
+}
+
+function subscribeSwitch(cb: () => void): () => void {
+  switchListeners.add(cb)
+  startSwitchCheck()
+  return () => {
+    switchListeners.delete(cb)
+  }
+}
+
+/** 'on' only when the server's switch answered; otherwise (checking, off, no network) 'off'. */
+export function useSignInSwitch(): SignInSwitch {
+  return useSyncExternalStore(subscribeSwitch, () => switchState, () => 'off')
+}
+
 // Task 1713 FIX B / task 1810: the needs-provision branch lives in
 // components/login-provision-branch.tsx (also used by /set-password); re-exported
 // so existing imports and the routing pin keep working.
@@ -37,6 +97,8 @@ export function Login() {
   const [searchParams] = useSearchParams()
   const { user, refreshUser, verify2fa } = useAuth()
   const { unlockVault, unlockVaultWithPasskey, vaultExists, vaultChecked, cryptoReady, cryptoError, isUnlocked, isUnlockedFor, setMasterKeyFromPasskey, getMasterKey, discardStalePasswordVault, lock } = useKeys()
+  // The account-page sign-in is used only while the server's switch is on; off or checking is today's form.
+  const switchOn = useSignInSwitch() === 'on'
 
   // Task 1525: the "you already have an account" signup-exists email links
   // here with ?email=<address> so a user who mistakenly tries to sign up
@@ -589,9 +651,9 @@ export function Login() {
     }
   }
 
-  // Epic account-signin (task 25): Drive signs in at the account page. The old form below stays behind
-  // VITE_LEGACY_LOGIN=1 for one release, so a problem with the account page cannot lock everyone out.
-  if (!legacyLoginEnabled()) {
+  // Epic account-signin (task 25): Drive signs in at the account page while the server's switch is on.
+  // With it off (or VITE_LEGACY_LOGIN=1) the old form below is shown as it was before the switch.
+  if (!legacyLoginEnabled() && switchOn) {
     const next = sanitizeRedirect(searchParams.get('next'))
     if (user && !isUnlocked) {
       if (!vaultChecked) return null

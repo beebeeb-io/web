@@ -8,6 +8,7 @@ import { ToastProvider } from '../components/toast'
 import { SessionProvider, useSession } from './session'
 import { onRouteChange } from './key'
 import { captureVisit } from './return'
+import { useSignInSwitch } from './shell'
 import { SignIn } from './pages/sign-in'
 import { Authorize } from './pages/authorize'
 import { Device } from './pages/device'
@@ -16,16 +17,19 @@ import { Security } from './pages/security'
 import { Sessions } from './pages/sessions'
 import { SignOut } from './pages/sign-out'
 
-// The part after # of /authorize is taken out of the address bar before anything renders.
-captureVisit()
+// The part after # of /authorize is taken out of the address bar before anything renders, once the
+// server's switch is known to be on. With it off (or while it is checked), the bar is left alone.
+let visitCaptured = false
 
-/** The key is freed when the route leaves the sign-in flow; a new # or ?code= is taken out of the bar. */
-function RouteWatcher() {
+/** The key is freed when the route leaves the sign-in flow; a new # or ?code= is taken out of the bar.
+ *  Only while the server's switch is on: with it off the address bar is left as it was. */
+function RouteWatcher({ on }: { on: boolean }) {
   const location = useLocation()
   useEffect(() => {
+    if (!on) return
     captureVisit()
     onRouteChange(location.pathname)
-  }, [location])
+  }, [on, location])
   return null
 }
 
@@ -66,17 +70,23 @@ function Guard({ children }: { children: ReactNode }) {
 }
 
 export function AccountApp() {
+  // With the server's switch off, the routes and the frame are those of main: no /authorize or /device.
+  const switchOn = useSignInSwitch() === 'on'
+  if (switchOn && !visitCaptured) {
+    visitCaptured = true
+    captureVisit()
+  }
   return (
     <ErrorBoundary>
       <ThemeProvider>
         <BrowserRouter>
-          <RouteWatcher />
+          <RouteWatcher on={switchOn} />
           <SessionProvider>
             <ToastProvider>
               <Routes>
                 <Route path="/sign-in" element={<SignIn />} />
-                <Route path="/authorize" element={<Authorize />} />
-                <Route path="/device" element={<Device />} />
+                {switchOn && <Route path="/authorize" element={<Authorize />} />}
+                {switchOn && <Route path="/device" element={<Device />} />}
                 <Route path="/sign-out" element={<SignOut />} />
                 <Route path="/" element={<Guard><Overview /></Guard>} />
                 <Route path="/security" element={<Guard><Security /></Guard>} />

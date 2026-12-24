@@ -40,7 +40,7 @@ import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts'
 import { SessionTimeoutWarning } from './components/session-timeout-warning'
 // ── Eager: needed on every first load ────────────────────────────────────────
 import { Signup } from './pages/signup'
-import { Login } from './pages/login'
+import { Login, useSignInSwitch } from './pages/login'
 import { SignInReturn } from './pages/signin-return'
 import { Onboarding } from './pages/onboarding'
 import { Coupon } from './pages/coupon'
@@ -559,6 +559,8 @@ function VaultFreePages({ children }: { children: ReactNode }) {
 }
 
 export function App() {
+  // The /signin return route exists only while the server's switch for the account-page sign-in is on.
+  const signInSwitchOn = useSignInSwitch() === 'on'
   return (
     <ErrorBoundary>
     <ThemeProvider>
@@ -612,7 +614,7 @@ export function App() {
             }
           />
           {/* The account page sends the browser back here with a one-time code (account-signin 25). */}
-          <Route path="/signin" element={<SignInReturn />} />
+          {signInSwitchOn && <Route path="/signin" element={<SignInReturn />} />}
           <Route
             path="/forgot-password"
             element={

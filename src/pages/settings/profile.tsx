@@ -18,12 +18,15 @@ import {
   computeRecoveryCheck, deriveX25519Public, toBase64, fromBase64,
 } from '../../lib/crypto'
 import { useKeys } from '../../lib/key-context'
-import { accountPageUrl, legacyLoginEnabled } from '../../lib/account-signin'
+import { accountPageUrl } from '../../lib/account-signin'
+import { useSignInSwitch } from '../login'
 
 export function SettingsProfile() {
   const { user, refreshUser } = useAuth()
   const { showToast } = useToast()
   const { getMasterKey } = useKeys()
+  // The "Sign in a new device" row is shown only while the server's switch is on.
+  const switchOn = useSignInSwitch() === 'on'
 
   const [displayName, setDisplayName] = useState('')
   const [username, setUsername] = useState('')
@@ -216,7 +219,7 @@ export function SettingsProfile() {
         title="Account"
         subtitle="Your identity and how you appear to others."
       />
-      {!legacyLoginEnabled() && (
+      {switchOn && (
 
       <a
         href={accountPageUrl('/device')}

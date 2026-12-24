@@ -1,11 +1,77 @@
 // The account app's frame: wordmark + "Account", the three pages, and the page rows.
 // Same tokens, type sizes and row layout as Drive's settings (settings-shell.tsx), without Drive.
-import type { ReactNode } from 'react'
+import { useSyncExternalStore, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { BBLogo, Icon, type IconName } from '@beebeeb/shared'
 import { useSession } from './session'
 
 export const DRIVE_URL = 'https://app.beebeeb.io'
+
+// ── The server's switch for the one sign-in (BB_ACCOUNT_SIGNIN), read once per page load ──
+// The API's public discovery document says whether the switch is on (authorization_endpoint,
+// authorization_code, account:session). Nothing else on the API says so without a session, and
+// the web app itself is built the same either way. While checking, or when anything fails, the
+// page stays as it was before the switch: the old password and two-step sign-in.
+export type SignInSwitch = 'checking' | 'on' | 'off'
+
+let switchState: SignInSwitch = 'checking'
+let switchStarted: Promise<void> | null = null
+const switchListeners = new Set<() => void>()
+
+function setSwitchState(next: SignInSwitch): void {
+  switchState = next
+  for (const l of switchListeners) l()
+}
+
+function startSwitchCheck(): void {
+  if (switchStarted) return
+  const base = (import.meta.env.VITE_API_URL as string | undefined) || 'https://api.beebeeb.io'
+  if (typeof fetch !== 'function') {
+    setSwitchState('off')
+    switchStarted = Promise.resolve()
+    return
+  }
+  switchStarted = fetch(`${base}/.well-known/oauth-authorization-server`, {
+    headers: { Accept: 'application/json' },
+    credentials: 'omit',
+    cache: 'no-store',
+  })
+    .then(async (res) => {
+      if (!res.ok) return 'off' as const
+      const d = (await res.json()) as {
+        authorization_endpoint?: unknown
+        grant_types_supported?: unknown
+        scopes_supported?: unknown
+      }
+      const grants = Array.isArray(d.grant_types_supported) ? d.grant_types_supported : []
+      const scopes = Array.isArray(d.scopes_supported) ? d.scopes_supported : []
+      const on =
+        typeof d.authorization_endpoint === 'string' &&
+        d.authorization_endpoint.length > 0 &&
+        grants.includes('authorization_code') &&
+        scopes.includes('account:session')
+      return on ? ('on' as const) : ('off' as const)
+    })
+    .catch(() => 'off' as const)
+    .then(setSwitchState)
+}
+
+function subscribeSwitch(cb: () => void): () => void {
+  switchListeners.add(cb)
+  startSwitchCheck()
+  return () => {
+    switchListeners.delete(cb)
+  }
+}
+
+function switchSnapshot(): SignInSwitch {
+  return switchState
+}
+
+/** 'on' only when the server's switch answered; otherwise (checking, off, no network) 'off'. */
+export function useSignInSwitch(): SignInSwitch {
+  return useSyncExternalStore(subscribeSwitch, switchSnapshot, () => 'off')
+}
 
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: '/', label: 'Overview', icon: 'users' },
@@ -13,12 +79,13 @@ const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: '/sessions', label: 'Devices', icon: 'clock' },
 ]
 
-function NavLinks({ mobile }: { mobile?: boolean }) {
+function NavLinks({ mobile, switchOn }: { mobile?: boolean; switchOn: boolean }) {
   const { pathname } = useLocation()
   return (
     <>
       {NAV.map((item) => {
         const active = pathname === item.href
+        const label = item.href === '/sessions' && !switchOn ? 'Sessions' : item.label
         return (
           <Link
             key={item.href}
@@ -29,7 +96,7 @@ function NavLinks({ mobile }: { mobile?: boolean }) {
             }`}
           >
             <Icon name={item.icon} size={12} className={`shrink-0 ${active ? 'text-ink' : 'text-ink-3'}`} />
-            <span>{item.label}</span>
+            <span>{label}</span>
           </Link>
         )
       })}
@@ -39,6 +106,7 @@ function NavLinks({ mobile }: { mobile?: boolean }) {
 
 export function AccountShell({ children }: { children: ReactNode }) {
   const { user } = useSession()
+  const switchOn = useSignInSwitch() === 'on'
   return (
     <div className="min-h-screen flex flex-col bg-paper">
       <a href="#main-content" className="skip-to-content">Skip to main content</a>
@@ -50,7 +118,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
             <span className="text-[13px] font-semibold text-ink">Account</span>
           </Link>
           <nav aria-label="Account" className="hidden md:flex items-center gap-1 ml-2">
-            <NavLinks />
+            <NavLinks switchOn={switchOn} />
           </nav>
           <div className="ml-auto flex items-center gap-3 min-w-0">
             {user && (
@@ -70,7 +138,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
           aria-label="Account"
           className="md:hidden flex overflow-x-auto gap-1 border-t border-line px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          <NavLinks mobile />
+          <NavLinks mobile switchOn={switchOn} />
         </nav>
       </header>
 

@@ -2,6 +2,7 @@
 // or another device. The API's cookie is the session; the session_token in any answer is never read.
 // When the caller needs the key (to approve a sign-in), it is opened here from the password copy,
 // the passkey, another device or the 12 words (key.ts), and held in memory for 10 minutes at most.
+// With the server's switch off, this page is the password and two-step form of main and nothing else.
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { ApiError, BBButton, BBInput, Icon } from '@beebeeb/shared'
@@ -13,7 +14,7 @@ import { AccountKeyError, dropAccountKey, openAccountKey } from '../key'
 import { PasskeyCancelledError, signInWithPasskey } from '../passkey'
 import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit, withClient, type ReturnTarget } from '../return'
 import { useSession } from '../session'
-import { DRIVE_URL } from '../shell'
+import { DRIVE_URL, useSignInSwitch } from '../shell'
 import { AnotherDevice } from './another-device'
 import { Notice } from './card'
 import { KeyStep } from './key-step'
@@ -25,9 +26,7 @@ function signInError(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.code === 'account_deleted') return 'This account has been deleted.'
     if (err.code === 'account_suspended') return 'This account is suspended. Contact support to find out why.'
-    if (err.code === 'opaque_ksf_outdated') {
-      return 'Your account needs a one-time upgrade. Sign in to Drive once, then come back here.'
-    }
+    if (err.code === 'opaque_ksf_outdated') return 'Your account needs a one-time upgrade. Sign in to Drive once, then come back here.'
     if (err.status === 429) return 'Too many attempts. Wait a minute and try again.'
     if (err.status === 0) return err.message
     if (err.status === 401) return 'That e-mail and password do not match. Check them and try again.'
@@ -35,11 +34,7 @@ function signInError(err: unknown): string {
   return 'Could not sign in right now. Try again in a moment.'
 }
 
-type Stage =
-  | { kind: 'form' }
-  | { kind: 'twostep'; token: string }
-  | { kind: 'key'; accountId: string }
-  | { kind: 'device'; back: Stage }
+type Stage = { kind: 'form' } | { kind: 'twostep'; token: string } | { kind: 'key'; accountId: string } | { kind: 'device'; back: Stage }
 
 export interface SignInFlowProps {
   /** Open the account key too (to approve a sign-in), not only the session. */
@@ -50,13 +45,19 @@ export interface SignInFlowProps {
   onDone: () => void
   /** Called when the first attempt starts, so a page does not redirect on a focus refresh mid-flow. */
   onActive?: () => void
+  /** The server's switch is off: the password and two-step form of main, with no passkey or other device. */
+  legacy?: boolean
+  /** Main's finishSignIn: load the session again after the cookie is set. */
+  legacyRefresh?: () => Promise<unknown>
 }
 
 /** The sign-in card and everything behind its buttons. */
-export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlowProps) {
+export function SignInFlow({ needKey, lockedEmail, onDone, onActive, legacy = false, legacyRefresh }: SignInFlowProps) {
   const visit = useVisit()
   const [params] = useSearchParams()
   const target = readReturn(params.get('return'))
+  // Main's form has no passkey, no other device and no ignored-code notice: read as it was.
+  const legacyVisit = legacy ? { ios: false } : visit
   const [stage, setStage] = useState<Stage>({ kind: 'form' })
   const [email, setEmail] = useState(lockedEmail ?? '')
   const [password, setPassword] = useState('')
@@ -67,18 +68,18 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
   const pendingPassword = useRef('')
   const twoStepStarted = useRef(0)
 
-  useEffect(() => () => {
-    pendingPassword.current = ''
-  }, [])
+  useEffect(() => () => { pendingPassword.current = '' }, [])
 
-  const phrase = clientPhrase(visit.clientId)
+  const phrase = legacy ? null : clientPhrase(visit.clientId)
   const subtitle = lockedEmail
     ? 'Enter your password to open your key on this page.'
     : target
       ? `Sign in to your Beebeeb account to continue to ${target.label}.`
-      : phrase
-        ? `Sign in to your Beebeeb account to continue to ${phrase}.`
-        : 'Use your beebeeb.io account.'
+      : legacy
+        ? 'The sign-in Drive and Station share. Manage your two-step and sessions here.'
+        : phrase
+          ? `Sign in to your Beebeeb account to continue to ${phrase}.`
+          : 'Use your beebeeb.io account.'
 
   function finished() {
     pendingPassword.current = ''
@@ -88,6 +89,25 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
 
   /** The cookie is set. With needKey, open the key now; the words or a device when the copy will not. */
   async function afterCookie(pw: string) {
+    if (legacy) {
+      // Main's finishSignIn: load the account again and say so when the session did not stick.
+      pendingPassword.current = ''
+      setPassword('')
+      let u: unknown
+      try {
+        u = await legacyRefresh?.()
+      } catch {
+        // The password (and code) were right and the API set the cookie; only GET /auth/me failed.
+        setError('You are signed in, but we could not load your account. Reload the page.')
+        return
+      }
+      if (!u) {
+        setError('You were signed in, but the session did not stick. Allow cookies for api.beebeeb.io and try again.')
+        return
+      }
+      finished()
+      return
+    }
     let accountId: string
     try {
       accountId = (await getMe()).user_id
@@ -196,7 +216,6 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
       </AuthShell>
     )
   }
-
   if (stage.kind === 'key') {
     return (
       <KeyStep
@@ -208,7 +227,6 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
       />
     )
   }
-
   if (stage.kind === 'device') {
     return (
       <AnotherDevice
@@ -225,11 +243,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
 
   return (
     <AuthShell title={lockedEmail ? 'Confirm it is you' : 'Sign in to your account'} subtitle={subtitle}>
-      {visit.ignoredCode && (
-        <Notice tone="amber" icon="info" className="mb-4">
-          {IGNORED_CODE_NOTICE}
-        </Notice>
-      )}
+      {!legacy && visit.ignoredCode && <Notice tone="amber" icon="info" className="mb-4">{IGNORED_CODE_NOTICE}</Notice>}
       <form onSubmit={handleSubmit}>
         <BBInput
           id="sign-in-email"
@@ -241,7 +255,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
           icon="mail"
           className="mb-3.5"
           autoComplete="username"
-          autoFocus={!lockedEmail}
+          autoFocus={legacy ? true : !lockedEmail}
           readOnly={lockedEmail !== undefined}
           required
         />
@@ -250,7 +264,7 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
             <label htmlFor="sign-in-password" className="text-xs font-medium text-ink-2">Password</label>
             <a
               href={`${DRIVE_URL}/forgot-password`}
-              className="ml-auto text-[12px] text-amber-deep hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-deep rounded"
+              className={`ml-auto ${legacy ? 'text-[11px]' : 'text-[12px]'} text-amber-deep hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-deep rounded`}
             >
               Forgot?
             </a>
@@ -276,10 +290,15 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
             }
           />
         </div>
-
-        {error && <Notice tone="red" icon="shield" className="mt-3">{error}</Notice>}
-
-        <BBButton type="submit" variant="amber" size="lg" className="w-full mt-4" disabled={busy}>
+        {error && (legacy ? (
+          <div role="alert" className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
+            <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
+            <p className="text-xs text-red leading-relaxed">{error}</p>
+          </div>
+        ) : (
+          <Notice tone="red" icon="shield" className="mt-3">{error}</Notice>
+        ))}
+        <BBButton type="submit" variant="amber" size="lg" className={`w-full ${legacy ? 'mt-3' : 'mt-4'}`} disabled={busy}>
           {busy ? (
             <span className="flex items-center gap-2">
               <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
@@ -289,17 +308,25 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
             'Sign in'
           )}
         </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => void handlePasskey()} disabled={busy}>
-          <Icon name="key" size={16} className="mr-2" />
-          Use a passkey
-        </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => setStage({ kind: 'device', back: stage })} disabled={busy}>
-          <Icon name="scan" size={16} className="mr-2" />
-          Sign in with another device
-        </BBButton>
-
-        {!visit.ios && !lockedEmail && (
-          <p className="text-[13px] text-ink-3 text-center mt-5">
+        {!legacy && (
+          <>
+            <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => void handlePasskey()} disabled={busy}>
+              <Icon name="key" size={16} className="mr-2" />
+              Use a passkey
+            </BBButton>
+            <BBButton type="button" size="lg" className="w-full mt-2" onClick={() => setStage({ kind: 'device', back: stage })} disabled={busy}>
+              <Icon name="scan" size={16} className="mr-2" />
+              Sign in with another device
+            </BBButton>
+          </>
+        )}
+        {legacy && (
+          <p className="text-[11px] text-ink-3 leading-relaxed mt-4">
+            This page never sees your files or your master key. To open your files, sign in to Drive.
+          </p>
+        )}
+        {(legacy || (!legacyVisit.ios && !lockedEmail)) && (
+          <p className={`text-ink-3 text-center mt-5 ${legacy ? 'text-xs' : 'text-[13px]'}`}>
             New to Beebeeb?{' '}
             <a href={`${DRIVE_URL}/signup`} className="text-amber-deep font-medium hover:underline">
               Create an account
@@ -311,8 +338,10 @@ export function SignInFlow({ needKey, lockedEmail, onDone, onActive }: SignInFlo
   )
 }
 
-/** /sign-in: the card, then wherever the person was going (?return=) or their account. */
+/** /sign-in: the card, then wherever the person was going (?return=) or their account.
+ *  With the server's switch off (or while it is checked) it is main's page: password and two-step only. */
 export function SignIn() {
+  const legacy = useSignInSwitch() !== 'on'
   const { user, loading, refresh } = useSession()
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -327,20 +356,25 @@ export function SignIn() {
       </div>
     )
   }
-
   // Signed in already (here or in Drive): no form.
   if (user && !active) {
-    if (target) return <ReturnScreen target={target} />
+    if (target) return <ReturnScreen target={target} legacy={legacy} />
     return <Navigate to="/" replace />
   }
-  if (user && done && target) return <ReturnScreen target={target} />
+  if (user && done && target) return <ReturnScreen target={target} legacy={legacy} />
 
   return (
     <SignInFlow
+      legacy={legacy}
+      legacyRefresh={refresh}
       needKey={false}
       onActive={() => setActive(true)}
       onDone={() => {
         setDone(true)
+        if (legacy) {
+          if (!target) navigate('/', { replace: true })
+          return
+        }
         void refresh()
           .then((u) => {
             if (u && !target) navigate('/', { replace: true })
@@ -352,7 +386,7 @@ export function SignIn() {
 }
 
 /** After sign-in with ?return=: send the person back to the app that sent them. */
-function ReturnScreen({ target }: { target: ReturnTarget }) {
+function ReturnScreen({ target, legacy }: { target: ReturnTarget; legacy: boolean }) {
   const isStation = target.name === 'station'
 
   useEffect(() => {
@@ -365,24 +399,27 @@ function ReturnScreen({ target }: { target: ReturnTarget }) {
     window.location.replace(target.url)
   }, [isStation, target.url])
 
+  const text = isStation
+    ? 'If this tab stays open, you can close it, or open Station here.'
+    : `If nothing happens, open ${target.label} with the button below.`
+
   return (
     <AuthShell
       title="You're signed in"
       subtitle={isStation ? 'Go back to your Station tab. It picks up the sign-in on its own.' : `Taking you to ${target.label}...`}
     >
-      <div data-testid="signin-done" className="mb-5">
-      <Notice tone="green" icon="check">
-        {isStation
-          ? 'If this tab stays open, you can close it, or open Station here.'
-          : `If nothing happens, open ${target.label} with the button below.`}
-      </Notice>
-      </div>
+      {legacy ? (
+        <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
+          <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
+          <p className="text-xs text-ink-2 leading-relaxed">{text}</p>
+        </div>
+      ) : (
+        <div data-testid="signin-done" className="mb-5"><Notice tone="green" icon="check">{text}</Notice></div>
+      )}
       <a href={target.url} className="block">
-        <BBButton type="button" variant="amber" size="lg" className="w-full">
-          Open {target.label}
-        </BBButton>
+        <BBButton type="button" variant="amber" size="lg" className="w-full">Open {target.label}</BBButton>
       </a>
-      <a href={withClient('/')} className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
+      <a href={legacy ? '/' : withClient('/')} className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
         Go to your account instead
       </a>
     </AuthShell>

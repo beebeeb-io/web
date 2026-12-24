@@ -23,7 +23,8 @@ import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist
 import { removeVaultWrapKey } from '../../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import QRCode from 'qrcode'
-import { accountPageUrl, legacyLoginEnabled } from '../../lib/account-signin'
+import { accountPageUrl } from '../../lib/account-signin'
+import { useSignInSwitch } from '../login'
 
 /* ── Master key ────────────────────────────── */
 
@@ -689,6 +690,8 @@ function timeAgoLabel(iso: string): string {
 
 function DevicesSessionsSection() {
   const { showToast } = useToast()
+  // The "Sign in a new device" row is shown only while the server's switch is on.
+  const switchOn = useSignInSwitch() === 'on'
   const [sessions, setSessions] = useState<AccountSession[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(true)
   const [revoking, setRevoking] = useState<string | null>(null)
@@ -736,7 +739,7 @@ function DevicesSessionsSection() {
       hint="Every device holding an active session."
     >
       <div className="flex flex-col gap-2 max-w-[480px]">
-        {!legacyLoginEnabled() && (
+        {switchOn && (
       <a
         href={accountPageUrl('/device')}
         data-testid="new-device-entry-devices"
