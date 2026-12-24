@@ -213,7 +213,7 @@ export function RecentActivity({ account }: PageProps) {
       } else {
         const token = await account.confirm({
           title: 'Turn off activity tracking?',
-          text: 'The sign-ins and activity kept for this page are erased for good. This cannot be undone.',
+          text: 'The list of sign-ins on this page is erased for good. This cannot be undone. The security log we keep for your account stays; this page no longer shows it.',
           action: 'Turn off and erase',
           danger: true,
         })
@@ -260,7 +260,7 @@ export function RecentActivity({ account }: PageProps) {
 
   return (
     <Group title="Recent activity">
-      <Row label="Activity tracking" hint="Keep sign-ins and file activity for this page. Off by default.">
+      <Row label="Activity tracking" hint="Show sign-ins and activity on this page. Off by default.">
         {tracking !== undefined ? (
           <div className="flex flex-col gap-2 max-w-[460px]">
             <div className="flex items-center gap-2.5">
@@ -271,13 +271,13 @@ export function RecentActivity({ account }: PageProps) {
                 disabled={saving}
               />
               <span className="text-[12.5px] text-ink-3">
-                {tracking.tracking_opted_in ? 'On. Sign-ins and activity are kept.' : 'Off. Nothing is kept.'}
+                {tracking.tracking_opted_in ? 'On. This page shows sign-ins and activity.' : 'Off. This page shows no sign-ins or activity.'}
               </span>
             </div>
             {trackingError !== null && <p role="alert" className="text-xs text-red">{trackingError}</p>}
             <p className="text-[11px] text-ink-4 leading-relaxed">
-              When on, we keep which devices signed in and high-level file actions, never file contents. Turning it off erases
-              what is kept at once.
+              When on, this page shows which devices signed in and what was done with files, never file contents. Turning it off erases
+              the list of sign-ins; the security log we keep for your account stays.
             </p>
           </div>
         ) : (

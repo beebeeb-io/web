@@ -1,6 +1,6 @@
 // The delete page: ask for the link, wait for the mail, the day the account goes, and "Keep my account".
 // The server keeps the state (none, requested, scheduled); this page reads it and sends the person there.
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { ApiError, BBInput } from '@beebeeb/shared'
 import type { PageProps } from './account-page'
 import type { ConfirmQuestion } from '../types'
@@ -29,7 +29,7 @@ type Phase =
   | { readonly kind: 'store'; readonly store: 'apple' | 'google' | 'other'; readonly code: string | null }
   | { readonly kind: 'plan-first' }
 
-type Notice = { readonly kind: 'info' | 'error'; readonly text: string } | null
+type Notice = { readonly kind: 'info' | 'error'; readonly text: string; readonly beforeLink?: true } | null
 
 function errorCode(e: unknown): string | undefined {
   return e instanceof ApiError ? e.code : undefined
@@ -49,27 +49,33 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
   const [tick, setTick] = useState(() => Date.now())
 
   const deletion = state.kind === 'ready' ? state.value : null
-  const scheduled: {
-    cancelUntil: string | null
-    shredAfter: string
-    storeSubscribes: boolean
-    onHold: boolean
-  } | null =
-    deletion?.kind === 'scheduled'
-      ? { cancelUntil: deletion.cancelUntil, shredAfter: deletion.shredAfter, storeSubscribes: deletion.storeSubscribes, onHold: deletion.onHold }
-      : deletion?.kind === 'none' && standingDeleted
-        ? { cancelUntil: null, shredAfter: standingDeleted, storeSubscribes: false, onHold: false }
-        : null
+  const scheduled = deletion?.kind === 'scheduled' ? deletion : null
   const requestedLinkExpires = deletion?.kind === 'requested' ? deletion.linkExpiresAt : null
   const isRequested = deletion?.kind === 'requested'
+  const tried = useRef<string | null>(null)
+
+  // When the standing says the account goes or was stopped elsewhere, read the page's state again, once per value.
+  useEffect(() => {
+    if (!deletion) return
+    const now = deletion.kind === 'scheduled' ? deletion.shredAfter : ''
+    if (now === (standingDeleted ?? '')) { tried.current = null; return }
+    if (tried.current === now) return
+    tried.current = now
+    void account.refresh()
+  }, [deletion, standingDeleted, account])
+
+  // A link that was sent no longer fits once the account is set to go.
+  useEffect(() => {
+    if (deletion?.kind === 'scheduled') setNotice((now) => (now?.beforeLink ? null : now))
+  }, [deletion])
 
   // While a request or a schedule stands, look again now and then: a link may be opened in another tab.
   useEffect(() => {
     if (phase.kind !== 'main' || !deletion) return
-    if (deletion.kind !== 'requested' && deletion.kind !== 'scheduled' && !standingDeleted) return
+    if (deletion.kind !== 'requested' && deletion.kind !== 'scheduled') return
     const timer = setInterval(() => void again(), 5000)
     return () => clearInterval(timer)
-  }, [phase.kind, deletion, standingDeleted, again])
+  }, [phase.kind, deletion, again])
 
   // The clock of "send the email again".
   useEffect(() => {
@@ -101,7 +107,7 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
         setSendAgainAt(Date.now() + SEND_AGAIN_MS)
         setTick(Date.now())
         await again()
-        setNotice({ kind: 'info', text: `We sent a link to ${email}. Nothing is deleted until you open it.` })
+        setNotice({ kind: 'info', text: `We sent a link to ${email}. Nothing is deleted until you open it.`, beforeLink: true })
       } catch (e) {
         const name = errorCode(e)
         if (name === 'wrong_password') {
@@ -147,7 +153,7 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
       setSendAgainAt(Date.now() + SEND_AGAIN_MS)
       setTick(Date.now())
       await again()
-      setNotice({ kind: 'info', text: 'The email is on its way. Open the link in it to confirm.' })
+      setNotice({ kind: 'info', text: 'The email is on its way. Open the link in it to confirm.', beforeLink: true })
     } catch (e) {
       const name = errorCode(e)
       if (isDeadLink(e)) {
@@ -267,7 +273,8 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
                 and account settings. We keep audit logs for 12 months where the law requires.
               </p>
               <p className="text-[13px] text-ink-2 leading-relaxed">
-                Within 30 days after you confirm with the link we email you, your encrypted files are permanently shredded from all regions.
+                When you confirm with the link we email you, your account is set to be deleted 30 days later. Until then everything keeps
+                working and you can still keep your account. After that day your encrypted files are permanently shredded from all regions.
               </p>
               <p className="text-[12px] text-ink-3 leading-relaxed">
                 We send the link to {email}. You can keep using your account until the day it is deleted.
@@ -328,29 +335,15 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
             <>
               <h3 className="text-[15px] font-semibold text-ink">Before you delete your account</h3>
               <Note>
-                {phase.store === 'apple'
-                  ? STORE_RENEWAL_TEXT_BEFORE
-                  : phase.store === 'google'
-                    ? GOOGLE_RENEWAL_TEXT_BEFORE
-                    : STORE_UNKNOWN_RENEWAL_TEXT}
+                {phase.store === 'apple' ? STORE_RENEWAL_TEXT_BEFORE : phase.store === 'google' ? GOOGLE_RENEWAL_TEXT_BEFORE : STORE_UNKNOWN_RENEWAL_TEXT}
               </Note>
               {phase.store === 'apple' && (
-                <a
-                  href={APPLE_SUBSCRIPTIONS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[12.5px] font-medium text-amber-deep underline self-start"
-                >
+                <a href={APPLE_SUBSCRIPTIONS_URL} target="_blank" rel="noopener noreferrer" className="text-[12.5px] font-medium text-amber-deep underline self-start">
                   {STORE_RENEWAL_LINK}
                 </a>
               )}
               {phase.store === 'google' && (
-                <a
-                  href={GOOGLE_PLAY_SUBSCRIPTIONS_URL}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[12.5px] font-medium text-amber-deep underline self-start"
-                >
+                <a href={GOOGLE_PLAY_SUBSCRIPTIONS_URL} target="_blank" rel="noopener noreferrer" className="text-[12.5px] font-medium text-amber-deep underline self-start">
                   {GOOGLE_RENEWAL_LINK}
                 </a>
               )}

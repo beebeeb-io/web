@@ -24,6 +24,8 @@ export const SECURITY_EVENT_TYPES = new Set([
   'auth.login.success',
   'auth.signin',
   'auth.signin.passkey',
+  'auth.signin_request.session_create',
+  'auth.device_link.session_create',
   'user.signup',
   'user.signup.passkey',
   'auth.opaque_silent_upgrade',
@@ -36,6 +38,14 @@ export const SECURITY_EVENT_TYPES = new Set([
   'user.password_change',
   'auth.password.changed',
   'account.password_change',
+  'user.password_reset_completed',
+  'auth.2fa.enabled',
+  'auth.2fa.disabled',
+  'auth.2fa.backup_codes_regenerated',
+  'auth.2fa.recovered',
+  'account.passkey_added',
+  'account.passkey_renamed',
+  'account.passkey_removed',
   'account.email_changed',
   'account.email_change',
   'account.data_export_requested',
@@ -44,6 +54,9 @@ export const SECURITY_EVENT_TYPES = new Set([
   'account.phrase_verified',
   'account.frozen',
   'account.unfrozen',
+  'account.delete_requested',
+  'account.delete_confirmed',
+  'account.delete_cancelled',
   'share.create',
   'share.revoke',
   'admin.user.impersonation_start',
@@ -77,6 +90,8 @@ export function actionMeta(type: string): ActionMeta {
     case 'auth.login.success':
     case 'auth.signin':
     case 'auth.signin.passkey':
+    case 'auth.signin_request.session_create':
+    case 'auth.device_link.session_create':
     case 'auth.opaque_silent_upgrade':
       return { label: 'Sign-in', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'user.signup':
@@ -97,6 +112,22 @@ export function actionMeta(type: string): ActionMeta {
     case 'auth.password.changed':
     case 'account.password_change':
       return { label: 'Password changed', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'user.password_reset_completed':
+      return { label: 'Password reset', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'auth.2fa.enabled':
+      return { label: 'Two-factor on', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+    case 'auth.2fa.disabled':
+      return { label: 'Two-factor off', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'auth.2fa.recovered':
+      return { label: 'Two-factor recovered', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'auth.2fa.backup_codes_regenerated':
+      return { label: 'New backup codes', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
+    case 'account.passkey_added':
+      return { label: 'Passkey added', icon: 'key', badgeClass: 'bg-green/10 text-green' }
+    case 'account.passkey_renamed':
+      return { label: 'Passkey renamed', icon: 'key', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
+    case 'account.passkey_removed':
+      return { label: 'Passkey removed', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'account.email_changed':
     case 'account.email_change':
       return { label: 'Email changed', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
@@ -115,6 +146,12 @@ export function actionMeta(type: string): ActionMeta {
       return { label: 'Account frozen', icon: 'lock', badgeClass: 'bg-red/10 text-red' }
     case 'account.unfrozen':
       return { label: 'Account unfrozen', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+    case 'account.delete_requested':
+      return { label: 'Deletion requested', icon: 'trash', badgeClass: 'bg-red/10 text-red' }
+    case 'account.delete_confirmed':
+      return { label: 'Deletion scheduled', icon: 'trash', badgeClass: 'bg-red/10 text-red' }
+    case 'account.delete_cancelled':
+      return { label: 'Deletion stopped', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
     case 'admin.user.impersonation_start':
     case 'admin.user.impersonation_session_created':
       return { label: 'Admin access', icon: 'eye', badgeClass: 'bg-red/10 text-red' }
@@ -152,8 +189,8 @@ export function describeActivity(event: MyActivityEvent): string | null {
 /** "Browser on OS", out of the user agent string of a sign-in. */
 export function deviceLabel(ua: string | null): string {
   if (!ua) return 'Unknown device'
-  const m = ua.match(/(Edg|Chrome|Firefox|Safari|Opera)\/[\d.]+/i)
-  const browser = m ? (m[1] === 'Edg' ? 'Edge' : m[1]) : 'Browser'
+  if (!/^Mozilla\//.test(ua)) return ua.trim().slice(0, 80)
+  const browser = /\bEdg(A|iOS)?\//.test(ua) ? 'Edge' : /\bOPR\/|\bOpera\//.test(ua) ? 'Opera' : /\b(Firefox|FxiOS)\//.test(ua) ? 'Firefox' : /\b(Chrome|CriOS)\//.test(ua) ? 'Chrome' : /\bSafari\//.test(ua) ? 'Safari' : 'Browser'
   if (/iphone|ipad|ios/i.test(ua)) return `${browser} on iOS`
   if (/android/i.test(ua)) return `${browser} on Android`
   if (/mac os|macintosh/i.test(ua)) return `${browser} on macOS`
