@@ -17,12 +17,12 @@
  * MUST NOT be applied to a password the server has not proven (VaultUnlock's
  * form, where "wrong password" is usually a typo).
  */
-export type SignInUnlockOutcome = 'unlocked' | 'wrong_password' | 'needs_provisioning'
+export type SignInUnlockOutcome = 'unlocked' | 'wrong_password' | 'needs_provisioning' | 'no_password_entry'
 
 export type SignInUnlockStep =
   /** The key is resident; carry on into the app. */
   | 'proceed'
-  /** The entry could not be proven to be this account's; set the device up with the phrase. */
+  /** No entry of this account, or one that could not be proven to be this account's; set the device up with the phrase. */
   | 'provision'
   /** The entry is stale: delete it, then set the device up with the phrase. */
   | 'discard_then_provision'
@@ -32,6 +32,7 @@ export function resolveSignInUnlock(outcome: SignInUnlockOutcome): SignInUnlockS
     case 'unlocked':
       return 'proceed'
     case 'needs_provisioning':
+    case 'no_password_entry':
       return 'provision'
     case 'wrong_password':
       return 'discard_then_provision'

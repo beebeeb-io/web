@@ -87,6 +87,14 @@ export const PASSKEY_SIGNS_IN_ONLY = "Signs you in. Doesn't open your files."
 /** The locked screen: the passkey is this account's, but it gave no key that opens the files. */
 export const PASSKEY_CANNOT_OPEN = 'This passkey cannot open your files on this browser. Use your password.'
 
+/** The locked screen of a browser that holds nothing a password of this account opens. */
+export const NO_PASSWORD_HERE_PASSKEY =
+  'Your password cannot open your files on this browser. Use your passkey, or sign out, sign in again and enter your 12 words.'
+export const NO_PASSWORD_HERE =
+  'Your password cannot open your files on this browser. Sign out, sign in again and enter your 12 words.'
+export const PASSKEY_CANNOT_OPEN_NO_PASSWORD =
+  'This passkey cannot open your files on this browser. Sign out, sign in again and enter your 12 words.'
+
 /**
  * Why the app asks for the password or the 12 words after a passkey sign-in: only when the passkey gave its
  * key and has no copy of the master key yet, so the copy is made as soon as the files are open.

@@ -4,6 +4,7 @@ import {
   addPasskey,
   addVirtualAuthenticator,
   clearLocalDeviceState,
+  lockVault,
   PASSKEY_OPENS_FILES,
   PASSKEY_SIGNS_IN,
   signInWithPasskey,
@@ -48,6 +49,14 @@ test('a passkey opens the files in an emptied browser; removing it removes the c
   await page.getByRole('button', { name: /^(Skip for now|Close)$/ }).first().click({ timeout: 5_000 }).catch(() => {})
   await openPreview(page, 'opened-by-passkey.txt')
   await expect(previewOverlay(page).getByText('read with only the passkey')).toBeVisible({ timeout: 15_000 })
+
+  // Locked and opened again: this browser has no password entry, so only the passkey is offered.
+  await lockVault(page)
+  await page.goto('/?nodev=1')
+  await expect(page.getByRole('heading', { name: 'Vault locked' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByPlaceholder('Your password')).toHaveCount(0)
+  await page.getByRole('button', { name: 'Unlock with passkey' }).click()
+  await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 30_000 })
 
   await page.goto('/settings/security?nodev=1')
   await page.getByTestId('passkey-row').getByRole('button', { name: 'Remove' }).click()

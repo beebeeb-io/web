@@ -318,6 +318,17 @@ export async function tagVaultEntry(userId: string): Promise<void> {
   }
 }
 
+/** Is there an entry in this browser that a password of `userId` can open? An untagged one may be theirs. */
+export async function hasPasswordVault(userId: string): Promise<boolean> {
+  const db = await openDB()
+  try {
+    const entry = await dbGet(db, 'master')
+    return entry !== undefined && (entry.userId === undefined || entry.userId === userId)
+  } finally {
+    db.close()
+  }
+}
+
 /** Check if IndexedDB has a wrapped key (password or passkey). */
 export async function hasVault(): Promise<boolean> {
   const db = await openDB()

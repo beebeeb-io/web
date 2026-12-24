@@ -32,6 +32,7 @@ import {
   wrapAndStore,
   unwrap,
   hasVault,
+  hasPasswordVault,
   clearVault,
   clearPasswordVault,
   clearPasskeyVault,
@@ -85,8 +86,10 @@ import { getAuthStamp, isCurrentAuthStamp, setExpectedUserProvider, registerAcco
  * pre-fix vault entry that failed the server-side recovery_check proof) —
  * the latter must route to device provisioning, never sit on the generic
  * "Wrong password" dead end (see login.tsx / vault-unlock.tsx).
+ * `no_password_entry`: this browser holds nothing that a password of this account opens (only a passkey's
+ * entry, or another account's), so nothing is said about the password.
  */
-export type VaultUnlockOutcome = 'unlocked' | 'wrong_password' | 'needs_provisioning'
+export type VaultUnlockOutcome = 'unlocked' | 'wrong_password' | 'needs_provisioning' | 'no_password_entry'
 
 /**
  * Task 1531/1534 (P0 continuation, web PR #85, crypto-security-reviewer
@@ -616,6 +619,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   }, [cacheKey, backfillRecoveryCheck, verifyUntaggedKey])
 
   const unlockVault = useCallback(async (password: string, userId: string): Promise<VaultUnlockOutcome> => {
+    if (!(await hasPasswordVault(userId))) return 'no_password_entry'
     const result = await unwrap(password, userId)
     if (!result) return 'wrong_password'
     if (result.untagged) {

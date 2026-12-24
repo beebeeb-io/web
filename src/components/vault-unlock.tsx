@@ -19,7 +19,15 @@ import {
   getVaultWrapKey,
 } from '../lib/passkey-vault'
 import { openFilesWithPasskey } from '../lib/passkey-copy'
-import { PASSKEY_CANNOT_OPEN, PASSKEY_COPY_PASSWORD, passkeyLoginErrorMessage } from '../lib/passkey-errors'
+import {
+  NO_PASSWORD_HERE,
+  NO_PASSWORD_HERE_PASSKEY,
+  PASSKEY_CANNOT_OPEN,
+  PASSKEY_CANNOT_OPEN_NO_PASSWORD,
+  PASSKEY_COPY_PASSWORD,
+  passkeyLoginErrorMessage,
+} from '../lib/passkey-errors'
+import { hasPasswordVault } from '../lib/vault'
 
 export function VaultUnlock() {
   const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey, holdPasskeyProof } = useKeys()
@@ -31,6 +39,17 @@ export function VaultUnlock() {
   const [passkeyLoading, setPasskeyLoading] = useState(false)
   // The passkey gave its key but has no copy of the master key yet: the password makes one.
   const [passkeyCopy, setPasskeyCopy] = useState(false)
+  // This browser holds nothing that this account's password opens, so the password is not asked for.
+  const [noPassword, setNoPassword] = useState(false)
+  const userId = user?.user_id
+  useEffect(() => {
+    if (!userId) return
+    let current = true
+    hasPasswordVault(userId)
+      .then((has) => { if (current) setNoPassword(!has) })
+      .catch(() => { /* the store cannot be read: the password form says so when it is used */ })
+    return () => { current = false }
+  }, [userId])
   // Leaving this screen wipes the key a passkey gave, also when its answer comes after that.
   const here = useRef(true)
   useEffect(() => {
@@ -65,6 +84,8 @@ export function VaultUnlock() {
         // no in-place provisioning flow of its own; route the user through
         // logout → login, which does (login.tsx's needsProvision screen).
         setError('This device’s saved vault doesn’t match your account. Sign out and sign in again to set it up.')
+      } else if (outcome === 'no_password_entry') {
+        setNoPassword(true)
       } else if (outcome !== 'unlocked') {
         setError('Wrong password. Try again.')
       }
@@ -100,7 +121,7 @@ export function VaultUnlock() {
       }
 
       if (!hasPasskeys) {
-        setError('No passkeys registered. Use your password to unlock.')
+        setError(noPassword ? 'No passkeys registered.' : 'No passkeys registered. Use your password to unlock.')
         return
       }
 
@@ -163,11 +184,11 @@ export function VaultUnlock() {
       const opened = proof
         ? await openFilesWithPasskey(proof, { unlockVaultWithPasskey, setMasterKeyFromPasskey })
         : 'closed'
-      if (proof && opened === 'no_copy' && here.current) {
+      if (proof && opened === 'no_copy' && !noPassword && here.current) {
         holdPasskeyProof(proof)
         setPasskeyCopy(true)
       } else if (opened !== 'opened') {
-        setError(PASSKEY_CANNOT_OPEN)
+        setError(noPassword ? PASSKEY_CANNOT_OPEN_NO_PASSWORD : PASSKEY_CANNOT_OPEN)
       }
     } catch (err) {
       setError(passkeyLoginErrorMessage(err))
@@ -175,60 +196,70 @@ export function VaultUnlock() {
       wrapKey?.fill(0)
       setPasskeyLoading(false)
     }
-  }, [user, unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
+  }, [user, noPassword, unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
 
   if (!vaultExists) return null
 
   return (
     <AuthShell
       title="Vault locked"
-      subtitle="Enter your password to unlock your encrypted files."
+      subtitle={
+        !noPassword
+          ? 'Enter your password to unlock your encrypted files.'
+          : canUsePasskey ? NO_PASSWORD_HERE_PASSKEY : NO_PASSWORD_HERE
+      }
     >
       <form onSubmit={handleSubmit}>
-        <div className="mb-3.5">
-          <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
-          <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
-            <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
-            <input
-              type={showPassword ? 'text' : 'password'}
-              placeholder="Your password"
-              value={password}
-              onChange={(e) => setPassword(e.currentTarget.value)}
-              className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
-              autoFocus
-              required
-            />
-            <button
-              type="button"
-              className="text-ink-3 hover:text-ink-2 transition-colors"
-              onClick={() => setShowPassword(!showPassword)}
-              tabIndex={-1}
-            >
-              <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-            </button>
+        {!noPassword && (
+          <div className="mb-3.5">
+            <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
+            <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
+              <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Your password"
+                value={password}
+                onChange={(e) => setPassword(e.currentTarget.value)}
+                className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
+                autoFocus
+                required
+              />
+              <button
+                type="button"
+                className="text-ink-3 hover:text-ink-2 transition-colors"
+                onClick={() => setShowPassword(!showPassword)}
+                tabIndex={-1}
+              >
+                <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
-        {passkeyCopy && <p role="status" className="text-xs text-ink-2 mb-3">{PASSKEY_COPY_PASSWORD}</p>}
+        {passkeyCopy && !noPassword && <p role="status" className="text-xs text-ink-2 mb-3">{PASSKEY_COPY_PASSWORD}</p>}
         {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
-        <BBButton
-          type="submit"
-          variant="amber"
-          size="lg"
-          className="w-full"
-          disabled={submitting || !password}
-        >
-          {submitting ? 'Unlocking...' : 'Unlock vault'}
-        </BBButton>
+        {!noPassword && (
+          <BBButton
+            type="submit"
+            variant="amber"
+            size="lg"
+            className="w-full"
+            disabled={submitting || !password}
+          >
+            {submitting ? 'Unlocking...' : 'Unlock vault'}
+          </BBButton>
+        )}
 
         {canUsePasskey && (
           <>
-            <div className="flex items-center gap-3 my-4 text-[11px] text-ink-4 select-none">
-              <div className="flex-1 h-px bg-line" />
-              <span className="tracking-wider uppercase">or</span>
-              <div className="flex-1 h-px bg-line" />
-            </div>
+            {!noPassword && (
+              <div className="flex items-center gap-3 my-4 text-[11px] text-ink-4 select-none">
+                <div className="flex-1 h-px bg-line" />
+                <span className="tracking-wider uppercase">or</span>
+                <div className="flex-1 h-px bg-line" />
+              </div>
+            )}
 
             <button
               type="button"
@@ -249,7 +280,7 @@ export function VaultUnlock() {
           onClick={logout}
           className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors"
         >
-          Sign out and use a different account
+          {noPassword ? 'Sign out' : 'Sign out and use a different account'}
         </button>
       </form>
     </AuthShell>
