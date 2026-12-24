@@ -5,8 +5,8 @@ import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
 import { useBrowseFiles, type FolderFile } from '../../components/upload-zone'
 import type { UploadItem } from '../../components/upload-progress'
-import { ApiError, getFile, type DriveFile, type StorageUsage } from '../../lib/api'
-import { contentKeyBytes } from '../../lib/request-row'
+import { ApiError, getFile, listAllFiles, type DriveFile, type StorageUsage } from '../../lib/api'
+import { contentKeyBytes, isRequestContentSource } from '../../lib/request-row'
 import type { DedupWarning } from './drive-banners'
 import type { useKeys } from '../../lib/key-context'
 import type { useSearchIndex } from '../../hooks/use-search-index'
@@ -25,7 +25,7 @@ import { dropAnchor, type DropAnchor } from '../../lib/publish-anchor'
 import { createImportFolderTree } from '../../lib/import-folders'
 import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
 import { bulkToast } from '../../lib/bulk-toast'
-import { encryptFileMetadata } from '../../lib/crypto'
+import { decryptFileMetadata, encryptFileMetadata } from '../../lib/crypto'
 import { endSentUpload, forgetSentUpload, listedVersion, newFileThatLanded, readReplacedFile, replacedVersionChanged, type ReplacedVersion, type SentUpload } from '../../lib/sent-upload'
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { lookupOwnRow } from '../../lib/stored-row'
@@ -198,6 +198,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const name = f.is_folder ? null : externalDecryptedNames[f.id]
       return name ? [name.toLowerCase()] : []
     }))
+  }
+
+  /** Lowercase names of the files in a folder that is not open, as far as they can be read. */
+  async function namesIn(parentId: string | undefined): Promise<Set<string>> {
+    const names = new Set<string>()
+    for (const f of await listAllFiles(parentId)) {
+      if (f.is_folder) continue
+      try {
+        const key = await getFileKeyForFile(f)
+        const name = isRequestContentSource(key) ? key.name : (await decryptFileMetadata(key, f.name_encrypted)).name
+        if (name) names.add(name.toLowerCase())
+      } catch {
+        // A name nobody can read here can't be mistaken for another.
+      }
+    }
+    return names
   }
 
   /** The names a new file can't have in that folder: there at the drop, there now, or on their way. */
@@ -686,6 +702,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
           abortController.signal.throwIfAborted()
           // A paused upload from before it kept what it replaces always asks.
           if (upload.replaces ? replacedVersionChanged(upload.replaces, current) : upload.resumed) {
+            // Picked up from another folder: "Keep both" needs the names that are taken there.
+            if (upload.path === null) {
+              upload.names = await namesIn(parentId).catch(() => upload.names)
+              abortController.signal.throwIfAborted()
+              // The account changed meanwhile: its uploads are gone, and so is this question.
+              if (uploadAbortRef.current.get(uploadId) !== abortController) return
+            }
             askAboutReplacing(uploadId, upload, replaceFileId, current)
             return
           }
