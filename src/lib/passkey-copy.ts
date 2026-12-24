@@ -35,16 +35,20 @@ export async function keyIsThisAccounts(key: Uint8Array): Promise<boolean> {
  * Both keys are copied before the first wait, so a lock or a sign-out that wipes the originals cannot turn
  * the copy into one of an empty key. The key is proven to be the signed-in account's first, and the server
  * takes a copy only for a passkey of that same account; a sign-in or sign-out in between stops it.
+ *
+ * `ready`: what must be done before the server can prove the key (an old account's first recovery check).
  */
 export async function storePasskeyCopy(
   credentialId: string,
   wrapKey: Uint8Array,
   masterKey: Uint8Array,
+  ready?: Promise<unknown>,
 ): Promise<boolean> {
   const stamp = getAuthStamp()
   const wrap = new Uint8Array(wrapKey)
   const key = new Uint8Array(masterKey)
   try {
+    await ready
     if (!(await keyIsThisAccounts(key))) return false
     const blob = await encryptVaultBlob(wrap, key)
     if (!isCurrentAuthStamp(stamp)) return false

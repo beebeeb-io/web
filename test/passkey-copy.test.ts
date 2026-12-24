@@ -68,6 +68,15 @@ describe('storePasskeyCopy', () => {
     expect(await decryptVaultBlob(wrapKey(), fromBase64(stored[0].blob))).toEqual(masterKey())
   })
 
+  test('the key is proven only after what must come first is done', async () => {
+    let checkStored = false
+    verify = async () => checkStored
+    const ready = Promise.resolve().then(() => {
+      checkStored = true
+    })
+    expect(await storePasskeyCopy('cred', wrapKey(), masterKey(), ready)).toBe(true)
+  })
+
   test('a sign-out or another sign-in while it waits stops it', async () => {
     verify = async () => {
       bumpAuthGeneration()
