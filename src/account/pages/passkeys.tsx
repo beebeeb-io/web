@@ -2,7 +2,7 @@
 // registers the passkey (WebAuthn with the PRF extension), and seals a copy of the open key under
 // its PRF output. The key comes from this page's own sign-in flow, stays an opaque handle in
 // key.ts, and is freed on leaving, hiding and signing out.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton, Icon, type AuthUser, type PasskeyInfo } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { passkeyErrorMessage } from '../../lib/passkey-errors'
@@ -32,13 +32,29 @@ function deviceName(): string {
   return browser
 }
 
+function useFreeKeyOnLeave() {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
+    return () => {
+      // StrictMode runs setup-cleanup-setup in development: only a real unmount frees the key.
+      timer.current = setTimeout(() => {
+        timer.current = null
+        dropAccountKey()
+      }, 0)
+    }
+  }, [])
+}
+
 export function Passkeys() {
   return <SignInGate>{(user) => <PasskeysFor user={user} />}</SignInGate>
 }
 
 function PasskeysFor({ user }: { user: AuthUser }) {
-  // Leaving the page frees the key (hiding and sign-out are freed by key.ts and api.ts).
-  useEffect(() => () => dropAccountKey(), [])
+  useFreeKeyOnLeave()
   const [, setKeyTick] = useState(0)
   if (!heldAccountKey()) {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => setKeyTick((n) => n + 1)} />

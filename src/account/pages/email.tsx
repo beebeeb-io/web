@@ -2,7 +2,7 @@
 // (its password step-up happens inside) and verifies the 8-digit code sent to the new address.
 // The key comes from this page's own sign-in flow and stays an opaque handle in key.ts; it is
 // freed on leaving, hiding and signing out.
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBInput, type AuthUser } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -53,13 +53,29 @@ function emailError(err: unknown): string {
   }
 }
 
+function useFreeKeyOnLeave() {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => {
+    if (timer.current !== null) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
+    return () => {
+      // StrictMode runs setup-cleanup-setup in development: only a real unmount frees the key.
+      timer.current = setTimeout(() => {
+        timer.current = null
+        dropAccountKey()
+      }, 0)
+    }
+  }, [])
+}
+
 export function Email() {
   return <SignInGate>{(user) => <EmailFor user={user} />}</SignInGate>
 }
 
 function EmailFor({ user }: { user: AuthUser }) {
-  // Leaving the page frees the key (hiding and sign-out are freed by key.ts and api.ts).
-  useEffect(() => () => dropAccountKey(), [])
+  useFreeKeyOnLeave()
   const [, setKeyTick] = useState(0)
   if (!heldAccountKey()) {
     return <SignInFlow needKey lockedEmail={user.email} onDone={() => setKeyTick((n) => n + 1)} />

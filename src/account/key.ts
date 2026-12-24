@@ -283,9 +283,9 @@ export async function openAccountKey(source: KeySource): Promise<WasmAccountKey>
   try {
     await ensureKeyWasm()
     if ('passkey' in source) key = fromPasskey(source)
-    else if ('password' in source && 'accountId' in source && !('phrase' in source)) key = await fromPasswordCopy(source)
     else if ('phrase' in source) key = await fromPhrase(source)
     else if ('handoff' in source) key = source.handoff.takeAccountKey()
+    else if ('password' in source && 'accountId' in source) key = await fromPasswordCopy(source)
     else throw new AccountKeyError('failed')
     if (key.msLeft() <= 0) throw new AccountKeyError('expired')
     return hold(key)
@@ -389,12 +389,17 @@ async function followSteps(flow: AccountFlow, first: HostStep): Promise<HostStep
   return step
 }
 
-/** Run one AccountFlow from its first step to its outcome. The flow and the guide are freed either way. */
+/** Run one AccountFlow from its first step to its outcome. The flow and its guide are freed either way. */
 async function runAccountFlow(run: (flow: AccountFlow) => HostStep): Promise<FlowOutcome> {
   await ensureKeyWasm()
   const flow = new AccountFlow()
   try {
-    const first = run(flow)
+    let first: HostStep
+    try {
+      first = run(flow)
+    } catch (err) {
+      throw err instanceof AccountFlowError ? err : new AccountFlowError(flowErrorCode(err))
+    }
     const last = await followSteps(flow, first)
     const o = last.outcome
     if (!o) throw new AccountFlowError('protocol')
@@ -495,6 +500,7 @@ export async function changePasswordWithFlow(input: {
   const onboarding = await fetchOnboardingRaw()
   const bc = breachPolicy(onboarding.body)
   let check: WasmBreachCheck | null = null
+  let handedOver = false
   let outcome: FlowOutcome
   try {
     if (bc) {
@@ -508,23 +514,25 @@ export async function changePasswordWithFlow(input: {
       const breachBody = endpoint ? await fetchBreachBody(endpoint) : null
       check.evaluate(prefix, breachBody, bc.failOpen)
     }
-    outcome = await runAccountFlow(
-      (flow) =>
-        flow.changePassword(
-          input.currentPassword,
-          input.newPassword,
-          recoveryCheck,
-          sharingPublicKey,
-          onboarding.status,
-          onboarding.body,
-          check,
-        ) as HostStep,
-    )
+    outcome = await runAccountFlow((flow) => {
+      const first = flow.changePassword(
+        input.currentPassword,
+        input.newPassword,
+        recoveryCheck,
+        sharingPublicKey,
+        onboarding.status,
+        onboarding.body,
+        check,
+      ) as HostStep
+      // The wasm call takes the check by value and wipes it; do not free it after this.
+      handedOver = true
+      return first
+    })
   } catch (err) {
     if (err instanceof AccountFlowError || err instanceof AccountKeyError) throw err
     throw new AccountFlowError(flowErrorCode(err))
   } finally {
-    if (check) {
+    if (check && !handedOver) {
       try {
         check.free()
       } catch {
