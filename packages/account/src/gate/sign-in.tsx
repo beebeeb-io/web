@@ -29,11 +29,11 @@ export function endedText(reason: SignInEnd, productName: string): string {
     case 'expired':
       return 'This sign-in expired. Start again for a fresh one.'
     case 'failed':
-      return 'That did not work. Nothing was signed in.'
+      return 'Something went wrong. Nothing was signed in.'
     case 'lost':
       return 'This browser lost track of that sign-in. Start again.'
     case 'other-account':
-      return 'Another account is signed in in this browser. Sign out first to sign in with yours.'
+      return 'Another account is signed in to this browser. Sign out first to sign in with yours.'
     case 'offline':
       return 'Connect to sign in. Nothing was sent.'
   }
@@ -47,7 +47,7 @@ export function noticeText(notice: SignedOutNotice, productName: string): string
     case 'signed-out-elsewhere':
       return "This browser was signed out from another device that is signed in to your account. Nothing in your account was lost. If it wasn't you, change your password."
     case 'other-account':
-      return 'Another account is signed in in this browser. Sign out first to sign in with yours.'
+      return 'Another account is signed in to this browser. Sign out first to sign in with yours.'
     case 'account-suspended':
       return 'This account is suspended. Nothing was deleted. For questions, write to support@beebeeb.io.'
     case 'account-deleted':
@@ -87,6 +87,41 @@ export function AuthLayout({ account, children }: { account: AccountClient; chil
         )}
       </div>
     </div>
+  )
+}
+
+/** Shown when the product's afterSignIn threw: the sign-in stands, the app did not open, and "Try again" runs it again. */
+export function AfterSignInFailedScreen({ account, onRetry }: { account: AccountClient; onRetry: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const retry = async () => {
+    if (busy) return
+    setBusy(true); setError(null)
+    try {
+      await onRetry()
+    } catch {
+      setError('Still could not open. Check your connection and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <AuthLayout account={account}>
+      <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">Something went wrong</h1>
+      <p className="text-[15px] text-ink-2 mb-7">
+        Your account is signed in, but {account.product.name} could not open yet. Try again.
+      </p>
+      {error && (
+        <div className="mb-4">
+          <Note kind="error">{error}</Note>
+        </div>
+      )}
+      <BBButton type="button" variant="amber" size="lg" className="w-full" disabled={busy} aria-busy={busy} onClick={() => void retry()}>
+        {busy ? 'Trying again…' : 'Try again'}
+      </BBButton>
+    </AuthLayout>
   )
 }
 
@@ -259,7 +294,7 @@ export function OtherAccountScreen({ account, profile }: { account: AccountClien
     }
   }
 
-  const whoText = who ? `You are signed in as ${who}.` : 'Another account is signed in in this browser.'
+  const whoText = who ? `You are signed in as ${who}.` : 'Another account is signed in to this browser.'
 
   return (
     <AuthLayout account={account}>

@@ -11,11 +11,7 @@ import type { AccountClient, OldMasterKeyQuestion } from '../types'
 const WORDS = 12
 const emptyWords = (): string[] => Array.from({ length: WORDS }, () => '')
 
-function phraseError(e: unknown): string {
-  const text = (e instanceof Error ? e.message : String(e)).toLowerCase()
-  if (text.includes('present')) {
-    return 'This is your present master key. Enter the 12 words you had before you set a new master key.'
-  }
+function phraseError(): string {
   return "These words aren't a master key. Check them against what you saved."
 }
 
@@ -71,7 +67,7 @@ export function OldMasterKeySheet({
         try {
           handle = core.WasmAccountKey.fromPhrase(phrase)
         } catch (e) {
-          setError(phraseError(e))
+          setError(phraseError())
           return
         }
         keys = handle.productKeys(account.product.id, state.profile.userId, false)

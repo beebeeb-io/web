@@ -3,9 +3,9 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import { BBProductLockup } from '@beebeeb/shared'
 import { useAccount } from './use-account'
-import { sheetsOf } from './opaque'
+import { afterSignInFailedOf, retryAfterSignInOf, sheetsOf } from './opaque'
 import { AnotherDeviceScreen } from './another-device'
-import { LockedScreen, OtherAccountScreen, SignInScreen } from './sign-in'
+import { AfterSignInFailedScreen, LockedScreen, OtherAccountScreen, SignInScreen } from './sign-in'
 import { ConfirmSheet } from './confirm'
 import { OldMasterKeySheet } from './old-master-key'
 import type { Sheet } from './sheets'
@@ -31,6 +31,10 @@ function SheetHost({ account, sheet }: { account: AccountClient; sheet: Sheet })
 
 export function AccountGate({ account, children, loading, straightToSignIn }: AccountGateProps) {
   const state = useAccount(account)
+  const afterSignInFailed = useSyncExternalStore(
+    (listener) => account.subscribe(listener),
+    () => afterSignInFailedOf(account),
+  )
   const sheets = sheetsOf(account)
   const sheet = useSyncExternalStore(
     (listener) => sheets.subscribe(listener),
@@ -60,13 +64,17 @@ export function AccountGate({ account, children, loading, straightToSignIn }: Ac
     if (straightDone.has(account.product.id)) return
     straightDone.add(account.product.id)
     void account.signIn().catch(() => {})
-  }, [account, straightToSignIn, state.kind, notice])
+  }, [account, straightToSignIn, state.kind, notice, account.lastSignIn])
 
   let body: ReactNode = null
   if (state.kind === 'signedIn') {
-    body = children
+    body = account.lastSignIn === 'other-account'
+      ? <OtherAccountScreen account={account} profile={state.profile} />
+      : children
   } else if (state.kind === 'loading') {
-    body = loadingShown ? (
+    body = afterSignInFailed ? (
+      <AfterSignInFailedScreen account={account} onRetry={() => retryAfterSignInOf(account)} />
+    ) : loadingShown ? (
       <div className="min-h-screen bg-paper flex items-center justify-center">
         {loading ?? <BBProductLockup product={account.product.icon} size={44} />}
       </div>
@@ -80,7 +88,7 @@ export function AccountGate({ account, children, loading, straightToSignIn }: Ac
       ) : (
         <LockedScreen account={account} profile={state.profile} onAnother={() => setView('another')} />
       )
-  } else if (state.notice === 'other-account') {
+  } else if (account.lastSignIn === 'other-account' || state.notice === 'other-account') {
     body = <OtherAccountScreen account={account} />
   } else if (view === 'another') {
     body = <AnotherDeviceScreen account={account} onBack={() => setView('main')} onSignedIn={() => setView('main')} />

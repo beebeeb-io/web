@@ -1,5 +1,5 @@
 // The sheet that asks the password again: the handshake of the account page, with the keys it yields wiped at once.
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   ApiError,
@@ -63,6 +63,7 @@ export function SheetFrame({
           </div>
         </div>
         <div className="p-xl">{children}</div>
+
       </div>
     </div>
   )
@@ -81,8 +82,11 @@ export function ConfirmSheet({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [tooOld, setTooOld] = useState(false)
+  const cancelled = useRef(false)
 
   const cancel = () => {
+    if (busy) return
+    cancelled.current = true
     setPassword('')
     setError(null)
     setTooOld(false)
@@ -91,10 +95,12 @@ export function ConfirmSheet({
 
   const submit = async () => {
     if (!password || busy) return
+    cancelled.current = false
     setBusy(true)
     setError(null)
     try {
       const token = await confirmPassword(account, password)
+      if (cancelled.current) return
       setPassword('')
       onDone(token)
     } catch (e) {
@@ -155,7 +161,7 @@ export function ConfirmSheet({
             error={error ?? undefined}
           />
           <div className="flex justify-end gap-2 mt-4">
-            <BBButton type="button" onClick={cancel}>
+            <BBButton type="button" onClick={cancel} disabled={busy}>
               Cancel
             </BBButton>
             <BBButton

@@ -12,10 +12,23 @@ import { createSheets } from './sheets'
 import type { Sheets } from './sheets'
 import type { AccountClient } from '../types'
 
-/** What `createAccount` puts on the client besides `AccountClient`: the queue it made with `createSheets()`, and the `core` of its options. */
+/** What `createAccount` puts on the client besides `AccountClient`: the queue it made with `createSheets()`, the `core` of its options, and a failed afterSignIn with its retry. */
 interface ClientSeam {
   sheets?: Sheets
   core?: () => Promise<AccountCore>
+  afterSignInFailed?: () => boolean
+  retryAfterSignIn?: () => Promise<void>
+}
+
+/** Whether the product's afterSignIn threw and has not succeeded yet. */
+export function afterSignInFailedOf(account: AccountClient): boolean {
+  return (account as unknown as ClientSeam).afterSignInFailed?.() ?? false
+}
+
+/** Runs afterSignIn again for the account that is still loading. */
+export function retryAfterSignInOf(account: AccountClient): Promise<void> {
+  const seam = account as unknown as ClientSeam
+  return typeof seam.retryAfterSignIn === 'function' ? seam.retryAfterSignIn() : account.refresh()
 }
 
 const queues = new WeakMap<AccountClient, Sheets>()
