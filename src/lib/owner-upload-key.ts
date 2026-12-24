@@ -189,6 +189,8 @@ export const MOVED_BUT_UNPUBLISHED = "Moved, but it isn't readable in the shared
 /** Which items moved, and whether a shared folder's members cannot open them yet. */
 export interface MoveOutcome extends BulkOutcome {
   unpublished: boolean
+  /** Set when something was moved into a shared folder without its key: a move there publishes only from the move dialog. */
+  notOpenable?: 'not_published' | 'needs_link'
 }
 
 /** A moved row: enough to know its kind, who added it, and its sealed name. */
@@ -231,7 +233,7 @@ export async function moveOwnerItems(args: {
 }): Promise<MoveOutcome> {
   // L12 (2275): moving out of a shared root adopts every F item it takes along
   // FIRST, and a failed adoption refuses the move entirely (before any update).
-  if (args.masterKey) await adoptBeforeLeavingRoot(args)
+  const stayed = args.masterKey ? await adoptBeforeLeavingRoot(args) : new Set<string>()
   const { done, failed } = await runEach(args.ids, async (id) => {
     try {
       await updateFile(id, { parent_id: args.destinationId })
@@ -246,7 +248,7 @@ export async function moveOwnerItems(args: {
   if (queue) dropDeferredForItems(queue, done)
   if (done.length === 0 || !args.destinationId || !args.masterKey) return { done, failed, unpublished: false }
   try {
-    await publishMovedItems({
+    const outcome = await publishMovedItems({
       masterKey: args.masterKey,
       destinationId: args.destinationId,
       ids: done,
@@ -254,7 +256,9 @@ export async function moveOwnerItems(args: {
       viewerId: args.viewerId ?? null,
       pickerRootId: args.pickerRootId,
     })
-    return { done, failed, unpublished: false }
+    // What was in this shared folder already keeps the key it has there.
+    const notOpenable = outcome !== 'published' && done.some((id) => !stayed.has(id)) ? outcome : null
+    return { done, failed, unpublished: false, ...(notOpenable ? { notOpenable } : {}) }
   } catch (error) {
     console.warn('[move] shared-folder keys not published after a move', {
       status: error instanceof ApiError ? error.status : undefined,
@@ -270,23 +274,28 @@ async function movedAfterAll(id: string, destinationId: string | null, err: unkn
   return row !== null && row.id === id && (row.parent_id ?? null) === destinationId
 }
 
-/** The source root an item is leaving, when the move crosses a root boundary. */
+/**
+ * Adopts what leaves its shared root, when the move crosses a root boundary.
+ * Returns the items that stay inside the shared root they are in.
+ */
 async function adoptBeforeLeavingRoot(args: {
   ids: string[]
   destinationId: string | null
   rows?: ReadonlyMap<string, MovableRow> | MovableRow[]
   masterKey?: Uint8Array
-}): Promise<void> {
-  if (!args.masterKey) return
+}): Promise<Set<string>> {
+  const stayed = new Set<string>()
+  if (!args.masterKey) return stayed
   // Only with the flag reading ON: an unanswered read must not add requests
   // (rv-web198e P3), and with it off there is no custody to adopt out of.
-  if (!(await sharedFoldersEnabled())) return
+  if (!(await sharedFoldersEnabled())) return stayed
   const destinationRoot = args.destinationId ? await sharedRootFor(args.destinationId, args.destinationId) : null
   const byId: ReadonlyMap<string, MovableRow> = Array.isArray(args.rows)
     ? new Map(args.rows.map((row) => [row.id, row]))
     : (args.rows ?? new Map())
   for (const id of args.ids) {
     const source = await sharedRootFor(null, id)
+    if (source && source === destinationRoot) stayed.add(id)
     if (!source || source === destinationRoot) continue
     const row = byId.get(id)
     await adoptForeignTreeBeforeMove({
@@ -297,6 +306,7 @@ async function adoptBeforeLeavingRoot(args: {
       items: row ? [{ id, is_folder: !!row.is_folder }] : undefined,
     })
   }
+  return stayed
 }
 
 /**
@@ -585,6 +595,7 @@ async function destinationProven(
 /** Origins whose key the resolver proved against the row's own name. */
 const PROVEN_ORIGINS: ReadonlySet<KeyOrigin> = new Set(['derived', 'derived_binary', 'owner_wrap', 'folder_wrap'])
 
+/** `published` also when there was nothing to publish. */
 async function publishMovedItems(args: {
   masterKey: Uint8Array
   destinationId: string
@@ -592,23 +603,23 @@ async function publishMovedItems(args: {
   rows: ReadonlyMap<string, MovableRow> | MovableRow[] | undefined
   viewerId: string | null
   pickerRootId: string | null | undefined
-}): Promise<void> {
+}): Promise<'published' | 'not_published' | 'needs_link'> {
   const { masterKey, destinationId, ids, rows, viewerId } = args
   if (!(await sharedFoldersEnabled())) {
     // rv-web198d N2, as for an upload (after the move committed): skip, but
     // never silently under a folder seen with custody.
     await assertNoSeenCustodyAbove(destinationId)
-    return
+    return 'published'
   }
   const root = await sharedRootFor(destinationId, destinationId)
-  if (!root) return
-  if ((await folderWrapFormat(root, destinationId)) !== 'l7') return
+  if (!root) return 'published'
+  if ((await folderWrapFormat(root, destinationId)) !== 'l7') return 'needs_link'
   // L15 (b)3: only a destination the move picker showed inside R. Its answer
   // is the only proof that the user saw R for this destination: a local custody
   // record says no more than that R was seen before, and the root above comes
   // from the server's parent walk. No answer (undefined or null) means the
   // destination was not shown inside a known root, so nothing is published.
-  if (args.pickerRootId !== root) return
+  if (args.pickerRootId !== root) return 'not_published'
   const byId: ReadonlyMap<string, MovableRow> = Array.isArray(rows)
     ? new Map(rows.map((row) => [row.id, row]))
     : (rows ?? new Map())
@@ -680,6 +691,7 @@ async function publishMovedItems(args: {
     for (let start = 0; start < entries.length; start += PUBLISH_BATCH) {
       await publishSharedFolderKeys(root, entries.slice(start, start + PUBLISH_BATCH))
     }
+    return 'published'
   } finally {
     zeroize(folderKey)
   }

@@ -4,7 +4,7 @@ import type { DriveFile } from '../../lib/api'
 import type { BackupsDeleteRequest } from './drive-creation-overlays'
 import { decryptFileMetadata, readFileMetadata } from '../../lib/crypto'
 import { moveOwnerItems } from '../../lib/owner-upload-key'
-import { dropDeferredForItems, localStorageQueue, navigationSettled } from '../../lib/publish-anchor'
+import { dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 import { renameOwnerRow } from '../../lib/owner-rename'
 import { getFile } from '../../lib/api'
 import { trashItems } from '../../lib/bulk-trash'
@@ -295,27 +295,22 @@ export function useDriveActions(params: DriveActionsParams) {
   async function handleDropToFolder(ids: string[], targetFolder: DriveFile, knownFolderName?: string) {
     if (refuseProtected(ids, 'move')) return
     if (intoBackups(targetFolder.id)) { refuseReadOnly(); return }
-    // L15 (b)3: while a navigation is in flight the drop site is not settled,
-    // so nothing may be anchored from it — the move still happens, owner-only,
-    // and the toast below says so. Anchoring never gates the user's write.
-    const anchored = navigationSettled()
     // Use the pre-decrypted name from the event if available (covers pinned
     // folders that may not be in the current `files` list / decryptedNames map).
     const targetName = knownFolderName || displayName(targetFolder) || 'folder'
     try {
       // A drop onto a row shows a destination, not a picker answer for its
-      // root: no answer, so no wraps are published (L15 (b)3). The items stay
-      // shareable through "Share N items".
+      // root: no answer, so no wraps are published (L15 (b)3), and the toast
+      // says so. The items stay shareable through "Share N items".
       const outcome = await moveOwnerItems({ ids, destinationId: targetFolder.id, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId: null })
       reindexAfterMove(outcome.done, targetFolder.id)
       const movedName = ids.length === 1 ? (nameOf(ids[0]) ?? 'File') : ''
       showToast(moveToast(outcome, {
         all: {
           title: ids.length === 1 ? `Moved to ${targetName}` : `Moved ${ids.length} items to ${targetName}`,
-          description: anchored ? movedName || undefined : 'Only you can open this until you share it.',
+          description: movedName || undefined,
         },
         nameOf,
-        note: anchored || outcome.done.length === 0 ? undefined : 'Only you can open what was moved until you share it.',
       }))
       fetchFiles()
     } catch (err) {

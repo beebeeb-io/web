@@ -64,6 +64,16 @@ describe('the message', () => {
   })
 })
 
+test('a move that others cannot open yet says so, also next to a failure', () => {
+  const copy = { all: { title: 'Moved to Trip', description: 'a.txt' }, nameOf }
+  const moved = moveToast({ done: ['a'], failed: [], unpublished: false, notOpenable: 'not_published' }, copy)
+  expect(moved).toMatchObject({ icon: 'lock', title: 'Moved to Trip' })
+  expect(moved.description).toContain("can't open what you added yet")
+  const some = moveToast({ done: ['a'], failed: [{ item: 'd', reason: 'Not found.' }], unpublished: false, notOpenable: 'not_published' }, copy)
+  expect(some).toMatchObject({ title: '1 of 2 moved', danger: true })
+  expect(some.description).toContain("can't open what you added yet")
+})
+
 describe('trashItems', () => {
   test("what the server calls missing is not done; an item already in the trash is", async () => {
     answer = () => ({ trashed: ['a'], already_trashed: ['b'], missing: ['c'] })

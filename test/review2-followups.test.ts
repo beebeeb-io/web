@@ -12,9 +12,10 @@ describe('review-2 follow-ups', () => {
     const src = read('../src/pages/drive/use-drive-actions.ts')
     // The anchor decides whether anything may be published, never whether the
     // user's move happens.
-    expect(src).not.toContain('if (!navigationSettled()) return')
     expect(src).toContain('moveOwnerItems(')
-    expect(src).toContain('Only you can open this until you share it.')
+    // The sentence comes from the move's own answer (moveToast), not from the anchor.
+    expect(src).toContain('showToast(moveToast(outcome, {')
+    expect(src).not.toContain('navigationSettled')
   })
 
   test('the local request-row reader is gone; core resolves the row', () => {
