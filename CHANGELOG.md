@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Deleting an account asks for the email with the confirmation link (password, and the two-factor code where the
   account has one). Nothing is deleted before that link is confirmed, and the person stays signed in.
+- Adding a passkey says before it is made that a copy of the master key, locked with that passkey, is stored on the
+  server. While the server stores no copies for the account, none is made and the app does not promise one.
 
 ### Removed
 - `design/hifi/`: a stale snapshot of UI mockups committed with the initial import (46 files). Its mockup

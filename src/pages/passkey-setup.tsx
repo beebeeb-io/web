@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../components/settings-shell'
 import { StepUpAuth } from '../components/step-up-auth'
+import { PasskeyCopyNotice } from '../components/passkey-copy-notice'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
@@ -94,7 +95,7 @@ export function PasskeySetup() {
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
   // modal + the WebAuthn create ceremony + the master key copy —
   // shared with security.tsx and settings/security.tsx.
-  const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
+  const { stepUpOpen, copyNotice, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
     onAdded: (_info, opensFiles) => {
@@ -133,9 +134,10 @@ export function PasskeySetup() {
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
       />
+      <PasskeyCopyNotice {...copyNotice} />
       <SettingsHeader
         title="Passkeys"
-        subtitle="A passkey signs you in without your password. If your device supports it, it opens your files too."
+        subtitle="A passkey signs you in without your password."
       />
 
       <div className="p-7">
@@ -165,7 +167,7 @@ export function PasskeySetup() {
         >
           <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
           <p className="text-xs text-ink-2 leading-relaxed">
-            Your passkey never leaves this device. Beebeeb only sees its public half — not enough to impersonate you.
+            Beebeeb only gets the public half of your passkey. That is not enough to sign in as you.
           </p>
         </div>
 

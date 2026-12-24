@@ -20,6 +20,7 @@ import {
   type AccountSession, type PasskeyInfo, type MySignIn,
 } from '../../lib/api'
 import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist'
+import { PasskeyCopyNotice } from '../../components/passkey-copy-notice'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../../lib/passkey-errors'
 import QRCode from 'qrcode'
@@ -233,7 +234,7 @@ function PasskeysSection() {
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
   // modal + the WebAuthn create ceremony + the master key copy —
   // shared with passkey-setup.tsx and security.tsx.
-  const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
+  const { stepUpOpen, copyNotice, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
     onAdded: (info, opensFiles) => {
@@ -273,6 +274,7 @@ function PasskeysSection() {
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
       />
+      <PasskeyCopyNotice {...copyNotice} />
       <div className="flex flex-col gap-2 max-w-[420px]">
         {passkeys.map((pk) => (
           <div key={pk.id ?? ''} className="flex flex-col gap-1">
