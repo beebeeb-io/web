@@ -3,7 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import { ApiError } from '@beebeeb/shared'
 import { requestAccountDeletion, resendAccountDeletion } from '../src/lib/api-account'
 import { GOOGLE_RENEWAL_TEXT, STORE_RENEWAL_TEXT } from '../src/lib/account-delete-link'
-import { codeStillWorks, confirmationStillWorks, deleteRefusal, isPlausibleSecondFactorCode, storeOfRefusal, storeRenewalAsksFirst } from '../src/lib/delete-second-factor'
+import { codeStillWorks, confirmationStillWorks, deleteRefusal, isPlausibleSecondFactorCode, storeOfRefusal } from '../src/lib/delete-second-factor'
 
 function recorder(status: number, body: unknown) {
   const calls: Array<{ url: string; init: RequestInit }> = []
@@ -129,8 +129,6 @@ describe('deleteRefusal', () => {
     expect(storeOfRefusal(new ApiError('x', 409, 'managed_by_google'))).toBe('google_play')
     expect(storeOfRefusal(new ApiError('x', 409, 'managed_by_apple'))).toBe('apple')
     expect(storeOfRefusal(new ApiError('x', 409, 'delete_subscription_active'))).toBe('apple')
-    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'managed_by_google', { can_continue: true }))).toBe(true)
-    expect(storeRenewalAsksFirst(new ApiError('x', 409, 'managed_by_google'))).toBe(false)
   })
 
   test('a code typed before the notice is sent again only while it works; a backup code always', () => {

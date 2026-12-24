@@ -22,14 +22,6 @@ export function confirmationStillWorks(confirmedAt: number, now = Date.now()): b
   return now - confirmedAt < CONFIRMATION_LASTS_MS
 }
 
-/**
- * A plan renews through a store and the person can go on after reading so. A server that does not send
- * `can_continue` refuses such a delete for good: its own message is shown then.
- */
-export function storeRenewalAsksFirst(err: unknown): boolean {
-  return err instanceof ApiError && (err.code === 'managed_by_apple' || err.code === 'managed_by_google') && err.details?.can_continue === true
-}
-
 /** Which store refused the delete, for the words and link the person reads. */
 export function storeOfRefusal(err: unknown): Store {
   return err instanceof ApiError && err.code === 'managed_by_google' ? 'google_play' : 'apple'
