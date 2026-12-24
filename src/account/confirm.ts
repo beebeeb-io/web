@@ -28,7 +28,8 @@ async function post(path: string, body: unknown): Promise<Response> {
 
 async function fail(res: Response): Promise<never> {
   const { body, fallbackMessage } = await readErrorResponse(res)
-  throw new ApiError((body.message ?? body.error ?? fallbackMessage) as string, res.status)
+  const code = typeof body.error === 'string' ? body.error : undefined
+  throw new ApiError((body.message ?? body.error ?? fallbackMessage) as string, res.status, code)
 }
 
 /** What a token is for. A Station approval asks for purpose device_approval bound to the lookup's

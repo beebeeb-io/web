@@ -99,7 +99,7 @@ export function AnotherDevice({
             return
           }
           if (step.reason === 'wrong_code') {
-            // A fresh code at once (I6.5).
+            // A fresh code at once.
             setNotice('The code did not match, so here is a fresh one.')
             void begin()
             return

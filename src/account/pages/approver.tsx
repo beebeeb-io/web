@@ -8,7 +8,7 @@ import { pollGrantedScopes } from '../api'
 import { confirmPassword } from '../confirm'
 import { AccountKeyError, approveWithAccountKey, ensureKeyWasm, heldAccountKey } from '../key'
 import { forgetFragment, noteClient, safeRedirect } from '../return'
-import { chosenScopes, isStationFacts, withScopes } from './review'
+import { chosenScopes, isStationFacts, scopesToSend, withScopes } from './review'
 import {
   driveApproval,
   errorCode,
@@ -196,7 +196,7 @@ export function useApprover(): Approver {
         return
       }
       if (code === 'session_locked' && f && !heldAccountKey()) {
-        // BB_REQUIRE_KEY_PROOF: this session must prove the account key, and no key is open here.
+        // This session must prove the account key, and no key is open here.
         proved.current = false
         set({ kind: 'need-key', facts: f })
         return
@@ -306,7 +306,7 @@ export function useApprover(): Approver {
         set({ kind: 'need-key', facts: f })
         return
       }
-      // Under BB_REQUIRE_KEY_PROOF this page's own session proves the account key before asking;
+      // Where the server requires it, this page's own session proves the account key before asking;
       // done before approveWithAccountKey, which frees the held key at once.
       try {
         await proveOwn()
@@ -375,6 +375,8 @@ export function useApprover(): Approver {
       } catch (err) {
         if (err instanceof IncorrectPasswordError) {
           set({ ...cur, error: 'That password is not right.' })
+        } else if (err instanceof ApiError && err.status === 429) {
+          set({ ...cur, error: 'Too many attempts. Wait a minute and try again.' })
         } else if (err instanceof ApiError && err.status === 0) {
           set({ ...cur, error: 'Could not reach Beebeeb. Check your connection and try again.' })
         } else {
@@ -388,9 +390,10 @@ export function useApprover(): Approver {
         if (isAbort(err)) return
       }
       const name = cur.name.trim() || f.device_name
-      // Core builds the request; the chosen scopes ride in its body (the server grants only these).
-      const req = withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, cur.scopes)
-      await send(req, { mode: 'station', name, scopes: cur.scopes })
+      // Core builds the request; scopes the person turned off ride in its body (the server grants only these).
+      const scopes = scopesToSend(f.scopes, cur.scopes)
+      const req = withScopes(a.approveWithoutKey(confirmation_token, name) as WireRequest, scopes)
+      await send(req, { mode: 'station', name, scopes })
     },
     [proveOwn, send, set, state],
   )

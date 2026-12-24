@@ -14,7 +14,7 @@ import { ResultCard, ReviewCard, StationCard, isStationFacts } from './review'
 import { SignInFlow } from './sign-in'
 import type { AuthUser } from '@beebeeb/shared'
 
-/** Wrong codes allowed per person per 10 minutes (I4); the server counts, this only tells. */
+/** Wrong codes allowed per person per 10 minutes; the server counts, this only tells. */
 const TRIES = 5
 
 export function Device() {
@@ -204,7 +204,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   )
 }
 
-/** A Station keeps no key, so the owner confirms with the password before it connects. */
+/** A Station is connected after its owner confirms with the password. */
 function StationConfirm({ ap }: { ap: Approver }) {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)

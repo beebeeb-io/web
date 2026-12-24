@@ -80,7 +80,7 @@ function AuthorizeFlow({ user }: { user: AuthUser }) {
         <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void ap.approve(user.user_id)}>
           {full ? `Continue as ${firstName(full)}` : `Continue as ${user.email}`}
         </BBButton>
-        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => void signOut()}>
+        <BBButton type="button" size="lg" className="w-full mt-3" onClick={() => void signOut().then(() => ap.reset())}>
           Not me
         </BBButton>
         {visit.ios && <p className="text-[11px] text-ink-3 text-center mt-4 leading-relaxed">Only continue if you just opened {app} yourself.</p>}

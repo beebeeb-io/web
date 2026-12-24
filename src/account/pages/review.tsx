@@ -1,5 +1,5 @@
 // The review of a request (AS-07, AS-07b, AS-08) and its results (AS-09 to AS-09d). What Beebeeb
-// measured is kept apart from what the device says about itself, which can be wrong (I6.4).
+// measured is kept apart from what the device says about itself, which can be wrong.
 import { useState } from 'react'
 import { BBButton, BBInput, BBToggle, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
@@ -128,6 +128,13 @@ export function chosenScopes(asked: string[] | null, off: Record<string, boolean
 export function withScopes<T extends { body?: unknown }>(req: T, scopes: string[] | null): T {
   if (!scopes) return req
   return { ...req, body: { ...((req.body as object | undefined) ?? {}), scopes } }
+}
+
+/** The scopes to send: null when nothing was asked or nothing was turned off (core's request is used as is). */
+export function scopesToSend(asked: string[] | null, chosen: string[] | null): string[] | null {
+  if (!asked || !chosen) return null
+  const same = asked.length === chosen.length && asked.every((s) => chosen.includes(s))
+  return same ? null : chosen
 }
 
 /** A Station asks for no keys (AS-08): check its name and words, name it, connect. */
