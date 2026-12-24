@@ -5,9 +5,7 @@ import type { CoreAccountKey, CoreProductKeys, CoreRequest, CoreShown, CoreSignI
 import type { SignInEnd } from '../types'
 import type { Http, Inside, TripResult } from './inner'
 import { createKeyHolder, type StoredKeyHolder } from './keys'
-
 const TRIP_MAX_AGE = 10 * 60 * 1000
-
 function ls(): Storage | null {
   try {
     return typeof localStorage === 'undefined' ? null : localStorage
@@ -46,11 +44,9 @@ function fromHex(h: string): Uint8Array {
 function randomPart(): string {
   return toHex(crypto.getRandomValues(new Uint8Array(8)))
 }
-
 function prefix(productId: string): string {
   return `bb-account-${productId}-`
 }
-
 /** A path of the app itself: one `/`, not `//` or `/\`, no control characters. */
 export function validNext(raw: unknown): string | null {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) return null
@@ -58,14 +54,12 @@ export function validNext(raw: unknown): string | null {
   if (/[\x00-\x1f\x7f]/.test(raw)) return null
   return raw
 }
-
 interface StoredTrip {
   blob: string
   at: number
   next: string | null
   r: string
 }
-
 function clearTrips(productId: string): void {
   const p = prefix(productId)
   const s = ss()
@@ -89,12 +83,12 @@ function clearTrips(productId: string): void {
     }
   }
 }
-
 /** The newest trip of this tab that is not older than ten minutes, with its seal and next. */
 function newestTrip(productId: string): StoredTrip | null {
   const p = prefix(productId)
   const s = ss()
   if (!s) return null
+  const now = Date.now()
   let best: StoredTrip | null = null
   for (const k of keysOf(s)) {
     if (!k.startsWith(`${p}trip-`)) continue
@@ -107,7 +101,7 @@ function newestTrip(productId: string): StoredTrip | null {
     if (!parsed || typeof parsed !== 'object') continue
     const raw = parsed as { blob?: unknown; at?: unknown }
     if (typeof raw.blob !== 'string' || typeof raw.at !== 'number') continue
-    if (Date.now() - raw.at > TRIP_MAX_AGE || raw.at > Date.now() + 60_000) continue
+    if (now - raw.at > TRIP_MAX_AGE || raw.at > now + 60_000) continue
     const r = k.slice(`${p}trip-`.length)
     if (!r) continue
     if (best && raw.at <= best.at) continue
@@ -121,12 +115,10 @@ function newestTrip(productId: string): StoredTrip | null {
   }
   return best
 }
-
 /** The next path of the newest trip, read synchronously before the first await. */
 export function peekNext(productId: string): string | null {
   return newestTrip(productId)?.next ?? null
 }
-
 async function send(http: Http, req: CoreRequest, signal?: AbortSignal): Promise<{ status: number; text: string; retryAfter: number | null }> {
   if (typeof req.path !== 'string' || !req.path.startsWith('/') || req.path.startsWith('//')) throw new Error('protocol')
   const res = await http.bare(
@@ -144,29 +136,23 @@ async function send(http: Http, req: CoreRequest, signal?: AbortSignal): Promise
   const retry = Number(res.headers.get('Retry-After'))
   return { status: res.status, text: await res.text(), retryAfter: Number.isFinite(retry) && retry > 0 ? retry : null }
 }
-
 function safeMessage(e: unknown): string {
   const m = String((e as Error)?.message ?? '')
   return /^[\w .,'-]{1,80}$/.test(m) ? m : 'Sign-in could not start.'
 }
-
 function startError(e: unknown, status: number): ApiError {
   if (e instanceof ApiError) return e
   return new ApiError(safeMessage(e), status, undefined)
 }
-
 export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
   const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
   const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
   return os ? `${browser} on ${os}` : browser
 }
-
 export function groupCode(code: string): string {
   return (code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join('-')
 }
-
 const DEFAULT_ACCOUNT_ORIGIN = 'https://account.beebeeb.io'
-
 function newSignIn(core: Awaited<ReturnType<Inside['core']>>, inside: Inside, redirect: boolean) {
   const { product, server } = inside
   const origin = server.accountOrigin
@@ -174,7 +160,6 @@ function newSignIn(core: Awaited<ReturnType<Inside['core']>>, inside: Inside, re
   const redirectUri = redirect && typeof location !== 'undefined' ? `${location.origin}/signin` : null
   return new core.WasmSignIn(`${product.id}-web`, describeBrowser(), 'web', product.version, redirectUri, accountOrigin)
 }
-
 function isAccountAuthorizeUrl(url: string, accountOrigin: string): boolean {
   try {
     const u = new URL(url)
@@ -184,9 +169,7 @@ function isAccountAuthorizeUrl(url: string, accountOrigin: string): boolean {
     return false
   }
 }
-
 type CoreEndedReason = 'denied' | 'wrong_code' | 'product_off' | 'expired' | 'failed'
-
 function endedReason(reason: CoreEndedReason): SignInEnd {
   switch (reason) {
     case 'wrong_code':
@@ -201,12 +184,10 @@ function endedReason(reason: CoreEndedReason): SignInEnd {
       return 'failed'
   }
 }
-
 /** Takes the keys the sign-in brought: the handle is freed at once. With `keys: 'none'` nothing is made. */
 interface KeyTaking {
   takeAccountKey(): CoreAccountKey
 }
-
 function takeKeys(si: KeyTaking, inside: Inside, accountId: string): StoredKeyHolder | null {
   const needKeys = inside.product.keys !== 'none'
   let ak: CoreAccountKey | null = null
@@ -238,7 +219,6 @@ function takeKeys(si: KeyTaking, inside: Inside, accountId: string): StoredKeyHo
     return null
   }
 }
-
 function finishDone(si: KeyTaking, step: Extract<CoreSignInStep, { kind: 'done' }>, next: string | null, inside: Inside): TripResult {
   const keys = takeKeys(si, inside, step.accountId)
   if (inside.product.keys !== 'none' && !keys) return { kind: 'ended', reason: 'failed' }
@@ -248,7 +228,6 @@ function finishDone(si: KeyTaking, step: Extract<CoreSignInStep, { kind: 'done' 
   }
   return { kind: 'done', token: step.sessionToken, userId: step.accountId, email: step.email, keys, next }
 }
-
 /** Asks the server for a trip, seals it, keeps it under names with a random part, and gives the account page address. */
 export async function beginTrip(inside: Inside, next: string | null, http: Http): Promise<string> {
   if (typeof location === 'undefined') throw new ApiError('Sign-in needs a browser page.', 0)
@@ -283,7 +262,6 @@ export async function beginTrip(inside: Inside, next: string | null, http: Http)
     si.free()
   }
 }
-
 /** Comes back from the account page: exchanges the code, takes the keys, and gives what the client must do with the session. */
 export async function finishTrip(inside: Inside, callbackUrl: string, http: Http, signal?: AbortSignal): Promise<TripResult> {
   const p = prefix(inside.product.id)
@@ -324,12 +302,10 @@ export async function finishTrip(inside: Inside, callbackUrl: string, http: Http
     si.free()
   }
 }
-
 function abortError(): Error {
   if (typeof DOMException !== 'undefined') return new DOMException('aborted', 'AbortError')
   return new Error('aborted')
 }
-
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -347,12 +323,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
     signal.addEventListener('abort', onAbort, { once: true })
   })
 }
-
 export interface AnotherDeviceTrip {
   readonly shown: CoreShown
   readonly result: Promise<TripResult>
 }
-
 /** Signing in by another signed-in device: starts the trip and returns the wait loop. */
 export async function beginAnotherDevice(inside: Inside, http: Http, signal: AbortSignal): Promise<AnotherDeviceTrip> {
   const core = await inside.core()
