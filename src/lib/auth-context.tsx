@@ -356,8 +356,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 1948: a signed-in user again (e.g. the account a signup just created): the
     // notice about the earlier, dead login has done its job.
     clearSignedOutInactive()
+    const before = getAuthStamp().userId
     setUser(u)
-  }, [setUser])
+    // The sign-in page and sign-up end here: other tabs hear that the shared cookie is another account's now.
+    if (before !== u.user_id) broadcastLogin(u.user_id)
+  }, [broadcastLogin, setUser])
 
   const logout = useCallback(async () => {
     bumpAuthGeneration(); resetDirectSession() // 1948: nothing issued before the sign-out may act after it
