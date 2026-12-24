@@ -18,6 +18,8 @@ import type { CryptoWorker } from '../../workers/crypto.worker'
 const MEMORY_THRESHOLD_BYTES = 256 * 1024 * 1024
 /** Check memory every N completed ops (cheap: a single Comlink round-trip). */
 const MEM_CHECK_INTERVAL = 16
+/** How long a password step waits for its own worker before it uses the shared one. */
+const OWN_WORKER_START_MS = 10_000
 
 let currentWorker: Worker | null = null
 let workerProxy: Comlink.Remote<CryptoWorker> | null = null
@@ -117,6 +119,53 @@ export async function withProxy<T>(
       // Fire and forget — restart runs in its own async context.
       void maybeRestart()
     }
+  }
+}
+
+/**
+ * Run an op that stretches a password or the 12 words (Argon2id) in a worker of
+ * its own, which stops right after. The stretch needs 256 MiB for a moment and WASM memory
+ * never shrinks: in the shared worker it stayed for the life of the page (the
+ * search index lives there, so that worker cannot be recycled), and a phone
+ * closes the page that holds the most. Only for ops that carry their whole
+ * state in their arguments and result.
+ *
+ * If a second worker cannot start, the op runs in the shared one, as before.
+ */
+export async function withPasswordStep<T>(
+  fn: (proxy: Comlink.Remote<CryptoWorker>) => Promise<T>,
+): Promise<T> {
+  let own: ReturnType<typeof spawnWorker> | null = null
+  try {
+    own = await startOwnWorker()
+  } catch (err) {
+    console.warn('[crypto] no separate worker for the password step', err)
+    return withProxy(fn)
+  }
+  try {
+    return await fn(own.proxy)
+  } finally {
+    own.worker.terminate()
+  }
+}
+
+/** A second worker, ready for work; rejects when it does not load in time. */
+async function startOwnWorker(): Promise<ReturnType<typeof spawnWorker>> {
+  const own = spawnWorker()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await new Promise<void>((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('crypto worker took too long')), OWN_WORKER_START_MS)
+      // A script that does not load never answers; it only fires `error`.
+      own.worker.onerror = () => reject(new Error('crypto worker did not load'))
+      own.proxy.init().then(resolve, reject)
+    })
+    return own
+  } catch (err) {
+    own.worker.terminate()
+    throw err
+  } finally {
+    clearTimeout(timer)
   }
 }
 

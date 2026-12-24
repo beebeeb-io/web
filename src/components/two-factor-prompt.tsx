@@ -21,6 +21,10 @@ export function TwoFactorPrompt({
   const [error, setError] = useState('')
   const hiddenRef = useRef<HTMLInputElement>(null)
   const submitted = useRef(false)
+  // A code works once, and autofill reaches both the field and the poll below:
+  // nothing is sent while a code is on its way, and an accepted code never again.
+  const sending = useRef(false)
+  const accepted = useRef('')
 
   useEffect(() => {
     if (externalError) setError(externalError)
@@ -61,16 +65,20 @@ export function TwoFactorPrompt({
   }, [])
 
   async function doSubmit(c: string) {
+    if (sending.current || c === accepted.current) return
+    sending.current = true
     setSubmitting(true)
     setError('')
     try {
       await onVerify(c)
+      accepted.current = c
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid code')
       setCode('')
       submitted.current = false
       hiddenRef.current?.focus()
     } finally {
+      sending.current = false
       setSubmitting(false)
     }
   }
