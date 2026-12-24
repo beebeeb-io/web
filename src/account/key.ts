@@ -60,7 +60,7 @@ export type KeyErrorCode =
   | 'wrong_password'
   /** The words are a valid master key, but of another account. */
   | 'not_this_account'
-  /** The server checked the key first and asked for a different kind of proof. */
+  /** Core has no step to approve here: the request was already sent, or the page stopped it. */
   | 'wrong_state'
   | 'invalid_phrase'
   /** The passkey copy did not open with this passkey. */
@@ -100,6 +100,8 @@ interface Held {
 }
 
 let held: Held | null = null
+/** Goes up with every free, so a key that is still being opened knows that the page was left meanwhile. */
+let freed = 0
 const listeners: Array<() => void> = []
 
 let wasmReady: Promise<void> | null = null
@@ -157,6 +159,7 @@ function addLeaveListeners(): void {
 
 /** Free the key now. Safe to call at any time, any number of times. */
 export function dropAccountKey(): void {
+  freed++
   const h = held
   held = null
   removeLeaveListeners()
@@ -197,7 +200,6 @@ export function accountKeyMsLeft(): number {
 
 /** The router's address changed: a route outside the sign-in and approve flow frees the key. */
 export function onRouteChange(pathname: string): void {
-  if (!held) return
   const inFlow = KEY_ROUTES.some((r) => pathname === r || pathname.startsWith(r + '/'))
   if (!inFlow) dropAccountKey()
 }
@@ -309,12 +311,14 @@ function fromPasskey(source: { passkey: PasskeyCopy }): WasmAccountKey {
 
 /**
  * Open the account key from one source and hold it for at most ten minutes. Any error frees
- * whatever key was held and throws an `AccountKeyError`. The order the page tries: passkey,
- * password copy, another device, 12 words.
+ * whatever key was held and throws an `AccountKeyError`. Leaving or signing out while it opens
+ * (it asks the server in between) ends in `no_key`: the key is freed, never held. The order the
+ * page tries: passkey, password copy, another device, 12 words.
  */
 export async function openAccountKey(source: KeySource): Promise<WasmAccountKey> {
   // A new open always starts empty: the previous key goes whatever happens next.
   dropAccountKey()
+  const mine = freed
   let key: WasmAccountKey | null = null
   try {
     await ensureKeyWasm()
@@ -325,10 +329,10 @@ export async function openAccountKey(source: KeySource): Promise<WasmAccountKey>
     else throw new AccountKeyError('failed')
     if ('passkey' in source && (await proveKey(key)) === 'other') throw new AccountKeyError('passkey_did_not_open')
     if (key.msLeft() <= 0) throw new AccountKeyError('expired')
+    if (mine !== freed) throw new AccountKeyError('no_key')
     return hold(key)
   } catch (err) {
     if (key) freeQuietly(key)
-    dropAccountKey()
     if (err instanceof ApiError) throw err
     throw new AccountKeyError(codeOf(err))
   }
