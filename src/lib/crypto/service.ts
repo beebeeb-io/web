@@ -52,7 +52,7 @@ async function startWorker(limitMs = WORKER_START_LIMIT_MS): Promise<{ worker: W
     await Promise.race([
       proxy.init(),
       new Promise<never>((_, reject) => {
-        const fail = () => reject(new Error('Encryption could not be loaded. Check your connection and try again.'))
+        const fail = () => reject(new Error('Encryption could not be loaded. Check your connection and reload the page.'))
         worker.onerror = fail
         worker.onmessageerror = fail
         limit = setTimeout(fail, limitMs)

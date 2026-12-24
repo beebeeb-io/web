@@ -20,6 +20,7 @@ import { opaqueLoginStart, opaqueLoginFinish, toBase64 } from '../lib/crypto'
 import { autoUpgradeToV1 } from '../lib/auto-upgrade'
 import { PASSKEY_COPY_PASSWORD, passkeyLoginErrorMessage } from '../lib/passkey-errors'
 import { prfExtensionInputs, getVaultWrapKey } from '../lib/passkey-vault'
+import { hasVault } from '../lib/vault'
 import { openFilesWithPasskey } from '../lib/passkey-copy'
 import { sanitizeRedirect } from '../lib/safe-redirect'
 import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
@@ -424,7 +425,8 @@ export function Login() {
       }
 
       // Try unlocking the local vault with this password
-      if (vaultExists) {
+      // (asked of the store, as in `handlePasskeyLogin`).
+      if (await hasVault().catch(() => vaultExists)) {
         // task 1531/1534 (P0): bind to the account this OPAQUE finish
         // response just proved, not whatever key may already be resident.
         const outcome = await unlockProvenVault(passkeyFallbackPassword, userId)
@@ -612,7 +614,8 @@ export function Login() {
         }
 
         passkeyUserId.current = authedUserId
-        if (vaultExists) {
+        // `vaultExists` is from the render of the click, when the check may not have been done.
+        if (await hasVault().catch(() => vaultExists)) {
           setPasskeyNeedsPassword(true)
         } else {
           // Pure passkey auth, no vault, no PRF/escrow unlock — `password`

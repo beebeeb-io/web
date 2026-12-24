@@ -147,7 +147,11 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, p
         verifyRecoveryCheck,
       })
       if (!matches) {
-        setError('Incorrect master key. Check your words and try again.')
+        // The answer was about the account of the cookie, which another tab may have replaced.
+        const now = await getMe().catch(() => null)
+        setError(now && user && now.user_id !== user.user_id
+          ? 'Another account signed in on this browser. Reload the page.'
+          : 'Incorrect master key. Check your words and try again.')
         return
       }
 
