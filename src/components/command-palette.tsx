@@ -8,6 +8,7 @@ import { useKeys } from '../lib/key-context'
 import { readRowName } from '../lib/row-name'
 import { useSync } from '../lib/sync-context'
 import { useSearchIndex } from '../hooks/use-search-index'
+import { maySignOut } from '../hooks/use-leave-warning'
 import { modLabel } from '../hooks/use-keyboard-shortcuts'
 import { listClientDevices, type ClientDevice } from '../lib/api'
 import { FEATURE_OFFICE_EDITOR } from '../lib/flags'
@@ -249,7 +250,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     )
 
     all.push(
-      { id: 'sign-out', icon: 'lock', label: 'Sign out', description: 'Lock vault and sign out', group: 'actions', keywords: 'logout lock leave exit', action: () => { logout(); onClose() } },
+      { id: 'sign-out', icon: 'lock', label: 'Sign out', description: 'Lock vault and sign out', group: 'actions', keywords: 'logout lock leave exit', action: () => { if (maySignOut()) logout(); onClose() } },
     )
 
     // Recent files + devices only when the query is empty (a populated palette

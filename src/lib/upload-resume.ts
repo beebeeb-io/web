@@ -57,6 +57,8 @@ export async function computeFingerprint(file: File): Promise<string> {
 // ─── IndexedDB wrapper ──────────────────────────────
 
 export interface UploadState {
+  /** The account that made this upload. */
+  userId?: string
   fingerprint: string
   fileId: string
   fileName: string
@@ -350,9 +352,16 @@ export async function saveUploadState(state: UploadState): Promise<void> {
   })
 }
 
-export async function getActiveUploads(): Promise<UploadState[]> {
+/** A paused upload is offered this long, then its record goes. */
+const KEPT_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The records of this account. The store is one per browser, so a record of
+ * another account, or one that does not say whose it is, is never returned.
+ */
+export async function getActiveUploads(userId: string | null | undefined): Promise<UploadState[]> {
   const db = await openDB()
-  return new Promise((resolve, reject) => {
+  const all = await new Promise<UploadState[]>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly')
     const req = tx.objectStore(STORE_NAME).getAll()
     req.onsuccess = () => {
@@ -364,6 +373,10 @@ export async function getActiveUploads(): Promise<UploadState[]> {
       reject(req.error)
     }
   })
+  const cutoff = Date.now() - KEPT_MS
+  // Old records go, whoever they belong to.
+  for (const old of all) if (old.createdAt <= cutoff) removeUploadState(old.fileId).catch(() => {})
+  return all.filter((u) => u.createdAt > cutoff && !!userId && u.userId === userId)
 }
 
 export async function removeUploadState(fileId: string): Promise<void> {
@@ -384,19 +397,7 @@ export async function removeUploadState(fileId: string): Promise<void> {
 
 export async function findByFingerprint(
   fingerprint: string,
+  userId: string | null | undefined,
 ): Promise<UploadState | null> {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly')
-    const index = tx.objectStore(STORE_NAME).index('fingerprint')
-    const req = index.get(fingerprint)
-    req.onsuccess = () => {
-      db.close()
-      resolve((req.result as UploadState) ?? null)
-    }
-    req.onerror = () => {
-      db.close()
-      reject(req.error)
-    }
-  })
+  return (await getActiveUploads(userId)).find((u) => u.fingerprint === fingerprint) ?? null
 }

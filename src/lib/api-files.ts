@@ -129,6 +129,9 @@ export type UploadInitResponse =
   | (UploadInitV1Response & { protocol: 'v1' })
   | (UploadInitV2Response & { protocol: 'v2' })
 
+/** Kept short: `userFriendlyError` shows only a short sentence as it is. */
+export const UPLOAD_FOLDER_GONE_COPY = 'The folder this file goes into is no longer there. Choose another folder.'
+
 /**
  * Open an upload for the item this client names (`metadata.file_id`: its own
  * minted id for a create, the listed row's id for a replace or version).
@@ -155,6 +158,15 @@ export async function initUpload(
     if (!(err instanceof ApiError) || err.status !== 404) {
       throw err
     }
+  }
+
+  // The server says the same 404 when the folder is not there.
+  if (metadata.parent_id) {
+    const parent: (DriveFile & { is_trashed?: boolean }) | null = await getFile(metadata.parent_id).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null
+      throw err
+    })
+    if (!parent || parent.is_trashed) throw new Error(UPLOAD_FOLDER_GONE_COPY)
   }
 
   // The v1 route cannot carry a version commitment: never post a plain name for a protected file.
@@ -324,7 +336,9 @@ export async function abandonUpload(fileId: string): Promise<UploadAbandonRespon
 /**
  * True when this account's upload session is still open. The server renews its
  * lease with the same call; a finished, swept or unknown session answers 404 or
- * 409, and any other error is no answer and is thrown.
+ * 409. One in somebody else's folder answers `shared_write_unsupported`, because
+ * this call does not declare that write, and the server ends it with that answer.
+ * Any other error is no answer and is thrown.
  */
 export async function uploadSessionIsOpen(uploadSessionId: string): Promise<boolean> {
   try {
@@ -334,7 +348,7 @@ export async function uploadSessionIsOpen(uploadSessionId: string): Promise<bool
     })
     return true
   } catch (err) {
-    if (err instanceof ApiError && (err.status === 404 || err.status === 409)) return false
+    if (err instanceof ApiError && (err.status === 404 || err.status === 409 || err.code === 'shared_write_unsupported')) return false
     throw err
   }
 }

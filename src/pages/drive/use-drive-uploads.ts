@@ -1,12 +1,12 @@
 // The drive's upload queue, conflict resolution, and progress.
-import { useEffect, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { mintUploadIdentity } from '../../lib/upload-identity'
 import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
 import { useBrowseFiles, type FolderFile } from '../../components/upload-zone'
 import type { UploadItem } from '../../components/upload-progress'
-import { ApiError, getFile, type DriveFile, type StorageUsage } from '../../lib/api'
-import { contentKeyBytes } from '../../lib/request-row'
+import { ApiError, getFile, listAllFiles, type DriveFile, type StorageUsage } from '../../lib/api'
+import { contentKeyBytes, isRequestContentSource } from '../../lib/request-row'
 import type { DedupWarning } from './drive-banners'
 import type { useKeys } from '../../lib/key-context'
 import type { useSearchIndex } from '../../hooks/use-search-index'
@@ -15,7 +15,7 @@ import type { usePlanBlock } from '../../hooks/use-plan-block'
 import type { useOnboarding } from '../../lib/onboarding-context'
 import type { UploadQuotaLedger, QuotaCheckItem } from '../../lib/upload-quota'
 import type { StoredRow, UploadState } from '../../lib/upload-resume'
-import { computeFingerprint, findByFingerprint, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
+import { computeFingerprint, findByFingerprint, getActiveUploads, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
 import { holdUpload, runningUploads } from '../../lib/running-uploads'
 import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
 import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
@@ -25,7 +25,7 @@ import { dropAnchor, type DropAnchor } from '../../lib/publish-anchor'
 import { createImportFolderTree } from '../../lib/import-folders'
 import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
 import { bulkToast } from '../../lib/bulk-toast'
-import { encryptFileMetadata } from '../../lib/crypto'
+import { decryptFileMetadata, encryptFileMetadata } from '../../lib/crypto'
 import { endSentUpload, forgetSentUpload, listedVersion, newFileThatLanded, readReplacedFile, replacedVersionChanged, type ReplacedVersion, type SentUpload } from '../../lib/sent-upload'
 import { assertCurrentVersionWritable } from '../../lib/owner-write-guard'
 import { lookupOwnRow } from '../../lib/stored-row'
@@ -125,6 +125,7 @@ export interface DriveUploadsParams {
   setPendingConflict: Dispatch<SetStateAction<PendingConflictUpload | null>>
   setDedupWarnings: Dispatch<SetStateAction<DedupWarning[]>>
   setChecking: Dispatch<SetStateAction<number>>
+  onScreenRef: MutableRefObject<number>
   setRecentlyUploaded: Dispatch<SetStateAction<Set<string>>>
   markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   fetchFiles: () => Promise<void>
@@ -152,6 +153,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setPendingConflict,
     setDedupWarnings,
     setChecking,
+    onScreenRef,
     setRecentlyUploaded,
     markTourStepDone,
     fetchFiles,
@@ -168,11 +170,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
   const { refreshUsage: refreshDriveUsage } = driveData
   const noCardTrial = noCardTrialStatus(driveData.accountDocument)
   const { showToast } = useToast()
-  const onPage = useRef(false)
   useEffect(() => {
-    onPage.current = true
-    return () => { onPage.current = false }
-  }, [])
+    onScreenRef.current++
+    return () => { onScreenRef.current-- }
+  }, [onScreenRef])
 
   function currentPlace(): UploadPlace & { path: string } {
     return {
@@ -199,6 +200,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }))
   }
 
+  /** Lowercase names of the files in a folder that is not open, as far as they can be read. */
+  async function namesIn(parentId: string | undefined): Promise<Set<string>> {
+    const names = new Set<string>()
+    for (const f of await listAllFiles(parentId)) {
+      if (f.is_folder) continue
+      try {
+        const key = await getFileKeyForFile(f)
+        const name = isRequestContentSource(key) ? key.name : (await decryptFileMetadata(key, f.name_encrypted)).name
+        if (name) names.add(name.toLowerCase())
+      } catch {
+        // A name nobody can read here can't be mistaken for another.
+      }
+    }
+    return names
+  }
+
   /** The names a new file can't have in that folder: there at the drop, there now, or on their way. */
   function takenNames(place: UploadPlace): Set<string> {
     const taken = new Set(place.names)
@@ -216,6 +233,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
       : getFileKey(fileId)
   }
 
+  /** An upload that starts ends the record of an earlier one of the same file: that one is not offered any more. */
+  async function dropEndedPaused() {
+    const kept = await getActiveUploads(getResidentUserId()).catch(() => null)
+    if (kept) setPausedUploads((prev) => prev.filter((u) => kept.some((k) => k.fileId === u.fileId)))
+  }
+
   async function handleResumeFile(selectedFiles: File[]) {
     if (!isUnlocked || !cryptoReady) {
       showToast({
@@ -228,7 +251,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
 
     for (const file of selectedFiles) {
-      const match = await findByFingerprint(await computeFingerprint(file))
+      const match = await findByFingerprint(await computeFingerprint(file), getResidentUserId())
       if (!match) {
         showToast({
           icon: 'upload',
@@ -538,7 +561,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
   /** The person opened another page while the files were checked: the question is on this one. */
   function sayQuestionWaits() {
-    if (onPage.current) return
+    if (onScreenRef.current > 0) return
     showToast({ icon: 'upload', title: 'Not everything is uploaded yet', description: 'There is a question about your files. Open All files to answer it.' })
   }
 
@@ -620,12 +643,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setPendingConflict((prev) => prev
       ? { ...prev, conflicts: [...prev.conflicts, conflict] }
       : { conflicts: [conflict], autoVersioned: [], nonConflicting: [] })
+    const choose = onScreenRef.current > 0 ? 'Choose what to do.' : 'Open All files to choose what to do.'
     showToast({
       icon: 'upload',
       title: 'Not uploaded yet',
       description: upload.replaces
-        ? `${file.name} was changed or renamed in the meantime. Choose what to do.`
-        : `${file.name} may have been changed since this upload was paused. Choose what to do.`,
+        ? `${file.name} was changed or renamed in the meantime. ${choose}`
+        : `${file.name} may have been changed since this upload was paused. ${choose}`,
     })
   }
 
@@ -684,6 +708,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
           abortController.signal.throwIfAborted()
           // A paused upload from before it kept what it replaces always asks.
           if (upload.replaces ? replacedVersionChanged(upload.replaces, current) : upload.resumed) {
+            // Picked up from another folder: "Keep both" needs the names that are taken there.
+            if (upload.path === null) {
+              upload.names = await namesIn(parentId).catch(() => upload.names)
+              abortController.signal.throwIfAborted()
+              // The account changed meanwhile: its uploads are gone, and so is this question.
+              if (uploadAbortRef.current.get(uploadId) !== abortController) return
+            }
             askAboutReplacing(uploadId, upload, replaceFileId, current)
             return
           }
@@ -731,7 +762,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
         baseVersionNumber,
         replaces: upload.replaces,
         newItemId: identity ? { idText: identity.idText, tag: identity.tag } : undefined,
-        onSession: (session) => { upload.sent = { fileId, isNew: !replaceFileId, ...session } },
+        onSession: (session) => {
+          upload.sent = { fileId, isNew: !replaceFileId, ...session }
+          void dropEndedPaused()
+        },
       })
       // L15 (2275): publish only from an anchored call site — this tab's click
       // trail at the drop must lead to the destination; otherwise nothing is sent
@@ -1099,7 +1133,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       upload.sent.set(ff, sent)
       await encryptedUpload(
         ff.file, fileId, await getFileKey(fileId), getMasterKey(), parentId, onProgress, undefined, undefined, signal,
-        { newItemId, onSession: (session) => { Object.assign(sent, session) } },
+        { newItemId, onSession: (session) => { Object.assign(sent, session); void dropEndedPaused() } },
       )
     }
     upload.sent.delete(ff)

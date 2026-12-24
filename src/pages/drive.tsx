@@ -116,7 +116,7 @@ export function Drive() {
   const officeAvailable = FEATURE_OFFICE_EDITOR
   const {
     uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
-    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking,
+    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking, onScreenRef,
   } = useDriveUploadsState()
   const [syncedAgo, setSyncedAgo] = useState(0)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
@@ -514,28 +514,22 @@ export function Drive() {
       .catch(() => {})
   }, [])
 
-  // Check IndexedDB for paused uploads on mount
+  // Check IndexedDB for this account's paused uploads
   useEffect(() => {
-    getActiveUploads()
+    let left = false
+    setPausedUploads([])
+    getActiveUploads(user?.user_id)
       .then(async (active) => {
         // What still runs, here or in another tab, is not paused; what failed has its card.
         const busy = await runningUploads()
         for (const upload of uploadFilesRef.current.values()) attemptsOf(upload).forEach((sent) => busy.add(sent.fileId))
-        // Filter out stale entries older than 7 days
-        const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-        const recent = active.filter((u) => u.createdAt > cutoff && !busy.has(u.fileId))
-        setPausedUploads(recent)
-        // Clean up stale entries
-        for (const old of active) {
-          if (old.createdAt <= cutoff) {
-            removeUploadState(old.fileId)
-          }
-        }
+        if (!left) setPausedUploads(active.filter((u) => !busy.has(u.fileId)))
       })
       .catch(() => {
         // IndexedDB unavailable — ignore
       })
-  }, [uploadFilesRef])
+    return () => { left = true }
+  }, [uploadFilesRef, user?.user_id])
 
   // Show upgrade nudge once per session when approaching quota limit
   useEffect(() => {
@@ -682,6 +676,7 @@ export function Drive() {
     setPendingConflict,
     setDedupWarnings,
     setChecking,
+    onScreenRef,
     setRecentlyUploaded,
     markTourStepDone,
     // An upload can end after another folder was opened: refresh that one.
