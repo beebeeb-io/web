@@ -5,24 +5,31 @@ import { getAccountDeletion } from './api'
 import { useAuth } from './auth-context'
 import { formatDay } from './coupon'
 import { formatDue } from './erase-request'
+import { storesOf, type Store } from './account-delete-link'
 
 export interface ScheduledDeletion {
   shredAfter: string
   /** From then on the server does not stop the deletion any more. */
   cancelUntil: string
-  /** Whether a plan still renews through Apple, which the deletion does not stop. Absent: the server does not say. */
-  storeRenews?: boolean
+  /** The stores whose plan still renews, which the deletion does not stop. Absent: the server does not say. */
+  storeRenews?: Store[]
 }
 
 /** `null`: nothing is scheduled. `undefined`: the answer does not say. */
 export function parseDeletion(body: unknown): ScheduledDeletion | null | undefined {
-  const b = (body ?? {}) as { state?: unknown; shred_after?: unknown; cancel_until?: unknown; store_subscription_active?: unknown }
+  const b = (body ?? {}) as {
+    state?: unknown
+    shred_after?: unknown
+    cancel_until?: unknown
+    store_subscription_active?: unknown
+    store_subscriptions?: unknown
+  }
   if (b.state === 'none' || b.state === 'requested') return null
   if (b.state !== 'scheduled' || !isDate(b.shred_after) || !isDate(b.cancel_until)) return undefined
   return {
     shredAfter: b.shred_after,
     cancelUntil: b.cancel_until,
-    ...(typeof b.store_subscription_active === 'boolean' && { storeRenews: b.store_subscription_active }),
+    ...(typeof b.store_subscription_active === 'boolean' && { storeRenews: storesOf(b as Record<string, unknown>) }),
   }
 }
 
@@ -89,7 +96,7 @@ const OVERDUE_AFTER_MS = 2 * 60 * 60 * 1000
 /** Null while the deletion still has to come. */
 function overdueText(scheduled: ScheduledDeletion, nowMs = Date.now()): string | null {
   if (nowMs < Date.parse(scheduled.shredAfter) + OVERDUE_AFTER_MS) return null
-  // A server that says whether a plan renews through Apple does not wait for it, so then only another subscription can be in the way.
+  // A server that says whether a plan renews through a store does not wait for it, so then only another subscription can be in the way.
   const what = scheduled.storeRenews !== undefined ? 'subscription with us' : 'subscription, also through Apple'
   return `Your account was due to be deleted on ${formatDay(scheduled.shredAfter)}, but that has not happened yet. Do you still have a ${what}? Cancel it, and the deletion goes on by itself. Otherwise write to support@beebeeb.io.`
 }

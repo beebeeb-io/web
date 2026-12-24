@@ -1,6 +1,6 @@
 // Pure helpers for asking to delete an account: the second-factor code, and what each refusal means.
 import { ApiError } from '@beebeeb/shared'
-import { STORE_RENEWAL_TEXT } from './account-delete-link'
+import { GOOGLE_RENEWAL_TEXT, STORE_RENEWAL_TEXT, type Store } from './account-delete-link'
 
 export function isPlausibleSecondFactorCode(code: string): boolean {
   return /^\d{6}$|^\d{8}$/.test(code.trim())
@@ -22,6 +22,11 @@ export function confirmationStillWorks(confirmedAt: number, now = Date.now()): b
   return now - confirmedAt < CONFIRMATION_LASTS_MS
 }
 
+/** Which store refused the delete, for the words and link the person reads. */
+export function storeOfRefusal(err: unknown): Store {
+  return err instanceof ApiError && err.code === 'managed_by_google' ? 'google_play' : 'apple'
+}
+
 export interface DeleteRefusal {
   message: string
   /** Start over with the password: every try spends the confirmation, also a refused one. */
@@ -34,7 +39,7 @@ export interface DeleteRefusal {
   scheduled?: boolean
   /** A subscription is in the way that is cancelled on our billing page. */
   billing?: boolean
-  /** A plan renews through Apple: say so first. The person can go on, and nothing typed is spent. */
+  /** A plan renews through a store: say so first. The person can go on, and nothing typed is spent. */
   storeRenews?: boolean
 }
 
@@ -74,8 +79,11 @@ export function deleteRefusal(err: unknown, resend = false): DeleteRefusal {
         message: 'You still have an active subscription, so no email was sent. Cancel your subscription first, then ask again.',
       }
     case 'managed_by_apple':
+    case 'managed_by_google': {
       // The message is for when the notice was already read and the answer stays the same.
-      return { storeRenews: true, message: `No email was sent. ${STORE_RENEWAL_TEXT} Stop it there first, then ask again.` }
+      const text = code === 'managed_by_google' ? GOOGLE_RENEWAL_TEXT : STORE_RENEWAL_TEXT
+      return { storeRenews: true, message: `No email was sent. ${text} Stop it there first, then ask again.` }
+    }
     case 'delete_email_failed':
       return {
         message: resend
