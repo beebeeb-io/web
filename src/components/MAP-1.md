@@ -28,6 +28,7 @@ Modules 1–56, sorted by path.
 | `cookie-banner.tsx` | GDPR cookie consent banner. | — |
 | `delete-backups-dialog.tsx` | The dialog that confirms deleting a folder's encrypted backups. | — |
 | `delete-code-prompt.tsx` | Second-factor code for deleting an account that has 2FA: a 6-digit authenticator code or an 8-digit backup code, asked after the password st | — |
+| `delete-request.tsx` | Asking to delete an account: password, second factor where there is one, then the email with the link. | — |
 | `dev-auth-gate.tsx` | DevAuthGate — wraps the authenticated app and injects dev credentials before AuthProvider + KeyProvider mount. | — |
 | `device-provision.tsx` | The device-provision screen: pairs a new device and shows its keys. | — |
 | `downgrade-dialog.tsx` | The plan-downgrade dialog with the storage/feature consequences. | — |
