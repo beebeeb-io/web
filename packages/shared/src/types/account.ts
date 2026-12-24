@@ -18,6 +18,8 @@ export interface PasskeyRegisterStartResponse {
    * `reg_state: string`, a client-editable base64 blob).
    */
   reg_id: string
+  /** The server will store a copy of the master key for this passkey. Absent on an older server: it will not. */
+  stores_key_copy?: boolean
 }
 
 export interface PasskeyLoginStartResponse {

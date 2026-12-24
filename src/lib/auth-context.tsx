@@ -20,6 +20,7 @@ import {
   getToken,
   login as apiLogin,
   logout as apiLogout,
+  setEmail,
   verify2fa as apiVerify2fa,
 } from './api'
 import {
@@ -102,6 +103,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (u) noteSupportSession(u.is_impersonation === true)
     if (getAuthStamp().generation !== before.generation) resetDirectSession()
     setUserState(u)
+    // Whichever way the account signed in (password, passkey, two-factor code), its address is kept here.
+    // A support view leaves the colleague's own address alone.
+    if (u && !u.is_impersonation) {
+      try { setEmail(u.email) } catch { /* no storage in this browser: the sign-in itself still works */ }
+    }
   }, [])
 
   // BroadcastChannel for multi-tab logout sync. Guard against environments
@@ -350,8 +356,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 1948: a signed-in user again (e.g. the account a signup just created): the
     // notice about the earlier, dead login has done its job.
     clearSignedOutInactive()
+    const before = getAuthStamp().userId
     setUser(u)
-  }, [setUser])
+    // The sign-in page and sign-up end here: other tabs hear that the shared cookie is another account's now.
+    if (before !== u.user_id) broadcastLogin(u.user_id)
+  }, [broadcastLogin, setUser])
 
   const logout = useCallback(async () => {
     bumpAuthGeneration(); resetDirectSession() // 1948: nothing issued before the sign-out may act after it

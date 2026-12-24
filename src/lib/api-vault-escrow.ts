@@ -43,6 +43,20 @@ export async function getVaultKeyEscrow(
   }
 }
 
+/**
+ * Can this account store a copy of its master key now? The server has one rule for the copy that belongs to the
+ * password and the copies that belong to passkeys, and answers this call with 404 while there can be none. The
+ * answer itself is not used. False too when it cannot say.
+ */
+export async function canStoreKeyCopy(): Promise<boolean> {
+  try {
+    await request('/api/v1/auth/password-wrap')
+    return true
+  } catch {
+    return false
+  }
+}
+
 export async function listActivity(
   page?: number,
   type?: string,

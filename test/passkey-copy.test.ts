@@ -10,6 +10,7 @@ const stored: Array<{ id: string; blob: string }> = []
 let verify: () => Promise<boolean> = async () => true
 let store: () => Promise<void> = async () => {}
 let copy: string | null = null
+let canStore = true
 
 await mockModuleScoped('../src/lib/crypto.ts', import.meta.dir, {
   computeRecoveryCheck: async () => new Uint8Array(32),
@@ -17,6 +18,7 @@ await mockModuleScoped('../src/lib/crypto.ts', import.meta.dir, {
 await mockModuleScoped('../src/lib/api.ts', import.meta.dir, {
   verifyRecoveryCheck: () => verify(),
   getVaultKeyEscrow: async () => copy,
+  canStoreKeyCopy: async () => canStore,
   storeVaultKeyEscrow: async (id: string, blob: string) => {
     await store()
     stored.push({ id, blob })
@@ -31,6 +33,8 @@ beforeEach(() => {
   stored.length = 0
   verify = async () => true
   store = async () => {}
+  copy = null
+  canStore = true
   setAuthIdentity('user-a')
 })
 afterEach(() => setAuthIdentity(null))
@@ -64,6 +68,15 @@ describe('storePasskeyCopy', () => {
     expect(await decryptVaultBlob(wrapKey(), fromBase64(stored[0].blob))).toEqual(masterKey())
   })
 
+  test('the key is proven only after what must come first is done', async () => {
+    let checkStored = false
+    verify = async () => checkStored
+    const ready = Promise.resolve().then(() => {
+      checkStored = true
+    })
+    expect(await storePasskeyCopy('cred', wrapKey(), masterKey(), ready)).toBe(true)
+  })
+
   test('a sign-out or another sign-in while it waits stops it', async () => {
     verify = async () => {
       bumpAuthGeneration()
@@ -73,13 +86,15 @@ describe('storePasskeyCopy', () => {
     expect(stored).toEqual([])
   })
 
-  test('a copy that is there already counts; another account’s session does not', async () => {
+  test('a 409 counts only when the server has a copy', async () => {
     store = async () => {
       throw new ApiError('vault key already exists for this credential', 409)
     }
+    copy = 'there already'
     expect(await storePasskeyCopy('cred', wrapKey(), masterKey())).toBe(true)
+    copy = null
     store = async () => {
-      throw new ApiError('account mismatch', 409, 'account_mismatch')
+      throw new ApiError('The copy was not stored.', 409, 'password_wrap_not_yet')
     }
     expect(await storePasskeyCopy('cred', wrapKey(), masterKey())).toBe(false)
   })
@@ -105,6 +120,11 @@ describe('openFilesWithPasskey', () => {
     expect(await openFilesWithPasskey(proof(), accepts)).toBe('opened')
     expect(accepts.taken).toEqual([masterKey()])
     expect(await openFilesWithPasskey(proof(), keys(false, false))).toBe('closed')
+  })
+
+  test('no copy and none can be stored now: nobody is asked to make one', async () => {
+    canStore = false
+    expect(await openFilesWithPasskey(proof(), keys(false, true))).toBe('closed')
   })
 
   test('a copy locked with another key is not handed on', async () => {

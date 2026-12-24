@@ -103,13 +103,18 @@ class PersistentSessionStorage {
 
 let restoreDom: (() => void) | null = null
 beforeEach(() => {
+  // An empty key store left by another file would say that no password opens anything here.
+  const g = globalThis as { indexedDB?: unknown }
+  const store = g.indexedDB
+  delete g.indexedDB
   restoreDom = () => {
-    const g = globalThis as Record<string, unknown>
-    delete g.window
-    delete g.document
-    delete g.sessionStorage
-    delete g.localStorage
-    delete g.navigator
+    if (store) g.indexedDB = store
+    const dom = globalThis as Record<string, unknown>
+    delete dom.window
+    delete dom.document
+    delete dom.sessionStorage
+    delete dom.localStorage
+    delete dom.navigator
   }
 })
 afterEach(() => {

@@ -67,6 +67,7 @@ const {
   tagPasskeyVaultEntry,
   passkeyVaultOwner,
   clearPasskeyVault,
+  hasPasswordVault,
 } = await import('../src/lib/vault')
 const { initSessionVault, cacheVaultKey, getVaultKey } = await import('../src/lib/session-vault-cache')
 const { persistSession, restoreSession } = await import('../src/lib/session-persist')
@@ -252,6 +253,22 @@ describe('task 1531/1534 (P0): vault.ts passkey-vault rejects a wrong-account un
 
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_B)).toBeNull()
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_A)).toEqual({ key, untagged: false })
+  })
+})
+
+describe('hasPasswordVault: can a password of this account open anything here', () => {
+  test('no entry, only a passkey entry, or another account’s entry: no', async () => {
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    await wrapAndStoreWithPasskey(randomKey(), crypto.getRandomValues(new Uint8Array(32)), ACCOUNT_A, 'cred')
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    await wrapAndStore(randomKey(), 'a password', ACCOUNT_B)
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    expect(await hasPasswordVault(ACCOUNT_B)).toBe(true)
+  })
+
+  test('an entry without an account may be theirs: yes', async () => {
+    await writeUntaggedVaultEntry(randomKey(), 'a password')
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(true)
   })
 })
 

@@ -372,6 +372,8 @@ export function Login() {
     }
 
     setPasskeyFallbackSubmitting(true)
+    // Only the two steps that check the password can say that it is wrong.
+    let wrongPassword = false
 
     try {
       // Run OPAQUE to validate the password (also refreshes the session)
@@ -380,7 +382,15 @@ export function Login() {
       const serverMsg = Uint8Array.from(atob(serverResp.server_message), c => c.charCodeAt(0))
       const ksfVersion = serverResp.ksf_version
       const loginFinish = await opaqueLoginFinish(loginStart.state, passkeyFallbackPassword, serverMsg, ksfVersion)
+        .catch((err: unknown) => {
+          wrongPassword = true
+          throw err
+        })
       const fallbackLoginResult = await apiOpaqueLoginFinish(email, toBase64(loginFinish.message), serverResp.server_state)
+        .catch((err: unknown) => {
+          wrongPassword = err instanceof ApiError && err.status === 401
+          throw err
+        })
       // Drop any stale localStorage bearer so the fresh bb_session cookie
       // is the only auth carried on subsequent requests.
       //
@@ -444,7 +454,7 @@ export function Login() {
         setPasskeyFallbackSubmitting(false)
         return
       }
-      setPasskeyFallbackError('Wrong password. Please try again.')
+      setPasskeyFallbackError(wrongPassword ? 'Wrong password. Please try again.' : 'Authentication failed. Please try again.')
     } finally {
       setPasskeyFallbackSubmitting(false)
     }
