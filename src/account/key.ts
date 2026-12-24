@@ -22,6 +22,7 @@ import { ApiError } from '@beebeeb/shared'
 import { fromBase64, toBase64, zeroize } from '../lib/crypto/helpers'
 import { getPasskeyCopy, getPasswordCopy, putPasswordCopy } from './api'
 import { confirmPassword } from './confirm'
+import { proveSessionKey } from './pages/flow'
 
 export const API_ORIGIN = (import.meta.env.VITE_API_URL || 'https://api.beebeeb.io').replace(/\/+$/, '')
 
@@ -57,6 +58,10 @@ export type KeyErrorCode =
   | 'copy_not_fresh'
   /** The copy did not open: a wrong password, another account or an edited copy. */
   | 'wrong_password'
+  /** The words are a valid master key, but of another account. */
+  | 'not_this_account'
+  /** The server checked the key first and asked for a different kind of proof. */
+  | 'wrong_state'
   | 'invalid_phrase'
   /** The passkey copy did not open with this passkey. */
   | 'passkey_did_not_open'
@@ -140,7 +145,13 @@ function addLeaveListeners(): void {
     if (typeof location !== 'undefined') onRouteChange(location.pathname)
   })
   on(doc, 'visibilitychange', () => {
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') dropAccountKey()
+    if (pageHidden()) {
+      dropAccountKey()
+      return
+    }
+    if (!held) return
+    __clock.clearTimeout(held.timer)
+    held.timer = __clock.setTimeout(dropAccountKey, Math.max(0, ACCOUNT_KEY_MAX_MS - (__clock.now() - held.openedAt)))
   })
 }
 
@@ -154,10 +165,14 @@ export function dropAccountKey(): void {
   freeQuietly(h.key)
 }
 
+/** A key that opens while the page is already hidden waits one minute for the person to come back. */
+const HIDDEN_OPEN_MS = 60_000
+const pageHidden = () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+
 function hold(key: WasmAccountKey): WasmAccountKey {
   // One key at a time: a second open replaces (and frees) the first.
   dropAccountKey()
-  const timer = __clock.setTimeout(dropAccountKey, ACCOUNT_KEY_MAX_MS)
+  const timer = __clock.setTimeout(dropAccountKey, pageHidden() ? HIDDEN_OPEN_MS : ACCOUNT_KEY_MAX_MS)
   held = { key, openedAt: __clock.now(), timer }
   addLeaveListeners()
   return key
@@ -200,6 +215,8 @@ function codeOf(err: unknown): KeyErrorCode {
       return 'passkey_did_not_open'
     case 'account_key_expired':
       return 'expired'
+    case 'wrong_state':
+      return 'wrong_state'
     default:
       return 'failed'
   }
@@ -211,14 +228,33 @@ async function fromPasswordCopy(source: { password: string; accountId: string })
     if (!state.stored) throw new AccountKeyError('no_copy')
     if (!state.passwordWrap) throw new AccountKeyError('copy_not_fresh')
     const wrap = fromBase64(state.passwordWrap)
+    let key: WasmAccountKey
     try {
-      return WasmAccountKey.fromPasswordCopy(wrap, source.password, source.accountId.toLowerCase())
+      key = WasmAccountKey.fromPasswordCopy(wrap, source.password, source.accountId.toLowerCase())
     } finally {
       zeroize(wrap)
     }
+    if ((await proveKey(key)) === 'other') {
+      freeQuietly(key)
+      throw new AccountKeyError('no_copy')
+    }
+    return key
   } finally {
     // The password is dropped as soon as the copy was tried.
     source.password = ''
+  }
+}
+
+/** The server checked the key first; these two codes ask for something else. */
+async function proveKey(key: WasmAccountKey): Promise<'own' | 'other' | 'unknown'> {
+  try {
+    await proveSessionKey(key)
+    return 'own'
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (code === 'key_not_proven') return 'other'
+    if (code === 'hardware_identity_required' || code === 'email_code_required') return 'own'
+    return 'unknown'
   }
 }
 
@@ -231,13 +267,20 @@ async function fromPhrase(source: { phrase: string; password?: string; accountId
   }
   const password = source.password
   source.password = ''
-  if (password && source.accountId) {
-    // After the words, store a password copy so the next sign-in needs only the password. A copy
-    // that could not be stored costs the words once more next time, so it does not fail the open.
-    try {
-      await sealPasswordCopy(key, password, source.accountId)
-    } catch {
-      // Not stored this time.
+  if (source.accountId) {
+    const whose = await proveKey(key)
+    if (whose === 'other') {
+      freeQuietly(key)
+      throw new AccountKeyError('not_this_account')
+    }
+    if (password && whose === 'own') {
+      // After the words, store a password copy so the next sign-in needs only the password. A copy
+      // that could not be stored costs the words once more next time, so it does not fail the open.
+      try {
+        await sealPasswordCopy(key, password, source.accountId)
+      } catch {
+        // Not stored this time.
+      }
     }
   }
   return key
@@ -280,6 +323,7 @@ export async function openAccountKey(source: KeySource): Promise<WasmAccountKey>
     else if ('handoff' in source) key = source.handoff.takeAccountKey()
     else if ('password' in source && 'accountId' in source) key = await fromPasswordCopy(source)
     else throw new AccountKeyError('failed')
+    if ('passkey' in source && (await proveKey(key)) === 'other') throw new AccountKeyError('passkey_did_not_open')
     if (key.msLeft() <= 0) throw new AccountKeyError('expired')
     return hold(key)
   } catch (err) {

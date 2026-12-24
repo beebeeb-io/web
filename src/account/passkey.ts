@@ -67,7 +67,12 @@ export async function signInWithPasskey(email: string): Promise<PasskeySignIn> {
     if (!finished.userId) throw new Error('passkey sign-in did not name the account')
     if (!prfOutput) return { userId: finished.userId, key: null, noKey: 'no_prf' }
 
-    const copy = await fetchPasskeyCopy(credential.id)
+    let copy: Uint8Array | null
+    try {
+      copy = await fetchPasskeyCopy(credential.id)
+    } catch {
+      copy = null
+    }
     if (!copy) return { userId: finished.userId, key: null, noKey: 'no_copy' }
     const passkey = { prfOutput, copy }
     prfOutput = null // openAccountKey zeroes both

@@ -14,18 +14,17 @@ export function KeyStep({
   accountId,
   onKey,
   onAnotherDevice,
-  onLost,
 }: {
   /** The password just typed, so the next sign-in needs only the password. Handed to core, then blanked. */
   password?: string
   accountId: string
   onKey: () => void
   onAnotherDevice: () => void
-  onLost: () => void
 }) {
   const [words, setWords] = useState<string[]>(() => Array(WORDS).fill(''))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [lost, setLost] = useState(false)
   const refs = useRef<(HTMLInputElement | null)[]>([])
   const complete = words.every((w) => w.trim().length > 0)
 
@@ -65,7 +64,9 @@ export function KeyStep({
       setError(
         err instanceof AccountKeyError && err.code === 'invalid_phrase'
           ? 'Those words do not make a master key. Check each one and try again.'
-          : 'Could not open your key. Try again in a moment.',
+          : err instanceof AccountKeyError && err.code === 'not_this_account'
+            ? 'Those words belong to another account. Use the master key of this account.'
+            : 'Could not open your key. Try again in a moment.',
       )
     } finally {
       setBusy(false)
@@ -116,7 +117,13 @@ export function KeyStep({
           Use another device
         </BBButton>
         <p className="text-[11px] text-ink-3 mt-4 leading-relaxed">This page keeps your key open for 10 minutes at most.</p>
-        <TextAction onClick={onLost}>I've lost my master key</TextAction>
+        {lost ? (
+          <Notice tone="neutral" icon="info" className="mt-4">
+            Nobody can give you your master key back, not even we. A device that is still signed in can open your key here: choose Use another device. No such device? Write to <a href="mailto:support@beebeeb.io" className="underline">support@beebeeb.io</a>.
+          </Notice>
+        ) : (
+          <TextAction onClick={() => setLost(true)}>I've lost my master key</TextAction>
+        )}
       </form>
     </AuthShell>
   )

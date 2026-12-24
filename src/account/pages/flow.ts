@@ -67,7 +67,7 @@ export interface RequestFacts {
   redirect: boolean
 }
 
-export type EndCode = 'denied' | 'wrong_code' | 'product_off' | 'expired' | 'failed' | 'already_handled'
+export type EndCode = 'denied' | 'wrong_code' | 'product_off' | 'expired' | 'failed' | 'already_handled' | 'key_in_use'
 
 export type Outcome =
   | { kind: 'review'; facts: RequestFacts }
@@ -112,7 +112,8 @@ function retryableWhileChecking(code: string): boolean {
   ].includes(code)
 }
 
-const MAX_POLL_RETRIES = 6
+/** A typed code is good for ten minutes: go on asking for as long, never type it again. */
+const CHECK_MAX_MS = 10 * 60_000
 
 /**
  * Send `first`, hand each answer to core and follow what it says to send next, until core has a
@@ -133,7 +134,8 @@ export async function driveApproval(
   let req: WireRequest = first
   let checking = false
   let retries = 0
-  const canRetry = () => retryCheck && checking && retries < MAX_POLL_RETRIES
+  const startedAt = Date.now()
+  const canRetry = () => retryCheck && checking && Date.now() - startedAt < CHECK_MAX_MS
   const pollAgain = async (waitMs: number, original: unknown) => {
     retries++
     await sleep(waitMs, signal)
@@ -153,8 +155,10 @@ export async function driveApproval(
         await pollAgain(Math.min(1000 * 2 ** (retries - 1), 8000), err)
         continue
       }
+      if (/\/approve$/.test(req.path)) throw new Error('approve_unknown')
       throw err
     }
+    if (res.status === 409 && /"key_in_use"/.test(res.text)) return { kind: 'ended', reason: 'key_in_use' }
     if (res.status === 403 && /"session_locked"/.test(res.text)) throw new SessionLockedError()
     let step: StepJs
     try {
@@ -167,15 +171,18 @@ export async function driveApproval(
         await pollAgain(waitMs, err)
         continue
       }
+      if (code !== 'already_handled' && /\/approve$/.test(req.path)) throw new Error('approve_unknown')
       throw err
     }
     switch (step.kind) {
       case 'send':
         checking = retryCheck
+        retries = 0
         req = step.request!
         break
       case 'wait_for_device':
         checking = retryCheck
+        retries = 0
         await sleep(Math.max(1, step.secs ?? 2) * 1000, signal)
         req = approval.poll() as WireRequest
         break
@@ -241,6 +248,7 @@ function errorBodyCode(text: string, fallback: string): string {
     const j = JSON.parse(text) as { code?: unknown; error_code?: unknown; error?: unknown }
     if (typeof j.code === 'string') return j.code
     if (typeof j.error_code === 'string') return j.error_code
+    if (typeof j.error === 'string') return j.error
     if (j.error && typeof j.error === 'object' && typeof (j.error as { code?: unknown }).code === 'string') {
       return (j.error as { code: string }).code
     }
@@ -296,7 +304,7 @@ export async function proveSessionKey(key: WasmAccountKey, signal?: AbortSignal)
   )
   if (finish.status !== 200) {
     if (finish.status === 429) throw new Error(`rate_limited:${finish.retryAfter ?? 60}`)
-    if (finish.status === 401) throw new Error('invalid_credentials')
+    if (finish.status === 401) throw new Error('key_not_proven')
     throw new Error(errorBodyCode(finish.text, 'key_proof_failed'))
   }
 }
