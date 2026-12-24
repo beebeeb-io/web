@@ -7,7 +7,7 @@ import { recoverFromPhrase, computeRecoveryCheck, toBase64, zeroize } from '../l
 import { recoveredKeyMatchesAccount } from '../lib/recovery-validation'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
-import { verifyRecoveryCheck } from '../lib/api'
+import { confirmAction, getMe, verifyRecoveryCheck } from '../lib/api'
 import { WORD_COUNT, distributeWords, shouldWrapWithPassword, type ProvisionAuthMethod } from '../lib/device-provision-logic'
 
 // Task 1528 (Guus ruling, 2026-09-25): "username + password OR username +
@@ -44,9 +44,15 @@ interface DeviceProvisionProps {
   notice?: string
   /** Task 1810: offers "I've lost my master key" (opens the self-service exits). */
   onLostPhrase?: () => void
+  /**
+   * The page was loaded again halfway (lib/provision-resume.ts), so no proven
+   * password is left in memory. The screen asks for it and proves it with the
+   * server before anything is sealed under it. `onStartOver` opens the sign-in form.
+   */
+  resumed?: { onStartOver: () => void }
 }
 
-export function DeviceProvision({ password, authMethod, onProvisioned, notice, onLostPhrase }: DeviceProvisionProps) {
+export function DeviceProvision({ password, authMethod, onProvisioned, notice, onLostPhrase, resumed }: DeviceProvisionProps) {
   const { setMasterKey, setMasterKeyDirect } = useKeys()
   // This screen only renders after OPAQUE or passkey auth already succeeded
   // server-side (the session cookie is set before login.tsx ever routes
@@ -56,12 +62,13 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
   const { user } = useAuth()
 
   const [words, setWords] = useState<string[]>(() => Array.from({ length: WORD_COUNT }, () => ''))
+  const [typedPassword, setTypedPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const wordRefs = useRef<Array<HTMLInputElement | null>>([])
 
   const filledCount = words.filter((w) => w.trim()).length
-  const canRestore = filledCount === WORD_COUNT
+  const canRestore = filledCount === WORD_COUNT && (!resumed || !!typedPassword)
 
   // Fill starting at `index` — unless the paste is a full 12-word phrase,
   // which always fills every box from the start regardless of which box
@@ -157,8 +164,17 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
       // (device-provision-logic.ts) for the stale-password lockout this
       // prevents (continuation item 3).
       if (!user) throw new Error('No authenticated user — cannot bind the recovered key')
-      if (shouldWrapWithPassword(authMethod, password)) {
-        await setMasterKey(masterKey, password, user.user_id)
+      // Resumed after a reload: `confirmAction` runs the same OPAQUE handshake as
+      // the sign-in, for this session's account, and throws on a wrong password.
+      if (resumed) await confirmAction(typedPassword)
+      // The checks above answer for the session cookie, which another tab may have
+      // replaced: the key is only ever filed under the account they were about.
+      if ((await getMe()).user_id !== user.user_id) {
+        throw new Error('Another account signed in on this browser. Reload the page.')
+      }
+      const proven = resumed ? typedPassword : password
+      if (shouldWrapWithPassword(authMethod, proven)) {
+        await setMasterKey(masterKey, proven, user.user_id)
       } else {
         setMasterKeyDirect(masterKey, user.user_id)
       }
@@ -230,6 +246,27 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
           Enter the 12 words you saved when you created your account. Paste all 12 into any box to fill them in at once.
         </p>
 
+        {resumed && (
+          <div className="mb-4">
+            <label htmlFor="provision-password" className="block text-xs font-medium text-ink-2 mb-1.5">
+              Password
+            </label>
+            <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
+              <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
+              <input
+                id="provision-password"
+                type="password"
+                placeholder="Your password"
+                autoComplete="current-password"
+                disabled={submitting}
+                value={typedPassword}
+                onChange={(ev) => { setTypedPassword(ev.currentTarget.value); setError('') }}
+                className="flex-1 min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
+              />
+            </div>
+          </div>
+        )}
+
         {error && (
           <p className="text-xs text-red mb-3">{error}</p>
         )}
@@ -245,6 +282,16 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
           {submitting ? 'Restoring vault...' : 'Restore vault'}
         </BBButton>
       </form>
+      {resumed && (
+        <button
+          type="button"
+          onClick={resumed.onStartOver}
+          disabled={submitting}
+          className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors cursor-pointer"
+        >
+          Back to sign in
+        </button>
+      )}
       {onLostPhrase && (
         <button
           type="button"

@@ -3,7 +3,7 @@ import * as Comlink from 'comlink'
 import type { ContentPin, DecryptSummary, PinnedMetadata } from './content-crypto'
 import type { ContentKey, RequestRenameTarget } from './request-row'
 import type { WorkerWriteTarget } from '../workers/crypto-owned-item'
-import { withProxy } from './crypto/service'
+import { withPasswordStep, withProxy } from './crypto/service'
 import { fromBase64, toBase64, x25519SharedSecret, zeroize } from './crypto/helpers'
 import { withCryptoError } from './crypto/errors'
 export { __cryptoRestartInternals, initCrypto, withProxy } from './crypto/service'
@@ -24,7 +24,7 @@ export async function deriveKeys(
   password: string,
   salt: Uint8Array,
 ): Promise<{ masterKey: Uint8Array }> {
-  const masterKey = await withProxy((p) => p.deriveKeys(password, salt))
+  const masterKey = await withPasswordStep((p) => p.deriveKeys(password, salt))
   return { masterKey }
 }
 
@@ -712,7 +712,7 @@ export async function generateRecoveryPhrase(): Promise<{
   phrase: string
   masterKey: Uint8Array
 }> {
-  return withProxy((p) => p.generateRecoveryPhrase())
+  return withPasswordStep((p) => p.generateRecoveryPhrase())
 }
 
 /** Generate a canonical 0708 share token (20 bytes → 27-char url-safe-no-pad
@@ -723,7 +723,7 @@ export async function generateShareToken(): Promise<string> {
 
 /** Recover the master key from a 12-word BIP39 phrase. */
 export async function recoverFromPhrase(phrase: string): Promise<Uint8Array> {
-  return withProxy((p) => p.recoverFromPhrase(phrase))
+  return withPasswordStep((p) => p.recoverFromPhrase(phrase))
 }
 
 // ─── OPAQUE protocol ───────────────────────────────
@@ -737,7 +737,7 @@ export async function opaqueRegistrationFinish(
   password: string,
   serverResponse: Uint8Array,
 ) {
-  return withProxy((p) => p.opaqueRegistrationFinish(clientState, password, serverResponse))
+  return withPasswordStep((p) => p.opaqueRegistrationFinish(clientState, password, serverResponse))
 }
 
 export async function opaqueLoginStart(password: string) {
@@ -750,7 +750,7 @@ export async function opaqueLoginFinish(
   serverResponse: Uint8Array,
   ksfVersion: number,
 ) {
-  return withProxy((p) => p.opaqueLoginFinish(clientState, password, serverResponse, ksfVersion))
+  return withPasswordStep((p) => p.opaqueLoginFinish(clientState, password, serverResponse, ksfVersion))
 }
 
 export async function deriveX25519Public(masterKey: Uint8Array): Promise<Uint8Array> {
@@ -904,7 +904,7 @@ export async function unwrapOwnerFileKey(masterKey: Uint8Array, itemId: string, 
 
 /** The link passphrase stretch, in core (NFC, empty refused, token-bound salt). */
 export async function deriveFolderLinkPassphraseStretch(passphrase: string, token: string): Promise<Uint8Array> {
-  return withProxy((p) => p.deriveFolderLinkPassphraseStretch(passphrase, token))
+  return withPasswordStep((p) => p.deriveFolderLinkPassphraseStretch(passphrase, token))
 }
 
 /** Task 2255: purpose-bound folder-invite owner copies, implemented in core. */
