@@ -2,7 +2,7 @@
 // (its password step-up happens inside) and verifies the 8-digit code sent to the new address.
 // The key comes from this page's own sign-in flow and stays an opaque handle in key.ts; it is
 // freed on leaving, hiding and signing out.
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBInput, type AuthUser } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -10,13 +10,13 @@ import {
   AccountFlowError,
   AccountKeyError,
   changeEmailWithFlow,
-  dropAccountKey,
   heldAccountKey,
   verifyEmailWithFlow,
 } from '../key'
 import { useSession } from '../session'
 import { AccountShell, PageHeader, Row } from '../shell'
 import { Notice, TextAction } from './card'
+import { useFreeKeyOnLeave } from '../use-free-key-on-leave'
 import { SignInGate } from './gate'
 import { SignInFlow } from './sign-in'
 
@@ -51,23 +51,6 @@ function emailError(err: unknown): string {
     default:
       return 'Could not change your email right now. Try again in a moment.'
   }
-}
-
-function useFreeKeyOnLeave() {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    if (timer.current !== null) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-    return () => {
-      // StrictMode runs setup-cleanup-setup in development: only a real unmount frees the key.
-      timer.current = setTimeout(() => {
-        timer.current = null
-        dropAccountKey()
-      }, 0)
-    }
-  }, [])
 }
 
 export function Email() {

@@ -2,52 +2,19 @@
 // registers the passkey (WebAuthn with the PRF extension), and seals a copy of the open key under
 // its PRF output. The key comes from this page's own sign-in flow, stays an opaque handle in
 // key.ts, and is freed on leaving, hiding and signing out.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { BBButton, Icon, type AuthUser, type PasskeyInfo } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { passkeyErrorMessage } from '../../lib/passkey-errors'
 import { deletePasskey, listPasskeys } from '../api'
-import {
-  AccountKeyError,
-  addPasskeyWithFlow,
-  dropAccountKey,
-  heldAccountKey,
-} from '../key'
+import { AccountKeyError, addPasskeyWithFlow, heldAccountKey } from '../key'
 import { PasswordStepUp } from '../password-step-up'
 import { AccountShell, PageHeader, Row, Spinner } from '../shell'
 import { Notice } from './card'
+import { useFreeKeyOnLeave } from '../use-free-key-on-leave'
 import { SignInGate } from './gate'
+import { describeBrowser } from './flow'
 import { SignInFlow } from './sign-in'
-
-function deviceName(): string {
-  if (typeof navigator === 'undefined') return 'Passkey'
-  const ua = navigator.userAgent
-  const m = ua.match(/(Edg|Chrome|Firefox|Safari)\/[\d.]+/i)
-  const browser = m ? (m[1] === 'Edg' ? 'Edge' : m[1]) : 'Browser'
-  if (/iphone|ipad/i.test(ua)) return `${browser} on iOS`
-  if (/android/i.test(ua)) return `${browser} on Android`
-  if (/mac os|macintosh/i.test(ua)) return `${browser} on macOS`
-  if (/windows/i.test(ua)) return `${browser} on Windows`
-  if (/linux/i.test(ua)) return `${browser} on Linux`
-  return browser
-}
-
-function useFreeKeyOnLeave() {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    if (timer.current !== null) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-    return () => {
-      // StrictMode runs setup-cleanup-setup in development: only a real unmount frees the key.
-      timer.current = setTimeout(() => {
-        timer.current = null
-        dropAccountKey()
-      }, 0)
-    }
-  }, [])
-}
 
 export function Passkeys() {
   return <SignInGate>{(user) => <PasskeysFor user={user} />}</SignInGate>
@@ -96,7 +63,7 @@ function PasskeysPage({ onKeyLost }: { onKeyLost: () => void }) {
     setNotice('')
     setBusy(true)
     try {
-      const result = await addPasskeyWithFlow(confirmToken, deviceName())
+      const result = await addPasskeyWithFlow(confirmToken, describeBrowser())
       load()
       if (result.keyCopyStored) {
         showToast({ icon: 'check', title: 'Passkey added' })

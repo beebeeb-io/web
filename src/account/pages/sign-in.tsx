@@ -12,12 +12,13 @@ import { opaqueLoginStart as wasmLoginStart, opaqueLoginFinish as wasmLoginFinis
 import { getMe, opaqueLoginFinish, opaqueLoginStart, verifyTwoStep } from '../api'
 import { AccountKeyError, dropAccountKey, openAccountKey } from '../key'
 import { PasskeyCancelledError, signInWithPasskey } from '../passkey'
-import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit, withClient, type ReturnTarget } from '../return'
+import { IGNORED_CODE_NOTICE, clientPhrase, readReturn, useVisit } from '../return'
 import { useSession } from '../session'
 import { DRIVE_URL, useSignInSwitch } from '../shell'
 import { AnotherDevice } from './another-device'
 import { Notice } from './card'
 import { KeyStep } from './key-step'
+import { ReturnScreen } from './return-screen'
 
 /** Two-step challenges last a few minutes and allow a few tries; then the password step again. */
 const TWO_STEP_WINDOW_MS = 5 * 60 * 1000
@@ -382,46 +383,5 @@ export function SignIn() {
           .catch(() => setActive(false))
       }}
     />
-  )
-}
-
-/** After sign-in with ?return=: send the person back to the app that sent them. */
-function ReturnScreen({ target, legacy }: { target: ReturnTarget; legacy: boolean }) {
-  const isStation = target.name === 'station'
-
-  useEffect(() => {
-    if (isStation) {
-      // The Station page opened this tab and refreshes when it gets focus again. A browser
-      // only lets a script close a tab a script opened; otherwise the screen below stays.
-      const t = window.setTimeout(() => window.close(), 1200)
-      return () => window.clearTimeout(t)
-    }
-    window.location.replace(target.url)
-  }, [isStation, target.url])
-
-  const text = isStation
-    ? 'If this tab stays open, you can close it, or open Station here.'
-    : `If nothing happens, open ${target.label} with the button below.`
-
-  return (
-    <AuthShell
-      title="You're signed in"
-      subtitle={isStation ? 'Go back to your Station tab. It picks up the sign-in on its own.' : `Taking you to ${target.label}...`}
-    >
-      {legacy ? (
-        <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
-          <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
-          <p className="text-xs text-ink-2 leading-relaxed">{text}</p>
-        </div>
-      ) : (
-        <div data-testid="signin-done" className="mb-5"><Notice tone="green" icon="check">{text}</Notice></div>
-      )}
-      <a href={target.url} className="block">
-        <BBButton type="button" variant="amber" size="lg" className="w-full">Open {target.label}</BBButton>
-      </a>
-      <a href={legacy ? '/' : withClient('/')} className="block w-full mt-4 text-center text-xs text-ink-3 hover:text-ink-2 transition-colors">
-        Go to your account instead
-      </a>
-    </AuthShell>
   )
 }

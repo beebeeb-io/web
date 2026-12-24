@@ -3,6 +3,7 @@
 // Never log a request's form or body, a code, a QR text, a token or a callback address.
 import type { WasmAccountKey, WasmApproval } from 'beebeeb-wasm-account'
 import { API_URL } from '../api'
+import { describeBrowser, groupCode } from '../../lib/signin-format'
 
 /** What core's wasm hands out for a request (beebeeb-wasm account_signin.rs, RequestJs). */
 export interface WireRequest {
@@ -250,7 +251,7 @@ function errorBodyCode(text: string, fallback: string): string {
 }
 
 /**
- * Finish the key proof of this page's own session (BB_REQUIRE_KEY_PROOF): core's account key
+ * Finish the key proof of this page's own session while the server requires it: core's account key
  * answers the server's challenge; only the request and answer encoding live here. Never logs a
  * challenge or an answer.
  */
@@ -300,13 +301,6 @@ export async function proveSessionKey(key: WasmAccountKey, signal?: AbortSignal)
   }
 }
 
-/** "Firefox on macOS", from the browser's own words. A name for the device list, nothing more. */
-export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
-  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
-  return os ? `${browser} on ${os}` : browser
-}
-
 /** The device kinds the server takes (routes/signin/device.rs). A browser sends 'web'. */
 export const SERVER_DEVICE_KINDS = ['web', 'extension', 'desktop', 'ios', 'android', 'cli', 'app'] as const
 export const WEB_DEVICE_KIND = 'web'
@@ -339,7 +333,4 @@ export function browserSystem(deviceName: string): { browser: string; system: st
   return m ? { browser: m[1], system: m[2] } : null
 }
 
-/** "K7QM4WTD9HXP" to "K7QM-4WTD-9HXP". */
-export function groupCode(code: string): string {
-  return (code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join('-')
-}
+export { describeBrowser, groupCode }

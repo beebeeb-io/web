@@ -7,7 +7,7 @@ import type { AuthUser } from '@beebeeb/shared'
 import { useSession } from '../session'
 import { SignInFlow } from './sign-in'
 
-export function Spinner() {
+export function FullPageSpinner() {
   return (
     <div className="flex items-center justify-center min-h-screen bg-paper">
       <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-amber" />
@@ -20,7 +20,7 @@ export function SignInGate({ children }: { children: (user: AuthUser) => ReactNo
   const startedSignedOut = useRef<boolean | null>(null)
   const [passed, setPassed] = useState(false)
 
-  if (loading) return <Spinner />
+  if (loading) return <FullPageSpinner />
   if (startedSignedOut.current === null) startedSignedOut.current = !user
   if (user && (passed || !startedSignedOut.current)) return <>{children(user)}</>
   return (

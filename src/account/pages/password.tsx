@@ -3,7 +3,7 @@
 // and the result. The key comes from this page's own sign-in flow and stays an opaque handle in
 // key.ts; it is freed on leaving, hiding and signing out. After the change the password copy is
 // stored again for this browser.
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { BBButton, BBInput, type AuthUser } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -11,13 +11,13 @@ import {
   AccountFlowError,
   AccountKeyError,
   changePasswordWithFlow,
-  dropAccountKey,
   heldAccountKey,
   type ChangePasswordResult,
 } from '../key'
 import { useSession } from '../session'
 import { AccountShell, PageHeader, Row } from '../shell'
 import { Notice } from './card'
+import { useFreeKeyOnLeave } from '../use-free-key-on-leave'
 import { SignInGate } from './gate'
 import { SignInFlow } from './sign-in'
 
@@ -51,23 +51,6 @@ function passwordError(err: unknown): string {
     default:
       return 'Could not change your password right now. Try again in a moment.'
   }
-}
-
-function useFreeKeyOnLeave() {
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => {
-    if (timer.current !== null) {
-      clearTimeout(timer.current)
-      timer.current = null
-    }
-    return () => {
-      // StrictMode runs setup-cleanup-setup in development: only a real unmount frees the key.
-      timer.current = setTimeout(() => {
-        timer.current = null
-        dropAccountKey()
-      }, 0)
-    }
-  }, [])
 }
 
 export function Password() {

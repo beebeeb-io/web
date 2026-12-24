@@ -1,8 +1,8 @@
-// Passkey sign-in on account.beebeeb.io (task 08), with the key from the passkey's PRF copy.
+// Passkey sign-in on account.beebeeb.io, with the key from the passkey's PRF copy.
 // Drive's version (pages/login.tsx) keeps a bearer token and a localStorage fallback key; this
 // page keeps neither: the API's cookie is the session, and a passkey without PRF signs in but
 // gives no key (the page then offers the password copy, another device or the 12 words).
-// The rule this serves (epic I8): "The key lives in page memory from sign-in to approval, at most
+// The rule this serves: "The key lives in page memory from sign-in to approval, at most
 // 10 minutes, and is freed on approve, leave, sign-out and hide. Nothing is written to storage."
 import { passkeyPrfEvalInput, type WasmAccountKey } from 'beebeeb-wasm-account'
 import { credentialToAuthenticationJSON, serverOptsToGetOptions } from '../lib/api-passkeys'

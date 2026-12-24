@@ -28,7 +28,7 @@ export async function getMe(): Promise<AuthUser> {
 }
 
 /** Ends the session on the API. The cookie is shared, so Drive in this browser is signed out too.
- *  The account key goes first, whatever the API answers (I8: freed on sign-out). */
+ *  The account key goes first, whatever the API answers. */
 export async function signOut(): Promise<void> {
   dropAccountKey()
   await request<void>('/api/v1/auth/logout', { method: 'POST' })
@@ -200,7 +200,7 @@ export async function endOtherSessions(): Promise<number> {
   return data.revoked
 }
 
-// ── The account key's copies (I8, task 08) ─────────────────────────────
+// ── The account key's copies ───────────────────────────────────────────
 // Each answer is an opaque blob only core can open. Never log one.
 
 export interface PasswordCopyState {

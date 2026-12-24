@@ -1,12 +1,13 @@
-// Drive web signs in at the account page (epic account-signin, task 25).
+// Drive web signs in at the account page.
 // "Sign in" sends the tab to account.beebeeb.io and back (core's redirect flow, client drive-web);
 // "Sign in with another device" shows a QR and a code and polls. Core builds every request and reads every
 // answer (WasmSignIn); this file only sends them. The account key the sign-in brings stays an opaque handle
 // that is freed at once: Drive opens its vault in the app (the password or the 12 words), as it always did.
 // Never log a request's form, a code, a QR text, a token, a key or a callback address.
 import type { WasmSignIn } from 'beebeeb-wasm-account'
+import { describeBrowser, groupCode } from './signin-format'
 
-/** Where the account page sends the browser back to (registry I5: https://app.beebeeb.io/signin). */
+/** Where the account page sends the browser back to (https://app.beebeeb.io/signin). */
 export const SIGNIN_RETURN_PATH = '/signin'
 export const DRIVE_CLIENT_ID = 'drive-web'
 
@@ -107,13 +108,6 @@ export function loadAccountCore(): Promise<typeof import('beebeeb-wasm-account')
     })
   }
   return wasmReady
-}
-
-/** "Firefox on macOS", from the browser's own words: the name this browser has in the devices list. */
-export function describeBrowser(ua: string = typeof navigator === 'undefined' ? '' : navigator.userAgent): string {
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox' : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
-  const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS' : /Mac OS X/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : ''
-  return os ? `${browser} on ${os}` : browser
 }
 
 function newSignIn(core: typeof import('beebeeb-wasm-account'), redirect: boolean): WasmSignIn {
@@ -253,9 +247,7 @@ async function adoptSession(token: string | undefined): Promise<boolean> {
 
 // ── "Sign in with another device": the QR and the code ──────────────────
 
-export function groupCode(code: string): string {
-  return (code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().match(/.{1,4}/g) ?? []).join('-')
-}
+export { describeBrowser, groupCode }
 
 export async function beginAnotherDevice(signal: AbortSignal): Promise<{ qrText: string; code: string; expiresIn: number; wait: () => Promise<ReturnResult> }> {
   const core = await loadAccountCore()

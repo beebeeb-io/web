@@ -162,7 +162,7 @@ export function withClient(path: string): string {
   return path + (path.includes('?') ? '&' : '?') + 'client_id=' + encodeURIComponent(id)
 }
 
-/** Visits from an -ios client show no sign-up, plan or price link on any page (I8, App Review 3.1.1). */
+/** Visits from an -ios client show no sign-up, plan or price link on any page. */
 export function isIosClient(clientId: string | null): boolean {
   return clientId !== null && clientId.endsWith('-ios')
 }
