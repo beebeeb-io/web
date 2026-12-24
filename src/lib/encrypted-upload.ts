@@ -215,6 +215,8 @@ async function uploadFileWith(
   signal?: AbortSignal,
   options: EncryptedUploadOptions = {},
 ): Promise<DriveFile> {
+  // Whose upload this is: the record that lets it be picked up again is only for them.
+  const userId = expectedUserHeaders()['X-Beebeeb-Expected-User']
   // SF-0002: a repaired read-only row is never replaced or given a new
   // version. A NEW upload (fresh id) is unaffected: only a marked id throws.
   assertOwnerRepairWritable(fileId)
@@ -540,7 +542,7 @@ async function uploadFileWith(
     // Caller explicitly wants to resume this file ID
     serverFileId = resumeFileId
     fingerprint = await computeFingerprint(file)
-    const existing = await findByFingerprint(fingerprint)
+    const existing = await findByFingerprint(fingerprint, userId)
     const record = existing?.fileId === resumeFileId ? existing : null
     const plan = record ? await planStoredSession(record) : null
     if (record && plan && plan.kind !== 'resume') {
@@ -581,7 +583,7 @@ async function uploadFileWith(
   } else {
     // Check IndexedDB for a matching fingerprint
     fingerprint = await computeFingerprint(file)
-    const existing = await findByFingerprint(fingerprint)
+    const existing = await findByFingerprint(fingerprint, userId)
 
     if (
       existing &&
@@ -720,6 +722,7 @@ async function uploadFileWith(
   async function persistResumeState(): Promise<void> {
     const pin = pinForCurrentFile()
     await saveUploadState({
+      userId,
       fingerprint,
       fileId: serverFileId,
       fileName: file.name,

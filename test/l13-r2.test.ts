@@ -749,14 +749,13 @@ describe('R4-5: the Drive banner says why a row check failed and keeps the recor
 
   test('drive.tsx: a failed row check keeps the record, puts it back on the paused banner, and says why', () => {
     const text = source('pages/drive/use-drive-uploads.ts')
-    const start = text.indexOf('async function handleResumeFile(')
+    const start = text.indexOf('async function resumePausedUpload(')
     expect(start).toBeGreaterThan(-1)
     const body = text.slice(start, text.indexOf('const { browse: browseResume', start))
-    const check = body.slice(body.indexOf('await planResume('))
-    const handler = check.slice(check.indexOf('} catch (err) {'), check.indexOf('continue'))
-    // The plan has its own catch: the row check's failure is not a "Resume failed" loop.
-    expect(handler).toContain('pausedRowCheckFailedMessage(err)')
-    expect(handler).toContain('setPausedUploads(')
+    expect(body.slice(body.indexOf('const putBack ='), body.indexOf('let memberUpload'))).toContain('setPausedUploads(')
+    const check = body.slice(body.indexOf('await lookupOwnRow('))
+    const handler = check.slice(check.indexOf('} catch (err) {'), check.indexOf("row = { state: 'gone' }"))
+    expect(handler).toContain('putBack(pausedRowCheckFailedMessage(err))')
     // The record is not deleted on a check that could not answer.
     expect(handler).not.toContain('removeUploadState')
   })
@@ -888,17 +887,17 @@ describe('F7: a paused upload into a folder shared with this user carries that f
 
   test('drive.tsx: the banner resolves the parent\'s context before uploading, passes it, and a failure keeps the record', () => {
     const text = source('pages/drive/use-drive-uploads.ts')
-    const start = text.indexOf('async function handleResumeFile(')
+    const start = text.indexOf('async function resumePausedUpload(')
     const body = text.slice(start, text.indexOf('const { browse: browseResume', start))
     const resolveAt = body.indexOf('resolveParentUploadContext(')
-    const uploadAt = body.indexOf('await encryptedUpload(')
+    const uploadAt = body.indexOf('await doEncryptedUpload(')
     expect(resolveAt).toBeGreaterThan(-1)
     expect(resolveAt).toBeLessThan(uploadAt)
     // The context is what reaches encryptedUpload's sharedFolderContext slot.
-    expect(body.slice(uploadAt, uploadAt + 2500)).toContain('sharedFolderContext')
+    const run = text.slice(text.indexOf('async function doEncryptedUpload('))
+    expect(run.slice(0, run.indexOf('} catch (err) {'))).toContain('parent?.context, abortController.signal')
     const handler = body.slice(resolveAt, uploadAt)
-    expect(handler).toContain('sharedParentFailureMessage(err)')
-    expect(handler).toContain('setPausedUploads(')
+    expect(handler).toContain('putBack(sharedParentFailureMessage(err))')
     expect(handler).not.toContain('removeUploadState')
   })
 })

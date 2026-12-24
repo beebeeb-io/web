@@ -228,7 +228,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     }
 
     for (const file of selectedFiles) {
-      const match = await findByFingerprint(await computeFingerprint(file))
+      const match = await findByFingerprint(await computeFingerprint(file), getResidentUserId())
       if (!match) {
         showToast({
           icon: 'upload',
