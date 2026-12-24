@@ -1,7 +1,7 @@
 {
   "name": "beebeeb-wasm-account",
   "type": "module",
-  "description": "Core's WASM for account.beebeeb.io only (WasmAccountKey, WasmSignIn, WasmApproval), built from core account-signin/integ. Drive keeps packages/beebeeb-wasm until it is ported to core main's content API.",
+  "description": "built from core, see VENDORED.json",
   "version": "0.1.0",
   "files": [
     "beebeeb_account_wasm_bg.wasm",

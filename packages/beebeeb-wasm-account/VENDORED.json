@@ -1,10 +1,9 @@
 {
-  "note": "wasm-pack build beebeeb-wasm --target web at core_sha, files renamed beebeeb_wasm* -> beebeeb_account_wasm* (and the two names inside beebeeb_account_wasm.js: the ts-self-types path and the .wasm URL) so the account build emits a second, distinctly named wasm and gen-wasm-sri.mjs keeps hashing Drive's crypto-worker wasm. Imported only by src/account/key.ts and passkey.ts. Why a second package: core main since 8b5d5f9 (content decryptors take the decrypted metadata + version commitment) and WRITE_FORMAT = V2 is not ported in Drive; packages/beebeeb-wasm stays on core 7f67353 until it is. Built at core suite/integ 0b55fb97 with P28's beebeeb-wasm change (suite/web-keys 6267c8f2, not yet merged into suite/integ) applied, so WasmAccountKey has recoveryCheck, sharingPublicKey, toPasskeyCopy and productKeys; rebuild when P28 reaches suite/integ.",
+  "note": "Built with `wasm-pack build beebeeb-wasm --target web` from core 0b55fb97 plus the beebeeb-wasm change of 3926633 (WasmAccountKey.productKeys, recoveryCheck, sharingPublicKey, toPasskeyCopy). Files renamed beebeeb_wasm* -> beebeeb_account_wasm* (and the ts-self-types path and .wasm URL inside beebeeb_account_wasm.js) so the account page's wasm loads under its own name. Imported only by src/account/key.ts and src/account/passkey.ts.",
   "core_repo": "github.com/beebeeb-io/core",
   "core_branch": "suite/integ",
   "core_sha": "0b55fb97",
   "wasm_sha256": "5a81845fa333395c45be2f25a0daf123082c8d730afd706ba7aed01db1655a9b",
   "wasm_pack": "0.14.0",
-  "p28_sha": "6267c8f2",
   "built_at": "2026-12-24"
 }
