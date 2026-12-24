@@ -58,17 +58,17 @@ export async function readMe(http: Http): Promise<MeAnswer> {
   return { kind: 'error' }
 }
 
-/** The person's name from `GET /api/v1/me/profile`: a display name, else a username; null when none. */
-export async function readName(http: Http): Promise<string | null> {
+/** The person's name from `GET /api/v1/me/profile`: a display name, else a username; null when none, `known` without an answer. */
+export async function readName(http: Http, known: string | null): Promise<string | null> {
   let res: Response
   try {
     res = await http.bare('/api/v1/me/profile', { method: 'GET', credentials: 'include', cache: 'no-store' }, null)
   } catch {
-    return null
+    return known
   }
-  if (!res.ok) return null
+  if (!res.ok) return known
   const body = await readJson(res)
-  if (!body) return null
+  if (!body) return known
   const display = typeof body.display_name === 'string' ? body.display_name.trim() : ''
   if (display) return display
   const username = typeof body.username === 'string' ? body.username.trim() : ''
@@ -76,18 +76,33 @@ export async function readName(http: Http): Promise<string | null> {
 }
 
 /** The standing: `frozen_at` from `/auth/me` and a scheduled deletion. */
-export async function readStanding(http: Http, frozenAt: string | null): Promise<AccountStanding> {
-  let deletedAfter: string | null = null
+export async function readStanding(http: Http, frozenAt: string | null, known: string | null): Promise<AccountStanding> {
+  let deletedAfter = known
   try {
     const res = await http.bare('/api/v1/auth/account/deletion', { method: 'GET', credentials: 'include', cache: 'no-store' }, null)
     if (res.ok) {
       const body = await readJson(res)
-      if (body && body.state === 'scheduled' && typeof body.shred_after === 'string') deletedAfter = body.shred_after
+      if (body) deletedAfter = body.state === 'scheduled' && typeof body.shred_after === 'string' ? body.shred_after : null
     }
   } catch {
-    // no answer: the frozen part stands
+    // no answer: what was known stands
   }
   return { frozen: frozenAt !== null, deletedAfter }
+}
+
+export type Bare = (path: string, init: RequestInit) => Promise<Response>
+/** Payment is missing: reading works, writing does not. Null without an answer. Can be slow: never wait for it before opening. */
+export async function readUnpaid(bare: Bare, userId: string): Promise<boolean | null> {
+  try {
+    const res = await bare('/api/v1/billing/subscription', {
+      method: 'GET', credentials: 'include', headers: { 'X-Beebeeb-Expected-User': userId },
+    })
+    const body = res.ok ? await readJson(res) : null
+    if (!body) return null
+    return ['read_only', 'suspended', 'terminated'].includes(String(body.billing_state)) || body.account_state === 'lapsed'
+  } catch {
+    return null
+  }
 }
 
 function initialsOf(name: string | null, email: string): string {
@@ -183,11 +198,18 @@ export interface ForgetPlace {
   remove(key: string): void
 }
 
+/** The accounts `onForget` still has to clear, with a space between them. */
+export const pendingForget = (place: ForgetPlace): string[] => (place.read(place.forgetKey) ?? '').split(' ').filter(Boolean)
+const writePending = (place: ForgetPlace, ids: string[]): void =>
+  ids.length ? place.write(place.forgetKey, ids.join(' ')) : place.remove(place.forgetKey)
+const addPending = (place: ForgetPlace, id: string): void => writePending(place, [...pendingForget(place).filter((x) => x !== id), id])
+export const dropPending = (place: ForgetPlace, id: string): void => writePending(place, pendingForget(place).filter((x) => x !== id))
+
 export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean> {
   const body = async (): Promise<boolean> => {
     const run = place.run
     if (!run) {
-      place.remove(place.forgetKey)
+      dropPending(place, userId)
       if (place.read(place.userKey) === userId) place.remove(place.userKey)
       return true
     }
@@ -200,12 +222,12 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
         ok = false
       }
       if (ok) {
-        place.remove(place.forgetKey)
+        dropPending(place, userId)
         if (place.read(place.userKey) === userId) place.remove(place.userKey)
         return true
       }
     }
-    place.write(place.forgetKey, userId)
+    addPending(place, userId)
     return false
   }
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
@@ -219,12 +241,17 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
     } catch {
       return body()
     }
-    if (result === null) place.write(place.forgetKey, userId)
+    if (result === null) addPending(place, userId)
     return result ?? false
   })()
 }
 
 // ── What an answer of the server does to the state ─────────────────────
+
+/** The server left it when somebody signed out in one of our web apps here. */
+export const hasSignedOutCookie = (): boolean => {
+  try { return typeof document !== 'undefined' && document.cookie.split(/;\s*/).includes('bb_signed_out=1') } catch { return false }
+}
 
 export type LossRow = 'device_revoked' | 'signed_out_cookie' | 'unauthorized' | 'suspended' | 'deleted'
 
@@ -242,12 +269,15 @@ export interface LossDeps {
 /** The rows of "What an answer of the server does": the keys leave the browser at once. */
 export async function applyLoss(row: LossRow, deps: LossDeps): Promise<void> {
   deps.closeKeys()
+  const cleared = deps.clearStored()
   if (row === 'suspended') {
     deps.signedOut('account-suspended')
+    await cleared
     return
   }
   if (row === 'unauthorized') {
     deps.signedOut('session-ended')
+    await cleared
     return
   }
   const id = deps.userId
@@ -255,7 +285,7 @@ export async function applyLoss(row: LossRow, deps: LossDeps): Promise<void> {
     deps.loading()
     await deps.forget(id)
   }
-  await deps.clearStored()
+  await cleared
   deps.dropUser()
   const notice: SignedOutNotice | undefined =
     row === 'device_revoked' ? 'signed-out-elsewhere' : row === 'deleted' ? 'account-deleted' : undefined
@@ -283,7 +313,7 @@ export interface RefusalDeps {
   loss(row: LossRow): Promise<void>
   /** `GET /auth/me` of the cookie, one call of its own. */
   check(): Promise<MeAnswer>
-  settle(me: Me, restore: boolean): Promise<void>
+  settle(me: Me): Promise<void>
   closeKeys(): void
   /** No session of this app was known here. */
   hadUser(): boolean
@@ -302,23 +332,13 @@ export function makeRefusalHandler(deps: RefusalDeps): (why: Refusal) => Promise
   const run = async (why: Refusal): Promise<void> => {
     if (why === 'account_suspended') return deps.loss('suspended')
     if (why === 'account_deleted') return deps.loss('deleted')
-    if (why === 'account_mismatch') {
-      deps.closeKeys()
-      const ans = await deps.check()
-      if (ans.kind === 'ok') return deps.settle(ans.me, false)
-      if (ans.kind === 'refused') return now(ans.why)
-      return
-    }
-    // 401: one GET /auth/me decides before anything is cleared
+    // 401 and 409: one GET /auth/me decides before anything is cleared
     const ans = await deps.check()
-    if (ans.kind === 'ok') return deps.settle(ans.me, true)
+    if (ans.kind === 'ok') return deps.settle(ans.me)
     if (ans.kind === 'refused') return now(ans.why)
     if (ans.kind === 'error') return
     if (why === 'device_revoked') return deps.loss('device_revoked')
-    const hasCookie = (() => {
-      try { return typeof document !== 'undefined' && document.cookie.split(/;\s*/).includes('bb_signed_out=1') } catch { return false }
-    })()
-    if (hasCookie) return deps.loss('signed_out_cookie')
+    if (hasSignedOutCookie()) return deps.loss('signed_out_cookie')
     if (deps.hadUser()) return deps.loss('unauthorized')
     deps.closeKeys()
     deps.signedOutHere()

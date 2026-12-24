@@ -14,6 +14,8 @@ export interface Sheets {
   askOldMasterKey(question: OldMasterKeyQuestion): Promise<boolean>
   /** The gate calls it when it mounts, and the function it gives when it goes: open questions end with null or false then. */
   mounted(): () => void
+  /** The account they were asked for is gone: open questions end with null or false. */
+  end(): void
 }
 
 export function createSheets(): Sheets {
@@ -30,7 +32,14 @@ export function createSheets(): Sheets {
     queue = queue.filter((s) => s !== sheet)
     changed()
   }
+  const end = () => {
+    for (const sheet of queue) {
+      if (sheet.kind === 'confirm') sheet.done(null)
+      else sheet.done(false)
+    }
+  }
   return {
+    end,
     get current() {
       return queue[0] ?? null
     },
@@ -60,11 +69,7 @@ export function createSheets(): Sheets {
       mounts += 1
       return () => {
         mounts -= 1
-        if (mounts > 0) return
-        for (const sheet of queue) {
-          if (sheet.kind === 'confirm') sheet.done(null)
-          else sheet.done(false)
-        }
+        if (mounts === 0) end()
       }
     },
   }

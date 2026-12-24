@@ -5,6 +5,7 @@ import type { Http, Inside, Refusal } from './inner'
 
 const DEFAULT_TIMEOUT_MS = 60_000
 const DEFAULT_MAX_ANSWER_BYTES = 32 * 1024 * 1024
+const BARE_TIMEOUT_MS = 20_000
 const RETRY_DELAY_MS = 800
 const NO_ANSWER = 'Could not reach the server. Check your connection and try again.'
 
@@ -92,10 +93,6 @@ const wait = (ms: number, signal?: AbortSignal): Promise<void> =>
     signal?.addEventListener('abort', abort, { once: true })
   })
 
-/** A confirmation asks for the password: its 401 means "wrong password", not "this session ended". */
-const CONFIRM_PATH = /^\/api\/v1\/auth\/confirm(?:-opaque-start|-opaque-finish)?$/
-const isConfirmPath = (path: string): boolean => CONFIRM_PATH.test(path)
-
 export function createHttp(inside: Inside): Http {
   const base = inside.server.apiOrigin.replace(/\/+$/, '')
   const clientId = `${inside.product.id}-web`
@@ -112,10 +109,10 @@ export function createHttp(inside: Inside): Http {
     headers.set('Accept', 'application/json')
     headers.set('X-Beebeeb-Client', clientId)
     headers.set('X-Beebeeb-Client-Version', version)
-    if (bearer === undefined || bearer === null) {
+    if (bearer === undefined) {
       const userId = inside.userId()
       if (userId !== null) headers.set('X-Beebeeb-Expected-User', userId)
-    } else {
+    } else if (bearer !== null) {
       headers.set('Authorization', `Bearer ${bearer}`)
     }
     if (extra) {
@@ -306,7 +303,7 @@ export function createHttp(inside: Inside): Http {
     } else {
       res = await attempt()
     }
-    if (!isConfirmPath(path) && (res.status === 401 || res.status === 403 || res.status === 409)) {
+    if (res.status === 401 || res.status === 403 || res.status === 409) {
       const bytes = await readBounded(res, DEFAULT_MAX_ANSWER_BYTES)
       const why = refusalOf(res.status, bytes)
       if (why !== null) await inside.refused(why)
@@ -318,15 +315,35 @@ export function createHttp(inside: Inside): Http {
     return res
   }
 
+  // No `X-Beebeeb-Expected-User` here: these calls ask who is signed in, or run while that changes. A caller that means one account says so.
   const bare = async (path: string, init: RequestInit, token: string | null): Promise<Response> => {
     const url = guarded(path, true)
-    return fetch(url, {
-      ...init,
-      headers: baseHeaders(init.headers, token),
-      credentials: init.credentials ?? 'omit',
-      cache: 'no-store',
-      redirect: 'error',
-    })
+    const controller = new AbortController()
+    let timedOut = false
+    const timer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, BARE_TIMEOUT_MS)
+    const signal = init.signal ?? undefined
+    const onAbort = () => controller.abort()
+    if (signal?.aborted) controller.abort()
+    signal?.addEventListener('abort', onAbort, { once: true })
+    try {
+      return await fetch(url, {
+        ...init,
+        headers: baseHeaders(init.headers, token),
+        credentials: init.credentials ?? 'omit',
+        cache: 'no-store',
+        redirect: 'error',
+        signal: controller.signal,
+      })
+    } catch (error) {
+      if (timedOut) throw new ApiError(NO_ANSWER, 0)
+      throw error
+    } finally {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    }
   }
 
   const liveUrl = `${base.replace(/^http/i, 'ws')}/api/v1/live`

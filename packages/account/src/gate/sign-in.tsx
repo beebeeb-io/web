@@ -1,7 +1,7 @@
 // The screens of the gate: the sign-in screen, the locked one, and the one for another account that is signed in.
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { BBButton, BBLogo, Icon } from '@beebeeb/shared'
+import { ApiError, BBButton, BBLogo, Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { Note } from '../pages/parts'
 import type { AccountClient, AccountProfile, SignedOutNotice, SignInEnd } from '../types'
@@ -128,15 +128,15 @@ export function AfterSignInFailedScreen({ account, onRetry }: { account: Account
 /** "Sign in" goes to the account page in this tab and comes back here. */
 function useRedirect(account: AccountClient) {
   const [redirecting, setRedirecting] = useState(false)
-  const [failed, setFailed] = useState(false)
+  const [failed, setFailed] = useState<SignInEnd | null>(null)
   const go = useCallback(async () => {
     if (redirecting) return
     setRedirecting(true)
-    setFailed(false)
+    setFailed(null)
     try {
       await account.signIn()
-    } catch {
-      setFailed(true)
+    } catch (e) {
+      setFailed(e instanceof ApiError && e.status === 0 ? 'offline' : 'failed')
     } finally {
       setRedirecting(false)
     }
@@ -170,7 +170,7 @@ export function SignInScreen({
   const host = hostOf(account)
   const { product } = account
   const sentence = notice && notice !== 'other-account' ? noticeText(notice, product.name) : null
-  const reason = failed ? 'failed' : ended
+  const reason = failed ?? ended
   const reasonSentence = reason ? endedText(reason, product.name) : null
 
   return (
@@ -205,14 +205,17 @@ export function SignInScreen({
 export function LockedScreen({
   account,
   profile,
+  ended,
   onAnother,
 }: {
   account: AccountClient
   profile: AccountProfile
+  ended?: SignInEnd | null
   onAnother: () => void
 }) {
   const { redirecting, failed, go } = useRedirect(account)
   const host = hostOf(account)
+  const reason = failed ?? ended
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -222,8 +225,8 @@ export function LockedScreen({
     setError(null)
     try {
       await account.signOut()
-    } catch {
-      setError('Connect to sign out. Nothing was changed.')
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 0 ? 'Connect to sign out. Nothing was changed.' : 'Could not sign out. Try again.')
     } finally {
       setBusy(false)
     }
@@ -233,9 +236,9 @@ export function LockedScreen({
     <AuthLayout account={account}>
       <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">You are signed in as {profile.label}</h1>
       <p className="text-[15px] text-ink-2 mb-7">Sign in again to open {account.product.name} in this browser.</p>
-      {failed && (
+      {reason && (
         <div className="mb-4">
-          <Note kind="error">{endedText('failed', account.product.name)}</Note>
+          <Note kind="error">{endedText(reason, account.product.name)}</Note>
         </div>
       )}
       {error && (
@@ -287,8 +290,8 @@ export function OtherAccountScreen({ account, profile }: { account: AccountClien
     setError(null)
     try {
       await account.signOut()
-    } catch {
-      setError('Connect to sign out. Nothing was changed.')
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 0 ? 'Connect to sign out. Nothing was changed.' : 'Could not sign out. Try again.')
     } finally {
       setBusy(false)
     }

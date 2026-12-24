@@ -293,7 +293,12 @@ export async function finishTrip(inside: Inside, callbackUrl: string, http: Http
   }
   clearTrips(inside.product.id)
   if (!trip || !seal || !/^[0-9a-f]{64}$/.test(seal)) return { kind: 'ended', reason: 'lost' }
-  const core = await inside.core()
+  let core: Awaited<ReturnType<Inside['core']>>
+  try {
+    core = await inside.core()
+  } catch {
+    return { kind: 'ended', reason: 'failed' }
+  }
   let si: CoreSignIn
   const sealKey = fromHex(seal)
   try {
