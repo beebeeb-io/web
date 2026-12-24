@@ -60,6 +60,11 @@ export function measuredRows(f: RequestFacts) {
   ]
 }
 
+/** A Station's request: keyless (via none) and carrying its four check words. Nothing else shows Station words. */
+export function isStationFacts(f: RequestFacts): boolean {
+  return f.via === 'none' && Array.isArray(f.check_words) && f.check_words.length === 4
+}
+
 export function ReviewCard({
   facts,
   error,
@@ -125,7 +130,7 @@ export function withScopes<T extends { body?: unknown }>(req: T, scopes: string[
   return { ...req, body: { ...((req.body as object | undefined) ?? {}), scopes } }
 }
 
-/** A Station asks for no keys (AS-08): compare the check words, name it, connect. */
+/** A Station asks for no keys (AS-08): check its name and words, name it, connect. */
 export function StationCard({
   facts,
   onConnect,
@@ -141,9 +146,13 @@ export function StationCard({
   const words = facts.check_words ?? []
   const [off, setOff] = useState<Record<string, boolean>>({})
   return (
-    <AuthShell wide title="Connect this Station to your account?" subtitle="It gets no keys. It cannot open your files, your passwords or your notes.">
-      <div className="rounded-md border border-line bg-paper-2 px-3.5 py-3 mb-5">
-        <h3 className="text-[14px] font-medium text-ink">Compare the check words</h3>
+    <AuthShell wide title="Is this a Station of yours?" subtitle="It gets no keys. It cannot open your files, your passwords or your notes.">
+      <div data-testid="station-review" className="rounded-md border border-line bg-paper-2 px-3.5 py-3 mb-5">
+        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+          <span className="text-[12px] uppercase tracking-wide text-ink-3">Station</span>
+          <span data-testid="station-name" className="text-[15px] font-medium text-ink">{facts.device_name}</span>
+        </div>
+        <h3 className="text-[14px] font-medium text-ink mt-3">Check words</h3>
         <p className="text-[13px] text-ink-3 mt-0.5">The Station shows the same four. If they differ, stop.</p>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-8 gap-y-1 mt-3 font-mono text-[20px] text-ink" aria-label="Check words">
           {words.map((w, i) => (
@@ -189,8 +198,8 @@ export function StationCard({
         )}
       </div>
       <div className="grid grid-cols-2 gap-3 mt-5">
-        <BBButton type="button" size="lg" onClick={onDiffer}>They differ</BBButton>
-        <BBButton type="button" variant="amber" size="lg" onClick={() => onConnect(name, chosenScopes(facts.scopes, off))}>The words match, connect</BBButton>
+        <BBButton type="button" size="lg" data-testid="station-differ" onClick={onDiffer}>They differ: stop</BBButton>
+        <BBButton type="button" variant="amber" size="lg" data-testid="station-mine" onClick={() => onConnect(name, chosenScopes(facts.scopes, off))}>Yes, it is mine</BBButton>
       </div>
       {onOther && <TextAction onClick={onOther}>Type another code</TextAction>}
     </AuthShell>
@@ -203,6 +212,8 @@ export function ResultCard({
   facts,
   scopes,
   onAgain,
+  onRetry,
+  retryLabel,
   devicesHref = withClient('/sessions'),
 }: {
   kind: 'approved' | EndCode
@@ -210,6 +221,9 @@ export function ResultCard({
   /** The scopes a Station was given (shown after approval). */
   scopes?: string[] | null
   onAgain: () => void
+  /** A refused request whose refusal did not reach the server: offer the same answer again. */
+  onRetry?: () => void
+  retryLabel?: string
   devicesHref?: string
 }) {
   if (kind === 'approved') {
@@ -256,10 +270,38 @@ export function ResultCard({
       </AuthShell>
     )
   }
+  if (kind === 'product_off') {
+    return (
+      <AuthShell title="That app is not available" subtitle="Nothing was signed in.">
+        <div data-testid="signin-refused" className="mb-5"><Notice tone="neutral" icon="info">Beebeeb is not on for that app for your account. You can close this window.</Notice></div>
+        <TextAction href={devicesHref}>Back to Devices</TextAction>
+      </AuthShell>
+    )
+  }
+  if (kind === 'already_handled') {
+    return (
+      <AuthShell title="This request was already handled" subtitle="Nothing was changed here.">
+        <div data-testid="signin-refused" className="mb-5"><Notice tone="neutral" icon="info">Someone answered this request already, or it has ended. Check the other device for a fresh code.</Notice></div>
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
+        <TextAction href={devicesHref}>Back to Devices</TextAction>
+      </AuthShell>
+    )
+  }
   return (
     <AuthShell title="That did not work" subtitle="Nothing was signed in.">
-      <div data-testid="signin-refused" className="mb-5"><Notice tone="red" icon="shield">The request could not be finished. Ask for a new code on the other device.</Notice></div>
-      <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
+      <div data-testid="signin-refused" className="mb-5">
+        <Notice tone="red" icon="shield">
+          {onRetry ? 'The request could not be finished. Try again in a moment.' : 'The request could not be finished. Ask for a new code on the other device.'}
+        </Notice>
+      </div>
+      {onRetry && (
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onRetry}>{retryLabel ?? 'Try again'}</BBButton>
+      )}
+      {onRetry ? (
+        <TextAction onClick={onAgain}>Type a new code</TextAction>
+      ) : (
+        <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={onAgain}>Type a new code</BBButton>
+      )}
       <TextAction href={devicesHref}>Back to Devices</TextAction>
     </AuthShell>
   )

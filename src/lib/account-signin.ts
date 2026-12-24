@@ -118,7 +118,9 @@ export function describeBrowser(ua: string = typeof navigator === 'undefined' ? 
 
 function newSignIn(core: typeof import('beebeeb-wasm-account'), redirect: boolean): WasmSignIn {
   const version = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0'
-  return new core.WasmSignIn(DRIVE_CLIENT_ID, describeBrowser(), 'web', version, redirect ? `${window.location.origin}${SIGNIN_RETURN_PATH}` : null)
+  // Sixth argument: the account page's address on this machine, for testing only; never in production.
+  const accountOrigin = import.meta.env.PROD ? null : accountPageUrl()
+  return new core.WasmSignIn(DRIVE_CLIENT_ID, describeBrowser(), 'web', version, redirect ? `${window.location.origin}${SIGNIN_RETURN_PATH}` : null, accountOrigin)
 }
 
 interface Shown {
@@ -173,37 +175,57 @@ export async function finishRedirectSignIn(callbackUrl: string, signal?: AbortSi
   const blob = ss()?.getItem(BLOB_KEY) ?? null
   const seal = ls()?.getItem(SEAL_KEY) ?? null
   const next = ss()?.getItem(NEXT_KEY) ?? null
-  clearTrip()
-  if (!blob || !seal || !/^[0-9a-f]{64}$/.test(seal)) return { kind: 'ended', reason: 'lost' }
+  if (!blob || !seal || !/^[0-9a-f]{64}$/.test(seal)) {
+    clearTrip()
+    return { kind: 'ended', reason: 'lost' }
+  }
   const core = await loadAccountCore()
   let si: WasmSignIn
   try {
     si = core.WasmSignIn.resume(blob, fromHex(seal))
   } catch {
+    clearTrip()
     return { kind: 'ended', reason: 'lost' }
   }
   try {
     let step: Step
+    let accepted = false
     try {
+      // Core checks that the address is this sign-in's own callback; only its acceptance ends the
+      // saved trip (point 6: an address that is not ours must not throw the sign-in away).
       const req = si.finishRedirect(callbackUrl) as WireRequest
+      accepted = true
       const res = await send(req, signal)
       step = si.onToken(res.status, res.text, res.retryAfter) as Step
     } catch (err) {
-      // A callback that is not this sign-in's, or a denial the account page reported.
-      return { kind: 'ended', reason: /denied/.test(String((err as Error)?.message)) ? 'denied' : 'failed' }
+      const msg = String((err as Error)?.message ?? err)
+      if (!accepted) {
+        // Not this sign-in's callback: keep what was saved and only report it.
+        return { kind: 'ended', reason: /denied/.test(msg) ? 'denied' : 'failed' }
+      }
+      // Core accepted the address and answered, or the answer could not be read: the trip is over.
+      clearTrip()
+      return { kind: 'ended', reason: /denied/.test(msg) ? 'denied' : 'failed' }
     }
+    // Core accepted the callback and produced a step: the saved trip has done its work.
+    clearTrip()
     if (step.kind === 'done') return finishDone(si, step, next)
-    if (step.kind === 'ended') return { kind: 'ended', reason: step.reason }
+    if (step.kind === 'ended') return { kind: 'ended', reason: mapEnded(step.reason) }
     return { kind: 'ended', reason: 'failed' }
   } finally {
     si.free()
   }
 }
 
+function mapEnded(reason: string): 'denied' | 'wrong_code' | 'expired' | 'failed' {
+  if (reason === 'denied' || reason === 'wrong_code' || reason === 'expired') return reason
+  return 'failed'
+}
+
 type Step =
   | { kind: 'waiting'; secs: number }
   | { kind: 'done'; sessionToken?: string; sessionId: string; accountId: string; email: string }
-  | { kind: 'ended'; reason: 'denied' | 'wrong_code' | 'expired' | 'failed' }
+  | { kind: 'ended'; reason: 'denied' | 'wrong_code' | 'product_off' | 'expired' | 'failed' | 'already_handled' }
 
 async function finishDone(si: WasmSignIn, step: Extract<Step, { kind: 'done' }>, next: string | null): Promise<ReturnResult> {
   // The key the sign-in brought is freed at once: Drive opens its vault in the app.
@@ -262,7 +284,7 @@ export async function beginAnotherDevice(signal: AbortSignal): Promise<{ qrText:
         const step = si.onToken(res.status, res.text, res.retryAfter) as Step
         if (step.kind === 'waiting') continue
         if (step.kind === 'done') return await finishDone(si, step, null)
-        return { kind: 'ended', reason: step.reason }
+        return { kind: 'ended', reason: mapEnded(step.reason) }
       }
     } finally {
       si.free()

@@ -1,7 +1,7 @@
 // Plumbing the account pages share: send a core request over HTTP, drive core's approval flow.
 // Core builds every request (WasmSignIn, WasmApproval) and reads every answer; this file only sends.
 // Never log a request's form or body, a code, a QR text, a token or a callback address.
-import type { WasmApproval } from 'beebeeb-wasm-account'
+import type { WasmAccountKey, WasmApproval } from 'beebeeb-wasm-account'
 import { API_URL } from '../api'
 
 /** What core's wasm hands out for a request (beebeeb-wasm account_signin.rs, RequestJs). */
@@ -19,6 +19,14 @@ export interface WireResponse {
   status: number
   text: string
   retryAfter: number | null
+}
+
+/** The server refused the request because this session must prove the account key first. */
+export class SessionLockedError extends Error {
+  constructor() {
+    super('session_locked')
+    this.name = 'SessionLockedError'
+  }
 }
 
 /**
@@ -58,12 +66,12 @@ export interface RequestFacts {
   redirect: boolean
 }
 
-export type EndCode = 'denied' | 'wrong_code' | 'expired' | 'failed'
+export type EndCode = 'denied' | 'wrong_code' | 'product_off' | 'expired' | 'failed' | 'already_handled'
 
 export type Outcome =
   | { kind: 'review'; facts: RequestFacts }
   | { kind: 'approved'; redirectTo?: string }
-  | { kind: 'ended'; reason: EndCode }
+  | { kind: 'ended'; reason: EndCode; redirectTo?: string }
 
 interface StepJs {
   kind: 'send' | 'wait_for_device' | 'review' | 'approved' | 'ended'
@@ -83,21 +91,90 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     })
   })
 
+const isAbort = (err: unknown) => err instanceof DOMException && err.name === 'AbortError'
+
+/** Errors after which the approval can be polled again while a typed code is being checked. */
+function retryableWhileChecking(code: string): boolean {
+  return ![
+    'already_handled',
+    'expired',
+    'denied',
+    'wrong_code',
+    'protocol',
+    'invalid_input',
+    'wrong_state',
+    'request_not_found',
+    'account_key_expired',
+    'session_locked',
+    'invalid_credentials',
+    'key_binding_missing',
+  ].includes(code)
+}
+
+const MAX_POLL_RETRIES = 6
+
 /**
  * Send `first`, hand each answer to core and follow what it says to send next, until core has a
  * review to show, the request is approved, or it ended. Throws core's error code (a JsError
  * message such as "rate_limited:480" or "already_handled") or a network error.
+ *
+ * While a typed code is checked (after the look-up answered), an error polls core again rather than
+ * asking for a new approval: once the look-up answered, that code is used up and a new `fromTyped`
+ * would be wrong. `retryCheck` is off for the approve and deny requests that follow a review.
  */
-export async function driveApproval(approval: WasmApproval, first: WireRequest, signal?: AbortSignal): Promise<Outcome> {
+export async function driveApproval(
+  approval: WasmApproval,
+  first: WireRequest,
+  signal?: AbortSignal,
+  opts?: { retryCheck?: boolean },
+): Promise<Outcome> {
+  const retryCheck = opts?.retryCheck ?? true
   let req: WireRequest = first
+  let checking = false
+  let retries = 0
+  const canRetry = () => retryCheck && checking && retries < MAX_POLL_RETRIES
+  const pollAgain = async (waitMs: number, original: unknown) => {
+    retries++
+    await sleep(waitMs, signal)
+    try {
+      req = approval.poll() as WireRequest
+    } catch {
+      throw original
+    }
+  }
   for (let guard = 0; guard < 600; guard++) {
-    const res = await sendWire(req, signal)
-    const step = approval.onResponse(res.status, res.text, res.retryAfter) as StepJs
+    let res: WireResponse
+    try {
+      res = await sendWire(req, signal)
+    } catch (err) {
+      if (isAbort(err) || signal?.aborted) throw err
+      if (canRetry()) {
+        await pollAgain(Math.min(1000 * 2 ** (retries - 1), 8000), err)
+        continue
+      }
+      throw err
+    }
+    if (res.status === 403 && /"session_locked"/.test(res.text)) throw new SessionLockedError()
+    let step: StepJs
+    try {
+      step = approval.onResponse(res.status, res.text, res.retryAfter) as StepJs
+    } catch (err) {
+      if (isAbort(err) || signal?.aborted) throw err
+      const { code, retryAfter } = errorCode(err)
+      if (canRetry() && retryableWhileChecking(code)) {
+        const waitMs = retryAfter && retryAfter > 0 ? retryAfter * 1000 : Math.min(1000 * 2 ** (retries - 1), 8000)
+        await pollAgain(waitMs, err)
+        continue
+      }
+      throw err
+    }
     switch (step.kind) {
       case 'send':
+        checking = retryCheck
         req = step.request!
         break
       case 'wait_for_device':
+        checking = retryCheck
         await sleep(Math.max(1, step.secs ?? 2) * 1000, signal)
         req = approval.poll() as WireRequest
         break
@@ -106,7 +183,7 @@ export async function driveApproval(approval: WasmApproval, first: WireRequest, 
       case 'approved':
         return { kind: 'approved', redirectTo: step.redirectTo }
       case 'ended':
-        return { kind: 'ended', reason: step.reason ?? 'failed' }
+        return { kind: 'ended', reason: step.reason ?? 'failed', redirectTo: step.redirectTo }
     }
   }
   return { kind: 'ended', reason: 'failed' }
@@ -133,6 +210,94 @@ export function lookupFailure(code: string, retryAfter?: number): LookupFailure 
   if (code === 'rate_limited') return { kind: 'blocked', minutes: Math.max(1, Math.ceil((retryAfter ?? 600) / 60)) }
   if (code === 'invalid_input') return { kind: 'problem', problem: 'shape' }
   return { kind: 'problem', problem: code === 'network' ? 'network' : 'failed' }
+}
+
+function base64Bytes(text: string): Uint8Array {
+  const norm = text.replace(/-/g, '+').replace(/_/g, '/')
+  const padded = norm + '='.repeat((4 - (norm.length % 4)) % 4)
+  const bin = atob(padded)
+  const out = new Uint8Array(bin.length)
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+  return out
+}
+
+function base64NoPad(bytes: Uint8Array): string {
+  let bin = ''
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
+  return btoa(bin).replace(/=+$/, '')
+}
+
+function uuidBytes(uuid: string): Uint8Array {
+  const hex = uuid.replace(/-/g, '')
+  if (!/^[0-9a-fA-F]{32}$/.test(hex)) throw new Error('protocol')
+  const out = new Uint8Array(16)
+  for (let i = 0; i < 16; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
+  return out
+}
+
+function errorBodyCode(text: string, fallback: string): string {
+  try {
+    const j = JSON.parse(text) as { code?: unknown; error_code?: unknown; error?: unknown }
+    if (typeof j.code === 'string') return j.code
+    if (typeof j.error_code === 'string') return j.error_code
+    if (j.error && typeof j.error === 'object' && typeof (j.error as { code?: unknown }).code === 'string') {
+      return (j.error as { code: string }).code
+    }
+  } catch {
+    // Not JSON: keep the fallback.
+  }
+  return fallback
+}
+
+/**
+ * Finish the key proof of this page's own session (BB_REQUIRE_KEY_PROOF): core's account key
+ * answers the server's challenge; only the request and answer encoding live here. Never logs a
+ * challenge or an answer.
+ */
+export async function proveSessionKey(key: WasmAccountKey, signal?: AbortSignal): Promise<void> {
+  const start = await sendWire(
+    { method: 'POST', path: '/api/v1/auth/key-proof/start', contentType: 'application/json', body: {}, needsSession: true },
+    signal,
+  )
+  if (start.status !== 200) {
+    if (start.status === 429) throw new Error(`rate_limited:${start.retryAfter ?? 60}`)
+    throw new Error(errorBodyCode(start.text, 'key_proof_failed'))
+  }
+  let challenge: { session_id?: unknown; account_id?: unknown; nonce?: unknown; server_public_key?: unknown }
+  try {
+    challenge = JSON.parse(start.text) as typeof challenge
+  } catch {
+    throw new Error('protocol')
+  }
+  if (
+    typeof challenge.session_id !== 'string' ||
+    typeof challenge.account_id !== 'string' ||
+    typeof challenge.nonce !== 'string' ||
+    typeof challenge.server_public_key !== 'string'
+  ) {
+    throw new Error('protocol')
+  }
+  const answer = key.answerSessionKeyProof(
+    base64Bytes(challenge.nonce),
+    base64Bytes(challenge.server_public_key),
+    uuidBytes(challenge.session_id),
+    uuidBytes(challenge.account_id),
+  )
+  const finish = await sendWire(
+    {
+      method: 'POST',
+      path: '/api/v1/auth/key-proof/finish',
+      contentType: 'application/json',
+      body: { response: base64NoPad(answer) },
+      needsSession: true,
+    },
+    signal,
+  )
+  if (finish.status !== 200) {
+    if (finish.status === 429) throw new Error(`rate_limited:${finish.retryAfter ?? 60}`)
+    if (finish.status === 401) throw new Error('invalid_credentials')
+    throw new Error(errorBodyCode(finish.text, 'key_proof_failed'))
+  }
 }
 
 /** "Firefox on macOS", from the browser's own words. A name for the device list, nothing more. */

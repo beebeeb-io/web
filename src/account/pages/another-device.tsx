@@ -14,7 +14,7 @@ import { WEB_DEVICE_KIND, describeBrowser, groupCode, sendWire, type EndCode, ty
 type Phase =
   | { kind: 'starting' }
   | { kind: 'waiting'; qr: string; code: string; endsAt: number }
-  | { kind: 'ended'; qr: string | null; code: string | null; why: 'expired' | 'denied' | 'failed' | 'network' }
+  | { kind: 'ended'; qr: string | null; code: string | null; why: 'expired' | 'denied' | 'product_off' | 'failed' | 'network' | 'wrong_code' }
 
 interface Shown {
   qrText: string
@@ -33,9 +33,10 @@ function mmss(ms: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-const WHY: Record<'expired' | 'denied' | 'failed' | 'network', string> = {
+const WHY: Record<'expired' | 'denied' | 'product_off' | 'failed' | 'network', string> = {
   expired: 'This code expired. Nothing was signed in.',
   denied: 'The other device said no. Nothing was signed in.',
+  product_off: 'Beebeeb is not on for this app for your account. Nothing was signed in.',
   failed: 'That did not work. Nothing was signed in.',
   network: 'Could not reach Beebeeb. Check your connection.',
 }
@@ -70,7 +71,9 @@ export function AnotherDevice({
     let code: string | null = null
     try {
       await ensureKeyWasm()
-      const si = new WasmSignIn('account-web', describeBrowser(), WEB_DEVICE_KIND, typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0', null)
+      // Sixth argument: where the account page is on this machine, for testing only; never in production.
+      const accountOrigin = import.meta.env.PROD ? null : window.location.origin
+      const si = new WasmSignIn('account-web', describeBrowser(), WEB_DEVICE_KIND, typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0', null, accountOrigin)
       try {
         const started = await sendWire(si.start() as WireRequest, ctl.signal)
         const shown = si.onStarted(started.status, started.text, started.retryAfter) as Shown
@@ -101,7 +104,21 @@ export function AnotherDevice({
             void begin()
             return
           }
-          return setPhase({ kind: 'ended', qr, code, why: step.reason === 'denied' ? 'denied' : step.reason === 'expired' ? 'expired' : 'failed' })
+          return setPhase({
+            kind: 'ended',
+            qr,
+            code,
+            why:
+              step.reason === 'denied'
+                ? 'denied'
+                : step.reason === 'expired'
+                  ? 'expired'
+                  : step.reason === 'product_off'
+                    ? 'product_off'
+                    : step.reason === 'already_handled'
+                      ? 'failed'
+                      : 'failed',
+          })
         }
       } finally {
         si.free()
@@ -128,13 +145,14 @@ export function AnotherDevice({
 
   const shown = phase.kind === 'starting' ? null : phase
   const ended = phase.kind === 'ended'
+  const why = phase.kind === 'ended' ? phase.why : null
 
   return (
     <AuthShell title="Sign in with another device" subtitle={subtitle}>
-      {ended && (
+      {ended && why && (
         <div data-testid="signin-refused" className="mb-4">
           <Notice tone="red" icon="clock">
-            {WHY[phase.why]}
+            {WHY[why === 'wrong_code' ? 'failed' : why]}
           </Notice>
         </div>
       )}

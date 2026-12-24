@@ -1,6 +1,6 @@
 // /device: a signed-in person types the code a new device is showing (AS-06 to AS-09d), reviews the
-// request, and approves it. 12 characters for an app or a browser (only 4 are sent; the other 8 key
-// the exchange), 8 for a Station. A code in any link is ignored: only typing counts.
+// request, and approves it. 12 characters for an app or a browser; a Station shows 8 characters.
+// A code in any link is ignored: only typing counts. The code is never kept, logged or put in an address.
 import { type FormEvent, useEffect, useState } from 'react'
 import { WasmApproval } from 'beebeeb-wasm-account'
 import { BBButton, BBInput } from '@beebeeb/shared'
@@ -10,7 +10,7 @@ import { useApprover, type Approver } from './approver'
 import { Notice, TextAction } from './card'
 import { SignInGate } from './gate'
 import { groupCode, lookupFailure } from './flow'
-import { ResultCard, ReviewCard, StationCard } from './review'
+import { ResultCard, ReviewCard, StationCard, isStationFacts } from './review'
 import { SignInFlow } from './sign-in'
 import type { AuthUser } from '@beebeeb/shared'
 
@@ -28,15 +28,23 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   const [wrong, setWrong] = useState(0)
   const [problem, setProblem] = useState<string | null>(null)
   const [blockedMinutes, setBlockedMinutes] = useState<number | null>(null)
+  // An 8-character code asks "Is this a Station?" before anything is sent; Yes sends the look-up.
+  // After Yes the answer stands for this code, so a look-up that failed can be tried again as it is.
+  const [stationOk, setStationOk] = useState(false)
+  const [notStation, setNotStation] = useState(false)
   const s = ap.state
 
-  // A lookup that failed at the code: tell, count, and show the entry again.
+  // A lookup that failed at the code: tell, count, and show the entry again. The code stays in the
+  // box, so Continue (with it) starts a new look-up for the same code; no poll is used for this.
   useEffect(() => {
     if (s.kind === 'ended' && s.atLookup && s.reason === 'expired') {
       setWrong((n) => n + 1)
       setProblem('wrong')
       ap.reset()
+    } else if (s.kind === 'ended' && s.atLookup && s.reason === 'already_handled') {
+      // Keep the handled result on screen.
     } else if (s.kind === 'failed' && s.atLookup) {
+      if (s.code === 'already_handled') return
       const f = lookupFailure(s.code, s.retryAfter)
       if (f.kind === 'wrong') {
         setWrong((n) => n + 1)
@@ -44,8 +52,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       } else if (f.kind === 'blocked') {
         setBlockedMinutes(f.minutes)
         setCode('')
-      }
-      else setProblem(f.problem)
+      } else setProblem(f.problem)
       ap.reset()
     }
   }, [s, ap])
@@ -53,14 +60,46 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   function again() {
     setCode('')
     setProblem(null)
+    setStationOk(false)
+    setNotStation(false)
     ap.reset()
+  }
+
+  function lookUp(typed: string) {
+    setProblem(null)
+    setNotStation(false)
+    void ap.begin(() => WasmApproval.fromTyped(typed))
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (code.length !== 8 && code.length !== 12) return
+    if (blockedMinutes !== null) return
+    if (code.length === 12) {
+      setProblem(null)
+      setNotStation(false)
+      setStationOk(false)
+      await ap.begin(() => WasmApproval.fromTyped(code))
+      return
+    }
+    // 8 characters: "Is this a Station?" comes first; Yes does the look-up, and a retry after a
+    // failed look-up keeps that Yes and sends the same code again.
+    if (code.length === 8) {
+      if (!stationOk) return
+      lookUp(code)
+    }
+  }
+
+  function answerStation(yes: boolean) {
+    if (yes) {
+      setStationOk(true)
+      lookUp(code)
+      return
+    }
+    // No: nothing is sent, and the code is gone from the page and not kept.
+    setCode('')
     setProblem(null)
-    await ap.begin(() => WasmApproval.fromTyped(code))
+    setStationOk(false)
+    setNotStation(true)
   }
 
   if (s.kind === 'need-key') {
@@ -68,8 +107,8 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   }
   if (s.kind === 'confirm-station') return <StationConfirm ap={ap} />
   if (s.kind === 'review') {
-    return s.facts.via === 'none' ? (
-      <StationCard facts={s.facts} onConnect={(name, scopes) => ap.askStationPassword(name, scopes)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
+    return isStationFacts(s.facts) ? (
+      <StationCard facts={s.facts} onConnect={(name, scopes) => ap.askStationPassword(name, scopes ?? undefined)} onDiffer={() => void ap.deny('wrong_code')} onOther={again} />
     ) : (
       <ReviewCard facts={s.facts} error={s.error} onApprove={() => void ap.approve(user.user_id)} onDeny={() => void ap.deny('refused')} onOther={again} />
     )
@@ -83,11 +122,17 @@ function DeviceFlow({ user }: { user: AuthUser }) {
   }
   if (s.kind === 'approved') return <ResultCard kind="approved" facts={s.facts} scopes={s.scopes} onAgain={again} />
   if (s.kind === 'ended') return <ResultCard kind={s.reason} facts={s.facts} onAgain={again} />
-  if (s.kind === 'failed') return <ResultCard kind="failed" facts={null} onAgain={again} />
+  if (s.kind === 'failed') {
+    if (s.deny) {
+      return <ResultCard kind="failed" facts={null} onAgain={again} onRetry={() => void ap.deny(s.deny!)} retryLabel="Refuse again" />
+    }
+    return <ResultCard kind="failed" facts={null} onAgain={again} />
+  }
 
   const lookup = s.kind === 'lookup'
   const left = Math.max(0, TRIES - wrong)
-  const valid = code.length === 8 || code.length === 12
+  const valid = code.length === 12 || (code.length === 8 && stationOk)
+  const showStationQuestion = code.length === 8 && !stationOk && !lookup
   return (
     <AuthShell title="Sign in a new device" subtitle="Type the code the new device is showing.">
       {blockedMinutes !== null && (
@@ -98,6 +143,11 @@ function DeviceFlow({ user }: { user: AuthUser }) {
       {visit.ignoredCode && (
         <Notice tone="amber" icon="info" className="mb-5">{IGNORED_CODE_NOTICE}</Notice>
       )}
+      {notStation && (
+        <Notice tone="amber" icon="info" className="mb-5">
+          An app or a browser shows 12 characters. Nothing was sent.
+        </Notice>
+      )}
       <form onSubmit={(e) => void submit(e)}>
         <BBInput
           id="device-code"
@@ -105,8 +155,11 @@ function DeviceFlow({ user }: { user: AuthUser }) {
           label="Code on the new device"
           value={groupCode(code)}
           onChange={(e) => {
-            setCode(e.currentTarget.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12))
+            const next = e.currentTarget.value.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 12)
+            setCode(next)
             setProblem(null)
+            setNotStation(false)
+            if (next.length !== 8) setStationOk(false)
           }}
           placeholder="XXXX-XXXX-XXXX"
           autoComplete="off"
@@ -114,7 +167,7 @@ function DeviceFlow({ user }: { user: AuthUser }) {
           autoCorrect="off"
           spellCheck={false}
           autoFocus
-          disabled={blockedMinutes !== null}
+          disabled={blockedMinutes !== null || lookup}
           error={
             problem === 'wrong'
               ? `No device is waiting with this code. Check it on the new device and try again. ${left} ${left === 1 ? 'try' : 'tries'} left.`
@@ -129,6 +182,16 @@ function DeviceFlow({ user }: { user: AuthUser }) {
           hint="An app or a browser shows 12 characters. A Station shows 8."
           className={`[&_input]:font-mono [&_input]:text-[18px] [&_input]:tracking-[0.12em] ${blockedMinutes !== null ? '[&>div]:bg-paper-2 [&_input]:opacity-100 [&_input]:cursor-not-allowed' : ''}`}
         />
+        {showStationQuestion && (
+          <div data-testid="station-question" className="mt-4 rounded-md border border-line bg-paper-2 px-3.5 py-3">
+            <h3 className="text-[14px] font-medium text-ink">Is this a Station?</h3>
+            <p className="text-[13px] text-ink-3 mt-0.5">A Station shows 8 characters.</p>
+            <div className="grid grid-cols-2 gap-3 mt-3">
+              <BBButton type="button" size="lg" data-testid="station-no" onClick={() => answerStation(false)}>No</BBButton>
+              <BBButton type="button" variant="amber" size="lg" data-testid="station-yes" onClick={() => answerStation(true)}>Yes</BBButton>
+            </div>
+          </div>
+        )}
         <Notice tone="amber" icon="info" className="mt-4">
           Only type a code from your own device. Did someone send you a code? Don't type it.
         </Notice>
