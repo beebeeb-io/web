@@ -64,13 +64,14 @@ export async function listAccountDevices(account: AccountClient): Promise<Accoun
   return data.devices ?? []
 }
 
-/** Installs from `/api/v1/devices`. A server without it, or an answer that failed, leaves nothing to end here. */
+/** Installs from `/api/v1/devices`. A server before that route (404) leaves nothing to end here; any other failure stands. */
 export async function listInstalls(account: AccountClient): Promise<DeviceInstall[]> {
   try {
     const data = await account.json<{ devices?: DeviceInstall[] }>('/api/v1/devices')
     return data.devices ?? []
-  } catch {
-    return []
+  } catch (e) {
+    if (e instanceof ApiError && (e.status === 404 || e.status === 405)) return []
+    throw e
   }
 }
 

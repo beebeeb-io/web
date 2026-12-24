@@ -72,7 +72,7 @@ export function DeleteAccountPage({ account, onPage }: PageProps) {
     const timer = setInterval(() => setTick(Date.now()), 1000)
     return () => clearInterval(timer)
   }, [sendAgainAt])
-  const cooldown = Math.max(0, Math.ceil((sendAgainAt - Date.now()) / 1000))
+  const cooldown = Math.max(0, Math.ceil((sendAgainAt - tick) / 1000))
 
   async function startDelete(storeKnown: boolean, secondFactor?: string) {
     setNotice(null)
