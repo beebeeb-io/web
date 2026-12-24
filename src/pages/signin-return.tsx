@@ -33,7 +33,7 @@ const CARDS: Array<{ icon: 'globe' | 'lock' | 'cloud'; title: string; text: stri
 
 type View = { kind: 'choose' } | { kind: 'redirecting' } | { kind: 'another' } | { kind: 'problem'; why: keyof typeof ENDED_COPY }
 
-export function AccountSignIn({ next, onSignedIn }: { next: string | null; onSignedIn: (r: Extract<ReturnResult, { kind: 'done' }>) => void }) {
+export function AccountSignIn({ next, onSignedIn, notice }: { next: string | null; notice?: string; onSignedIn: (r: Extract<ReturnResult, { kind: 'done' }>) => void }) {
   const [view, setView] = useState<View>({ kind: 'choose' })
 
   const signIn = useCallback(async () => {
@@ -45,6 +45,15 @@ export function AccountSignIn({ next, onSignedIn }: { next: string | null; onSig
       setView({ kind: 'problem', why: 'failed' })
     }
   }, [next])
+
+  // Back from the account page: a browser may restore this page as it was, with the button still off.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setView((v) => (v.kind === 'redirecting' ? { kind: 'choose' } : v))
+    }
+    window.addEventListener('pageshow', onShow)
+    return () => window.removeEventListener('pageshow', onShow)
+  }, [])
 
   return (
     <div className="auth-bg min-h-screen bg-paper flex items-center justify-center px-4 py-10">
@@ -62,6 +71,11 @@ export function AccountSignIn({ next, onSignedIn }: { next: string | null; onSig
               {view.kind === 'problem' && (
                 <div data-testid="signin-problem" role="alert" className="mb-4 px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-xs text-red">
                   {ENDED_COPY[view.why]}
+                </div>
+              )}
+              {notice && view.kind !== 'problem' && (
+                <div data-testid="signin-notice" role="alert" className="mb-4 px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-xs text-red">
+                  {notice}
                 </div>
               )}
               <BBButton type="button" variant="amber" size="lg" className="w-full" data-testid="signin-redirect" disabled={view.kind === 'redirecting'} onClick={() => void signIn()}>
@@ -102,9 +116,11 @@ export function AccountSignIn({ next, onSignedIn }: { next: string | null; onSig
 }
 
 function AnotherDevice({ onBack, onSignedIn }: { onBack: () => void; onSignedIn: (r: Extract<ReturnResult, { kind: 'done' }>) => void }) {
-  const [shown, setShown] = useState<{ qr: string; code: string } | null>(null)
+  const [shown, setShown] = useState<{ qr: string; code: string; endsAt: number } | null>(null)
   const [ended, setEnded] = useState<keyof typeof ENDED_COPY | null>(null)
   const [attempt, setAttempt] = useState(0)
+  const [fresh, setFresh] = useState(false)
+  const [now, setNow] = useState(() => Date.now())
   const done = useRef(onSignedIn)
   done.current = onSignedIn
 
@@ -115,13 +131,14 @@ function AnotherDevice({ onBack, onSignedIn }: { onBack: () => void; onSignedIn:
     void (async () => {
       try {
         const started = await beginAnotherDevice(ctl.signal)
+        const endsAt = Date.now() + started.expiresIn * 1000
         const qr = await QRCode.toDataURL(started.qrText, { margin: 1, width: 240, errorCorrectionLevel: 'M' })
         if (ctl.signal.aborted) return
-        setShown({ qr, code: started.code })
+        setShown({ qr, code: started.code, endsAt })
         const res = await started.wait()
         if (ctl.signal.aborted) return
         if (res.kind === 'done') return done.current(res)
-        if (res.reason === 'wrong_code') return setAttempt((n) => n + 1)
+        if (res.reason === 'wrong_code') { setFresh(true); return setAttempt((n) => n + 1) }
         setEnded(res.reason)
       } catch (err) {
         if (ctl.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return
@@ -131,22 +148,36 @@ function AnotherDevice({ onBack, onSignedIn }: { onBack: () => void; onSignedIn:
     return () => ctl.abort()
   }, [attempt])
 
+  useEffect(() => {
+    if (!shown) return
+    setNow(Date.now())
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [shown])
+
+  const left = shown ? Math.max(0, Math.ceil((shown.endsAt - now) / 1000)) : 0
+
   return (
     <div data-testid="another-device">
       <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">Sign in with another device</h1>
       <p className="text-[14px] text-ink-2 mb-5">Open Beebeeb on a device that is signed in, choose Sign in a new device, and scan this code or type it.</p>
+      {fresh && !ended && (
+        <div data-testid="signin-fresh-code" role="alert" className="mb-4 px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-xs text-red">
+          The code typed on your other device was wrong. Nothing was signed in. Use this new code.
+        </div>
+      )}
       {ended ? (
         <div data-testid="signin-refused" role="alert" className="mb-4 px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-xs text-red">{ENDED_COPY[ended]}</div>
       ) : shown ? (
         <div className="flex flex-col items-center gap-3 mb-5">
           <img src={shown.qr} alt="QR code to scan from a signed-in device" width={240} height={240} className="rounded-lg border border-line bg-white" />
           <div data-testid="typed-code" className="font-mono text-lg tracking-widest text-ink">{shown.code}</div>
-          <div className="text-xs text-ink-3">Waiting for the other device…</div>
+          <div className="text-xs text-ink-3">Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}. Waiting for the other device…</div>
         </div>
       ) : (
         <div className="flex justify-center py-8"><span className="w-5 h-5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" /></div>
       )}
-      {ended && <BBButton type="button" variant="amber" size="lg" className="w-full mb-3" onClick={() => setAttempt((n) => n + 1)}>Try again</BBButton>}
+      {ended && <BBButton type="button" variant="amber" size="lg" className="w-full mb-3" onClick={() => { setFresh(false); setAttempt((n) => n + 1) }}>Try again</BBButton>}
       <BBButton type="button" size="lg" className="w-full" onClick={onBack}>Back</BBButton>
     </div>
   )
@@ -176,7 +207,7 @@ export function SignInReturn() {
       if (res.kind === 'ended') return setEnded(res.reason)
       await refreshUser()
       navigate(sanitizeRedirect(res.next) ?? '/', { replace: true })
-    })
+    }).catch(() => { returning = null; if (live) setEnded('failed') })
     return () => {
       live = false
     }

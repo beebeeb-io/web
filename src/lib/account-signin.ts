@@ -30,7 +30,10 @@ function apiUrl(): string {
 // The blob core seals (the PKCE verifier, the handoff key pair, the device code) goes to sessionStorage; the
 // 32-byte key that opens it is kept apart in localStorage. Both go the moment the trip is over.
 const BLOB_KEY = 'bb-signin-blob'
-const SEAL_KEY = 'bb-signin-seal'
+const TRIP_KEY = 'bb-signin-trip'
+// One seal per trip, named prefix:start time:id (tabs share localStorage).
+const SEAL_PREFIX = 'bb-signin-seal'
+const SEAL_MAX_MS = 60 * 60 * 1000
 const NEXT_KEY = 'bb-signin-next'
 
 function ss(): Storage | null {
@@ -48,13 +51,39 @@ function ls(): Storage | null {
   }
 }
 
+function dropOldSeals(): void {
+  const store = ls()
+  if (!store) return
+  try {
+    for (const k of Object.keys(store)) {
+      if (!k.startsWith(SEAL_PREFIX)) continue
+      const at = Number(k.split(':')[1])
+      if (!(Date.now() - at < SEAL_MAX_MS)) store.removeItem(k)
+    }
+  } catch {
+    // Storage blocked.
+  }
+}
+
 export function clearTrip(): void {
   try {
+    const name = ss()?.getItem(TRIP_KEY) ?? null
     ss()?.removeItem(BLOB_KEY)
     ss()?.removeItem(NEXT_KEY)
-    ls()?.removeItem(SEAL_KEY)
+    ss()?.removeItem(TRIP_KEY)
+    if (name?.startsWith(SEAL_PREFIX)) ls()?.removeItem(name)
+    ls()?.removeItem(SEAL_PREFIX)
   } catch {
     // Storage blocked: nothing was kept.
+  }
+}
+
+/** A sign-in that this tab started is waiting for its return. */
+export function hasSavedTrip(): boolean {
+  try {
+    return ss()?.getItem(BLOB_KEY) != null
+  } catch {
+    return false
   }
 }
 
@@ -150,8 +179,11 @@ export async function beginRedirectSignIn(next: string | null): Promise<string> 
     const sealKey = crypto.getRandomValues(new Uint8Array(32))
     const blob = si.suspend(sealKey)
     clearTrip()
+    dropOldSeals()
+    const name = `${SEAL_PREFIX}:${Date.now()}:${crypto.randomUUID()}`
+    ss()?.setItem(TRIP_KEY, name)
     ss()?.setItem(BLOB_KEY, blob)
-    ls()?.setItem(SEAL_KEY, toHex(sealKey))
+    ls()?.setItem(name, toHex(sealKey))
     if (next) ss()?.setItem(NEXT_KEY, next)
     sealKey.fill(0)
     return shown.authorizeUrl
@@ -167,7 +199,8 @@ export type ReturnResult =
 /** The account page sent the browser back with a code: exchange it, and turn the answer into a Drive session. */
 export async function finishRedirectSignIn(callbackUrl: string, signal?: AbortSignal): Promise<ReturnResult> {
   const blob = ss()?.getItem(BLOB_KEY) ?? null
-  const seal = ls()?.getItem(SEAL_KEY) ?? null
+  const name = ss()?.getItem(TRIP_KEY) ?? null
+  const seal = name?.startsWith(SEAL_PREFIX) ? (ls()?.getItem(name) ?? null) : null
   const next = ss()?.getItem(NEXT_KEY) ?? null
   if (!blob || !seal || !/^[0-9a-f]{64}$/.test(seal)) {
     clearTrip()

@@ -750,7 +750,7 @@ function DevicesSessionsSection() {
         </span>
         <span className="flex-1 min-w-0">
           <span className="block text-[15px] font-semibold text-ink">Sign in a new device</span>
-          <span className="block text-[13px] text-ink-3">Scan its QR code, or type the code it shows</span>
+          <span className="block text-[13px] text-ink-3">Type the code it shows</span>
         </span>
         <Icon name="chevron-right" size={16} className="text-ink-3" />
       </a>

@@ -47,6 +47,7 @@ import { Onboarding } from './pages/onboarding'
 import { Coupon } from './pages/coupon'
 import { heldCouponRedirect, readHeldCoupon } from './lib/coupon'
 import { isVaultFreePath } from './lib/vault-free-paths'
+import { hasSavedTrip } from './lib/account-signin'
 
 // ── Lazy: split into separate chunks, loaded on demand ───────────────────────
 // Named-export helper: React.lazy requires a default export
@@ -426,9 +427,11 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/erase-request\/verify(\/|$)/, // erase-request confirmation link (task 1918 round 3)
   /^\/account\/delete\/confirm(\/|$)/, // the link in the account deletion email
 ]
+// Read once per page load: the saved trip is cleared while the page finishes.
+const cameBackToSignIn = typeof window !== 'undefined' && /^\/signin\/?$/.test(window.location.pathname) && hasSavedTrip()
 function isPublicPath(pathname: string): boolean {
   // The account page's return address is public only while the server's switch is on.
-  if (/^\/signin(\/|$)/.test(pathname)) return signInSwitchState() === 'on'
+  if (/^\/signin(\/|$)/.test(pathname)) return cameBackToSignIn || signInSwitchState() === 'on'
   return PUBLIC_ROUTE_PATTERNS.some((re) => re.test(pathname))
 }
 
@@ -616,7 +619,7 @@ export function App() {
             }
           />
           {/* The account page sends the browser back here with a one-time code (account-signin 25). */}
-          {signInSwitchOn && <Route path="/signin" element={<SignInReturn />} />}
+          {(signInSwitchOn || cameBackToSignIn) && <Route path="/signin" element={<SignInReturn />} />}
           <Route
             path="/forgot-password"
             element={

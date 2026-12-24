@@ -2,7 +2,7 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
-import { BBInput } from '@beebeeb/shared'
+import { BBInput, clearLegacyBearer } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import {
   changePasswordOpaqueStart,
@@ -140,6 +140,9 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
         toBase64(recoveryCheck),
         toBase64(x25519Pub),
       )
+
+      // The new session is in the cookie; the token is not kept beside it (as after signing in).
+      clearLegacyBearer()
 
       // (e) CRITICAL — lockout prevention. Re-wrap the local IndexedDB vault
       //     under the NEW password. Without this the wrapped key on this device

@@ -55,6 +55,8 @@ export function Login() {
   // mount so the exact same message shows here as on a fresh failed login.
   const [error, setError] = useState(() => consumeAccountDeletedNotice() ?? '')
   const [submitting, setSubmitting] = useState(false)
+  // The old form was already in use when the switch answered: let the person finish there.
+  const [oldFormInUse, setOldFormInUse] = useState(false)
 
   // 2FA state
   const [partialToken, setPartialToken] = useState<string | null>(null)
@@ -154,6 +156,7 @@ export function Login() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    setOldFormInUse(true)
 
     if (!cryptoReady) {
       setError(cryptoError ?? 'Encryption module is not loaded yet. Please wait.')
@@ -435,6 +438,7 @@ export function Login() {
   }
 
   async function handlePasskeyLogin() {
+    setOldFormInUse(true)
     setError('')
 
     if (!email) {
@@ -596,7 +600,7 @@ export function Login() {
 
   // Epic account-signin (task 25): Drive signs in at the account page while the server's switch is on.
   // With it off (or VITE_LEGACY_LOGIN=1) the old form below is shown as it was before the switch.
-  if (!legacyLoginEnabled() && switchOn) {
+  if (!legacyLoginEnabled() && switchOn && !oldFormInUse) {
     const next = sanitizeRedirect(searchParams.get('next'))
     if (user && !isUnlocked) {
       if (!vaultChecked) return null
@@ -608,8 +612,9 @@ export function Login() {
     return (
       <AccountSignIn
         next={next}
+        notice={error || undefined}
         onSignedIn={() => {
-          void refreshUser().then(navigateAfterLogin)
+          void refreshUser().then(navigateAfterLogin).catch(() => window.location.reload())
         }}
       />
     )
@@ -766,7 +771,7 @@ export function Login() {
       title="Welcome back"
       subtitle="Sign in to unlock your encrypted vault."
     >
-      <form onSubmit={passkeyMode ? (e) => { e.preventDefault(); handlePasskeyLogin() } : handleSubmit} data-crypto-ready={cryptoReady ? 'true' : 'false'}>
+      <form onSubmit={passkeyMode ? (e) => { e.preventDefault(); handlePasskeyLogin() } : handleSubmit} onKeyDown={(e) => { if (e.isTrusted) setOldFormInUse(true) }} onPaste={() => setOldFormInUse(true)} data-crypto-ready={cryptoReady ? 'true' : 'false'}>
         <BBInput
           id="login-email"
           label="Email"
