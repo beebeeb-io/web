@@ -4,6 +4,7 @@ import type { ReactNode, DragEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useFrozen } from '../hooks/use-frozen'
 import { useFocusTrap } from '../hooks/use-focus-trap'
+import { maySignOut } from '../hooks/use-leave-warning'
 import { BBLogo } from '@beebeeb/shared'
 import { Icon, type IconName } from './icons'
 import { useAuth } from '../lib/auth-context'
@@ -217,7 +218,7 @@ function UserCard() {
             role="menuitem"
             onClick={() => {
               setOpen(false)
-              logout()
+              if (maySignOut()) logout()
             }}
             className={itemClass}
           >
