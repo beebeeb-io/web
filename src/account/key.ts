@@ -10,17 +10,27 @@
 // - One key at a time, held in this module's memory. Nothing goes to localStorage, sessionStorage,
 //   IndexedDB or cookies, and nothing here logs a key, password, phrase, PRF output or copy.
 // - It is freed (`free()` wipes it in core) on: (1) approve, (2) sign-out (api.ts signOut),
-//   (3) leave: pagehide, beforeunload, back/forward, and a route outside the sign-in flow
-//   (`onRouteChange`), (4) the page going hidden, (5) ten minutes after it was opened, absolute,
-//   not idle (a timer, a check on every use, and core's own ten-minute limit), (6) any error while
-//   opening it.
+//   (3) leave: pagehide, beforeunload, back/forward, a route outside the sign-in flow
+//   (`onRouteChange`) and a management page unmounting, (4) the page going hidden, (5) ten minutes
+//   after it was opened, absolute, not idle (a timer, a check on every use, and core's own
+//   ten-minute limit), (6) any error while opening it.
 // - The password is dropped as soon as the copy is opened: the source object's password is
 //   blanked and no reference is kept. A passkey without PRF signs in but gives no key.
-import init, { WasmAccountKey } from 'beebeeb-wasm-account'
+// - /password, /email and /passkeys use core's `AccountFlow` (wasm) through this file: the steps
+//   are performed here with the held handle and core's stable error codes are passed on.
+import init, { AccountFlow, WasmAccountKey, WasmBreachCheck, passkeyPrfEvalInput } from 'beebeeb-wasm-account'
 import { ApiError } from '@beebeeb/shared'
 import { fromBase64, toBase64, zeroize } from '../lib/crypto/helpers'
+import {
+  credentialToRegistrationJSON,
+  finishPasskeyRegistration,
+  serverOptsToCreateOptions,
+  startPasskeyRegistration,
+} from '../lib/api-passkeys'
 import { getPasskeyCopy, getPasswordCopy, putPasswordCopy } from './api'
 import { confirmPassword } from './confirm'
+
+const API_ORIGIN = (import.meta.env.VITE_API_URL || 'https://api.beebeeb.io').replace(/\/+$/, '')
 
 /** The longest the page holds the key: ten minutes from opening (core enforces the same). */
 export const ACCOUNT_KEY_MAX_MS = 10 * 60 * 1000
@@ -67,6 +77,14 @@ export class AccountKeyError extends Error {
   constructor(readonly code: KeyErrorCode) {
     super(code)
     this.name = 'AccountKeyError'
+  }
+}
+
+/** A core `AccountFlow` error, kept as its stable code string (never a message with secrets). */
+export class AccountFlowError extends Error {
+  constructor(readonly code: string) {
+    super(code)
+    this.name = 'AccountFlowError'
   }
 }
 
@@ -317,4 +335,329 @@ export async function storePasswordCopy(password: string, accountId: string): Pr
 export async function fetchPasskeyCopy(credentialId: string): Promise<Uint8Array | null> {
   const b64 = await getPasskeyCopy(credentialId)
   return b64 ? fromBase64(b64) : null
+}
+
+/* ── Core's AccountFlow: /password, /email and /passkeys ─────────────── */
+
+interface HostStep {
+  done: boolean
+  method: string
+  path: string
+  body_json: string
+  confirm_token?: string | null
+  outcome?: { kind: string; email?: string | null; others_ended?: boolean | null } | null
+}
+
+interface FlowOutcome {
+  kind: string
+  email?: string | null
+  othersEnded?: boolean | null
+}
+
+/** A core/wasm error arrives as a JS string code or an Error; keep the code, never a message with secrets. */
+function flowErrorCode(err: unknown): string {
+  if (err instanceof AccountFlowError) return err.code
+  if (err instanceof AccountKeyError) return err.code
+  if (typeof err === 'string') return err.trim() || 'failed'
+  if (err instanceof Error) return err.message.trim() || 'failed'
+  return 'failed'
+}
+
+/** Perform each HTTP step core asks for, carrying the cookie session and the confirm token, and feed the reply back. */
+async function followSteps(flow: AccountFlow, first: HostStep): Promise<HostStep> {
+  let step = first
+  while (!step.done) {
+    if (!step.path.startsWith('/')) {
+      throw new AccountFlowError('protocol')
+    }
+    const method = step.method.toUpperCase()
+    const headers: Record<string, string> = {}
+    const hasBody = method !== 'GET' && method !== 'HEAD' && step.body_json.length > 0
+    if (hasBody) headers['Content-Type'] = 'application/json'
+    if (step.confirm_token) headers['X-Confirm-Token'] = step.confirm_token
+    const init: RequestInit = { method, credentials: 'include', cache: 'no-store', headers }
+    if (hasBody) init.body = step.body_json
+    let res: Response
+    try {
+      res = await fetch(`${API_ORIGIN}${step.path}`, init)
+    } catch {
+      throw new AccountFlowError('network')
+    }
+    const text = await res.text()
+    step = flow.resume(res.status, text) as HostStep
+  }
+  return step
+}
+
+/** Run one AccountFlow from its first step to its outcome. The flow and the guide are freed either way. */
+async function runAccountFlow(run: (flow: AccountFlow) => HostStep): Promise<FlowOutcome> {
+  await ensureKeyWasm()
+  const flow = new AccountFlow()
+  try {
+    const first = run(flow)
+    const last = await followSteps(flow, first)
+    const o = last.outcome
+    if (!o) throw new AccountFlowError('protocol')
+    const out: FlowOutcome = { kind: o.kind }
+    if (typeof o.email === 'string') out.email = o.email
+    if (typeof o.others_ended === 'boolean' || o.others_ended === null) out.othersEnded = o.others_ended
+    return out
+  } catch (err) {
+    throw err instanceof AccountFlowError ? err : new AccountFlowError(flowErrorCode(err))
+  } finally {
+    try {
+      flow.abandon()
+    } catch {
+      // Already dropped.
+    }
+    try {
+      flow.free()
+    } catch {
+      // Already freed.
+    }
+  }
+}
+
+/** The server's onboarding document as plain text: the password policy core's changePassword takes. */
+async function fetchOnboardingRaw(): Promise<{ status: number; body: string }> {
+  try {
+    const res = await fetch(`${API_ORIGIN}/api/v1/onboarding`, {
+      cache: 'no-store',
+      headers: { Accept: 'application/json' },
+    })
+    return { status: res.status, body: await res.text() }
+  } catch {
+    throw new AccountFlowError('network')
+  }
+}
+
+/** The boundary document's breach-check policy, when it declares one. Only the API's own origin is fetched. */
+function breachPolicy(body: string): { endpoint: string | null; failOpen: boolean } | null {
+  try {
+    const doc = JSON.parse(body) as {
+      policy?: { password?: { breach_check?: unknown } }
+      password?: { breach_check?: unknown }
+    }
+    const bc = (doc.policy?.password?.breach_check ?? doc.password?.breach_check) as
+      | { endpoint?: unknown; fail_open?: unknown }
+      | null
+      | undefined
+    if (!bc || typeof bc !== 'object') return null
+    const raw = typeof bc.endpoint === 'string' ? bc.endpoint.trim() : ''
+    let endpoint: string | null = null
+    if (raw.startsWith('/')) endpoint = `${API_ORIGIN}${raw}`
+    else if (raw.startsWith(`${API_ORIGIN}/`)) endpoint = raw
+    return { endpoint, failOpen: bc.fail_open !== false }
+  } catch {
+    return null
+  }
+}
+
+/** The breach endpoint's answer text, or null on any failure (core applies fail_open). */
+async function fetchBreachBody(endpoint: string): Promise<string | null> {
+  try {
+    const res = await fetch(endpoint, { cache: 'no-store', headers: { Accept: 'text/plain, */*' } })
+    if (!res.ok) return null
+    const text = await res.text()
+    return text.length > 0 ? text : null
+  } catch {
+    return null
+  }
+}
+
+export interface ChangePasswordResult {
+  /** Whether the other sessions ended; null when the server did not say. */
+  othersEnded: boolean | null
+  /** True when a fresh password copy for the new password was stored for this browser. */
+  passwordCopyStored: boolean
+}
+
+/**
+ * Change the signed-in password through core's AccountFlow (two step-ups and OPAQUE inside).
+ * The open key supplies the unchanged recovery check and sharing key; after a new password the
+ * password copy is stored again. The outcome's session token is never read: the API sets the cookie.
+ */
+export async function changePasswordWithFlow(input: {
+  currentPassword: string
+  newPassword: string
+  accountId: string
+}): Promise<ChangePasswordResult> {
+  const key = heldAccountKey()
+  if (!key) throw new AccountKeyError('no_key')
+  let recoveryCheck: string
+  let sharingPublicKey: string
+  try {
+    recoveryCheck = key.recoveryCheck()
+    sharingPublicKey = key.sharingPublicKey()
+  } catch (err) {
+    throw new AccountFlowError(flowErrorCode(err))
+  }
+  const onboarding = await fetchOnboardingRaw()
+  const bc = breachPolicy(onboarding.body)
+  let check: WasmBreachCheck | null = null
+  let outcome: FlowOutcome
+  try {
+    if (bc) {
+      await ensureKeyWasm()
+      check = new WasmBreachCheck(input.newPassword)
+      const prefix = check.prefix
+      const template = bc.endpoint
+      const endpoint = template && template.includes('{prefix}')
+        ? template.replace('{prefix}', encodeURIComponent(prefix))
+        : null
+      const breachBody = endpoint ? await fetchBreachBody(endpoint) : null
+      check.evaluate(prefix, breachBody, bc.failOpen)
+    }
+    outcome = await runAccountFlow(
+      (flow) =>
+        flow.changePassword(
+          input.currentPassword,
+          input.newPassword,
+          recoveryCheck,
+          sharingPublicKey,
+          onboarding.status,
+          onboarding.body,
+          check,
+        ) as HostStep,
+    )
+  } catch (err) {
+    if (err instanceof AccountFlowError || err instanceof AccountKeyError) throw err
+    throw new AccountFlowError(flowErrorCode(err))
+  } finally {
+    if (check) {
+      try {
+        check.free()
+      } catch {
+        // Already freed.
+      }
+    }
+  }
+  if (outcome.kind !== 'password_changed') throw new AccountFlowError('protocol')
+  let passwordCopyStored = false
+  try {
+    await storePasswordCopy(input.newPassword, input.accountId)
+    passwordCopyStored = true
+  } catch {
+    passwordCopyStored = false
+  }
+  return { othersEnded: outcome.othersEnded ?? null, passwordCopyStored }
+}
+
+export interface ChangeEmailResult {
+  email: string | null
+  /** The server sent an 8-digit code to the new address; `verifyEmailWithFlow` finishes the change. */
+  needsCode: boolean
+}
+
+/** Start an email change through core's AccountFlow (its step-up happens inside); finish with verifyEmailWithFlow. */
+export async function changeEmailWithFlow(newEmail: string, password: string): Promise<ChangeEmailResult> {
+  const key = heldAccountKey()
+  if (!key) throw new AccountKeyError('no_key')
+  let recoveryCheck: string
+  let sharingPublicKey: string
+  try {
+    recoveryCheck = key.recoveryCheck()
+    sharingPublicKey = key.sharingPublicKey()
+  } catch (err) {
+    throw new AccountFlowError(flowErrorCode(err))
+  }
+  const outcome = await runAccountFlow(
+    (flow) => flow.changeEmail(newEmail, password, recoveryCheck, sharingPublicKey) as HostStep,
+  )
+  if (outcome.kind === 'done') return { email: newEmail, needsCode: false }
+  if (outcome.kind === 'email_changed') return { email: outcome.email ?? newEmail, needsCode: true }
+  throw new AccountFlowError('protocol')
+}
+
+/** Verify the 8-digit code the server sent to the new address (core's verifyEmail). */
+export async function verifyEmailWithFlow(code: string): Promise<void> {
+  const outcome = await runAccountFlow((flow) => flow.verifyEmail(code) as HostStep)
+  if (outcome.kind !== 'done') throw new AccountFlowError('protocol')
+}
+
+export interface AddedPasskeyResult {
+  passkey: { id: string; name?: string | null; created_at?: string | null }
+  /** True when the new passkey's PRF output sealed a copy of the open key (vault escrow stored). */
+  keyCopyStored: boolean
+}
+
+/** Store a passkey's sealed key copy for the credential (never logged; zeroed by the caller). */
+async function storePasskeyCopy(credentialId: string, encryptedVaultKey: string): Promise<void> {
+  let res: Response
+  try {
+    res = await fetch(`${API_ORIGIN}/api/v1/auth/vault-key-escrow`, {
+      method: 'POST',
+      credentials: 'include',
+      cache: 'no-store',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ credential_id: credentialId, encrypted_vault_key: encryptedVaultKey }),
+    })
+  } catch {
+    throw new AccountFlowError('network')
+  }
+  if (!res.ok) throw new AccountFlowError('escrow_failed')
+}
+
+/**
+ * Register a new passkey after the password step-up gave its confirm token, and seal a copy of
+ * the open key under the passkey's PRF output when the browser and authenticator give one. The
+ * PRF output and the sealed copy are zeroed here; the key stays a handle.
+ */
+export async function addPasskeyWithFlow(confirmToken: string, name?: string): Promise<AddedPasskeyResult> {
+  await ensureKeyWasm()
+  if (!heldAccountKey()) throw new AccountKeyError('no_key')
+  const start = await startPasskeyRegistration(confirmToken)
+  const publicKey = serverOptsToCreateOptions(start.publicKey)
+  const createOptions: PublicKeyCredentialCreationOptions = {
+    ...publicKey,
+    extensions: {
+      ...(publicKey.extensions ?? {}),
+      prf: { eval: { first: passkeyPrfEvalInput() } },
+    } as unknown as AuthenticationExtensionsClientInputs,
+  }
+  let credential: PublicKeyCredential | null
+  try {
+    credential = (await navigator.credentials.create({ publicKey: createOptions })) as PublicKeyCredential | null
+  } catch (err) {
+    throw err instanceof Error ? err : new Error('Passkey creation failed')
+  }
+  if (!credential) throw new Error('No passkey was created.')
+  const registration = credentialToRegistrationJSON(credential)
+  const ext = credential.getClientExtensionResults() as unknown as {
+    prf?: { results?: { first?: ArrayBuffer } }
+  }
+  const first = ext?.prf?.results?.first
+  const prfOutput = first ? new Uint8Array(first) : null
+  let passkey: { id: string; name?: string | null; created_at?: string | null }
+  try {
+    passkey = (await finishPasskeyRegistration(registration, start.reg_id, name)) as {
+      id: string
+      name?: string | null
+      created_at?: string | null
+    }
+  } catch (err) {
+    if (prfOutput) zeroize(prfOutput)
+    throw err
+  }
+  let keyCopyStored = false
+  if (prfOutput) {
+    let sealed: Uint8Array | null = null
+    try {
+      const key = heldAccountKey()
+      if (key) {
+        sealed = key.toPasskeyCopy(prfOutput)
+        await storePasskeyCopy(credential.id, toBase64(sealed))
+        keyCopyStored = true
+      }
+    } catch {
+      keyCopyStored = false
+    } finally {
+      zeroize(prfOutput)
+      if (sealed) zeroize(sealed)
+    }
+  }
+  return {
+    passkey: { id: passkey.id, name: passkey.name ?? null, created_at: passkey.created_at ?? null },
+    keyCopyStored,
+  }
 }

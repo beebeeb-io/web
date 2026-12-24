@@ -12,7 +12,10 @@ import { useSignInSwitch } from './shell'
 import { SignIn } from './pages/sign-in'
 import { Authorize } from './pages/authorize'
 import { Device } from './pages/device'
+import { Email } from './pages/email'
 import { Overview } from './pages/overview'
+import { Passkeys } from './pages/passkeys'
+import { Password } from './pages/password'
 import { Security } from './pages/security'
 import { Sessions } from './pages/sessions'
 import { SignOut } from './pages/sign-out'
@@ -70,7 +73,8 @@ function Guard({ children }: { children: ReactNode }) {
 }
 
 export function AccountApp() {
-  // With the server's switch off, the routes and the frame are those of main: no /authorize or /device.
+  // With the server's switch off, the routes and the frame are those of main: no /authorize,
+  // /device, /password, /email or /passkeys.
   const switchOn = useSignInSwitch() === 'on'
   if (switchOn && !visitCaptured) {
     visitCaptured = true
@@ -87,6 +91,9 @@ export function AccountApp() {
                 <Route path="/sign-in" element={<SignIn />} />
                 {switchOn && <Route path="/authorize" element={<Authorize />} />}
                 {switchOn && <Route path="/device" element={<Device />} />}
+                {switchOn && <Route path="/password" element={<Password />} />}
+                {switchOn && <Route path="/email" element={<Email />} />}
+                {switchOn && <Route path="/passkeys" element={<Passkeys />} />}
                 <Route path="/sign-out" element={<SignOut />} />
                 <Route path="/" element={<Guard><Overview /></Guard>} />
                 <Route path="/security" element={<Guard><Security /></Guard>} />
