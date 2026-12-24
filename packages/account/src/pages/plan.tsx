@@ -2,10 +2,10 @@
 import type { PageProps } from './account-page'
 import { LinkRow, Note, NotReady, PageHead, Row, day, useLoaded } from './parts'
 import { formatBytes, getPlan, periodLine } from '../api/plan'
-import type { PlanSource, PlanView } from '../api/plan'
+import type { PlanView } from '../api/plan'
 
-function sourceText(source: PlanSource): string {
-  switch (source) {
+function sourceText(plan: PlanView): string {
+  switch (plan.source) {
     case 'apple':
       return 'Paid through Apple. Change or cancel it in your App Store subscriptions.'
     case 'google_play':
@@ -13,7 +13,11 @@ function sourceText(source: PlanSource): string {
     case 'web':
       return 'Paid on the web.'
     default:
-      return 'You are on the free plan.'
+      return plan.status === 'trialing'
+        ? 'A free trial. Nobody is billed for it.'
+        : plan.planId === 'free'
+          ? 'You are on the free plan.'
+          : 'You have no plan right now.'
   }
 }
 
@@ -39,13 +43,13 @@ function PlanDetails({ plan }: { plan: PlanView }) {
   const line = periodLine(plan)
   return (
     <div className="flex flex-col">
-      <Row label="Plan" hint={sourceText(plan.source)}>
+      <Row label="Plan" hint={sourceText(plan)}>
         <span className="text-[13px] font-medium text-ink">{plan.name}</span>
         {plan.period && (
           <span className="text-[12px] text-ink-3"> · billed {plan.period === 'yearly' ? 'yearly' : 'monthly'}</span>
         )}
       </Row>
-      {(line || plan.retryingSince || plan.confirmPaymentBy || plan.status === 'past_due') && (
+      {(line || plan.retryingSince || plan.status === 'past_due') && (
         <Row label="Billing" hint={plan.billingRetry ? 'A payment did not go through and is being tried again.' : undefined}>
           <div className="flex flex-col gap-1 text-[13px] text-ink">
             {line && (
@@ -59,7 +63,6 @@ function PlanDetails({ plan }: { plan: PlanView }) {
               </span>
             )}
             {plan.retryingSince && <span className="text-[12px] text-ink-3">Payment retried since {day(plan.retryingSince)}</span>}
-            {plan.confirmPaymentBy && <span className="text-[12px] text-ink-3">Confirm the payment by {day(plan.confirmPaymentBy)}</span>}
             {plan.status === 'past_due' && !plan.retryingSince && <span className="text-[12px] text-ink-3">The last payment is past due.</span>}
           </div>
         </Row>
@@ -82,7 +85,13 @@ function planNotes(plan: PlanView | null): { kind: 'info' | 'error'; text: strin
   }
   if (plan.addingStopped && !plan.ended) notes.push({ kind: 'error', text: 'New files and versions cannot be added right now.' })
   if (plan.deletesAt) notes.push({ kind: 'error', text: `Your data will be deleted on ${day(plan.deletesAt)} unless the plan is renewed.` })
-  if (plan.status === 'trialing' && !plan.trialAutoConverts) {
+  if (plan.confirmPaymentBy) {
+    notes.push({
+      kind: 'error',
+      text: `Your bank asks you to confirm your first payment. Do that on the website by ${day(plan.confirmPaymentBy)}, or your trial ends then.`,
+    })
+  }
+  if (plan.status === 'trialing' && !plan.trialAutoConverts && plan.confirmPaymentBy === null) {
     notes.push({ kind: 'info', text: 'This is a free trial that ends by itself. Nothing is charged when it ends.' })
   }
   return notes
@@ -117,7 +126,7 @@ export function PlanPage({ account, onPage }: PageProps) {
           {(plan.source === 'web' || plan.source === 'none') && (
             <LinkRow
               icon="link"
-              label="Plans and billing on the website"
+              label="Change plan"
               away
               onClick={() => window.open(planUrl, '_blank', 'noopener,noreferrer')}
             />

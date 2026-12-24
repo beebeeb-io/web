@@ -80,9 +80,11 @@ function numberOrNull(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
-function planName(id: string, hasPlan: boolean): string {
-  if (!hasPlan || id === 'none' || id === 'free' || id === '') return 'Free'
-  return id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+function planName(id: string, trialing: boolean, billingRetry: boolean): string {
+  if (id === 'free') return 'Free'
+  if (id === 'none' || id === '') return billingRetry ? 'On hold' : 'No plan'
+  const name = id.replace(/[_-]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+  return trialing ? `${name} (trial)` : name
 }
 
 /** Both answers in one view. Same reading as the kits: a trial nobody pays for is no plan; a store retry keeps the plan on hold. */
@@ -92,7 +94,7 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
   const trialing = status === 'trialing'
   const confirmPaymentBy = sub.confirm_payment_by ?? null
   const trialAutoConverts = sub.trial_auto_converts === true && confirmPaymentBy === null
-  const freeTrial = trialing && !trialAutoConverts && numberOrNull(sub.trial_storage_cap_bytes) !== null
+  const freeTrial = trialing && sub.trial_auto_converts !== true && numberOrNull(sub.trial_storage_cap_bytes) !== null
   const raw = billing.billing_source ?? null
   const source: PlanSource =
     raw === 'apple' ? 'apple' : raw === 'google_play' ? 'google_play' : raw === null || raw === 'none' ? 'none' : freeTrial ? 'none' : 'web'
@@ -121,7 +123,7 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
     hasPlan && (sub.cancel_at_period_end === true || status === 'cancelling' || status === 'cancelled')
   return {
     planId: id,
-    name: planName(id, hasPlan),
+    name: planName(id, trialing, billingRetry),
     source,
     hasPlan,
     storageBytes: numberOrNull(sub.quota_bytes),
@@ -132,7 +134,7 @@ export function planView(billing: AccountPlan, sub: AccountSubscription): PlanVi
     trialEndsAt,
     ended: sub.account_state === 'lapsed',
     deletesAt,
-    addingStopped: (sub.uploads_blocked_at ?? null) !== null,
+    addingStopped: (sub.uploads_blocked_at ?? null) !== null || ['read_only', 'suspended', 'terminated'].includes(sub.billing_state ?? ''),
     billingRetry,
     retryingSince: bought?.billing_retry_since ?? sub.past_due_since ?? null,
     status,

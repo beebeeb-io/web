@@ -25,9 +25,16 @@ export function AccountBanner({ account, onPage }: AccountBannerProps) {
         <div role="status" className="flex items-start gap-2.5 px-3.5 py-3 rounded-md bg-amber-bg border border-amber/20">
           <Icon name="lock" size={14} className="text-amber-deep shrink-0 mt-px" />
           <div className="min-w-0">
-            <p className="text-[12.5px] font-medium text-ink">Your account is frozen</p>
-            <p className="text-[12px] text-ink-2 leading-relaxed">You can read everything; changes wait until it is unfrozen.</p>
+            <p className="text-[12.5px] font-medium text-ink">Your account is read-only</p>
+            <p className="text-[12px] text-ink-2 leading-relaxed">You can read everything, but nothing can be added or changed: a payment is missing, or the account was frozen.</p>
           </div>
+          <button
+            type="button"
+            onClick={() => onPage('plan')}
+            className="shrink-0 text-[12px] font-medium text-amber-deep hover:underline cursor-pointer rounded-sm focus-visible:ring-2 focus-visible:ring-amber-deep"
+          >
+            Open my plan
+          </button>
         </div>
       )}
       {deletedAfter !== null && (
