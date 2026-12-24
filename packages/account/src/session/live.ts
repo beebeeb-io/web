@@ -34,6 +34,7 @@ export function createLive(inside: Inside, http: Http): Live {
   let hiddenAt: number | null = null
   let unsubscribeState: (() => void) | null = null
   let whyAsk: Promise<'refused' | 'ok' | 'error'> | null = null
+  let lastUser: string | null = null
 
   const post = (message: unknown): void => {
     const ch = channel
@@ -54,6 +55,10 @@ export function createLive(inside: Inside, http: Http): Live {
     pokeAll()
   }
 
+  const look = (cut: boolean): void => {
+    if (mode === 'shared' && !leading && localSubs.size > 0) post({ kind: 'look', from: tabId, cut })
+  }
+
   const onVisibility = (): void => {
     if (typeof document === 'undefined') return
     if (document.visibilityState === 'visible') {
@@ -61,24 +66,36 @@ export function createLive(inside: Inside, http: Http): Live {
       hiddenAt = null
       if (hiddenFor >= STALE_HIDDEN_MS) cutAll()
       else pokeAll()
+      look(hiddenFor >= STALE_HIDDEN_MS)
     } else {
       hiddenAt = Date.now()
     }
   }
 
   const onOnline = (): void => cutAll()
-  const onFocus = (): void => pokeAll()
+  const onFocus = (): void => {
+    pokeAll()
+    look(false)
+  }
 
   const openListeners = (): void => {
     if (listenersOn) return
     listenersOn = true
+    lastUser = inside.userId()
     hiddenAt = typeof document !== 'undefined' && document.visibilityState === 'hidden' ? Date.now() : null
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibility)
     if (typeof window !== 'undefined') {
       window.addEventListener('online', onOnline)
       window.addEventListener('focus', onFocus)
     }
-    unsubscribeState = inside.onState(() => cutAll())
+    unsubscribeState = inside.onState(() => {
+      cutAll()
+      const user = inside.userId()
+      if (user !== lastUser) {
+        lastUser = user
+        if (!leading) freshen([...localSubs])
+      }
+    })
   }
 
   const closeListeners = (): void => {
@@ -106,6 +123,17 @@ export function createLive(inside: Inside, http: Http): Live {
       sub.onSignal(signal)
     } catch {
       // A listener that throws is the app's; the line goes on.
+    }
+  }
+
+  const freshen = (subs: readonly Sub[]): void => {
+    if (inside.userId() === null) return
+    for (const sub of subs) {
+      if (!localSubs.has(sub)) continue
+      for (const product of sub.question.products) {
+        deliverSub(sub, { type: 'records.changed', product, data: { product } }, () => {})
+      }
+      deliverSub(sub, { type: 'products.changed', data: {} }, () => {})
     }
   }
 
@@ -227,6 +255,13 @@ export function createLive(inside: Inside, http: Http): Live {
       reconcile()
       return
     }
+    if (kind === 'look') {
+      if (leading) {
+        if (msg.cut === true) cutAll()
+        else pokeAll()
+      }
+      return
+    }
     if (kind === 'where') {
       if (leading) return
       if (localSubs.size > 0) post({ kind: 'here', from: tabId, questions: localQuestionList() })
@@ -342,6 +377,7 @@ export function createLive(inside: Inside, http: Http): Live {
     const sub: Sub = { question, onSignal }
     localSubs.add(sub)
     ensureStarted()
+    queueMicrotask(() => freshen([sub]))
     return () => {
       if (!localSubs.delete(sub)) return
       if (leading) reconcile()
