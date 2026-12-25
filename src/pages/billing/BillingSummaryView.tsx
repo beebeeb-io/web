@@ -106,6 +106,13 @@ export function BillingSummaryView() {
                 sub?.status !== 'paused' &&
                 sub?.status !== 'trialing'
               }
+              canWithdraw={
+                !billedByApple &&
+                !givenPlan &&
+                effectivePlan !== 'free' &&
+                sub?.status !== 'paused' &&
+                sub?.status !== 'trialing'
+              }
               managedElsewhere={billedByApple}
               usage={{
                 usedBytes,

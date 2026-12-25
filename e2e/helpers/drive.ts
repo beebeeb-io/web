@@ -54,7 +54,7 @@ export async function openRowMenu(page: Page, filename: string): Promise<void> {
   }
 }
 
-/** Upload a text file to the drive and wait for its row to appear. */
+/** Upload a text file to the drive and wait until it is there. */
 export async function uploadTextFile(page: Page, filename: string, content: string): Promise<void> {
   await page.locator('input[type="file"]').first().setInputFiles({
     name: filename,
@@ -62,6 +62,8 @@ export async function uploadTextFile(page: Page, filename: string, content: stri
     buffer: Buffer.from(content),
   })
   await expect(page.getByText(filename, { exact: false }).first()).toBeVisible({ timeout: 60_000 })
+  // The name can be the card of an upload that still runs; leaving the page now would stop it.
+  await expect(page.getByTestId('upload-card').filter({ hasText: filename })).toHaveCount(0, { timeout: 60_000 })
 }
 
 /**
