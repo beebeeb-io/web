@@ -264,6 +264,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/passkey/register-start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start adding a passkey to the signed-in account
+         * @description Takes a step-up (`X-Confirm-Token`). Send `reg_id` back with the finished credential.
+         */
+        post: operations["register_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-proof/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/v1/auth/password-proof/finish`
+         * @description Accepts only a proof whose start was made by THIS session, for this purpose, at the account's
+         *     current password counter; everything else is `password_proof_stale` (no judgement). A known
+         *     challenge whose proof fails is the one judged refusal, `password_not_proven`.
+         */
+        post: operations["password_proof_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-proof/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * `POST /api/v1/auth/password-proof/start`
+         * @description Signed-in session only (no personal access token, no impersonation). Loads the caller's own
+         *     credential by `auth.user_id`, computes the OPAQUE answer, charges the start limit, then
+         *     answers. A start that is not answered (any refusal, a malformed message, a server fault) is
+         *     not charged.
+         */
+        post: operations["password_proof_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password-wrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The state of the account's password copy, and the copy itself for a fresh password sign-in. */
+        get: operations["get_password_wrap"];
+        /** Store the account's password copy. Same step-up as change-password. */
+        put: operations["put_password_wrap"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/public-key": {
         parameters: {
             query?: never;
@@ -360,6 +443,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/vault-key-escrow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store the account's key copy that belongs to one passkey
+         * @description One copy per passkey, stored by a session of the person. `stores_key_copy` in the answer that starts adding a passkey says beforehand whether the account can store one.
+         */
+        post: operations["store_vault_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/verify-email": {
         parameters: {
             query?: never;
@@ -370,6 +473,22 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["verify_email"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backups/root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get_backups_root"];
+        put: operations["put_backups_root"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1080,6 +1199,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/folder-digests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["folder_digests"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/region": {
         parameters: {
             query?: never;
@@ -1108,6 +1243,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the caller's notifications, newest first.
+         * @description Without `type`, `since` and `cursor` this is the original listing: at most
+         *     `limit` rows (default 50, at most 100) and no cursor. With any of them it
+         *     returns EVERY matching row: pages of `limit` rows (default and at most 500),
+         *     each cut page with a `next_cursor` to pass back.
+         *
+         *     A `files_removed` or `backup_deleted` notice the person deleted (task 2397)
+         *     is hidden: the original listing and `unread_count` leave it out, the
+         *     filtered listing still returns it, unchanged, so a device's backup pass
+         *     reads every removal.
+         */
+        get: operations["list_notifications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/onboarding": {
         parameters: {
             query?: never;
@@ -1119,6 +1282,60 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pass/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Store a fresh share for this device (replacing any earlier one); it expires after `minutes` (at most 30 days; 30 days when absent). */
+        post: operations["pass_resume_set"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pass/resume/unlock": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Release the share to the device that proves the verifier while its session is alive. No session
+         *     needed (the extension is locked); every refusal is the same 410.
+         */
+        post: operations["pass_resume_unlock"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/pass/resume/{device_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Forget the share for this device (Lock and Sign out call it). */
+        delete: operations["pass_resume_remove"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1332,6 +1549,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/shares/invites/{id}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline an invite addressed to me. 200 `{ "status": "declined" }`.
+         * @description The caller is the recipient: the invite's `recipient_id` is me, or it has none yet and its
+         *     `recipient_email` is my sign-in address (the comparison `list_incoming` and `hide_invite`
+         *     use). From `invited`, or `claimed` by me and not yet approved, the invite becomes `declined`.
+         *     Already `declined` answers 200 again. `approved` is 409 `invite_already_accepted`: leaving a
+         *     share you hold is another action. Anything else, and any invite that is not mine, is 404.
+         *
+         *     In the same transaction the invite is hidden from the recipient's own list
+         *     (`hidden_by_recipient`) and `declined_at` is stamped. The sender's `/sent` shows
+         *     `status: "declined"`; they can still cancel it. `resend` and `approve` refuse it (409
+         *     `invite_declined`). The row is locked `FOR UPDATE` first, so a decline and a concurrent
+         *     approve cannot both win (`approve` also guards on `status = 'claimed'`).
+         */
+        post: operations["decline_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/shares/invites/{id}/deny": {
         parameters: {
             query?: never;
@@ -1374,6 +1621,36 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["hide_invite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shares/invites/{id}/leave": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Leave a file or folder shared with me. 200 `{ "message": "left share" }`.
+         * @description The invite is mine when it carries my account or my sign-in address (what the access checks go by), and the item
+         *     is not my own. `approved` becomes `left`, and with it every other approved invite of mine to the same item, so no
+         *     older invite keeps the door open. My sealed copy of the key goes; what I added, the owner's copy of the key and
+         *     the other members stay. The owner's `/sent` shows `status: "left"`; the owner can cancel the row or invite again.
+         *
+         *     Still waiting (`invited`, `claimed`) is 409 `invite_not_accepted`: decline it instead. Anything else is 404: not
+         *     mine, unknown, denied, declined, left before. An item inside a shared folder has no invite of its own to leave;
+         *     one that was also shared by itself has, and stays until that one is left too.
+         *
+         *     It only reduces access, so no billing gate applies. The owner's share lock is held, for a file as for a folder:
+         *     two invites to one item can be left at the same moment (409 `share_busy` when it stays taken).
+         */
+        post: operations["leave_invite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1457,7 +1734,15 @@ export interface paths {
         delete: operations["revoke_share"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change a live link's end date (`expires_in_hours`, 1..=87600, or `null` for none) and/or password (`null` removes
+         *     it). 200 `{ id, expires_at, has_passphrase }`. An absent field stays as it is.
+         * @description Owner only (`created_by`) and live only: a revoked or foreign link is 404. An expired one is not revoked: it gets
+         *     its new end date and works again. The gates of `create_share` apply to every change. A link to a folder made by
+         *     `POST /shares/folder-links` is 400 `folder_link`: `PATCH /shares/folder-links/{id}` takes the new key wrap its
+         *     password change needs. A password change resets the verify lockout.
+         */
+        patch: operations["update_share"];
         trace?: never;
     };
     "/api/v1/shares/{token}": {
@@ -1468,6 +1753,38 @@ export interface paths {
             cookie?: never;
         };
         get: operations["get_share"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shares/{token}/chunks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["public_chunk_manifest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/shares/{token}/chunks/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["download_public_chunk"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1750,11 +2067,16 @@ export interface components {
         };
         /** @description One admin or superadmin account. */
         AdminTeamMember: {
+            /** @description Whether this person has activity tracking on. */
+            activity_tracking: boolean;
             created_at: string;
             email: string;
             /** Format: uuid */
             id: string;
-            /** @description Last session start for this account, null when it never signed in. */
+            /**
+             * @description Last session start for this account. Null when it never signed in, or when it is not shown because
+             *     `activity_tracking` is off.
+             */
             last_login_at?: string | null;
             /** @description `admin` or `superadmin`. */
             role: string;
@@ -1775,7 +2097,9 @@ export interface components {
         };
         /** @description `GET /api/v1/admin/users/{id}/login-ips` — addresses this user signed in from. */
         AdminUserLoginIpsResponse: {
-            /** @description Most recently seen first. */
+            /** @description Whether this person has activity tracking on. With it off no address is kept. */
+            activity_tracking: boolean;
+            /** @description Most recently seen first. Empty while `activity_tracking` is false. */
             ips: components["schemas"]["AdminUserLoginIp"][];
         };
         /**
@@ -1787,6 +2111,8 @@ export interface components {
         };
         /** @description Successful authentication response. */
         AuthResponse: {
+            /** @description Server-side authorization state stored on this session. */
+            key_state: string;
             /** @description Hex-encoded Argon2id salt for client-side key derivation. */
             salt: string;
             /**
@@ -1796,6 +2122,29 @@ export interface components {
             session_token: string;
             /** Format: uuid */
             user_id: string;
+        };
+        BTreeMap: {
+            [key: string]: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+        };
+        /** @description The account's Backups root (`GET /backups/root`). */
+        BackupsRootId: {
+            /** Format: uuid */
+            id: string;
+        };
+        /**
+         * @description How `PUT /backups/root` resolved the account's Backups root.
+         * @enum {string}
+         */
+        BackupsRootOutcome: "existing" | "claimed" | "created";
+        /** @description The account's Backups root (`PUT /backups/root`). */
+        BackupsRootResponse: {
+            /** Format: uuid */
+            id: string;
+            outcome: components["schemas"]["BackupsRootOutcome"];
         };
         /** @description Billing plan definition. */
         BillingPlan: {
@@ -1823,6 +2172,7 @@ export interface components {
             /** Format: int64 */
             storage_bytes: number;
             storage_label: string;
+            store_products?: null | components["schemas"]["BTreeMap"];
             /**
              * Format: int32
              * @description Task 1743: the server's own tier order (free 0 < starter < basic < pro < business),
@@ -2001,6 +2351,11 @@ export interface components {
         /** @description Create a share link. */
         CreateShareRequest: {
             /**
+             * @description `view` or `download` (default): what the owner asks of viewers. A hint for the share page, never
+             *     enforced: a link carries the key that opens the file. Not accepted as `view` for a bundle.
+             */
+            access?: string | null;
+            /**
              * Format: int64
              * @description Expiry in hours, e.g. 24.  Omit for no expiry.
              */
@@ -2162,6 +2517,11 @@ export interface components {
             is_folder: boolean;
             is_trashed: boolean;
             is_uploading: boolean;
+            /**
+             * @description Task 2377: the service that manages this folder (`"mail_backup"`), stored as the row's `files.system_role` but
+             *     never sent as `system_role`; absent on every other row, the Backups root included.
+             */
+            managed_by?: string | null;
             name_encrypted: string;
             note_encrypted?: string | null;
             owner_wrapped_file_key?: string | null;
@@ -2172,12 +2532,22 @@ export interface components {
             preview_format?: string | null;
             /** Format: int32 */
             preview_px?: number | null;
+            /**
+             * @description The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters
+             *     the server cannot open. Absent when the file has none.
+             */
+            preview_sealed?: string | null;
             sender_ephemeral_pubkey?: string | null;
             /** Format: int64 */
             share_count?: number | null;
             /** Format: int64 */
             size_bytes: number;
             storage_location?: null | components["schemas"]["StorageLocation"];
+            /**
+             * @description LD-0113: `"backups_root"` on the account's Backups root, `null` on every other row. Always present.
+             * @example backups_root
+             */
+            system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
             thumbnail_encrypted?: string | null;
@@ -2229,6 +2599,8 @@ export interface components {
         };
         /** @description One share of a single file (returned by `GET /shares/by-file/{file_id}`). */
         FileShareItem: {
+            /** @description `view` or `download`, as in [`ShareListItem`]. */
+            access: string;
             created_at: string;
             double_encrypted: boolean;
             /** Format: int32 */
@@ -2244,6 +2616,11 @@ export interface components {
             owner_wrapped_key?: string | null;
             owner_wrapped_token?: string | null;
             passphrase_protected: boolean;
+            /**
+             * @description The link's stored wrapped file key (this list holds live links only, so it is there unless the row
+             *     predates the column).
+             */
+            wrapped_file_key?: string | null;
         };
         /** @description Shares-for-one-file response. */
         FileSharesResponse: {
@@ -2254,6 +2631,32 @@ export interface components {
         /** @description `GET /files` — one page of the caller's files. */
         FilesListResponse: {
             files: components["schemas"]["ListedFile"][];
+            next_cursor?: string | null;
+        };
+        /** @description One child in a [`FolderDigestPage`]. */
+        FolderDigestChild: {
+            /** @description Folders only: that folder's digest, 64 lowercase hex. */
+            digest?: string | null;
+            /** Format: uuid */
+            id: string;
+            is_folder: boolean;
+        };
+        /** @description A folder's digest and one page of its children (`GET /folder-digests`, folder digest v1). */
+        FolderDigestPage: {
+            /** @description `bb-folder-digest-v1`. */
+            algorithm: string;
+            /** Format: int64 */
+            child_count: number;
+            /** @description Children ordered by id ascending (empty for `limit=0`). */
+            children: components["schemas"]["FolderDigestChild"][];
+            /** @description The folder's digest, 64 lowercase hex. */
+            digest: string;
+            /**
+             * Format: uuid
+             * @description The folder; null = the caller's root.
+             */
+            folder_id?: string | null;
+            /** @description Opaque keyset cursor of the next page; null on the last page. */
             next_cursor?: string | null;
         };
         /** @description One child of the shared folder, as the public page lists it. */
@@ -2267,6 +2670,11 @@ export interface components {
             name_encrypted: string;
             /** Format: uuid */
             parent_id?: string | null;
+            /**
+             * @description The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters
+             *     the server cannot open. Absent when the file has none.
+             */
+            preview_sealed?: string | null;
             /** Format: int64 */
             size_bytes: number;
             thumbnail_encrypted?: string | null;
@@ -2398,12 +2806,22 @@ export interface components {
             preview_format?: string | null;
             /** Format: int32 */
             preview_px?: number | null;
+            /**
+             * @description The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters
+             *     the server cannot open. Absent when the file has none.
+             */
+            preview_sealed?: string | null;
             sender_ephemeral_pubkey?: string | null;
             /** Format: int64 */
             share_count: number;
             /** Format: int64 */
             size_bytes: number;
             storage_location?: null | components["schemas"]["StorageLocation"];
+            /**
+             * @description LD-0113: `"backups_root"` on the account's Backups root, `null` on every other row. Always present.
+             * @example backups_root
+             */
+            system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
             updated_at: string;
@@ -2444,6 +2862,10 @@ export interface components {
             invite_id: string;
             last_accessed?: string | null;
             recipient_email: string;
+        };
+        /** @description `POST /shares/invites/{id}/decline`: the invite's new state. */
+        InviteDeclinedResponse: {
+            status: string;
         };
         InviteMessageResponse: {
             message: string;
@@ -2523,6 +2945,11 @@ export interface components {
             is_starred: boolean;
             is_trashed: boolean;
             is_uploading: boolean;
+            /**
+             * @description Task 2377: the service that manages this folder (`"mail_backup"`), stored as the row's `files.system_role` but
+             *     never sent as `system_role`; absent on every other row, the Backups root included.
+             */
+            managed_by?: string | null;
             name_encrypted: string;
             note_encrypted?: string | null;
             owner_wrapped_file_key?: string | null;
@@ -2533,12 +2960,22 @@ export interface components {
             preview_format?: string | null;
             /** Format: int32 */
             preview_px?: number | null;
+            /**
+             * @description The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters
+             *     the server cannot open. Absent when the file has none.
+             */
+            preview_sealed?: string | null;
             sender_ephemeral_pubkey?: string | null;
             /** Format: int64 */
             share_count: number;
             /** Format: int64 */
             size_bytes: number;
             storage_location?: null | components["schemas"]["StorageLocation"];
+            /**
+             * @description LD-0113: `"backups_root"` on the account's Backups root, `null` on every other row. Always present.
+             * @example backups_root
+             */
+            system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
             thumbnail_encrypted?: string | null;
@@ -2551,6 +2988,15 @@ export interface components {
         /** @description Log in with email + password. */
         LoginRequest: {
             email: string;
+            /** @description Single-use ticket from the login email-code verification route. */
+            email_code_ticket?: string | null;
+            /**
+             * Format: uuid
+             * @description Stable hardware UUID. Required when new-device email codes are enabled.
+             */
+            hardware_id?: string | null;
+            /** @description Server-issued secret proving this hardware identity was seen before. */
+            hardware_identity_secret?: string | null;
             password: string;
         };
         /** @description Authenticated user profile. */
@@ -2567,6 +3013,14 @@ export interface components {
             frozen_at?: string | null;
             /** @description True when the calling session was minted by an admin impersonation. */
             is_impersonation: boolean;
+            /**
+             * Format: int64
+             * @description How many times the account's password credential was replaced (two-level lock S1). A
+             *     device deletes its offline password record when this differs from the record's counter.
+             */
+            password_counter: number;
+            /** @description Products the account can use: `["drive"]` or `["drive","pass"]` (Pass is a closed beta). */
+            products: string[];
             role: string;
             totp_enabled: boolean;
             /** Format: uuid */
@@ -2594,6 +3048,11 @@ export interface components {
             preview_format?: string | null;
             /** Format: int32 */
             preview_px?: number | null;
+            /**
+             * @description The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters
+             *     the server cannot open. Absent when the file has none.
+             */
+            preview_sealed?: string | null;
             /** Format: int64 */
             share_count: number;
             /** Format: int64 */
@@ -2612,9 +3071,120 @@ export interface components {
         MessageResponse: {
             message: string;
         };
+        /** @description One notification. */
+        NotificationItem: {
+            body?: string | null;
+            /** @description RFC 3339, on the server's clock. */
+            created_at: string;
+            /**
+             * @description Type-specific fields (spec 2026-11-06 backup-from-source, Amendments
+             *     12 and 12a for `files_removed` and `backup_deleted`).
+             */
+            data?: unknown;
+            /** Format: uuid */
+            id: string;
+            read: boolean;
+            title: string;
+            /**
+             * @description The notification type, e.g. `share_received`, `security`,
+             *     `files_removed`, `backup_deleted`.
+             */
+            type: string;
+        };
+        /** @description The notification list. */
+        NotificationListResponse: {
+            /**
+             * @description Present only when `type`, `since` or `cursor` was given.
+             *     Non-null when the page stopped at its size and more rows may match:
+             *     pass it back as `cursor` with the same filter. Null means the listing
+             *     is complete.
+             */
+            next_cursor?: string | null;
+            /** @description Newest first. */
+            notifications: components["schemas"]["NotificationItem"][];
+            /**
+             * Format: int64
+             * @description Every unread notification of the account, whatever the filter.
+             */
+            unread_count: number;
+        };
         /** @description Acknowledgement for an idempotent write (`{"ok": true}`). */
         OkResponse: {
             ok: boolean;
+        };
+        /** @description Body of `POST /pass/resume` and `POST /pass/resume/unlock`. */
+        PassResumeRequest: {
+            /** @description The extension's device id: 8 to 64 characters of `[A-Za-z0-9-]`. */
+            device_id: string;
+            /**
+             * Format: int32
+             * @description The user's "stay unlocked" time in minutes (`POST /pass/resume` only). The share is kept that long, at most 30 days;
+             *     absent (an older client) means 30 days.
+             */
+            minutes?: number | null;
+            /** @description Base64 of 32 bytes: HKDF-SHA256 of the extension's random secret. */
+            verifier: string;
+        };
+        /** @description The server's half of the resume key. */
+        PassResumeResponse: {
+            /** @description Base64 of 32 random bytes. */
+            server_share: string;
+        };
+        /** @description The start of adding a passkey. */
+        PasskeyRegisterStartResponse: {
+            /** @description WebAuthn creation options for `navigator.credentials.create`. */
+            publicKey: Record<string, never>;
+            /**
+             * Format: uuid
+             * @description Send it back with the finished credential. Single use, valid for 5 minutes.
+             */
+            reg_id: string;
+            /**
+             * @description Whether the account can store a key copy for this passkey now. False: a store answers 409
+             *     `password_wrap_not_yet`; the passkey itself can be added and signs in.
+             */
+            stores_key_copy: boolean;
+        };
+        PasswordProofFinishRequest: {
+            /** @description base64: the OPAQUE credential finalization (client login finish). */
+            client_message: string;
+            /** @description base64: the `server_state` of the start. */
+            server_state: string;
+        };
+        PasswordProofFinishResponse: {
+            /**
+             * Format: int64
+             * @description The account's password counter this password was proven at.
+             */
+            password_counter: number;
+            /** @description Always true: the proof was accepted. Nothing else is granted. */
+            proven: boolean;
+        };
+        PasswordProofStartRequest: {
+            /** @description base64: the OPAQUE credential request (client login start). */
+            client_message: string;
+        };
+        PasswordProofStartResponse: {
+            /**
+             * Format: int32
+             * @description The account's OPAQUE key-stretch version (0 = legacy, 1 = Argon2id).
+             */
+            ksf_version: number;
+            /** @description base64: the OPAQUE credential response. */
+            server_message: string;
+            /** @description base64: sealed server state, echoed back at the finish. */
+            server_state: string;
+        };
+        PasswordWrapResponse: {
+            /**
+             * Format: int64
+             * @description The account's current `password_counter`; send it back with a `PUT`.
+             */
+            password_counter: number;
+            /** @description Base64 blob. Present only for a session from a password sign-in in the last 10 minutes. */
+            password_wrap?: string | null;
+            /** @description A copy exists for the account's current password. */
+            stored: boolean;
         };
         PatchPublicItemResponse: {
             /** Format: uuid */
@@ -2649,6 +3219,8 @@ export interface components {
         };
         /** @description Billing plan list. */
         PlansResponse: {
+            /** @description The plan a client offers first: the `default_plan` setting when it names a purchasable plan, else `basic`. */
+            default_plan: string;
             plans: components["schemas"]["BillingPlan"][];
         };
         /**
@@ -2700,6 +3272,49 @@ export interface components {
             public_key: string;
             /** Format: uuid */
             user_id: string;
+        };
+        /** @description One stored encrypted chunk in a public-share download manifest. */
+        PublicShareChunk: {
+            /** Format: int32 */
+            index: number;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /**
+         * @description A counted public-share download. The signed token authorizes every chunk
+         *     in this one manifest without counting each chunk as another download.
+         */
+        PublicShareChunkManifestResponse: {
+            /** Format: int32 */
+            chunk_count: number;
+            chunks: components["schemas"]["PublicShareChunk"][];
+            download_token: string;
+            download_token_expires_at: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
+        /** @description Find, claim or create the account's Backups root (`PUT /backups/root`, LD-0113 §5.2). */
+        PutBackupsRootRequest: {
+            /**
+             * Format: uuid
+             * @description The folder to claim (a live, root-level folder of the caller's) or, when it does not exist, the id to create
+             *     the root with. Ignored when the account already has a root.
+             */
+            folder_id: string;
+            /**
+             * @description The sealed name for a create (JSON-serialised `EncryptedBlob`, validated like `POST /files/folder`). Omit it to
+             *     only claim.
+             */
+            name_encrypted?: string | null;
+        };
+        PutPasswordWrapRequest: {
+            /**
+             * Format: int64
+             * @description The `password_counter` the copy was made at.
+             */
+            password_counter: number;
+            /** @description Base64, 93 bytes. */
+            password_wrap: string;
         };
         /**
          * @description One row of the picker a client renders. The list is data, never a client
@@ -2844,6 +3459,11 @@ export interface components {
             token: string;
         };
         SetPublicKeyRequest: {
+            /**
+             * @description Optional one-use login email ticket for the first anchor fill on new
+             *     hardware. Ignored for identical resends and conflicts.
+             */
+            email_code_ticket?: string | null;
             /** @description Base64-encoded 32-byte X25519 public key. */
             public_key: string;
         };
@@ -2866,6 +3486,8 @@ export interface components {
         };
         /** @description Share link list item (returned by `GET /shares/mine`). */
         ShareListItem: {
+            /** @description `view` or `download`: what the owner asked of viewers (a hint, never enforced). */
+            access: string;
             created_at: string;
             /** Format: int32 */
             download_count: number;
@@ -2887,6 +3509,12 @@ export interface components {
             owner_wrapped_token?: string | null;
             revoked: boolean;
             share_type: string;
+            /**
+             * @description The link's stored file key, wrapped under the link's own key `K_c` (the same opaque blob the public
+             *     read hands a viewer). With `owner_wrapped_key` the owner's client checks a link it rebuilds before
+             *     copying it again. `null` once revoked, and for a bundle (its keys are per item).
+             */
+            wrapped_file_key?: string | null;
         };
         /** @description Share list response. */
         ShareListResponse: {
@@ -2907,6 +3535,8 @@ export interface components {
         };
         /** @description Share link information (single-file share). */
         ShareResponse: {
+            /** @description `view` or `download`: what the owner asked of viewers. A hint for the share page, never enforced. */
+            access: string;
             created_at: string;
             double_encrypted: boolean;
             expires_at?: string | null;
@@ -2940,11 +3570,21 @@ export interface components {
         };
         /** @description Single-file share metadata (public read; no owner identity). */
         SharedFileResponse: {
+            /**
+             * @description `view` or `download`: what the owner asked of viewers. A hint for the share page, never enforced
+             *     (the link carries the key that opens the file).
+             */
+            access: string;
             created_at: string;
             double_encrypted: boolean;
             /** Format: int32 */
             download_count: number;
             expires_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The shared file's id. Every v2 content frame binds it, so the recipient needs it to decrypt.
+             */
+            file_id: string;
             /** Format: uuid */
             id: string;
             /** Format: int32 */
@@ -2962,10 +3602,39 @@ export interface components {
         SignupRequest: {
             /** @description Valid email address. */
             email: string;
+            /**
+             * Format: uuid
+             * @description Stable hardware UUID. Required when locked sessions and login email
+             *     codes are both enabled.
+             */
+            hardware_id?: string | null;
             /** @description Minimum 12 characters. */
             password: string;
+            /** @description Base64 32-byte recovery-key check. Required when key proof is enabled. */
+            recovery_check?: string | null;
             /** @description Referral code from an existing user. */
             referral_code?: string | null;
+            /** @description Base64 32-byte X25519 public key. Required when key proof is enabled. */
+            x25519_public_key?: string | null;
+        };
+        /** @description The 429 body of a start this limit refused. The same wait is in the `Retry-After` header. */
+        StartLimitedResponse: {
+            /** @description The route's own code: `password_proof_limited` or `step_up_limited`. */
+            error: string;
+            /**
+             * @description Which bucket refused: `session` (this session's starts) or `account` (all sessions of the
+             *     account together). When both refuse, the one with the longer wait.
+             */
+            limit: string;
+            message: string;
+            /**
+             * Format: int64
+             * @description Seconds until a start can be answered again (at least 1), as in the other 429 bodies of
+             *     this API.
+             */
+            retry_after: number;
+            /** @description The route's own label (same as `error`), like the `scope` of the other 429 bodies. */
+            scope: string;
         };
         /**
          * @description Storage location information: the broad region and the country, never the
@@ -2990,12 +3659,23 @@ export interface components {
             /** Format: int64 */
             used_bytes: number;
         };
+        StoreVaultKeyRequest: {
+            /** @description The passkey's credential id, base64url without padding (`credential.id` in the browser). */
+            credential_id: string;
+            /** @description Base64. The account key locked by the client with the passkey. */
+            encrypted_vault_key: string;
+        };
         /** @enum {string} */
         StrictRegionReason: "full" | "unavailable";
         /** @description Active subscription details. */
         SubscriptionResponse: {
             billing_cycle: string;
             current_period_end?: string | null;
+            /**
+             * @description RFC 3339 end of the period in which the billing cycle was switched, while that switch waits:
+             *     `billing_cycle` already names the new cycle, which starts at `current_period_end`. Else `null`.
+             */
+            cycle_switched_period_end?: string | null;
             /**
              * @description Task 1601 — additive. The plan the user is entitled to RIGHT NOW:
              *     `plan` when `status` is an entitled status (see
@@ -3005,7 +3685,24 @@ export interface components {
              *     yourself.
              */
             effective_plan: string;
+            /**
+             * Format: int32
+             * @description Extra storage in use now, in TB.
+             */
+            extra_storage_tb: number;
             last_trial?: null | components["schemas"]["LastTrial"];
+            /**
+             * Format: int32
+             * @description Extra storage from the next renewal on, in TB; `null` when no lowering waits.
+             */
+            pending_extra_storage_tb?: number | null;
+            /**
+             * Format: int64
+             * @description The full recurring total per billing cycle from that date, in cents, at the buyer's VAT treatment.
+             */
+            pending_storage_amount_cents?: number | null;
+            /** @description RFC 3339 renewal date on which the lowering starts. */
+            pending_storage_effective_at?: string | null;
             plan: string;
             /** Format: int64 */
             quota_bytes: number;
@@ -3076,6 +3773,24 @@ export interface components {
         UpdateInviteResponse: components["schemas"]["InviteMessageResponse"] | {
             message: string;
             permission?: string | null;
+        };
+        /** @description Body of `PATCH /shares/{id}`. An absent field is unchanged; `null` clears it. */
+        UpdateShareRequest: {
+            /**
+             * Format: int64
+             * @description Hours from now (1..=87600), or null for a link that never expires.
+             */
+            expires_in_hours?: number | null;
+            /** @description A new passphrase, or null to remove it (an empty one is refused). Resets the verify lockout. */
+            passphrase?: string | null;
+        };
+        /** @description `PATCH /shares/{id}`: the link's state after the change. */
+        UpdateShareResponse: {
+            /** Format: date-time */
+            expires_at?: string | null;
+            has_passphrase: boolean;
+            /** Format: uuid */
+            id: string;
         };
         /** @description A single-shot multipart upload (`POST /files/upload`). */
         UploadFileResponse: {
@@ -3170,9 +3885,16 @@ export interface components {
          *     never returned it, and adding it would be a wire change.
          */
         VerifiedFileResponse: {
+            /** @description `view` or `download`, as in [`SharedFileResponse`]. */
+            access: string;
             created_at: string;
             double_encrypted: boolean;
             expires_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The shared file's id; v2 frames bind it, so the share page needs it to decrypt.
+             */
+            file_id: string;
             /** Format: uuid */
             id: string;
             /** Format: int32 */
@@ -3611,7 +4333,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Wrong password or not authenticated */
+            /** @description Wrong password, not authenticated, or `session_too_old_for_confirmation` */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -3620,7 +4342,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Session too old to step up */
+            /** @description `session_locked`, or `step_up_proof_required`: this account has no password the server can check and this request needs a proof (use /auth/confirm-opaque-* or /auth/confirm-passkey-*) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -3655,6 +4377,15 @@ export interface operations {
             };
             /** @description Invalid credentials */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Hardware identity or email code required */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3731,6 +4462,269 @@ export interface operations {
             };
         };
     };
+    register_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The options for the browser */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegisterStartResponse"];
+                };
+            };
+            /** @description Not authenticated, or the step-up is another account's */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `confirmation_required`, `step_up_proof_required` or `impersonated_session_blocked` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    password_proof_finish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordProofFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Password proven; nothing is granted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordProofFinishResponse"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The session ended */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `password_not_proven`, or not a plain signed-in session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `password_proof_stale`: start again */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    password_proof_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordProofStartRequest"];
+            };
+        };
+        responses: {
+            /** @description OPAQUE start answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordProofStartResponse"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The session ended */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not a plain signed-in session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `opaque_unavailable`: the account has no password credential. `password_upgrade_needed`: the credential is on the legacy key stretch, sign in again. Neither is charged to the limit */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `password_proof_limited`: this route's own limit on answered starts, with a `Retry-After` header. Never a wrong password */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StartLimitedResponse"];
+                };
+            };
+            /** @description The server could not answer the start; it is not charged */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_password_wrap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description `stored`, the counter, and the blob only for a fresh password sign-in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordWrapResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The account can't have a copy yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_password_wrap: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutPasswordWrapRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Malformed blob */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `password_wrap_stale`: the password changed since this copy was made; `password_wrap_not_yet`: the account can't have a copy yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     set_public_key: {
         parameters: {
             query?: never;
@@ -3764,6 +4758,15 @@ export interface operations {
             };
             /** @description Not authenticated */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A fresh password login and a step-up token that is a proof (`X-Confirm-Token`) and, when enabled, known hardware, device approval, or an email-code ticket is required for the first binding */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3973,6 +4976,66 @@ export interface operations {
             };
         };
     };
+    store_vault_key: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StoreVaultKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OkResponse"];
+                };
+            };
+            /** @description Malformed copy, or the passkey does not belong to this account */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authenticated, or an access token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `impersonated_session_blocked` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `password_wrap_not_yet`: the account can't have a copy yet; otherwise this passkey already has one */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     verify_email: {
         parameters: {
             query?: never;
@@ -4006,6 +5069,77 @@ export interface operations {
             };
             /** @description Not authenticated */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_backups_root: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The account's Backups root */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsRootId"];
+                };
+            };
+            /** @description The account has no Backups root yet */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    put_backups_root: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutBackupsRootRequest"];
+            };
+        };
+        responses: {
+            /** @description The account's Backups root: existing, claimed or created */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupsRootResponse"];
+                };
+            };
+            /** @description Invalid name_encrypted, or a folder_id to create that is not a UUIDv4 */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `backups_root_unclaimable`: folder_id names no live root-level folder of the caller's, and no folder can be created with it; or `backups_root_shared`: the folder, or one under it, is shared, linked or has a file request */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -4786,6 +5920,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     file_index: {
@@ -4853,7 +5996,16 @@ export interface operations {
                     "application/json": components["schemas"]["BulkPermanentDeleteResponse"];
                 };
             };
-            /** @description A folder still holds live rows */
+            /** @description `confirmation_required`, or `step_up_required` (LD-0113): the batch holds a Backups device or category folder and the token is not `password_step_up` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description A folder still holds live rows, or `protected_folder` (LD-0113): the batch holds the Backups root, so none of it is deleted */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4944,6 +6096,24 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `step_up_required` (LD-0113): the batch holds a Backups device or category folder; send `X-Confirm-Token` with purpose `password_step_up` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `protected_folder` (LD-0113): the batch holds the Backups root, so none of it is trashed; the message is core's words */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
         };
     };
     upload_file: {
@@ -4987,7 +6157,16 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Strict chosen datacenter cannot take new files */
+            /** @description `shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Strict chosen datacenter cannot take new files; or `use_upload_session` (an `ErrorResponse`): the file to replace already has versions, so new content goes through `/api/v1/uploads/init`; nothing was changed */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5118,8 +6297,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description `step_up_required` (LD-0113): a Backups device or category folder needs `X-Confirm-Token` with purpose `password_step_up`; `shared_write_unsupported`: somebody else's item, and the call does not declare `shared-write-v1`; `share_root`: it is the shared folder or file itself, which only its owner trashes */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description File not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `protected_folder` (LD-0113): the Backups root is never trashed; the message is core's words. Also for somebody else's item from a desktop that does not declare `shared-write-v1`, which then puts the item back */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5150,8 +6347,26 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateFileResponse"];
                 };
             };
+            /** @description `step_up_required` (LD-0113 Amendment 11): moving a device or category folder under the Backups root needs `X-Confirm-Token` with a fresh `password_step_up` token. `shared_write_unsupported`: the item is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `protected_folder` (LD-0113): the Backups root is never renamed or moved (core's words), and a folder that is shared, linked or has a file request never moves into Backups */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5257,7 +6472,16 @@ export interface operations {
                     "application/json": components["schemas"]["PermanentDeleteResponse"];
                 };
             };
-            /** @description Not in Trash or has live descendants */
+            /** @description `confirmation_required`, or `step_up_required` (LD-0113): a Backups device or category folder needs a `password_step_up` token, not a Trash-scoped one */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not in Trash, has live descendants, or `protected_folder` (LD-0113: the Backups root, with core's words) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -5329,7 +6553,10 @@ export interface operations {
     };
     upload_thumbnail: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant. */
+                preview_sealed?: string;
+            };
             header?: never;
             path: {
                 /** @description File ID */
@@ -5346,6 +6573,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThumbnailUploadResponse"];
+                };
+            };
+            /** @description Thumbnail too large, or preview_sealed is not a sealed preview */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not found */
@@ -5398,7 +6634,10 @@ export interface operations {
     };
     upload_thumbnail_variant: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant. */
+                preview_sealed?: string;
+            };
             header?: never;
             path: {
                 /** @description File ID */
@@ -5417,6 +6656,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThumbnailUploadResponse"];
+                };
+            };
+            /** @description Thumbnail too large, or preview_sealed is not a sealed preview */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not found */
@@ -5526,6 +6774,60 @@ export interface operations {
             };
         };
     };
+    folder_digests: {
+        parameters: {
+            query?: {
+                /** @description The folder; omit for the caller's root */
+                folder_id?: string;
+                /** @description Opaque keyset cursor from a prior page's next_cursor */
+                cursor?: string;
+                /** @description Children per page, 0..=1000 (default 500); 0 = the digest only */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder's digest and a page of children */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderDigestPage"];
+                };
+            };
+            /** @description bad_cursor or bad_limit */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description folder_not_found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description digests_not_ready (Retry-After: 30) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_preferred_region: {
         parameters: {
             query?: never;
@@ -5577,6 +6879,55 @@ export interface operations {
             };
         };
     };
+    list_notifications: {
+        parameters: {
+            query?: {
+                /** @description Only unread rows */
+                unread_only?: boolean;
+                /** @description Page size. Without a filter: default 50, at most 100. With `type`, `since` or `cursor`: default and at most 500. */
+                limit?: number;
+                /** @description Only these types, repeatable (`type=a&type=b`) or comma-separated (`type=a,b`); at most 16, each `[a-z0-9_]`, at most 64 characters */
+                type?: string[];
+                /** @description Only rows written at or after this time, on the server's clock: RFC 3339 (`2026-11-08T03:10:00.123Z`; a `+` offset may be sent raw or as `%2B`) or integer milliseconds since the Unix epoch. Empty means no lower bound. */
+                since?: string;
+                /** @description The previous filtered page's `next_cursor`; send the same `type`, `since` and `unread_only` with it. Empty means the first page. */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rows, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationListResponse"];
+                };
+            };
+            /** @description A malformed `type`, `since` or `cursor` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not signed in */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_onboarding: {
         parameters: {
             query?: never;
@@ -5613,6 +6964,129 @@ export interface operations {
             };
             /** @description Anonymous per-IP limit */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pass_resume_set: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassResumeRequest"];
+            };
+        };
+        responses: {
+            /** @description Share stored; sent once per unlock */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassResumeResponse"];
+                };
+            };
+            /** @description Malformed device id or verifier */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description No session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The device id belongs to another account */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pass_resume_unlock: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PassResumeRequest"];
+            };
+        };
+        responses: {
+            /** @description The share */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PassResumeResponse"];
+                };
+            };
+            /** @description No share, wrong verifier, past the deadline, or the session is gone */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    pass_resume_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The device id */
+                device_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Share deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No session */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not this account's device */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6221,6 +7695,56 @@ export interface operations {
             };
         };
     };
+    decline_invite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Invite ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invite declined (also when it already was) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteDeclinedResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invite not found, not mine, or not declinable */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invite was already accepted (invite_already_accepted) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     deny_invite: {
         parameters: {
             query?: never;
@@ -6421,6 +7945,56 @@ export interface operations {
             };
         };
     };
+    leave_invite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Invite ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Access ended; the owner sees the invite as 'left' */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteMessageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invite not found, not mine, or already ended */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Invite was not accepted yet (invite_not_accepted), or another change to these shares is in progress (share_busy) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     resend_invite: {
         parameters: {
             query?: never;
@@ -6611,6 +8185,69 @@ export interface operations {
             };
         };
     };
+    update_share: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Share ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateShareRequest"];
+            };
+        };
+        responses: {
+            /** @description Link updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateShareResponse"];
+                };
+            };
+            /** @description Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), or a folder link (folder_link) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share not found, not yours, or revoked */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The link was expired and may not come back: the trial's link limit (trial_share_limit_reached) or a folder that is now in Backups; or another change to these shares is in progress (share_busy) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_share: {
         parameters: {
             query?: never;
@@ -6632,6 +8269,143 @@ export interface operations {
             };
             /** @description Share not found, expired, or revoked */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    public_chunk_manifest: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Required for passphrase-protected shares */
+                "X-Share-Passphrase"?: string | null;
+            };
+            path: {
+                /** @description Share token from the URL */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Counted encrypted-chunk manifest and signed download token */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicShareChunkManifestResponse"];
+                };
+            };
+            /** @description Passphrase missing or wrong */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share not found or feature disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Passphrase attempts rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_public_chunk: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Token returned by the counted chunk manifest */
+                "X-Share-Download-Token": string;
+                /** @description Required for passphrase-protected shares */
+                "X-Share-Passphrase"?: string | null;
+            };
+            path: {
+                /** @description Share token from the URL */
+                token: string;
+                /** @description Zero-based encrypted chunk index */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One stored encrypted chunk */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description Chunk index out of range */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Download token or passphrase missing, invalid, or expired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share not found or feature disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Share expired */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Passphrase attempts rate limited */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
