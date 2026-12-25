@@ -87,7 +87,7 @@ export function CalcSheetTabs({ bridge, docReady }: CalcSheetTabsProps) {
               if (e.key === 'Escape') setEditing(false)
             }}
             data-testid="calc-sheet-tab-rename-input"
-            className="h-[22px] rounded border border-amber bg-paper px-2 text-[12.5px] text-ink outline-none"
+            className="h-[22px] rounded border border-amber bg-paper px-2 text-[12.5px] text-ink"
           />
         ) : (
           <button

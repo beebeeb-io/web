@@ -78,8 +78,8 @@ export function backupsRootRefusal(action: string): string | null {
   return null
 }
 
-/** The server's words when a backup folder's delete needs a fresh password (LD-0113 Amendment 11). */
-export const BACKUPS_STEP_UP = "Confirm it's you to delete this backup."
+/** Shown when moving a backup folder to Trash needs a fresh password (LD-0113 Amendment 11). */
+export const BACKUPS_STEP_UP = "Confirm it's you to move this backup to Trash."
 
 /**
  * How deep `id` sits under the server-flagged Backups root: 0 = the root, 1 = a device folder,

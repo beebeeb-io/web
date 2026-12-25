@@ -88,7 +88,7 @@ export function EmptyState({
       )}
 
       {hint && (
-        <p className="mt-3 text-[11px] text-ink-4 max-w-[300px]">{hint}</p>
+        <p className="mt-3 text-[11px] text-ink-3 max-w-[300px]">{hint}</p>
       )}
 
       {children}

@@ -1,12 +1,14 @@
 import { describe, expect, test } from 'bun:test'
 import { memberRename, writeErrorAction, type MemberContext } from '../src/lib/member-write'
-import { VersionUnreadableError } from '../src/lib/crypto'
+import { VersionUnreadableError, type readNameMetadata } from '../src/lib/crypto'
 
 // Deps are injected: mock.module is process-global in bun.
 const ctx = { folderId: 'f', inviteId: 'i', folderKey: new Uint8Array(32), format: 'v1', level: 'edit', displayName: 'm', fileKeys: { a: 'wrapped' } } as unknown as MemberContext
-const item = { id: 'a', name_encrypted: 'CURRENT', mime_type: 'text/plain', is_folder: false } as never
+const item = { id: 'a', name_encrypted: 'CURRENT', is_folder: false } as never
 
-function deps(seal: (...a: unknown[]) => Promise<string>) {
+const readable = (async () => ({ name: 'old.txt', mimeType: 'text/plain', pin: 0 })) as unknown as typeof readNameMetadata
+
+function deps(seal: (...a: unknown[]) => Promise<string>, readName = readable) {
   const sent: unknown[] = []
   const sealCalls: unknown[][] = []
   return {
@@ -14,6 +16,7 @@ function deps(seal: (...a: unknown[]) => Promise<string>) {
     sealCalls,
     d: {
       openKey: async (..._a: unknown[]) => new Uint8Array(32).fill(7),
+      readName,
       seal: (...a: unknown[]) => { sealCalls.push(a); return seal(...a) },
       update: async (id: string, u: unknown) => { sent.push([id, u]); return { id } as never },
     },
@@ -21,7 +24,7 @@ function deps(seal: (...a: unknown[]) => Promise<string>) {
 }
 
 describe('memberRename carries the version commitment', () => {
-  test('protected name: sealed by core with the current name, sent via updateFile', async () => {
+  test('protected name: sealed by core with the current name and the file type it carries, sent via updateFile', async () => {
     const t = deps(async () => 'SEALED-PROTECTED')
     await memberRename(ctx, item, 'new.txt', t.d)
     expect(t.sealCalls[0].slice(1)).toEqual(['CURRENT', 'new.txt', 'text/plain'])
@@ -31,6 +34,12 @@ describe('memberRename carries the version commitment', () => {
     const t = deps(async () => 'SEALED-PLAIN')
     await memberRename(ctx, item, 'x', t.d)
     expect(t.sent).toEqual([['a', { name_encrypted: 'SEALED-PLAIN' }]])
+  })
+  test('a name whose type cannot be read is not sealed again without it', async () => {
+    const t = deps(async () => 'SEALED', async () => { throw new Error('does not open') })
+    await expect(memberRename(ctx, item, 'x', t.d)).rejects.toBeInstanceOf(VersionUnreadableError)
+    expect(t.sealCalls).toEqual([])
+    expect(t.sent).toEqual([])
   })
   test('unreadable name: nothing sent, maps to report', async () => {
     const t = deps(async () => { throw new VersionUnreadableError() })

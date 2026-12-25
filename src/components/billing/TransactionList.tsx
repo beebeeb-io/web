@@ -117,7 +117,7 @@ export function TransactionList({ transactions, variant = 'plain', onExport, exp
               <Icon name="file-text" size={16} className="text-ink-3" />
             </div>
             <div className="text-sm text-ink-3 mb-0.5">No payments yet</div>
-            <div className="text-xs text-ink-4">
+            <div className="text-xs text-ink-3">
               Payments and refunds appear here after your first charge.
             </div>
           </div>
@@ -198,7 +198,7 @@ export function TransactionList({ transactions, variant = 'plain', onExport, exp
           Transactions
         </span>
       </div>
-      <p className="text-xs text-ink-4 mb-2.5 -mt-1">
+      <p className="text-xs text-ink-3 mb-2.5 -mt-1">
         Your payment history — the actual charges and refunds, separate from your invoices.
       </p>
 
@@ -211,7 +211,7 @@ export function TransactionList({ transactions, variant = 'plain', onExport, exp
             <Icon name="file-text" size={16} className="text-ink-3" />
           </div>
           <div className="text-sm text-ink-3 mb-0.5">No transactions yet</div>
-          <div className="text-xs text-ink-4">
+          <div className="text-xs text-ink-3">
             Payments and refunds will appear here after your first charge.
           </div>
         </div>

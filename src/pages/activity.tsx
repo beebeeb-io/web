@@ -20,12 +20,12 @@ import { decryptLinkLabel } from '../lib/link-label'
 import { folderKeyForRoot } from '../lib/owner-adoption'
 import { describeActivity } from '../components/folder-share/folder-activity-tab'
 import { useKeys } from '../lib/key-context'
-import { formatDocumentDate } from '../lib/format'
 import type { SharedFolderActivityRow } from '../lib/folder-link-types'
 import { EmptyActivity } from '../components/empty-states/empty-activity'
 import { useWsEventAll } from '../lib/ws-context'
 import { SHARED_FOLDERS_FLAG } from '../lib/flags'
 import { useFeatureFlag } from '../lib/use-feature-flag'
+import { formatDocumentDate } from '../lib/dates'
 
 // ── Shared folder activity (task 2237b) ──────────────────────────
 /**
@@ -164,11 +164,11 @@ type EventMeta = { icon: IconName; dot: string; label: string }
 
 const EVENT_MAP: Record<string, EventMeta> = {
   'session.created':          { icon: 'shield',   dot: 'var(--color-amber)',   label: 'Sign-in' },
-  'session.revoke':           { icon: 'lock',     dot: 'var(--color-ink)',     label: 'Session revoked' },
+  'session.revoke':           { icon: 'lock',     dot: 'var(--color-ink)',     label: 'Device signed out' },
   'device.new':               { icon: 'shield',   dot: 'var(--color-amber)',   label: 'New device' },
   'password.changed':         { icon: 'key',      dot: 'var(--color-amber)',   label: 'Password changed' },
-  'totp.enabled':             { icon: 'shield',   dot: 'var(--color-green)',   label: '2FA enabled' },
-  'totp.disabled':            { icon: 'shield',   dot: 'var(--color-red)',     label: '2FA disabled' },
+  'totp.enabled':             { icon: 'shield',   dot: 'var(--color-green)',   label: 'Two-factor authentication enabled' },
+  'totp.disabled':            { icon: 'shield',   dot: 'var(--color-red)',     label: 'Two-factor authentication disabled' },
   'recovery.used':            { icon: 'key',      dot: 'var(--color-red)',     label: 'Master key used' },
   'export.requested':         { icon: 'download', dot: 'var(--color-amber)',   label: 'Data export requested' },
   'export.downloaded':        { icon: 'download', dot: 'var(--color-ink-3)',   label: 'Data export downloaded' },
@@ -189,7 +189,7 @@ function metaFor(eventType: string): EventMeta {
 function actionText(event: ActivityEvent): string {
   switch (event.type) {
     case 'session.created':          return 'Signed in'
-    case 'session.revoke':           return 'Session revoked'
+    case 'session.revoke':           return 'Device signed out'
     case 'device.new':               return 'New device registered'
     case 'password.changed':         return 'Password changed'
     case 'totp.enabled':             return 'Two-factor authentication enabled'
@@ -237,7 +237,7 @@ function dayLabel(dateStr: string): string {
   if (diff === 0) return 'Today'
   if (diff === 1) return 'Yesterday'
   if (diff < 7) return target.toLocaleDateString('en-GB', { weekday: 'long' })
-  return target.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
+  return formatDocumentDate(dateStr)
 }
 
 function timeLabel(dateStr: string): string {
@@ -368,7 +368,7 @@ export function Activity() {
           {isLive && (
             <div className="ml-auto flex items-center gap-1.5 px-2 py-0.5 rounded-full border border-green/30 bg-green/10">
               <span className="w-1.5 h-1.5 rounded-full bg-green animate-pulse shrink-0" />
-              <span className="text-[10.5px] font-medium text-green">Live</span>
+              <span className="text-[10.5px] font-medium text-green-text">Live</span>
             </div>
           )}
         </div>

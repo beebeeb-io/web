@@ -333,7 +333,7 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'monthly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className="text-[13px] font-medium">Monthly</span>
@@ -358,7 +358,7 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'yearly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className={`text-[13px] ${cycle === 'yearly' ? 'font-semibold' : 'font-medium'}`}>
@@ -393,7 +393,7 @@ export function UpgradeDialog({
           <div className="p-3.5 bg-ink text-paper rounded-md mb-3">
             <div className="flex items-baseline mb-0.5">
               <span className="text-[13px] opacity-70">Due today</span>
-              <span className="font-mono text-base font-semibold text-amber-on-ink ml-auto">
+              <span className="font-mono text-base font-semibold text-paper ml-auto">
                 {formatEuros(trialEndLabel ? 0 : priceNow)}
               </span>
             </div>
@@ -410,7 +410,7 @@ export function UpgradeDialog({
           </div>
 
           {error && (
-            <div className="text-sm text-red mb-3 text-center">{error}</div>
+            <div className="text-sm text-red-text mb-3 text-center">{error}</div>
           )}
 
           <BBButton
@@ -432,7 +432,7 @@ export function UpgradeDialog({
             be an honest-voice violation. Guus to confirm the enabled method set,
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
-          <div className="text-[11px] text-ink-4 text-center mt-2">
+          <div className="text-[11px] text-ink-3 text-center mt-2">
             Next: billing details, then {trialEndLabel ? 'confirm your card' : 'choose your payment method'}
           </div>
         </div>

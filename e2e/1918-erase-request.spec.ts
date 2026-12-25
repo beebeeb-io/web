@@ -309,12 +309,12 @@ test('locked screen: request, confirm by the email link, see the due time, cance
   await page.goto('/')
   const pending = page.getByTestId('erase-pending')
   await expect(pending).toContainText('Erase confirmed.', { timeout: 30_000 })
-  await expect(pending).toContainText(`(${items} items) moves to the trash`)
+  await expect(pending).toContainText(`(${items} items) moves to Trash`)
   await shot(page, '08-locked-screen-confirmed-due-time')
   const cancelled = page.waitForResponse((r) => r.url().endsWith('/api/v1/account/erase-request/cancel'))
   await page.getByTestId('erase-cancel-button').click()
   expect((await cancelled).status()).toBe(200)
-  await expect(page.getByTestId('erase-note')).toContainText('Cancelled. Nothing will be moved to the trash.', { timeout: 20_000 })
+  await expect(page.getByTestId('erase-note')).toContainText('Cancelled. Nothing will be moved to Trash.', { timeout: 20_000 })
   await expect(page.getByTestId('erase-request-card')).toContainText(`This account holds ${items} items`)
   expect(sql(`SELECT status, cancelled_via FROM account_erase_requests WHERE user_id = '${userId}'`)).toBe('cancelled|session')
   await shot(page, '09-cancelled-on-the-locked-screen')
@@ -477,7 +477,7 @@ test('a second account: confirmed, the due time passes, every file moves to the 
   expect(sql(`SELECT completion_email_sent_at IS NOT NULL FROM account_erase_requests WHERE user_id = '${userId}'`)).toBe('t')
 
   await page.goto('/')
-  await expect(page.getByTestId('erase-done')).toContainText(`${items} items moved to the trash`, {
+  await expect(page.getByTestId('erase-done')).toContainText(`${items} items moved to Trash`, {
     timeout: 30_000,
   })
   await shot(page, '15-done-in-the-trash')
@@ -491,7 +491,7 @@ test('a second account: confirmed, the due time passes, every file moves to the 
   )
   await restore.click()
   expect([200, 202]).toContain((await restoreAnswer).status())
-  await expect(page.getByTestId('erase-restore-status')).toContainText('Nothing from this erase is left in the trash.', { timeout: 150_000 })
+  await expect(page.getByTestId('erase-restore-status')).toContainText('Nothing from this erase is left in Trash.', { timeout: 150_000 })
   const back = sql(
     `SELECT count(*), count(*) FILTER (WHERE NOT is_trashed), count(*) FILTER (WHERE is_trashed) FROM files WHERE user_id = '${userId}'`,
   )

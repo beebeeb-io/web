@@ -33,12 +33,12 @@ import {
   sealVersionName,
   sealNewItemVersionName,
   wrapFolderChild,
+  wrapOwnerFileKey,
   createTargetEncryptor,
-  type ResolveOwnedItemArgs,
   type ContentPin,
 } from './crypto'
 import type { StreamingEncryptor } from './crypto-stream-encrypt'
-import { abandonUpload, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
+import { abandonUpload, ApiError, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { lookupOwnRow } from './stored-row'
 import { withNetworkRetry } from './net-retry'
@@ -60,6 +60,8 @@ import { isLikelyAlbumArtOrIcon } from './photo-library'
 import { assertOwnerRepairWritable } from './owner-repair'
 import { runWithSessionReinit, isUploadSessionGone, UploadRestartFailedError } from './upload-session-reinit'
 import { ownedItem } from './owned-item'
+import { holdUpload } from './running-uploads'
+import type { ReplacedVersion } from './sent-upload'
 
 /**
  * Legacy fallback — only used when WASM plan_chunks is unavailable.
@@ -119,11 +121,7 @@ interface EncryptedUploadOptions {
    * the web can never create a v2 file before the gated write switch.
    * test/1943-writer-pin.test.ts holds both rules.
    */
-  replaceOf?: {
-    nameEncrypted: string
-    /** What core also needs to open the row's write target when it is not an O id (owner wrap, shared folder). */
-    resolve?: Pick<ResolveOwnedItemArgs, 'ownerWrap' | 'sharedFolderId' | 'folderKey' | 'folderWrap'>
-  }
+  replaceOf?: { nameEncrypted: string }
   /**
    * L13 (contract 2275): the `NewItemId` this create proposes, minted by core
    * for THIS upload (`mintUploadIdentity`). When present the id text must be
@@ -131,6 +129,12 @@ interface EncryptedUploadOptions {
    * seal — and the content is sealed through core's `forNewItem`.
    */
   newItemId?: { idText: string; tag: Uint8Array }
+  /** With `replaceOf`: the number of the version this one replaces, when the caller read it. */
+  baseVersionNumber?: number
+  /** With `replaceOf`: the version the person agreed to replace. Kept with a paused upload, so a resume can compare. */
+  replaces?: ReplacedVersion
+  /** Called for every session this upload opens, before its first chunk. */
+  onSession?: (session: { sessionId: string; versionId: string }) => void
 }
 
 /**
@@ -153,13 +157,20 @@ const uploadAdmission = new WorkQueue(2)
 
 /**
  * A fresh id for an upload that may not reuse the id it found: minted in core
- * (L13), never a JS v4, so the id carries the tag a create proposes.
+ * (L13), never a JS v4, so the id carries the tag a create proposes. In a folder
+ * shared with this person it is a foreign id: only for those does the owner look
+ * for the wrapped key.
  */
-const mintFileId = async (masterKey: Uint8Array) => ownedItem.mint(masterKey, 'owner')
+const mintFileId = async (masterKey: Uint8Array, sharedFolder: SharedFolderUploadContext | undefined) =>
+  ownedItem.mint(masterKey, sharedFolder ? 'foreign' : 'owner')
+
+/** Core's answer for an item id; an id it does not know as one (an old record) is not foreign. */
+const isForeignId = (id: string): Promise<boolean> => ownedItem.isForeign(id).catch(() => false)
 
 /** All upload entry points share admission, including retries and folder uploads. */
 export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnType<typeof uploadFile> {
   const owner = expectedUserHeaders()['X-Beebeeb-Expected-User']
+  const release = holdUpload(args[1])
   return uploadAdmission.run(() => {
     // Folder uploads may have no signal. Never let queued keys/file bytes adopt
     // another account's session, or start after the resident vault key is cleared.
@@ -167,7 +178,7 @@ export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnT
       throw new DOMException('Upload account changed while queued', 'AbortError')
     }
     return uploadFile(...args)
-  }, args[8])
+  }, args[8]).finally(release)
 }
 
 /** The keys an upload derived, plus what to free when it ends (the held write target, a sealed encryptor). */
@@ -204,6 +215,8 @@ async function uploadFileWith(
   signal?: AbortSignal,
   options: EncryptedUploadOptions = {},
 ): Promise<DriveFile> {
+  // Whose upload this is: the record that lets it be picked up again is only for them.
+  const userId = expectedUserHeaders()['X-Beebeeb-Expected-User']
   // SF-0002: a repaired read-only row is never replaced or given a new
   // version. A NEW upload (fresh id) is unaffected: only a marked id throws.
   assertOwnerRepairWritable(fileId)
@@ -263,16 +276,22 @@ async function uploadFileWith(
     prepared = null
     await p?.enc.dispose()
   }
+  /** Set once this upload writes under an id minted here. */
+  let releaseOwnId: (() => void) | undefined
   ownKeys.cleanup = async () => {
+    releaseOwnId?.()
     await disposePrepared()
     if (target) await releaseWriteTarget(target.handle)
   }
-  async function openTarget(nameEncrypted: string, resolve?: NonNullable<typeof options.replaceOf>['resolve']): Promise<void> {
-    target = await resolveWriteTarget({ masterKey, itemId: fileId, kind: 1, nameEncrypted, ...resolve })
+  async function openTarget(nameEncrypted: string): Promise<void> {
+    // Core cannot derive the key of a file somebody else added. The caller opened it already (the
+    // owner's own copy, or the shared folder's); core gets it as an owner wrap and checks it on the name.
+    const ownerWrap = (await isForeignId(fileId)) ? await wrapOwnerFileKey(masterKey, fileId, fileKey) : null
+    target = await resolveWriteTarget({ masterKey, itemId: fileId, kind: 1, nameEncrypted, ownerWrap })
     replaceName = nameEncrypted
   }
   if (options.replaceOf) {
-    await openTarget(options.replaceOf.nameEncrypted, options.replaceOf.resolve)
+    await openTarget(options.replaceOf.nameEncrypted)
     replacePin = await readReplacedPin(options.replaceOf.nameEncrypted)
   }
 
@@ -390,6 +409,14 @@ async function uploadFileWith(
     }
   }
 
+  /**
+   * True when every step of this upload may declare the shared write: the id is foreign and the file's
+   * key goes to the owner wrapped under the shared folder's key.
+   */
+  async function isSharedWrite(): Promise<boolean> {
+    return sharedFolderContext !== undefined && (await isForeignId(serverFileId))
+  }
+
   /** True when this upload publishes a version commitment: a replace (write target) or a create with its minted id. */
   function commitsVersion(): boolean {
     return target !== null || (newItemId !== undefined && isCreate() && !foreignCreate)
@@ -453,6 +480,7 @@ async function uploadFileWith(
     // minted id, or the listed row's id for a replace/version), before a chunk,
     // a name, a pin or a resume record can be sealed under it. A server
     // dedup/replace-by-name answer is that abort too, never a silent replace.
+    const sharedWrite = await isSharedWrite()
     let init: Awaited<ReturnType<typeof initUpload>>
     try {
       init = await withNetworkRetry(() => initUpload({
@@ -464,7 +492,10 @@ async function uploadFileWith(
         parent_id: parentId ?? null,
         is_media: isMedia,
         conflict_created: options.conflictCreated ?? false,
-      }, signal), signal)
+        ...(options.replaceOf && options.baseVersionNumber !== undefined
+          ? { base_version_number: options.baseVersionNumber }
+          : {}),
+      }, signal, sharedWrite), signal)
     } catch (err) {
       // The session the init may have opened is abandoned under the id this
       // client REQUESTED, never the echoed one, and only for a create: its id
@@ -487,6 +518,7 @@ async function uploadFileWith(
 
     uploadSessionId = init.upload_session_id
     objectVersionId = init.object_version_id
+    options.onSession?.({ sessionId: init.upload_session_id, versionId: init.object_version_id })
     chunkBytes = init.chunk_size_bytes
     region = init.region
     // Frame 0 is sealed before init at the client's chunk size: a server plan that differs would
@@ -510,7 +542,7 @@ async function uploadFileWith(
     // Caller explicitly wants to resume this file ID
     serverFileId = resumeFileId
     fingerprint = await computeFingerprint(file)
-    const existing = await findByFingerprint(fingerprint)
+    const existing = await findByFingerprint(fingerprint, userId)
     const record = existing?.fileId === resumeFileId ? existing : null
     const plan = record ? await planStoredSession(record) : null
     if (record && plan && plan.kind !== 'resume') {
@@ -551,7 +583,7 @@ async function uploadFileWith(
   } else {
     // Check IndexedDB for a matching fingerprint
     fingerprint = await computeFingerprint(file)
-    const existing = await findByFingerprint(fingerprint)
+    const existing = await findByFingerprint(fingerprint, userId)
 
     if (
       existing &&
@@ -617,7 +649,7 @@ async function uploadFileWith(
     if (record.selfMinted !== true && options.replaceOf) {
       return { kind: 'restart-version', fileId, resumeFileId: fileId, replaceOf: options.replaceOf }
     }
-    return planResume(record, { mintId: () => mintFileId(masterKey), lookupRow: (id) => lookupOwnRow(id, fileKey) })
+    return planResume(record, { mintId: () => mintFileId(masterKey, sharedFolderContext), lookupRow: (id) => lookupOwnRow(id, fileKey) })
   }
 
   /**
@@ -680,6 +712,8 @@ async function uploadFileWith(
   async function writeUnderOwnId(id: string): Promise<void> {
     const ownKey = await deriveFileKey(masterKey, id)
     ownKeys.push(ownKey)
+    releaseOwnId?.()
+    releaseOwnId = holdUpload(id)
     serverFileId = id
     activeFileKey = ownKey
     nameEncrypted = await encryptMetadata(activeFileKey)
@@ -688,6 +722,7 @@ async function uploadFileWith(
   async function persistResumeState(): Promise<void> {
     const pin = pinForCurrentFile()
     await saveUploadState({
+      userId,
       fingerprint,
       fileId: serverFileId,
       fileName: file.name,
@@ -701,7 +736,7 @@ async function uploadFileWith(
       country,
       chunk_format: sessionFormat,
       // Recorded only under the file it belongs to, with that file's id.
-      ...(pin !== null ? { replace_pin: pin, replace_pin_file_id: serverFileId } : {}),
+      ...(pin !== null ? { replace_pin: pin, replace_pin_file_id: serverFileId, replaces: options.replaces } : {}),
       // L13 (SF-0001): after the init echo check, this id is one this client
       // chose — its own minted id, or the listed row's id for a replace.
       selfMinted: true,
@@ -764,11 +799,11 @@ async function uploadFileWith(
         await openTarget(row.nameEncrypted)
         replacePin = await readReplacedPin(row.nameEncrypted)
       } else {
-        const minted = await mintFileId(masterKey)
+        const minted = await mintFileId(masterKey, sharedFolderContext)
         await ownedItem.resume(masterKey, minted.idText, minted.tag)
         newItemId = minted
-        foreignNew = false
-        foreignCreate = false
+        foreignNew = sharedFolderContext !== undefined
+        foreignCreate = foreignNew && sharedFolderContext?.format !== 'l7'
         staleRecordId = serverFileId
         await writeUnderOwnId(minted.idText)
       }
@@ -792,6 +827,15 @@ async function uploadFileWith(
   // Transfers every chunk against the CURRENT session and completes it. Run
   // again from chunk 0 (with a fresh encryptor) after a re-init.
   async function transferAndComplete(): Promise<DriveFile> {
+    // The key goes first, on every attempt: a file that lands in a shared folder is one its people can open.
+    if (sharedFolderContext) {
+      await addSharedFolderKey(sharedFolderContext, serverFileId, false, activeFileKey, signal).catch((err: unknown) => {
+        // The server no longer has the file of a stored session: start over, never resume it.
+        if (resumingStoredFrames && err instanceof ApiError && err.status === 400) throw new SessionRestartRequired()
+        throw err
+      })
+    }
+
     let completedChunks = skipChunks.size
 
     onProgress?.({
@@ -870,6 +914,7 @@ async function uploadFileWith(
       ? sealed.enc
       : await startEncryptedStreamWithChunkSize(masterKey, serverFileId, file.size, chunkBytes)
     const frame0 = sealed?.frame0
+    const sharedWrite = await isSharedWrite()
     const versionName = sealed?.name ?? undefined
 
     try {
@@ -911,7 +956,7 @@ async function uploadFileWith(
 
         if (skipChunks.has(i)) continue // already uploaded — pushed for alignment only
 
-        await withNetworkRetry(() => uploadChunk(serverFileId, i, frame, uploadSessionId, signal), signal)
+        await withNetworkRetry(() => uploadChunk(serverFileId, i, frame, uploadSessionId, signal, sharedWrite), signal)
         reportProgress()
       }
 
@@ -930,13 +975,13 @@ async function uploadFileWith(
 
     // L13: completeUpload throws ServerChangedItemIdError (stage `complete`)
     // when the answer names any id but this upload's. That happens before the
-    // resume record is dropped or any key is published. The record is KEPT
+    // resume record is dropped, and no key is ever published for the answer's
+    // id. The record is KEPT
     // (the bytes went up under this upload's own id, and the file may exist):
-    // what that does is that the Drive resume banner offers this file again,
-    // under that same id. Nothing else uses it: a Retry of the card or a new
-    // upload of the same file starts under a fresh id (and drops the record as
-    // another id's). Nothing is abandoned (the upload may have committed).
-    return completeUpload(serverFileId, uploadSessionId, versionName)
+    // the Drive resume banner offers this file again and first asks the server
+    // whether it arrived, as a Retry of the card does. Nothing is abandoned
+    // (the upload may have committed).
+    return completeUpload(serverFileId, uploadSessionId, versionName, sharedWrite)
   }
 
   // ── Upload chunks + complete ──────────────────────
@@ -992,39 +1037,50 @@ async function uploadFileWith(
   // Clean up IndexedDB state on success
   await removeUploadState(serverFileId)
 
-  // If uploading to a shared folder, register the file key under the folder_key
-  if (sharedFolderContext) {
-    const { sealFolderChild, folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
-    const { addFolderKeys } = await import('./api')
-    // Bound to (shared root, this file, file) for a custody folder (L7); the
-    // legacy invite format only for a flag-off invite-only folder (L7b).
-    const encryptedKey = await sealFolderChild(
-      sharedFolderContext.format,
-      sharedFolderContext.folderKey,
-      { rootId: sharedFolderContext.sharedFolderId, itemId: serverFileId, isFolder: false },
-      activeFileKey,
-    )
-    await addFolderKeys(sharedFolderContext.inviteId, [{
-      file_id: serverFileId,
-      encrypted_file_key: encryptedKey,
-    }], await folderKeyId(sharedFolderContext.folderKey), wireWrapFormat(sharedFolderContext.format))
-  }
+  await uploadThumbnails(serverFileId, file, activeFileKey)
 
-  // Generate and upload encrypted thumbnails for image files (medium + large)
+  onProgress?.({ stage: 'Done', progress: 100 })
+  return fileMeta
+}
+
+/**
+ * Registers the key of an item in a shared folder, wrapped under the folder key. The item must be known to
+ * the server (an upload from its init on, a folder once it is made); sending the same key again is harmless.
+ */
+export async function addSharedFolderKey(
+  ctx: SharedFolderUploadContext,
+  itemId: string,
+  isFolder: boolean,
+  key: Uint8Array,
+  signal?: AbortSignal,
+): Promise<void> {
+  const { sealFolderChild, folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
+  const { addFolderKeys } = await import('./api')
+  // Bound to (shared root, this item, its kind) for a custody folder (L7); the
+  // legacy invite format only for a flag-off invite-only folder (L7b).
+  const encryptedKey = await sealFolderChild(
+    ctx.format, ctx.folderKey, { rootId: ctx.sharedFolderId, itemId, isFolder }, key,
+  )
+  const keyId = await folderKeyId(ctx.folderKey)
+  await withNetworkRetry(
+    () => addFolderKeys(ctx.inviteId, [{ file_id: itemId, encrypted_file_key: encryptedKey }], keyId, wireWrapFormat(ctx.format)),
+    signal,
+  )
+}
+
+/** Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort. */
+export async function uploadThumbnails(fileId: string, file: File, fileKey: Uint8Array): Promise<void> {
   try {
     const { generateThumbnail, encryptAndUploadThumbnail, generateLargeThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
     const thumbBlob = await generateThumbnail(file)
     const largeThumbPromise = generateLargeThumbnail(file).then(async (largeBlob) => {
-      if (largeBlob) await encryptAndUploadLargeThumbnail(serverFileId, largeBlob, activeFileKey)
+      if (largeBlob) await encryptAndUploadLargeThumbnail(fileId, largeBlob, fileKey)
     }).catch(() => {})
     if (thumbBlob) {
-      await encryptAndUploadThumbnail(serverFileId, thumbBlob, activeFileKey)
+      await encryptAndUploadThumbnail(fileId, thumbBlob, fileKey)
     }
     await largeThumbPromise
   } catch {
     // Thumbnail generation is best-effort
   }
-
-  onProgress?.({ stage: 'Done', progress: 100 })
-  return fileMeta
 }

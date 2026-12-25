@@ -221,7 +221,7 @@ export function ServerViewPanel({
                   <pre className="font-mono text-[10px] text-ink-3 leading-relaxed whitespace-pre overflow-x-auto bg-paper-3 rounded-md p-2 max-w-full">
                     {hexDump}
                   </pre>
-                  <p className="text-[10px] text-ink-4 mt-1.5 italic">
+                  <p className="text-[10px] text-ink-3 mt-1.5 italic">
                     AES-256-GCM ciphertext — meaningless without your key
                   </p>
                 </>
@@ -239,7 +239,7 @@ export function ServerViewPanel({
                   {decryptedName ?? 'Decrypting…'}
                 </span>
               </div>
-              <p className="text-[10px] text-ink-4 mt-1.5 italic">
+              <p className="text-[10px] text-ink-3 mt-1.5 italic">
                 Decrypted in your browser via WebAssembly
               </p>
             </div>
@@ -248,7 +248,7 @@ export function ServerViewPanel({
           {/* Footer */}
           <div className="px-3.5 py-2.5 bg-paper-2 border-t border-line text-[11px] text-ink-3 leading-relaxed">
             The difference is <span className="font-mono text-[10.5px] text-ink-2">AES-256-GCM</span> decryption,
-            running entirely in your browser. Beebeeb never holds the key.
+            running entirely in your browser. Beebeeb cannot read the key.
           </div>
         </div>
       )}

@@ -94,7 +94,8 @@ describe('encryptedUpload v2: the client id is the id, or the write aborts (L13)
     expect(cap.uploadedChunks.map((c) => c.fileId)).toEqual(['own-id'])
     expect(cap.removedStates).toEqual([])
     expect(cap.ownerKeys).toEqual([])
-    expect(cap.addFolderKeysCalls).toEqual([])
+    // The folder's key for the file goes up before its content, under the client's id only.
+    expect(cap.addFolderKeysCalls.flatMap((c) => c.keys.map((k) => k.file_id))).toEqual(['own-id'])
   })
 })
 
@@ -130,6 +131,28 @@ describe('L7b: a member upload seals its file key in the shared folder\'s format
     // Contract 2237 §1: an L7 member write says so.
     expect(cap.addFolderKeysCalls[0].format).toBe('l7')
     expect(cap.ownerKeys).toHaveLength(0)
+  })
+
+  test('the key is stored before the first chunk is sent; when it is refused, no file lands', async () => {
+    const { encryptedUpload } = await import('../src/lib/encrypted-upload')
+    resetCaptures()
+    let chunksAtKey = -1
+    const keys = cap.addFolderKeysCalls
+    const push = keys.push
+    keys.push = (...calls) => {
+      chunksAtKey = cap.uploadedChunks.length
+      throw new Error(`refused ${calls.length}`)
+    }
+    try {
+      await expect(encryptedUpload(new File(['data'], 'member.txt'), 'proposed', new Uint8Array([1]),
+        new Uint8Array([9]), 'shared-root', undefined, undefined,
+        { folderKey: new Uint8Array(32).fill(7), sharedFolderId: 'shared-root', inviteId: 'invite-1', format: 'l7' },
+        undefined)).rejects.toThrow('refused 1')
+    } finally {
+      keys.push = push
+    }
+    expect(chunksAtKey).toBe(0)
+    expect(cap.uploadedChunks).toEqual([])
   })
 
   test('a flag-off invite-only folder: the legacy invite seal', async () => {

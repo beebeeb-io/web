@@ -4,20 +4,21 @@ import crypto from 'crypto'
 import { readFileSync } from 'node:fs'
 import fs from 'fs'
 import path from 'path'
+import { passPasswordStep } from './helpers/close-account'
 import { signupAndUnlock, uniqueEmail } from './helpers/signup'
 import { mailSinkLogPath } from './helpers/mail-sink'
 
 /**
- * Deleting an account whose plan renews through Apple: the person is told first that the plan goes
- * on, on the delete page and on the page of the emailed link.
+ * Asking to delete an account whose plan renews through Apple: the person is told first that the plan
+ * goes on, on the delete page and on the page of the emailed link. The delete page only asks for the
+ * email with the link: nothing is deleted there and the person stays signed in.
  *
  * Real stack only (e2e/scripts/web-e2e.sh): accounts come from the real sign-up flow, the Apple plan
  * is one made-up row in the harness's own database, the link comes out of the console mail.
- * The last block is for a server that refuses such a delete for good; it skips itself otherwise.
+ * The last block is for a server that refuses such a request for good; it skips itself otherwise.
  */
 
 const PW = 'Correct-Horse-Battery-Staple-42'
-const API = process.env.E2E_API_URL ?? 'http://localhost:3001'
 const SENTENCE =
   "Your plan is paid through Apple, and deleting your account doesn't stop it: only you can, in your App Store subscriptions. Until you do, Apple keeps charging you."
 const BEFORE = `Your account is not deleted yet. ${SENTENCE}`
@@ -72,16 +73,17 @@ async function signUp(page: Page, prefix: string): Promise<string> {
   return email
 }
 
-const isDelete = (r: Request) => r.method() === 'DELETE' && new URL(r.url()).pathname === '/api/v1/auth/account'
+const isAsk = (r: Request) => r.method() === 'POST' && new URL(r.url()).pathname === '/api/v1/auth/account/delete-request'
 
-function trackDeletes(page: Page) {
+/** Every request for the email with the link. */
+function trackAsks(page: Page) {
   const sent: Array<Record<string, unknown>> = []
   const statuses: number[] = []
   page.on('request', (r) => {
-    if (isDelete(r)) sent.push((r.postDataJSON() as Record<string, unknown>) ?? {})
+    if (isAsk(r)) sent.push((r.postDataJSON() as Record<string, unknown>) ?? {})
   })
   page.on('response', (r: Response) => {
-    if (isDelete(r.request())) statuses.push(r.status())
+    if (isAsk(r.request())) statuses.push(r.status())
   })
   return { sent, statuses }
 }
@@ -90,18 +92,24 @@ const notice = (page: Page) => page.getByRole('dialog', { name: 'Before you dele
 const passwordDialog = (page: Page) => page.getByRole('dialog', { name: /confirm your identity/i })
 const codeDialog = (page: Page) => page.getByRole('dialog', { name: 'Enter your two-factor code' })
 
+/** What the page says once the email is out: the account is still there and the person is signed in. */
+async function expectAsked(page: Page, email: string): Promise<void> {
+  await expect(page.getByTestId('delete-request-sent')).toBeVisible({ timeout: 20_000 })
+  await expect(page).toHaveURL(/\/settings\/delete-account/)
+  expect(accountState(email)).toBe('live')
+}
+
+/** Every link to confirm a deletion that was mailed so far, oldest first. */
+const mailedLinks = () =>
+  [...readFileSync(mailSinkLogPath(), 'utf8').matchAll(/\/account\/delete\/confirm#t=([\w-]+)/g)].map((m) => m[1])
+
 /** Fill the delete page and open the password step-up. */
 async function askDelete(page: Page): Promise<void> {
   await page.getByPlaceholder('DELETE').fill('DELETE')
   const box = page.getByRole('checkbox', { name: /files are encrypted and cannot be recovered/i })
   if (!(await box.isChecked())) await box.click()
-  await page.getByRole('button', { name: /^delete permanently$/i }).click()
+  await page.getByRole('button', { name: /^email me the link$/i }).click()
   await expect(passwordDialog(page)).toHaveCount(1)
-}
-
-async function givePassword(page: Page): Promise<void> {
-  await page.getByPlaceholder('Your password').fill(PW)
-  await page.getByRole('button', { name: /^delete account$/i }).click()
 }
 
 async function openDeletePage(page: Page): Promise<void> {
@@ -219,15 +227,15 @@ async function watchPrompts(page: Page): Promise<void> {
 const prompts = (page: Page) => page.evaluate(() => (window as unknown as { __prompts: string[] }).__prompts)
 
 /** Password, then a code from a later time step than any this account has used. */
-async function deleteWithCode(page: Page, secret: string, sent: unknown[]): Promise<string> {
+async function askWithCode(page: Page, secret: string, sent: unknown[]): Promise<string> {
   await askDelete(page)
-  await givePassword(page)
+  await passPasswordStep(page, PW)
   await expect(codeDialog(page)).toHaveCount(1)
   expect(sent.length).toBe(0)
   await page.waitForTimeout(30_500 - (Date.now() % 30_000))
   const code = totp(secret)
   await codeDialog(page).getByLabel('Code').fill(code)
-  await codeDialog(page).getByRole('button', { name: /^delete account$/i }).click()
+  await codeDialog(page).getByRole('button', { name: /^email me the link$/i }).click()
   await expectNotice(page)
   await expect(codeDialog(page)).toHaveCount(0)
   return code
@@ -238,18 +246,18 @@ test.describe.configure({ retries: 0 })
 test.beforeEach(() => test.setTimeout(300_000))
 
 test.describe('a server that asks before an Apple plan goes on', () => {
-  test('case 1: renewing Apple plan, Cancel deletes nothing, I know go on deletes', async ({ page, browser, baseURL }) => {
+  test('case 1: renewing Apple plan, Cancel asks nothing, I know go on gets the email out', async ({ page, browser, baseURL }) => {
     const email = await signUp(page, 'store-renews')
     applePlan(email, 'active')
-    const { sent, statuses } = trackDeletes(page)
+    const { sent, statuses } = trackAsks(page)
 
     await openDeletePage(page)
     await askDelete(page)
-    const refused = page.waitForResponse((r) => isDelete(r.request()))
-    await givePassword(page)
+    const refused = page.waitForResponse((r) => isAsk(r.request()))
+    await passPasswordStep(page, PW)
     expect((await (await refused).json()).error).toBe('managed_by_apple')
     await expectNotice(page)
-    expect(sent).toEqual([{ confirmation: 'DELETE' }])
+    expect(sent).toEqual([{}])
     expect(statuses).toEqual([409])
     expect(accountState(email)).toBe('live')
     await pictures(page, 'notice')
@@ -262,7 +270,7 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     expect(await signInElsewhere(browser, baseURL!, email)).toBe('signed-in')
 
     await askDelete(page)
-    await givePassword(page)
+    await passPasswordStep(page, PW)
     await expect(notice(page)).toHaveCount(1, { timeout: 15_000 })
     // Right after opening, before anything else: this press must send nothing.
     await notice(page).getByRole('button', { name: 'I know, go on', exact: true }).click()
@@ -271,42 +279,39 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     await expectNotice(page)
     await goOn(page)
     await expect(passwordDialog(page)).toHaveCount(0)
-    await page.waitForURL(/\/login/, { timeout: 20_000 })
+    await expectAsked(page, email)
     await expect(passwordDialog(page)).toHaveCount(0)
     expect(sent).toEqual([
-      { confirmation: 'DELETE' },
-      { confirmation: 'DELETE' },
-      { confirmation: 'DELETE', store_renewal_known: true },
+      {},
+      {},
+      { store_renewal_known: true },
     ])
     expect(statuses).toEqual([409, 409, 200])
-    expect(accountState(email)).toBe('deleted')
-    await page.screenshot({ path: shotPath('after-delete.png') })
-    expect(await signInElsewhere(browser, baseURL!, email)).toBe('deleted')
+    await page.screenshot({ path: shotPath('email-sent.png') })
+    expect(await signInElsewhere(browser, baseURL!, email)).toBe('signed-in')
   })
 
   test('case 2: the same with two-step sign-in', async ({ page }) => {
     const email = await signUp(page, 'store-2fa')
     const secret = await enableTotp(page)
     applePlan(email, 'active')
-    const { sent, statuses } = trackDeletes(page)
+    const { sent, statuses } = trackAsks(page)
     await openDeletePage(page)
 
     await watchPrompts(page)
 
-    const code = await deleteWithCode(page, secret, sent)
+    const code = await askWithCode(page, secret, sent)
     await page.screenshot({ path: shotPath('2fa-notice.png') })
 
-    // The list is read after the delete: the app goes to sign-in without a reload, so it survives.
     await goOn(page)
-    await page.waitForURL(/\/login/, { timeout: 20_000 })
+    await expectAsked(page, email)
     const seen = await prompts(page)
     console.log('case 2 prompts in order:', JSON.stringify(seen), 'statuses:', JSON.stringify(statuses))
     expect(sent).toEqual([
-      { confirmation: 'DELETE', code },
-      { confirmation: 'DELETE', code, store_renewal_known: true },
+      { code },
+      { code, store_renewal_known: true },
     ])
     expect(statuses).toEqual([409, 200])
-    expect(accountState(email)).toBe('deleted')
     expect(seen.filter((p) => p === 'Confirm your identity').length).toBe(1)
     expect(seen.slice(0, 3)).toEqual(['Confirm your identity', 'Enter your two-factor code', 'Before you delete your account'])
   })
@@ -315,10 +320,10 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     const email = await signUp(page, 'store-2fa-slow')
     const secret = await enableTotp(page)
     applePlan(email, 'active')
-    const { sent, statuses } = trackDeletes(page)
+    const { sent, statuses } = trackAsks(page)
     await openDeletePage(page)
     await watchPrompts(page)
-    const first = await deleteWithCode(page, secret, sent)
+    const first = await askWithCode(page, secret, sent)
 
     await page.waitForTimeout(28_000)
     await notice(page).getByRole('button', { name: 'I know, go on', exact: true }).click()
@@ -332,51 +337,31 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     await page.waitForTimeout(30_500 - (Date.now() % 30_000))
     const second = totp(secret)
     await codeDialog(page).getByLabel('Code').fill(second)
-    await codeDialog(page).getByRole('button', { name: /^delete account$/i }).click()
-    await page.waitForURL(/\/login/, { timeout: 20_000 })
+    await codeDialog(page).getByRole('button', { name: /^email me the link$/i }).click()
+    await expectAsked(page, email)
     console.log('case 2 slow prompts in order:', JSON.stringify(await prompts(page)), 'statuses:', JSON.stringify(statuses))
     expect(second).not.toBe(first)
     expect(sent).toEqual([
-      { confirmation: 'DELETE', code: first },
-      { confirmation: 'DELETE', code: second, store_renewal_known: true },
+      { code: first },
+      { code: second, store_renewal_known: true },
     ])
     expect(statuses).toEqual([409, 200])
     expect((await prompts(page)).filter((p) => p === 'Confirm your identity').length).toBe(1)
-    expect(accountState(email)).toBe('deleted')
   })
 
   test('case 4: the page of the emailed link says it above the red button', async ({ page, browser, baseURL }) => {
     const email = await signUp(page, 'store-link')
     applePlan(email, 'active')
 
-    // The web page has no button for the emailed link: borrow the page's own step-up and send nothing else.
-    let headers: Record<string, string> | null = null
-    await page.route('**/api/v1/auth/account', async (route) => {
-      if (route.request().method() !== 'DELETE') return route.continue()
-      const all = await route.request().allHeaders()
-      headers = Object.fromEntries(
-        Object.entries(all).filter(([k]) => ['authorization', 'x-confirm-token', 'origin'].includes(k)),
-      )
-      await route.abort()
-    })
+    const before = mailedLinks().length
     await openDeletePage(page)
     await askDelete(page)
-    await givePassword(page)
-    await expect.poll(() => headers !== null).toBe(true)
-    const asked = await page.request.post(`${API}/api/v1/auth/account/delete-request`, {
-      headers: headers!,
-      data: { store_renewal_known: true },
-    })
-    expect(asked.status(), await asked.text()).toBe(200)
-
-    let token = ''
-    await expect
-      .poll(() => {
-        const found = [...readFileSync(mailSinkLogPath(), 'utf8').matchAll(/\/account\/delete\/confirm#t=([\w-]+)/g)]
-        token = found.at(-1)?.[1] ?? ''
-        return token !== ''
-      })
-      .toBe(true)
+    await passPasswordStep(page, PW)
+    await expectNotice(page)
+    await goOn(page)
+    await expectAsked(page, email)
+    await expect.poll(() => mailedLinks().length).toBeGreaterThan(before)
+    const token = mailedLinks().at(-1)!
 
     const context = await browser.newContext({
       baseURL,
@@ -420,6 +405,9 @@ test.describe('a server that asks before an Apple plan goes on', () => {
     const still = again.locator('p:not([role=status])', { hasText: SENTENCE })
     await expect(still).toHaveText(`${SENTENCE} ${LINK}`, { useInnerText: true, timeout: 15_000 })
     await expect(again.getByText(/Your account is not deleted yet\./)).toHaveCount(0)
+    await expect(again.getByRole('heading', { name: 'Deletion scheduled' })).toBeVisible()
+    await expect(again.getByTestId('account-delete-keep')).toBeVisible()
+    await expect(again.getByTestId('account-delete-confirm')).toHaveCount(0)
     await again.screenshot({ path: shotPath('link-reopened-scheduled.png'), fullPage: true })
     await context.close()
   })
@@ -430,41 +418,42 @@ test.describe('case 3: nothing to say', () => {
     test(`case 3: ${plan === 'none' ? 'no plan' : 'Apple plan that only runs out'}: one request, no notice`, async ({ page }) => {
       const email = await signUp(page, `store-${plan}`)
       if (plan === 'cancelling') applePlan(email, 'cancelling')
-      const { sent, statuses } = trackDeletes(page)
+      const { sent, statuses } = trackAsks(page)
       await openDeletePage(page)
       await askDelete(page)
-      await givePassword(page)
-      await page.waitForURL(/\/login/, { timeout: 20_000 })
+      await passPasswordStep(page, PW)
+      await expectAsked(page, email)
       await expect(notice(page)).toHaveCount(0)
-      expect(sent).toEqual([{ confirmation: 'DELETE' }])
+      expect(sent).toEqual([{}])
       expect('store_renewal_known' in sent[0]).toBe(false)
       expect(statuses).toEqual([200])
-      expect(accountState(email)).toBe('deleted')
     })
   }
 })
 
 test.describe('a server that refuses an Apple plan for good', () => {
-  test('its own message is shown as a normal error, with no notice', async ({ page }) => {
+  test('going on gets the same answer, and the page says that no email was sent', async ({ page }) => {
     const email = await signUp(page, 'store-refused')
     applePlan(email, 'active')
-    const { sent } = trackDeletes(page)
+    const { sent } = trackAsks(page)
     await openDeletePage(page)
     await askDelete(page)
-    const answered = page.waitForResponse((r) => isDelete(r.request()))
-    await givePassword(page)
+    const answered = page.waitForResponse((r) => isAsk(r.request()))
+    await passPasswordStep(page, PW)
     const answer = await answered
-    const body = (await answer.json()) as { error?: string; message?: string; can_continue?: boolean; details?: { can_continue?: boolean } }
+    const body = (await answer.json()) as { error?: string; can_continue?: boolean; details?: { can_continue?: boolean } }
     console.log('refusal:', answer.status(), JSON.stringify(body))
     test.skip(body.can_continue === true || body.details?.can_continue === true, 'this server lets the person go on')
     expect(answer.status()).toBe(409)
     expect(body.error).toBe('managed_by_apple')
-    await expect(page.getByText(body.message!)).toBeVisible()
+    await expectNotice(page)
+    await goOn(page)
+    await expect(page.getByText(`No email was sent. ${SENTENCE} Stop it there first, then ask again.`)).toBeVisible()
     await expect(notice(page)).toHaveCount(0)
     await expect(passwordDialog(page)).toHaveCount(0)
-    await expect(page.getByRole('button', { name: /^delete permanently$/i })).toBeEnabled()
+    await expect(page.getByRole('button', { name: /^email me the link$/i })).toBeEnabled()
     await expect(page).toHaveURL(/\/settings\/delete-account/)
-    expect(sent).toEqual([{ confirmation: 'DELETE' }])
+    expect(sent).toEqual([{}, { store_renewal_known: true }])
     expect(accountState(email)).toBe('live')
     await page.screenshot({ path: shotPath('old-server-refusal.png') })
   })

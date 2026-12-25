@@ -365,7 +365,7 @@ export function BillingNotices() {
             earlier grace window (day 0 through wk3). */}
         {!billedByApple && sub?.status === 'past_due' && sub.billing_state !== 'read_only' && (
           <div className="flex flex-wrap items-center gap-3 p-3.5 bg-red/10 border border-red/30 rounded-lg text-sm">
-            <Icon name="x" size={14} className="text-red shrink-0" />
+            <Icon name="x" size={14} className="text-red-text shrink-0" />
             {confirmOverdueIntent ? (
               <>
                 <span className="flex-1 min-w-[16rem]" data-testid="billing-past-due-confirm-copy">
@@ -428,9 +428,9 @@ export function BillingNotices() {
         {sub?.billing_state === 'read_only' && (
           <div className="rounded-xl border border-red/30 bg-red/5 px-6 py-5">
             <div className="flex items-start gap-3">
-              <Icon name="lock" size={16} className="text-red shrink-0 mt-0.5" />
+              <Icon name="lock" size={16} className="text-red-text shrink-0 mt-0.5" />
               <div className="flex-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-red mb-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-red-text mb-1">
                   Account read-only
                 </div>
                 <h2 className="text-lg font-bold text-ink leading-snug mb-1.5">
@@ -495,9 +495,9 @@ export function BillingNotices() {
         {accountState === 'lapsed' && !trialEnded && (
           <div className="rounded-xl border border-red/30 bg-red/5 px-6 py-5" data-testid="billing-lapsed">
             <div className="flex items-start gap-3">
-              <Icon name="lock" size={16} className="text-red shrink-0 mt-0.5" />
+              <Icon name="lock" size={16} className="text-red-text shrink-0 mt-0.5" />
               <div className="flex-1">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-red mb-1">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-red-text mb-1">
                   Read-only
                 </div>
                 <h2 className="text-lg font-bold text-ink leading-snug mb-1.5">{lapsedHeading(sub?.lapse_kind)}</h2>
@@ -544,7 +544,7 @@ export function BillingNotices() {
               <p className="text-xs text-amber-deep leading-relaxed mb-3" data-testid="billing-trial-confirm-pending">{payNowState.message}</p>
             )}
             {payNowState.phase === 'error' && (
-              <p className="text-xs text-red leading-relaxed mb-3" data-testid="billing-trial-confirm-error">{payNowState.message}</p>
+              <p className="text-xs text-red-text leading-relaxed mb-3" data-testid="billing-trial-confirm-error">{payNowState.message}</p>
             )}
             <div className="flex items-center gap-4 flex-wrap">
               <BBButton
@@ -559,7 +559,7 @@ export function BillingNotices() {
               {!trialCancelConfirm && (
                 <button
                   type="button"
-                  className="text-[13px] text-ink-3 hover:text-red transition-colors disabled:opacity-50"
+                  className="text-[13px] text-ink-3 hover:text-red-text transition-colors disabled:opacity-50"
                   disabled={cancelLoading}
                   onClick={() => setTrialCancelConfirm(true)}
                   data-testid="billing-trial-cancel"
@@ -611,7 +611,7 @@ export function BillingNotices() {
             </p>
             {!trialCancelConfirm ? (
               <button
-                className="text-[13px] text-ink-3 hover:text-red transition-colors disabled:opacity-50"
+                className="text-[13px] text-ink-3 hover:text-red-text transition-colors disabled:opacity-50"
                 disabled={cancelLoading}
                 onClick={() => setTrialCancelConfirm(true)}
                 data-testid="billing-trial-cancel"

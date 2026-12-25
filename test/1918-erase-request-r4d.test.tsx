@@ -220,13 +220,13 @@ describe('3. after an unknown cancel, a read says what really happened', () => {
     const after = m.checkAgainAfterRead as Fn
     const ran = after('cancel', makeStatus({ last_executed: EXECUTED }), false, REQ) as { mode: unknown; note: string }
     expect(ran.mode).toBe(null)
-    expect(ran.note).toContain('It had already run: every file is in the trash')
+    expect(ran.note).toContain('It had already run: every file is in Trash')
     expect(ran.note).not.toContain('There is no erase request pending now')
     const otherRan = after('cancel', makeStatus({ last_executed: { ...EXECUTED, id: OTHER } }), false, REQ) as { note: string }
     expect(otherRan.note).toBe('There is no erase request pending now.')
     const moving = after('cancel', makeStatus({ request: { ...PENDING, cancellable: false } }), false, REQ) as { mode: unknown; note: string }
     expect(moving.mode).toBe(null)
-    expect(moving.note).toContain('The move to the trash has started')
+    expect(moving.note).toContain('The move to Trash has started')
     expect(moving.note).not.toContain('still pending')
   })
 
@@ -271,7 +271,7 @@ describe('3. after an unknown cancel, a read says what really happened', () => {
 
 describe('4. a refusal survives a status without the erase', () => {
   test('refused, then a read without this erase: lost, the refusal stays, the status goes up', async () => {
-    const refusal = "We couldn't find that erase any more, so nothing was restored. What is still in the trash can be restored from Trash."
+    const refusal = "We couldn't find that erase any more, so nothing was restored. You can still restore what is in Trash."
     const other = makeStatus({ last_executed: { ...EXECUTED, id: OTHER } })
     const { ctl, onStatus } = await restoreController(
       async () => Promise.reject(apiError(404, 'erase_request_not_found')),

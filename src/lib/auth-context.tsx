@@ -15,16 +15,19 @@ import {
   type AuthUser,
   type LoginResult,
   clearToken,
+  getEmail,
   getMe,
   getToken,
   login as apiLogin,
   logout as apiLogout,
+  setEmail,
   verify2fa as apiVerify2fa,
 } from './api'
 import {
   bumpAuthGeneration,
   clearSessionConfirmed,
   getAuthStamp,
+  isCurrentAuthStamp,
   registerAccountSuspendedHandler,
   setAuthIdentity,
 } from '@beebeeb/shared'
@@ -32,7 +35,11 @@ import {
   type AccountInactiveBroadcast,
   clearSignedOutInactive,
   createInactiveLoginGuard,
+  markSignedOut,
+  signOutLocally,
 } from './account-inactive'
+import { registerDeviceRevokedHandler } from './device-revoked'
+import { clearSupportView, isSupportSession, noteSupportSession } from './impersonation-context'
 import { clearHeldCoupon } from './coupon'
 import { clearAllDismissed } from './onboarding/notice-dismissal'
 import { resetRegionStore } from './use-region-choices'
@@ -93,8 +100,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const setUser = useCallback((u: AuthUser | null) => {
     const before = getAuthStamp()
     setAuthIdentity(u?.user_id ?? null)
+    if (u) noteSupportSession(u.is_impersonation === true)
     if (getAuthStamp().generation !== before.generation) resetDirectSession()
     setUserState(u)
+    // Whichever way the account signed in (password, passkey, two-factor code), its address is kept here.
+    // A support view leaves the colleague's own address alone.
+    if (u && !u.is_impersonation) {
+      try { setEmail(u.email) } catch { /* no storage in this browser: the sign-in itself still works */ }
+    }
   }, [])
 
   // BroadcastChannel for multi-tab logout sync. Guard against environments
@@ -111,6 +124,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // web#169 review (Codex P1): only for the login the refusal was about. The guard
   // ignores a 403 of a request issued under an earlier login (its stamp is stale)
   // and a broadcast about any account other than this tab's current one.
+  const signOutDeps = useMemo(
+    () => ({
+      clearToken,
+      clearSessionConfirmed,
+      clearAccountLocalState: () => {
+        clearHeldCoupon()
+        clearAllDismissed()
+        resetRegionStore()
+      },
+      // A support view that ended: the keys and the vault in this browser are the colleague's own.
+      logoutCleanup: () => (isSupportSession() ? clearSupportView() : onLogoutCallback?.()),
+      clearUser: () => setUser(null),
+    }),
+    [setUser],
+  )
   const inactiveGuard = useMemo(
     () =>
       createInactiveLoginGuard({
@@ -120,19 +148,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             channelRef.current?.postMessage(msg satisfies AuthBroadcastMessage)
           } catch { /* channel may already be closed during teardown */ }
         },
-        signOutDeps: {
-          clearToken,
-          clearSessionConfirmed,
-          clearAccountLocalState: () => {
-            clearHeldCoupon()
-            clearAllDismissed()
-            resetRegionStore()
-          },
-          logoutCleanup: () => onLogoutCallback?.(),
-          clearUser: () => setUser(null),
-        },
+        signOutDeps,
       }),
-    [setUser],
+    [signOutDeps],
   )
 
   useEffect(() => {
@@ -141,6 +159,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     })
     return () => registerAccountSuspendedHandler(null)
   }, [inactiveGuard])
+
+  // Another device signed this one out: clear the login, the keys and the local vault here.
+  // Other tabs hear it on their own next call, so each one says it itself.
+  useEffect(() => {
+    registerDeviceRevokedHandler((stamp) => {
+      if (!isCurrentAuthStamp(stamp)) return // about an earlier login than the current one
+      bumpAuthGeneration()
+      // The ended cookie stays in the browser, so every later page load hears this again. Say it
+      // only while there is something to sign out; the cleanup below removes the email.
+      if (stamp.userId || getEmail()) markSignedOut(isSupportSession() ? 'support_ended' : 'device_revoked')
+      void signOutLocally(signOutDeps)
+    })
+    return () => registerDeviceRevokedHandler(null)
+  }, [signOutDeps])
 
   useEffect(() => {
     // task 0447 — session-cookie migration.
@@ -324,8 +356,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // 1948: a signed-in user again (e.g. the account a signup just created): the
     // notice about the earlier, dead login has done its job.
     clearSignedOutInactive()
+    const before = getAuthStamp().userId
     setUser(u)
-  }, [setUser])
+    // The sign-in page and sign-up end here: other tabs hear that the shared cookie is another account's now.
+    if (before !== u.user_id) broadcastLogin(u.user_id)
+  }, [broadcastLogin, setUser])
 
   const logout = useCallback(async () => {
     bumpAuthGeneration(); resetDirectSession() // 1948: nothing issued before the sign-out may act after it

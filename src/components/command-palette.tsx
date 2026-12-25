@@ -5,9 +5,10 @@ import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
+import { readRowName } from '../lib/row-name'
 import { useSync } from '../lib/sync-context'
 import { useSearchIndex } from '../hooks/use-search-index'
-import { decryptFileMetadata } from '../lib/crypto'
+import { maySignOut } from '../hooks/use-leave-warning'
 import { modLabel } from '../hooks/use-keyboard-shortcuts'
 import { listClientDevices, type ClientDevice } from '../lib/api'
 import { FEATURE_OFFICE_EDITOR } from '../lib/flags'
@@ -69,7 +70,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const listRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
   const { logout } = useAuth()
-  const { isUnlocked, getFileKey } = useKeys()
+  const { isUnlocked, getFileKeyForFile } = useKeys()
   const sync = useSync()
   // The shared core-backed index (B4) — query returns file_ids; metadata + name
   // come from the live sync tree (the index no longer stores them).
@@ -85,16 +86,15 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       const node = sync.getNode(nodeId)
       if (!node) return null
       try {
-        const key = await getFileKey(node.id)
-        const { name } = await decryptFileMetadata(key, node.name_encrypted)
-        if (name && name !== 'Encrypted file') {
+        const name = await readRowName(node, getFileKeyForFile)
+        if (name) {
           nameCacheRef.current.set(nodeId, name)
           return name
         }
       } catch { /* undecryptable right now — caller skips it */ }
       return null
     },
-    [sync, getFileKey],
+    [sync, getFileKeyForFile],
   )
 
   // Build a node's folder path (root → parent, excluding its own name) from the
@@ -250,7 +250,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     )
 
     all.push(
-      { id: 'sign-out', icon: 'lock', label: 'Sign out', description: 'Lock vault and sign out', group: 'actions', keywords: 'logout lock leave exit', action: () => { logout(); onClose() } },
+      { id: 'sign-out', icon: 'lock', label: 'Sign out', description: 'Lock vault and sign out', group: 'actions', keywords: 'logout lock leave exit', action: () => { if (maySignOut()) logout(); onClose() } },
     )
 
     // Recent files + devices only when the query is empty (a populated palette
@@ -334,6 +334,9 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     return order.map((label) => ({ label, items: map.get(label)! }))
   }, [items])
 
+  // The rows as they are shown: the highlight and the keys count in this order.
+  const shown = useMemo(() => groups.flatMap((group) => group.items), [groups])
+
   // Reset on open
   useEffect(() => {
     if (open) {
@@ -357,23 +360,24 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
-      if (e.key === 'ArrowDown') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
-        setActiveIndex((prev) => (prev + 1) % items.length)
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault()
-        setActiveIndex((prev) => (prev - 1 + items.length) % items.length)
+        // Enter then runs the highlighted row, not the one that had the focus.
+        inputRef.current?.focus()
+        if (shown.length === 0) return
+        const step = e.key === 'ArrowDown' ? 1 : -1
+        setActiveIndex((prev) => (prev + step + shown.length) % shown.length)
       } else if (e.key === 'Enter') {
         // Only from the search field: on a focused result, Enter runs that result.
         if (!(e.target instanceof HTMLInputElement)) return
         e.preventDefault()
-        items[activeIndex]?.action()
+        shown[activeIndex]?.action()
       } else if (e.key === 'Escape') {
         e.preventDefault()
         onClose()
       }
     },
-    [items, activeIndex, onClose],
+    [shown, activeIndex, onClose],
   )
 
   if (!open) return null
@@ -439,6 +443,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
                         : 'border-l-2 border-transparent hover:bg-paper-2'
                     }`}
                     onClick={() => item.action()}
+                    onFocus={() => setActiveIndex(idx)}
                     onMouseEnter={() => setActiveIndex(idx)}
                   >
                     <Icon

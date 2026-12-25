@@ -1,5 +1,5 @@
 /**
- * /recover-with-phrase — password recovery using the 12-word BIP39 phrase.
+ * /recover-with-phrase — password recovery using the 12-word master key.
  *
  * Flow:
  *  Step 1 (phrase):  enter email + master key → derive master key →
@@ -155,7 +155,7 @@ export function RecoverWithPhrase() {
     const validationError = validatePhrase(phrase)
     if (validationError) { setPhraseError(validationError); return }
 
-    setPhraseSubmitting('Deriving keys from phrase…')
+    setPhraseSubmitting('Checking your master key…')
     try {
       await initCrypto()
 
@@ -375,7 +375,7 @@ export function RecoverWithPhrase() {
             />
           </div>
 
-          {passwordError && <p className="text-xs text-red mt-3">{passwordError}</p>}
+          {passwordError && <p className="text-xs text-red-text mt-3">{passwordError}</p>}
 
           <BBButton
             type="submit"
@@ -405,7 +405,7 @@ export function RecoverWithPhrase() {
   // ── Step 1: phrase entry ─────────────────────────────────────────────
   return (
     <AuthShell
-      title="Recover with phrase"
+      title="Recover with master key"
       subtitle="Enter your email and the master key (12 words) from your account setup."
       step={1}
       totalSteps={2}
@@ -435,15 +435,15 @@ export function RecoverWithPhrase() {
               placeholder="word1 word2 word3 … word12"
               value={phraseInput}
               onChange={(e) => { setPhraseInput(e.target.value); setPhraseError('') }}
-              className="w-full font-mono text-[13px] text-ink bg-paper border border-line rounded-md px-3 py-2 outline-none resize-none placeholder:text-ink-4 focus:border-line-2 transition-colors leading-relaxed"
+              className="w-full font-mono text-[13px] text-ink bg-paper border border-line rounded-md px-3 py-2 resize-none placeholder:text-ink-4 leading-relaxed"
             />
-            <p className="text-[11px] text-ink-4 mt-1">
+            <p className="text-[11px] text-ink-3 mt-1">
               Paste or type all {WORD_COUNT} words, separated by spaces. Case-insensitive.
             </p>
           </div>
         </div>
 
-        {phraseError && <p className="text-xs text-red mt-3">{phraseError}</p>}
+        {phraseError && <p className="text-xs text-red-text mt-3">{phraseError}</p>}
 
         <BBButton
           type="submit"
@@ -454,7 +454,7 @@ export function RecoverWithPhrase() {
         >
           {phraseSubmitting
             ? <><span className="inline-block w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin mr-1.5" />{phraseSubmitting}</>
-            : 'Verify phrase →'}
+            : 'Verify master key →'}
         </BBButton>
       </form>
 

@@ -12,6 +12,7 @@ src/components/empty-states/empty-drive.tsx|apps.apple.com|App Store link for th
 src/components/empty-states/empty-photos.tsx|apps.apple.com|same — App Store link, empty-state install prompt
 src/components/ios-app-banner.tsx|apps.apple.com|same — App Store link, the site-wide iOS install banner
 src/lib/account-delete-link.ts|apps.apple.com|link a person opens to stop a plan paid through Apple; no request from the app
+src/lib/account-delete-link.ts|play.google.com|link a person opens to stop a plan paid through Google Play; no request from the app
 
 # Dropbox import feature — user-initiated OAuth + file listing/download using
 # the user's own Dropbox token; no beebeeb ciphertext, key material, or

@@ -12,7 +12,7 @@
  *
  * Real stack (run via e2e/scripts/web-e2e.sh). Asserts, through the browser:
  *   1. exactly ONE "notes.txt" row after the second upload,
- *   2. "See versions" lists 2 versions,
+ *   2. "Version history" lists 2 versions,
  *   3. downloading the current file yields the v2 bytes,
  *   4. downloading the older version yields the v1 bytes.
  */
@@ -91,7 +91,7 @@ test('same-name re-upload becomes version 2 of the same file, with both versions
 
   // Version history lists 2 versions.
   await openRowMenu(page, NAME)
-  await page.getByRole('menuitem', { name: /^See versions/ }).click()
+  await page.getByRole('menuitem', { name: /^Version history/ }).click()
   const panel = page.getByRole('dialog', { name: 'Version history' })
   await expect(panel).toBeVisible()
   const options = panel.getByRole('option')

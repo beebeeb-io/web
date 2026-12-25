@@ -148,6 +148,22 @@ describe('E1: an import creates its folders under ids this run mints', () => {
     expectSubstitutionAbort(failed[0].error)
   })
 
+  test('a retry tries stopped folders again and keeps the ones that exist; the tree hangs under its root', async () => {
+    const { createImportFolderTree } = await import('../src/lib/import-folders')
+    const { ApiError } = await import('../src/lib/api')
+    const folders = createImportFolderTree(() => MK, { rootParentId: 'here' })
+    const top = await folders.ensure('Trip')
+    expect(cap.createdFolders[0].parentId).toBe('here')
+    echo.createFolder = () => { throw new ApiError('Not allowed here.', 403) }
+    expect(await caught(() => folders.ensure('Trip/2024'))).toBeInstanceOf(ApiError)
+    echo.createFolder = (requested) => requested ?? ''
+    expect(await caught(() => folders.ensure('Trip/2024'))).toBeInstanceOf(ApiError)
+    folders.retryStopped()
+    await folders.ensure('Trip/2024')
+    expect(await folders.ensure('Trip')).toBe(top)
+    expect(cap.createdFolders.filter((f) => f.parentId === 'here')).toHaveLength(1)
+  })
+
   // Round 3 (R3-3): a TRANSIENT failure no longer stops the subtree (see
   // below); a refusal still does, like the changed-id abort.
   test('a refused create (403) stops the subtree the same way; other folders still import', async () => {
@@ -733,14 +749,18 @@ describe('R4-5: the Drive banner says why a row check failed and keeps the recor
 
   test('drive.tsx: a failed row check keeps the record, puts it back on the paused banner, and says why', () => {
     const text = source('pages/drive/use-drive-uploads.ts')
-    const start = text.indexOf('async function handleResumeFile(')
+    const start = text.indexOf('async function resumePausedUpload(')
     expect(start).toBeGreaterThan(-1)
     const body = text.slice(start, text.indexOf('const { browse: browseResume', start))
-    const check = body.slice(body.indexOf('await planResume('))
-    const handler = check.slice(check.indexOf('} catch (err) {'), check.indexOf('continue'))
-    // The plan has its own catch: the row check's failure is not a "Resume failed" loop.
-    expect(handler).toContain('pausedRowCheckFailedMessage(err)')
-    expect(handler).toContain('setPausedUploads(')
+    const checkAt = body.indexOf('await lookupOwnRow(')
+    expect(checkAt).toBeGreaterThan(-1)
+    const check = body.slice(checkAt)
+    const handler = check.slice(check.indexOf('} catch (err) {'), check.indexOf("if (row.state !== 'live')"))
+    // The row check has its own catch, and putBack is what returns the record to the banner.
+    expect(handler).toContain('putBack(pausedRowCheckFailedMessage(err))')
+    const putBack = body.slice(body.indexOf('const putBack = '), body.indexOf('let memberUpload'))
+    expect(putBack).toContain('setPausedUploads(')
+    expect(putBack).not.toContain('removeUploadState')
     // The record is not deleted on a check that could not answer.
     expect(handler).not.toContain('removeUploadState')
   })
@@ -872,17 +892,17 @@ describe('F7: a paused upload into a folder shared with this user carries that f
 
   test('drive.tsx: the banner resolves the parent\'s context before uploading, passes it, and a failure keeps the record', () => {
     const text = source('pages/drive/use-drive-uploads.ts')
-    const start = text.indexOf('async function handleResumeFile(')
+    const start = text.indexOf('async function resumePausedUpload(')
+    expect(start).toBeGreaterThan(-1)
     const body = text.slice(start, text.indexOf('const { browse: browseResume', start))
     const resolveAt = body.indexOf('resolveParentUploadContext(')
-    const uploadAt = body.indexOf('await encryptedUpload(')
+    const uploadAt = body.indexOf('await doEncryptedUpload(')
     expect(resolveAt).toBeGreaterThan(-1)
     expect(resolveAt).toBeLessThan(uploadAt)
-    // The context is what reaches encryptedUpload's sharedFolderContext slot.
-    expect(body.slice(uploadAt, uploadAt + 2500)).toContain('sharedFolderContext')
-    const handler = body.slice(resolveAt, uploadAt)
-    expect(handler).toContain('sharedParentFailureMessage(err)')
-    expect(handler).toContain('setPausedUploads(')
+    // The upload is marked as a member's, so doEncryptedUpload uses that folder's key.
+    expect(body.slice(body.indexOf('const upload: FileUpload = {'), uploadAt)).toContain('memberUpload,')
+    const handler = body.slice(resolveAt, body.indexOf('const parentId = '))
+    expect(handler).toContain('putBack(sharedParentFailureMessage(err))')
     expect(handler).not.toContain('removeUploadState')
   })
 })

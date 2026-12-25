@@ -94,7 +94,7 @@ export function RenameDialog({ open, onClose, currentName, onRename, existingNam
             />
           </div>
           {isDuplicate && (
-            <p className="mt-1.5 text-xs text-red">
+            <p className="mt-1.5 text-xs text-red-text">
               A file named &quot;{trimmed}&quot; already exists here.
             </p>
           )}

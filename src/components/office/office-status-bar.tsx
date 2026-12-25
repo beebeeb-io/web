@@ -7,6 +7,7 @@
  */
 
 import { Icon } from '@beebeeb/shared'
+import { formatClock } from '../../lib/dates'
 
 export interface OfficeStatusBarProps {
   pageLabel: string | null
@@ -29,10 +30,6 @@ export interface OfficeStatusBarProps {
   loadingLabel?: string | null
   /** Task 1585: the Licenses/About control, last on the bar in every state. */
   about?: React.ReactNode
-}
-
-function formatClock(d: Date): string {
-  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
 export function OfficeStatusBar({

@@ -360,7 +360,7 @@ export function CurrentPlanCard() {
                       </p>
                     )}
                     {!heldUntil && payNowState.phase === 'error' && (
-                      <p className="text-xs text-red leading-relaxed" data-testid="pay-now-error">
+                      <p className="text-xs text-red-text leading-relaxed" data-testid="pay-now-error">
                         {payNowState.message}
                       </p>
                     )}
@@ -558,6 +558,18 @@ export function CurrentPlanCard() {
                 // (never alarming red); all sizes/dates are mono; amber is reserved
                 // for the Keep primary + the downsell accent only.
                 <div className="mt-3 p-4 bg-paper-2 border border-line rounded-lg space-y-3.5">
+                  <p className="text-[12.5px] text-ink-3 leading-relaxed">
+                    Bought less than 14 days ago?{' '}
+                    <a
+                      href="https://beebeeb.io/withdraw/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-ink-2 hover:text-ink underline transition-colors"
+                    >
+                      Withdraw instead
+                    </a>{' '}
+                    and get everything back.
+                  </p>
                   <div className="text-sm font-semibold text-ink">Before you go</div>
 
                   {/* Cancelling keeps full access until the end of the paid period. After that the
@@ -676,7 +688,7 @@ export function CurrentPlanCard() {
                       Keep {planMeta[effectivePlan]?.label ?? 'plan'}
                     </BBButton>
                     <button
-                      className="text-[12px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                      className="text-[12px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                       onClick={() => void handleCancelSubscription()}
                       disabled={cancelLoading}
                     >
@@ -685,15 +697,36 @@ export function CurrentPlanCard() {
                   </div>
                 </div>
               ) : (
-                <div className="mt-3">
+                <div className="mt-3 flex items-center gap-4">
                   <button
-                    className="text-[11.5px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                    className="text-[11.5px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                     onClick={() => void startCancelFlow()}
                   >
 Cancel plan
                   </button>
+                  <a
+                    href="https://beebeeb.io/withdraw/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11.5px] text-ink-4 hover:text-ink-2 transition-colors"
+                  >
+                    Withdraw from contract
+                  </a>
                 </div>
               )
+            )}
+            {/* Withdraw from contract stays available while the plan is cancelling. */}
+            {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status === 'cancelling' && (
+              <div className="mt-3">
+                <a
+                  href="https://beebeeb.io/withdraw/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11.5px] text-ink-4 hover:text-ink-2 transition-colors"
+                >
+                  Withdraw from contract
+                </a>
+              </div>
             )}
           </div>
     </>

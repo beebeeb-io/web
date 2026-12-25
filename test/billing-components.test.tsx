@@ -97,6 +97,7 @@ const FREE_PLAN_PROPS = {
   allowanceLine: 'You can store 5 GB before you need a plan.',
   uploadsBlockedNow: false,
   canCancel: false,
+  canWithdraw: false,
   usage: { usedBytes: 1_000_000_000, totalStorageBytes: 5_000_000_000, usedPercent: 20, extraTb: 0, addonPerTbCents: 1099, cycle: null },
   footer: { kind: 'none' as const },
   payNow: { trialCapped: false, explainer: null, heldUntil: false, label: 'Pay now', phase: 'idle' as const, message: null, onPayNow: () => {} },

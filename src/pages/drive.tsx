@@ -11,17 +11,17 @@ import {DriveLayout} from '../components/drive-layout'
 
 
 import {useBrowseFiles, useBrowseFolders} from '../components/upload-zone'
-import type {UploadItem} from '../components/upload-progress'
 
 
 
 import {DriveTopBar} from './drive/drive-top-bar'
-import {DriveBanners, type DedupWarning, type FolderSuggestion} from './drive/drive-banners'
+import {DriveBanners, type FolderSuggestion} from './drive/drive-banners'
 import {DriveFileList} from './drive/drive-file-list'
 import {DriveCreationOverlays} from './drive/drive-creation-overlays'
 import {DriveFileOverlays} from './drive/drive-file-overlays'
 import {DriveGuideOverlays} from './drive/drive-guide-overlays'
-import {useDriveUploads} from './drive/use-drive-uploads'
+import {attemptsOf, useDriveUploads} from './drive/use-drive-uploads'
+import {useDriveUploadsState} from './drive/drive-uploads-context'
 import {FirstFiles} from '../components/onboarding/first-files'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
@@ -34,7 +34,6 @@ import {getNewDocumentType, type NewDocumentType} from '../lib/new-document'
 import {FEATURE_OFFICE_EDITOR} from '../lib/flags'
 
 
-import {type ConflictItem} from '../components/duplicate-file-dialog'
 
 
 
@@ -61,7 +60,6 @@ import {usePlanBlock} from '../hooks/use-plan-block'
 import type {FileActivityEntry} from '../components/file-details-panel'
 
 
-import {UploadQuotaLedger} from '../lib/upload-quota'
 import {siblingLowercaseNames} from '../lib/name-collision'
 import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
@@ -70,7 +68,9 @@ import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
 
 import {getActiveUploads, removeUploadState, type UploadState} from '../lib/upload-resume'
+import {runningUploads} from '../lib/running-uploads'
 import {decryptFileMetadata} from '../lib/crypto'
+import {incomingInviteAbove} from '../lib/shared-parent-context'
 
 
 
@@ -78,7 +78,6 @@ import {useSearchIndex} from '../hooks/use-search-index'
 
 
 
-import {recordUpload} from '../lib/upload-dedup'
 
 
 
@@ -115,16 +114,10 @@ export function Drive() {
   // gate for the office editor (office-labs.ts; the Labs opt-in was dropped,
   // task 1567) — the same gate as the preview's Edit button and the route.
   const officeAvailable = FEATURE_OFFICE_EDITOR
-  const [uploads, setUploads] = useState<UploadItem[]>([])
-  const uploadAbortRef = useRef<Map<string, AbortController>>(new Map())
-  // Cache the File object per upload-id so we can re-invoke the encrypted
-  // upload pipeline when the user clicks Retry on a failed item.
-  const uploadFilesRef = useRef<Map<string, File>>(new Map())
-  // Bytes reserved by uploads queued but not yet reflected in `storageUsage`
-  // (task 1544 finding 2a) -- see UploadQuotaLedger's doc comment. A plain
-  // ref (not state): reserving/releasing must never itself trigger a
-  // re-render.
-  const quotaLedgerRef = useRef(new UploadQuotaLedger())
+  const {
+    uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
+    pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking, onScreenRef,
+  } = useDriveUploadsState()
   const [syncedAgo, setSyncedAgo] = useState(0)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [shareFileId, setShareFileId] = useState<string | null>(null)
@@ -261,16 +254,6 @@ export function Drive() {
     externalDecryptedNamesRef.current = externalDecryptedNames
   }, [externalDecryptedNames])
 
-  // ─── Duplicate-file conflict dialog ─────────────────
-  type ResolvedUpload = { file: File; replaceFileId?: string; finalName?: string; conflictCreated?: boolean }
-  interface PendingConflictUpload {
-    conflicts: ConflictItem[]
-    autoVersioned: ResolvedUpload[]
-    nonConflicting: File[]
-    allFiles: File[]
-  }
-  const [pendingConflict, setPendingConflict] = useState<PendingConflictUpload | null>(null)
-
   // ─── Smart folder suggestion state ───────────────────
   const DISMISSED_SUGGESTIONS_KEY = 'bb_dismissed_folder_suggestions'
 
@@ -298,10 +281,6 @@ export function Drive() {
 
   // ─── Shortcuts cheatsheet ────────────────────────────
   const [showShortcuts, setShowShortcuts] = useState(false)
-
-  // ─── Dedup banner state ──────────────────────────────
-  // Shows when a file whose hash was already uploaded this session is selected.
-  const [dedupWarning, setDedupWarning] = useState<DedupWarning | null>(null)
 
   // ─── Storage quota state (from shared DriveDataContext) ──────────────────
   const storageUsage: StorageUsage | null = driveUsage
@@ -535,25 +514,22 @@ export function Drive() {
       .catch(() => {})
   }, [])
 
-  // Check IndexedDB for paused uploads on mount
+  // Check IndexedDB for this account's paused uploads
   useEffect(() => {
-    getActiveUploads()
-      .then((active) => {
-        // Filter out stale entries older than 7 days
-        const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000
-        const recent = active.filter((u) => u.createdAt > cutoff)
-        setPausedUploads(recent)
-        // Clean up stale entries
-        for (const old of active) {
-          if (old.createdAt <= cutoff) {
-            removeUploadState(old.fileId)
-          }
-        }
+    let left = false
+    setPausedUploads([])
+    getActiveUploads(user?.user_id)
+      .then(async (active) => {
+        // What still runs, here or in another tab, is not paused; what failed has its card.
+        const busy = await runningUploads()
+        for (const upload of uploadFilesRef.current.values()) attemptsOf(upload).forEach((sent) => busy.add(sent.fileId))
+        if (!left) setPausedUploads(active.filter((u) => !busy.has(u.fileId)))
       })
       .catch(() => {
         // IndexedDB unavailable — ignore
       })
-  }, [])
+    return () => { left = true }
+  }, [uploadFilesRef, user?.user_id])
 
   // Show upgrade nudge once per session when approaching quota limit
   useEffect(() => {
@@ -561,18 +537,6 @@ export function Drive() {
       setShowUpgradeNudge(true)
     }
   }, [storageUsage])
-
-  // Warn before leaving if uploads are still in flight
-  useEffect(() => {
-    const hasActive = uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')
-    if (!hasActive) return
-    const handler = (e: BeforeUnloadEvent) => {
-      e.preventDefault()
-      e.returnValue = ''
-    }
-    window.addEventListener('beforeunload', handler)
-    return () => window.removeEventListener('beforeunload', handler)
-  }, [uploads])
 
   // Check for pending admin approvals on mount (incoming invites come from context)
   useEffect(() => {
@@ -693,7 +657,7 @@ export function Drive() {
     handleConflictReplace,
     handleConflictKeepBoth,
     handleConflictCancel,
-    queueResolvedUploads,
+    handleDedupAnswer,
     handleFileDownload,
   } = useDriveUploads({
     keys,
@@ -710,10 +674,13 @@ export function Drive() {
     quotaLedgerRef,
     pendingConflict,
     setPendingConflict,
-    setDedupWarning,
+    setDedupWarnings,
+    setChecking,
+    onScreenRef,
     setRecentlyUploaded,
     markTourStepDone,
-    fetchFiles,
+    // An upload can end after another folder was opened: refresh that one.
+    fetchFiles: () => fetchFilesRef.current(),
     storageUsage,
     breadcrumbs,
     currentParentId,
@@ -724,28 +691,55 @@ export function Drive() {
   })
 
 
+  // A folder that is not in this person's own tree may be somebody else's: that one opens on the shared
+  // folder's own page, which seals what is added for its owner. Until that is known nothing is added here.
+  const [ownFolderId, setOwnFolderId] = useState<string | null>(null)
+  const openFolderIsOwn = !currentParentId || ownFolderId === currentParentId || sync.getNode(currentParentId) !== undefined
+  const checkOpenFolder = useCallback(() => {
+    if (!currentParentId) return
+    incomingInviteAbove(currentParentId).then((invite) => {
+      if (currentParentIdRef.current !== currentParentId) return
+      if (invite) {
+        const inside = invite.file_id === currentParentId ? '' : `&folder=${currentParentId}`
+        navigate(`/shared-folder/${invite.file_id}?invite=${invite.id}${inside}`, { replace: true })
+      }
+      else setOwnFolderId(currentParentId)
+    }).catch(() => {})
+  }, [currentParentId, currentParentIdRef, navigate])
+  useEffect(() => {
+    if (!openFolderIsOwn) checkOpenFolder()
+  }, [openFolderIsOwn, checkOpenFolder])
+
   // LD-0113: nothing new is created under the Backups root (core's app rule: read-only).
-  const refuseCreateInBackups = useCallback((): boolean => {
+  const refuseCreateHere = useCallback((): boolean => {
+    if (!openFolderIsOwn) {
+      checkOpenFolder()
+      showToast({ icon: 'lock', title: 'Nothing was added', description: "We couldn't check yet whether this folder is yours. Try again in a moment.", danger: true })
+      return true
+    }
     if ((backupsDepth(currentParentId ?? null, sync.getNode) ?? -1) < 0) return false
     showToast({ icon: 'lock', title: 'Backups are read-only', description: BACKUPS_READ_ONLY, danger: true })
     return true
-  }, [currentParentId, sync, showToast])
+  }, [currentParentId, sync, showToast, openFolderIsOwn, checkOpenFolder])
+  const openNewDocument = useCallback((type: NewDocumentType | null) => {
+    if (!type || !refuseCreateHere()) setNewDocType(type)
+  }, [refuseCreateHere])
   const guardedFilesSelected = useCallback((list: File[]) => {
-    if (refuseCreateInBackups()) return
+    if (refuseCreateHere()) return
     return handleFilesSelected(list)
-  }, [refuseCreateInBackups, handleFilesSelected])
+  }, [refuseCreateHere, handleFilesSelected])
   const guardedFolderFilesSelected: typeof handleFolderFilesSelected = useCallback((...args: Parameters<typeof handleFolderFilesSelected>) => {
-    if (refuseCreateInBackups()) return undefined as unknown as ReturnType<typeof handleFolderFilesSelected>
+    if (refuseCreateHere()) return undefined as unknown as ReturnType<typeof handleFolderFilesSelected>
     return handleFolderFilesSelected(...args)
-  }, [refuseCreateInBackups, handleFolderFilesSelected])
+  }, [refuseCreateHere, handleFolderFilesSelected])
 
   // Browse files hook
   const { browse, HiddenInput } = useBrowseFiles(guardedFilesSelected)
   const { browseFolder, HiddenFolderInput } = useBrowseFolders(guardedFolderFilesSelected)
   const openNewFolderDialog = useCallback(() => {
-    if (refuseCreateInBackups()) return
+    if (refuseCreateHere()) return
     setFolderDialogOpen(true)
-  }, [refuseCreateInBackups])
+  }, [refuseCreateHere])
 
   // LD-0113: a backup delete the server holds for a fresh password.
   const [stepUpRetry, setStepUpRetry] = useState<((token: string) => void) | null>(null)
@@ -767,8 +761,7 @@ export function Drive() {
       }
       if (t.editor === 'office' && !FEATURE_OFFICE_EDITOR) return
       e.preventDefault() // tells the palette Drive handled it
-      if (refuseCreateInBackups()) return
-      setNewDocType(t)
+      openNewDocument(t)
     }
     window.addEventListener('beebeeb:upload-trigger', handleUploadTrigger)
     window.addEventListener('beebeeb:new-folder-trigger', handleNewFolderTrigger)
@@ -778,7 +771,7 @@ export function Drive() {
       window.removeEventListener('beebeeb:new-folder-trigger', handleNewFolderTrigger)
       window.removeEventListener('beebeeb:new-document-trigger', handleNewDocumentTrigger)
     }
-  }, [browse, openNewFolderDialog])
+  }, [browse, openNewFolderDialog, openNewDocument])
 
   // Resume upload handler
   const {
@@ -955,7 +948,7 @@ export function Drive() {
         uploadMenuOpen={uploadMenuOpen}
         onToggleUploadMenu={() => setUploadMenuOpen((v) => !v)}
         onNewFolder={openNewFolderDialog}
-        onNewDocument={setNewDocType}
+        onNewDocument={openNewDocument}
         onUpload={browse}
         onUploadFolder={browseFolder}
       />
@@ -964,30 +957,17 @@ export function Drive() {
           pausedUploads={pausedUploads}
           onResumeSelect={browseResume}
           onDismissPaused={() => {
-            for (const u of pausedUploads) removeUploadState(u.fileId)
             setPausedUploads([])
+            // One that another tab resumed since keeps its record.
+            void runningUploads().then((busy) => {
+              for (const u of pausedUploads) if (!busy.has(u.fileId)) removeUploadState(u.fileId)
+            })
           }}
           loadError={loadError}
           onRetryLoad={fetchFiles}
-          dedupWarning={dedupWarning}
-          onDedupUpload={() => {
-            if (!dedupWarning) return
-            const { file, hash, otherFiles } = dedupWarning
-            setDedupWarning(null)
-            // Mark as already-acknowledged so it won't re-trigger
-            recordUpload(hash, file.name)
-            // Queue this file directly (skip dedup for it — already confirmed)
-            queueResolvedUploads([{ file }])
-            // Check remaining files through the normal pipeline
-            if (otherFiles.length > 0) void guardedFilesSelected(otherFiles)
-          }}
-          onDedupSkip={() => {
-            if (!dedupWarning) return
-            const { otherFiles } = dedupWarning
-            setDedupWarning(null)
-            // Skip this file and continue with remaining
-            if (otherFiles.length > 0) void guardedFilesSelected(otherFiles)
-          }}
+          checking={checking}
+          dedupWarnings={dedupWarnings}
+          onDedupAnswer={handleDedupAnswer}
           storageUsage={storageUsage}
           accountState={driveAccountDocument?.account?.state}
           subscription={drivePlanDetails.subscription}
@@ -1015,7 +995,7 @@ export function Drive() {
           onFiles={guardedFilesSelected}
           onFolderFiles={guardedFolderFilesSelected}
           onNewFolder={openNewFolderDialog}
-          onNewDocument={setNewDocType}
+          onNewDocument={openNewDocument}
           onNavigateFolder={handleFolderOpen}
           selectedFileId={selectedFileId}
           onSelectFile={(file) => file && setSelectedFileId(file.id)}
@@ -1059,9 +1039,9 @@ export function Drive() {
       {/* LD-0113: deleting a backup device or category folder needs a fresh password */}
       <ConfirmPasswordModal
         open={stepUpRetry !== null}
-        title="Delete this backup?"
+        title="Move this backup to Trash?"
         description={BACKUPS_STEP_UP}
-        confirmLabel="Delete"
+        confirmLabel="Move to Trash"
         onConfirmed={(token) => {
           const retry = stepUpRetry
           setStepUpRetry(null)
@@ -1125,11 +1105,6 @@ export function Drive() {
           if (file.is_folder) return
           openPreview(file)
           setSelectedFileId(null)
-        }}
-        onNoteUpdated={(fileId, encrypted) => {
-          setFiles((prev) =>
-            prev.map((f) => (f.id === fileId ? { ...f, note_encrypted: encrypted } : f)),
-          )
         }}
         previewFile={previewFile}
         externalDecryptedNames={externalDecryptedNames}

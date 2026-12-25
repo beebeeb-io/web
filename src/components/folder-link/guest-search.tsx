@@ -62,7 +62,7 @@ export function GuestSearch(props: {
               if (event.key === 'Escape') clear()
             }}
             placeholder="Search this folder"
-            className="min-h-11 w-full rounded-md border border-line bg-paper pl-8 pr-2 text-[13px] placeholder:text-ink-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber md:min-h-8 md:text-[12px]"
+            className="min-h-11 w-full rounded-md border border-line bg-paper pl-8 pr-2 text-[13px] placeholder:text-ink-4 md:min-h-8 md:text-[12px]"
           />
         </label>
         {props.busy ? <span className="shrink-0 text-[11px] text-ink-3">Searching…</span> : null}

@@ -28,7 +28,7 @@ export function ProviderCard({
         <div className="flex-1 min-w-0">
           <div className="text-[13.5px] font-semibold text-ink">{name}</div>
           {comingSoon && <div className="text-[11px] text-ink-4">Coming soon</div>}
-          {!comingSoon && status === 'connected' && <div className="text-[11px] text-green font-medium">Connected</div>}
+          {!comingSoon && status === 'connected' && <div className="text-[11px] text-green-text font-medium">Connected</div>}
           {!comingSoon && status === 'disconnected' && <div className="text-[11px] text-ink-3">Not connected</div>}
         </div>
       </div>
@@ -53,7 +53,7 @@ export function ProviderCard({
       )}
 
       {!comingSoon && usDisclosure && (
-        <p className="text-[11px] text-ink-4 leading-relaxed">{usDisclosure}</p>
+        <p className="text-[11px] text-ink-3 leading-relaxed">{usDisclosure}</p>
       )}
 
       {comingSoon && (

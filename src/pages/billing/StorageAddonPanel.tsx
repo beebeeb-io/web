@@ -181,9 +181,9 @@ export function StorageAddonPanel() {
               {/* Warning if reducing below usage */}
               {wouldReduceBelowUsage && sliderChanged && (
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 bg-red/10 border border-red/20 rounded-lg">
-                  <Icon name="shield" size={13} className="text-red shrink-0" />
+                  <Icon name="shield" size={13} className="text-red-text shrink-0" />
                   <div className="flex-1">
-                    <span className="text-[12px] text-red leading-snug">
+                    <span className="text-[12px] text-red-text leading-snug">
                       You are using {formatSize(usedBytes)} — reducing to {formatSize(thenBytes)} would exceed your new quota. Delete or move files first.
                     </span>
                     <div className="mt-1">

@@ -39,6 +39,8 @@ interface VaultEntry {
    * the lifetime of the device.
    */
   checked?: boolean
+  /** The passkey that opens a passkey entry (its credential id). */
+  credentialId?: string
 }
 
 // ─── IndexedDB helpers ─────────────────────────────
@@ -316,6 +318,17 @@ export async function tagVaultEntry(userId: string): Promise<void> {
   }
 }
 
+/** Is there an entry in this browser that a password of `userId` can open? An untagged one may be theirs. */
+export async function hasPasswordVault(userId: string): Promise<boolean> {
+  const db = await openDB()
+  try {
+    const entry = await dbGet(db, 'master')
+    return entry !== undefined && (entry.userId === undefined || entry.userId === userId)
+  } finally {
+    db.close()
+  }
+}
+
 /** Check if IndexedDB has a wrapped key (password or passkey). */
 export async function hasVault(): Promise<boolean> {
   const db = await openDB()
@@ -451,7 +464,12 @@ async function importAesKey(raw: Uint8Array, usage: 'encrypt' | 'decrypt'): Prom
   return crypto.subtle.importKey('raw', raw.buffer as ArrayBuffer, { name: 'AES-GCM' }, false, [usage])
 }
 
-export async function wrapAndStoreWithPasskey(masterKey: Uint8Array, wrapKey: Uint8Array, userId: string): Promise<void> {
+export async function wrapAndStoreWithPasskey(
+  masterKey: Uint8Array,
+  wrapKey: Uint8Array,
+  userId: string,
+  credentialId: string,
+): Promise<void> {
   const nonce = crypto.getRandomValues(new Uint8Array(NONCE_BYTES))
   const cryptoKey = await importAesKey(wrapKey, 'encrypt')
   const wrappedKey = await crypto.subtle.encrypt(
@@ -462,7 +480,7 @@ export async function wrapAndStoreWithPasskey(masterKey: Uint8Array, wrapKey: Ui
   const keyCheck = await computeKeyCheck(masterKey)
   const db = await openDB()
   try {
-    await dbPut(db, { id: PASSKEY_VAULT_ID, wrappedKey, salt: new Uint8Array(0), nonce, keyCheck, userId })
+    await dbPut(db, { id: PASSKEY_VAULT_ID, wrappedKey, salt: new Uint8Array(0), nonce, keyCheck, userId, credentialId })
   } finally {
     db.close()
   }
@@ -526,6 +544,27 @@ export async function tagPasskeyVaultEntry(userId: string): Promise<void> {
     const entry = await dbGet(db, PASSKEY_VAULT_ID)
     if (!entry) return
     await dbPut(db, { ...entry, userId })
+  } finally {
+    db.close()
+  }
+}
+
+/** Whose passkey entry this browser holds, or null when it holds none. */
+export async function passkeyVaultOwner(): Promise<{ userId?: string; credentialId?: string } | null> {
+  const db = await openDB()
+  try {
+    const entry = await dbGet(db, PASSKEY_VAULT_ID)
+    return entry ? { userId: entry.userId, credentialId: entry.credentialId } : null
+  } finally {
+    db.close()
+  }
+}
+
+/** Delete the passkey entry; the password entry stays. */
+export async function clearPasskeyVault(): Promise<void> {
+  const db = await openDB()
+  try {
+    await dbDelete(db, PASSKEY_VAULT_ID)
   } finally {
     db.close()
   }

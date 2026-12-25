@@ -6,6 +6,7 @@ import { VideoPreview } from '../preview/video-preview'
 import { PdfPreview } from '../preview/pdf-preview'
 import { TextPreview } from '../preview/text-preview'
 import { getFileType } from '../file-icon'
+import { VIDEO_EXTENSIONS_SET, getExtension } from '../../lib/preview-load-policy'
 import { formatBytes } from '../../lib/format'
 import {
   GUEST_PREVIEW_MAX_BYTES,
@@ -115,7 +116,7 @@ export function GuestPreview(props: {
               type="button"
               onClick={download}
               disabled={busy}
-              className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+              className="mt-3 rounded-lg bg-amber hover:brightness-95 active:brightness-90 px-3 py-1.5 text-sm font-semibold text-on-amber disabled:opacity-50"
             >
               Download
             </button>
@@ -141,7 +142,8 @@ export function GuestPreview(props: {
         />
       )
     }
-    if (kind === 'video') return <VideoPreview blob={blob} />
+    // Only what the player takes; other video formats get the download notice.
+    if (kind === 'video' && VIDEO_EXTENSIONS_SET.has(getExtension(name))) return <VideoPreview blob={blob} />
     if (kind === 'pdf') return <PdfPreview blob={blob} />
     if (isTextKind(kind, node.mimeType)) {
       return <TextPreview blob={blob} filename={name} />
@@ -154,7 +156,7 @@ export function GuestPreview(props: {
             type="button"
             onClick={download}
             disabled={busy}
-            className="mt-3 rounded-lg bg-amber px-3 py-1.5 text-sm font-semibold text-ink disabled:opacity-50"
+            className="mt-3 rounded-lg bg-amber hover:brightness-95 active:brightness-90 px-3 py-1.5 text-sm font-semibold text-on-amber disabled:opacity-50"
           >
             Download
           </button>

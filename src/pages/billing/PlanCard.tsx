@@ -87,6 +87,8 @@ export interface PlanCardProps {
   readonly allowanceLine: string
   readonly uploadsBlockedNow: boolean
   readonly canCancel: boolean
+  /** A plan bought here, also while it is being cancelled. */
+  readonly canWithdraw: boolean
   /** Apple manages the plan: there is nothing to change here. */
   readonly managedElsewhere?: boolean
   readonly usage: PlanCardUsage
@@ -152,7 +154,7 @@ export function PlanCard(props: PlanCardProps) {
             <div className="text-[13px] text-ink-3">Uploads and new shares are off — view and download still work</div>
           )}
 
-          <div className="mt-5 flex items-center gap-3">
+          <div className="mt-5 flex flex-wrap items-center gap-3">
             {!props.managedElsewhere && (
               <BBButton variant="amber" size="md" onClick={props.onChangePlan} data-testid="billing-choose-plan">
                 <Icon name="arrow-up" size={13} className="mr-1.5" />
@@ -161,11 +163,21 @@ export function PlanCard(props: PlanCardProps) {
             )}
             {props.canCancel && (
               <button
-                className="text-[13px] text-ink-3 hover:text-red transition-colors disabled:opacity-50"
+                className="text-[13px] text-ink-3 hover:text-red-text transition-colors disabled:opacity-50"
                 onClick={props.onCancel}
               >
                 Cancel
               </button>
+            )}
+            {props.canWithdraw && (
+              <a
+                href="https://beebeeb.io/withdraw/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[13px] text-ink-3 hover:text-ink transition-colors"
+              >
+                Withdraw from contract
+              </a>
             )}
           </div>
         </div>
@@ -272,7 +284,7 @@ function PlanCardPayNowRows({ payNow }: { payNow: PlanCardPayNow }) {
         </div>
       )}
       {payNow.trialCapped && !payNow.heldUntil && payNow.phase === 'error' && (
-        <div data-testid="pay-now-error" className="px-5 py-2 border-t border-line bg-paper-2 text-xs text-red">
+        <div data-testid="pay-now-error" className="px-5 py-2 border-t border-line bg-paper-2 text-xs text-red-text">
           {payNow.message}
         </div>
       )}

@@ -29,6 +29,6 @@ export function restoreToast(done: number, background: number): { title: string;
   const folders = `${background} large ${plural(background, 'folder', 'folders')}`
   return {
     title: done > 0 ? `${done} restored; ${folders} restoring in the background` : `${folders} restoring in the background`,
-    description: 'Their contents come back over the next minutes; the trash updates as they do.',
+    description: 'Their contents come back over the next minutes; Trash updates as they do.',
   }
 }

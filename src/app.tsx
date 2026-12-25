@@ -146,9 +146,11 @@ import { ThemeProvider } from './lib/theme-context'
 import { DisplayProvider } from './lib/display-context'
 import { BillingBanner } from './components/billing-banner'
 import { AccountNoticeBanner } from './components/account-notice-banner'
+import { ScheduledDeletionBanner } from './components/scheduled-deletion-banner'
 import { IncidentBanner } from './components/incident-banner'
 import { BillingSuspendedOverlay } from './components/billing-suspended-overlay'
 import { CookieBanner } from './components/cookie-banner'
+import { DriveUploadsProvider } from './pages/drive/drive-uploads-context'
 import { DriveDataProvider, useDriveData } from './lib/drive-data-context'
 import { SearchIndexProvider } from './lib/search-index-context'
 
@@ -163,7 +165,7 @@ import { SearchIndexProvider } from './lib/search-index-context'
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const signedOutInactive = useSignedOutInactive()
-  const { isUnlocked, vaultExists, vaultChecked } = useKeys()
+  const { isUnlocked, vaultExists, vaultChecked, cryptoError } = useKeys()
   const location = useLocation()
   // Task 1704 SLICE 2 — the escape hatch out of the no-key surface: once the
   // user asks for the password form ("I remember my previous password"), this
@@ -180,7 +182,9 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     if (isUnlocked) forgetProvision()
   }, [isUnlocked])
 
-  if (loading || !vaultChecked) return null
+  if (loading) return null
+  // Encryption did not load, so the vault check never ran: say so instead of a blank page.
+  if (!vaultChecked) return cryptoError ? <WasmGuard>{null}</WasmGuard> : null
 
   // Preserve the intended destination so the login flow can return here after
   // auth — notably the CLI device-auth round-trip to /cli-auth (the code is
@@ -573,6 +577,7 @@ export function App() {
         <SyncProvider>
         <ToastProvider>
         <DriveDataProvider>
+        <DriveUploadsProvider>
         <SearchIndexProvider>
         <DisplayProvider>
         {/* Skip link — first focusable element; visible only on keyboard focus */}
@@ -586,6 +591,7 @@ export function App() {
         <OfflineBanner />
         <BillingBanner />
         <AccountNoticeBanner />
+        <ScheduledDeletionBanner />
         <BillingSuspendedOverlay />
         <GlobalShortcuts />
         <CookieBanner />
@@ -912,6 +918,7 @@ export function App() {
         </Suspense>
         </DisplayProvider>
         </SearchIndexProvider>
+        </DriveUploadsProvider>
         </DriveDataProvider>
         </ToastProvider>
         </SyncProvider>

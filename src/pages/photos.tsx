@@ -16,7 +16,8 @@ import { formatBytes } from '../lib/format'
 import type { UploadItem } from '../components/upload-progress'
 import { UploadCards } from '../components/upload-progress-card'
 import { UploadZone } from '../components/upload-zone'
-import { encryptedUpload } from '../lib/encrypted-upload'
+import { encryptedUpload, uploadThumbnails } from '../lib/encrypted-upload'
+import { forgetSentUpload, newFileThatLanded, type SentUpload } from '../lib/sent-upload'
 import { ownedItem } from '../lib/owned-item'
 import { useToast } from '../components/toast'
 import { useDriveData } from '../lib/drive-data-context'
@@ -132,6 +133,11 @@ function placeholderGradient(index: number): string {
   return `linear-gradient(135deg, oklch(${lightA[i]} ${chromas[i]} ${hues[i]}), oklch(${lightB[i]} ${chromas[(i + 3) % 10]} ${hues[(i + 5) % 10]}))`
 }
 
+interface PhotoUpload {
+  file: File
+  sent?: SentUpload
+}
+
 // ─── Date range options ─────────────────────────
 
 const DATE_RANGES = ['Last 7 days', 'Last 30 days', 'Last 3 months', 'All time'] as const
@@ -169,7 +175,8 @@ export function Photos() {
   const [loading, setLoading] = useState(true)
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const uploadAbortRef = useRef<Map<string, AbortController>>(new Map())
-  const uploadFilesRef = useRef<Map<string, File>>(new Map())
+  // What each card sends, with its last attempt for a retry or a cancel.
+  const uploadFilesRef = useRef<Map<string, PhotoUpload>>(new Map())
   const photoInputRef = useRef<HTMLInputElement>(null)
 
   // Fetch media files via /api/v1/files/media (is_media=true flag).
@@ -329,19 +336,22 @@ export function Photos() {
     setUploads((prev) => [...prev, ...newUploads])
     files.forEach((file, i) => {
       const uploadId = newUploads[i].id
-      uploadFilesRef.current.set(uploadId, file)
-      doEncryptedUpload(uploadId, file)
+      const upload: PhotoUpload = { file }
+      uploadFilesRef.current.set(uploadId, upload)
+      doEncryptedUpload(uploadId, upload)
     })
   }
 
-  async function doEncryptedUpload(uploadId: string, file: File) {
+  /** A retry first asks whether the attempt before it arrived after all; that one is not sent again. */
+  async function doEncryptedUpload(uploadId: string, upload: PhotoUpload) {
+    const { file } = upload
     if (blockUpload()) {
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadFilesRef.current.delete(uploadId)
       return
     }
     if (!isUnlocked || !cryptoReady) {
-      showToast({ icon: 'lock', title: 'Vault is locked', description: 'Log in again to unlock encryption before uploading.', danger: true })
+      showToast({ icon: 'lock', title: 'Vault is locked', description: 'Sign in again to unlock encryption before uploading.', danger: true })
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadFilesRef.current.delete(uploadId)
       return
@@ -351,10 +361,13 @@ export function Photos() {
     try {
       // F9: a create mints its id in core; the tag travels with the upload.
       // Inside the try: a failure here must show as failed, not stay "Queued".
-      const newItemId = await ownedItem.mint(getMasterKey(), 'owner')
-      const fileId = newItemId.idText
+      const landed = upload.sent ? await newFileThatLanded(upload.sent) : null
+      const newItemId = landed ? undefined : await ownedItem.mint(getMasterKey(), 'owner')
+      const fileId = landed?.id ?? newItemId!.idText
       const fileKey = await getFileKey(fileId)
-      await encryptedUpload(file, fileId, fileKey, getMasterKey(), undefined, (p) => {
+      if (newItemId) upload.sent = { fileId, isNew: true }
+      if (landed) await uploadThumbnails(fileId, file, fileKey)
+      else await encryptedUpload(file, fileId, fileKey, getMasterKey(), undefined, (p) => {
         setUploads((prev) => prev.map((u) => u.id === uploadId ? {
           ...u,
           stage: p.stage,
@@ -366,7 +379,10 @@ export function Photos() {
           storageRegion: p.region,
           storageCountry: p.country ?? undefined,
         } : u))
-      }, undefined, undefined, abortController.signal, { newItemId })
+      }, undefined, undefined, abortController.signal, {
+        newItemId,
+        onSession: (session) => { upload.sent = { fileId, isNew: true, ...session } },
+      })
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadAbortRef.current.delete(uploadId)
       uploadFilesRef.current.delete(uploadId)
@@ -380,16 +396,19 @@ export function Photos() {
       } else {
         showToast({
           icon: 'info',
-          title: 'File saved to All Files',
-          description: `${file.name} is not a photo or video — it was uploaded to All Files.`,
+          title: 'File saved to All files',
+          description: `${file.name} is not a photo or video — it was uploaded to All files.`,
         })
       }
       fetchAllFiles()
     } catch (err) {
       uploadAbortRef.current.delete(uploadId)
-      if (err instanceof DOMException && err.name === 'AbortError') {
+      const cancelled = abortController.signal.aborted
+      if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
         setUploads((prev) => prev.filter((u) => u.id !== uploadId))
         uploadFilesRef.current.delete(uploadId)
+        // The upload has settled, so what it left on the server can go.
+        if (cancelled && upload.sent) await forgetSentUpload(upload.sent)
         return
       }
       const errorMessage = accountStateFromError(err)
@@ -403,17 +422,21 @@ export function Photos() {
   }
 
   function handleCancelUpload(uploadId: string) {
-    uploadAbortRef.current.get(uploadId)?.abort()
+    const controller = uploadAbortRef.current.get(uploadId)
+    const sent = uploadFilesRef.current.get(uploadId)?.sent
+    controller?.abort()
+    // Not in flight any more: end what the attempt left behind, so it isn't offered again as paused.
+    if (!controller && sent) void forgetSentUpload(sent)
     uploadAbortRef.current.delete(uploadId)
     setUploads((prev) => prev.filter((u) => u.id !== uploadId))
     uploadFilesRef.current.delete(uploadId)
   }
 
   function handleRetryUpload(uploadId: string) {
-    const file = uploadFilesRef.current.get(uploadId)
-    if (!file) { setUploads((prev) => prev.filter((u) => u.id !== uploadId)); return }
+    const upload = uploadFilesRef.current.get(uploadId)
+    if (!upload) { setUploads((prev) => prev.filter((u) => u.id !== uploadId)); return }
     setUploads((prev) => prev.map((u) => u.id === uploadId ? { ...u, stage: 'Queued' as const, progress: 0 } : u))
-    doEncryptedUpload(uploadId, file)
+    doEncryptedUpload(uploadId, upload)
   }
 
   function displayName(file: DriveFile): string {

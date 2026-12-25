@@ -20,6 +20,7 @@ import {
   type SupportTicketMessage,
   type SupportTicketStatus,
 } from '../../lib/api'
+import { formatDateTime } from '../../lib/dates'
 
 const BODY_MAX = 4000
 
@@ -31,16 +32,6 @@ function StatusChip({ status }: { status: SupportTicketStatus }) {
   }
   const { label, variant } = map[status]
   return <BBChip variant={variant}>{label}</BBChip>
-}
-
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
 }
 
 function MessageBubble({ message }: { message: SupportTicketMessage }) {
@@ -58,7 +49,7 @@ function MessageBubble({ message }: { message: SupportTicketMessage }) {
             {fromUser ? 'You' : 'Beebeeb support'}
           </span>
           <span className="text-[10.5px] font-mono text-ink-4">
-            {formatTimestamp(message.created_at)}
+            {formatDateTime(message.created_at)}
           </span>
         </div>
         <p className="text-[13px] text-ink whitespace-pre-wrap leading-relaxed">{message.body}</p>
@@ -166,7 +157,7 @@ export function SettingsSupportTicket() {
             <div className="flex items-center gap-2 mb-4">
               <StatusChip status={ticket.status} />
               <span className="text-[11px] font-mono text-ink-4">
-                Opened {formatTimestamp(ticket.created_at)}
+                Opened {formatDateTime(ticket.created_at)}
               </span>
             </div>
 
@@ -193,7 +184,7 @@ export function SettingsSupportTicket() {
               </label>
 
               {replyError && (
-                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                   {replyError}
                 </div>
               )}

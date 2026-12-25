@@ -11,6 +11,7 @@ import type { IconName } from '@beebeeb/shared'
 import { SkeletonLine } from '@beebeeb/shared'
 import { listActivity } from '../lib/api'
 import type { ActivityEvent } from '../lib/api'
+import { formatDocumentDate } from '../lib/dates'
 
 /** Security event types. File operations are filtered out. */
 const SECURITY_EVENT_TYPES = new Set([
@@ -65,7 +66,7 @@ function timeAgo(dateStr: string): string {
   if (hours < 24) return `${hours}h ago`
   const days = Math.floor(hours / 24)
   if (days < 7) return `${days}d ago`
-  return new Date(dateStr).toLocaleDateString('en-GB', { month: 'short', day: 'numeric' })
+  return formatDocumentDate(dateStr)
 }
 
 interface RecentActivityProps {

@@ -85,7 +85,7 @@ export function EncryptionProof({ file, originalFile, onBack }: EncryptionProofP
       </p>
 
       {error && (
-        <div className="px-3 py-2 mb-3 rounded-md bg-red/10 border border-red/30 text-red text-[11.5px]">
+        <div className="px-3 py-2 mb-3 rounded-md bg-red/10 border border-red/30 text-red-text text-[11.5px]">
           {error}
         </div>
       )}

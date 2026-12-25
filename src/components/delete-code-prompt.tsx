@@ -8,15 +8,13 @@ import { isPlausibleSecondFactorCode } from '../lib/delete-second-factor'
 interface DeleteCodePromptProps {
   open: boolean
   busy: boolean
-  /** The server's refusal of the last code, shown under the field; null when there is none. */
-  error: string | null
   /** The code typed before ran out while the person was reading. */
   ranOut?: boolean
   onSubmit: (code: string) => void
   onClose: () => void
 }
 
-export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose }: DeleteCodePromptProps) {
+export function DeleteCodePrompt({ open, busy, ranOut, onSubmit, onClose }: DeleteCodePromptProps) {
   const [code, setCode] = useState('')
   const trapRef = useFocusTrap<HTMLDivElement>(open)
 
@@ -28,13 +26,14 @@ export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose 
   const ready = isPlausibleSecondFactorCode(code) && !busy
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" onClick={onClose}>
       <div className="absolute inset-0 bg-ink/20" />
       <div
         ref={trapRef}
         role="dialog"
         aria-modal="true"
         aria-label="Enter your two-factor code"
+        aria-describedby="delete-code-text"
         onClick={(event) => event.stopPropagation()}
         onKeyDown={(event) => {
           if (event.key === 'Escape') onClose()
@@ -53,7 +52,7 @@ export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose 
           </div>
         </div>
         <div className="p-xl">
-          <p className="text-[12.5px] text-ink-2 leading-relaxed mb-md">
+          <p id="delete-code-text" className="text-[12.5px] text-ink-2 leading-relaxed mb-md">
             {ranOut && 'The code you typed has run out. '}
             Enter the 6-digit code from your authenticator app, or an 8-digit backup code. A backup
             code works once.
@@ -66,7 +65,6 @@ export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose 
             autoComplete="one-time-code"
             placeholder="123456"
             autoFocus
-            error={error ?? undefined}
             className="mb-lg font-mono"
           />
           <div className="flex justify-end gap-2">
@@ -79,7 +77,7 @@ export function DeleteCodePrompt({ open, busy, error, ranOut, onSubmit, onClose 
               onClick={() => onSubmit(code.trim())}
               disabled={!ready}
             >
-              {busy ? 'Deleting...' : 'Delete account'}
+              {busy ? 'Sending...' : 'Email me the link'}
             </BBButton>
           </div>
         </div>

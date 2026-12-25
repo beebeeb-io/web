@@ -149,6 +149,8 @@ export async function installMocks(): Promise<void> {
       handle: 1, itemId: args.itemId, pin: 0, versionId: null, versionCounter: null, name: null, mime: null,
     }),
     releaseWriteTarget: async () => {},
+    // A replace of a file with a foreign id hands core the open key as an owner wrap; it goes nowhere else.
+    wrapOwnerFileKey: async (_masterKey: Uint8Array, itemId: string) => new TextEncoder().encode(`owner|${itemId}`),
     readVersionCommitment: async () => null,
     createTargetEncryptor: async () => {
       const enc = stubStream(new Uint8Array(1))

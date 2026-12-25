@@ -16,7 +16,9 @@
  *   4. seal_to_request(R_pub, C) → { E_pub, wrapped_C }. A fresh ephemeral
  *      keypair is generated inside core and its private half discarded.
  *   5. POST multipart: metadata { name_encrypted, size_bytes,
- *      sender_ephemeral_pubkey: E_pub, wrapped_key: wrapped_C } + chunk_0…N.
+ *      sender_ephemeral_pubkey: E_pub, wrapped_key: wrapped_C, id } + chunk_0…N.
+ *      `id` is made once per file and stays the same on every try, so the
+ *      server can tell whether that file arrived; metadata goes first for it.
  *   6. Discard C.
  * Only the owner — who holds R_priv (wrapped under their master key) — can
  * recover C and decrypt. Beebeeb never can.
@@ -39,7 +41,7 @@ import {
   toBase64,
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
-import { deliverFiles, type DeliveryState, type RequestCounts } from '../lib/request-delivery'
+import { deliverFiles, type DeliveryState, type OpenAttempt } from '../lib/request-delivery'
 import { useLeaveWarning } from '../hooks/use-leave-warning'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -73,9 +75,10 @@ interface UploadItem {
   file: File
   status: 'queued' | DeliveryState['status']
   progress: number
+  waiting?: boolean
   error?: string
   /** Set while it is open whether an earlier attempt arrived. */
-  before?: RequestCounts
+  open?: OpenAttempt
 }
 
 type Phase =
@@ -120,9 +123,10 @@ export function UploadRequestPage() {
   const [addNotice, setAddNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const dropRef = useRef<HTMLDivElement>(null)
-  const nextId = useRef(0)
   /** Files were dropped during a run and not taken. */
   const refusedDrop = useRef(false)
+  /** The link was replaced during the run: what was sent is sealed for the earlier one. */
+  const [linkChanged, setLinkChanged] = useState(false)
   const isWorking = phase === 'working'
   const deliveredCount = items.filter((it) => it.status === 'done').length
   // Failed files go again; one that arrived, or may have, never does by itself.
@@ -136,7 +140,7 @@ export function UploadRequestPage() {
   const openedHash = useRef(window.location.hash)
 
   // Pasting the corrected link changes only the fragment, which loads nothing by
-  // itself. Never during a run: `handleUpload` looks again before the next one.
+  // itself. Never during a run: `handleUpload` looks again when it ends.
   useEffect(() => {
     if (isWorking) return
     const reload = () => window.location.reload()
@@ -155,7 +159,8 @@ export function UploadRequestPage() {
       return
     }
     // Warm up the crypto worker in parallel with the info fetch.
-    void initCrypto()
+    // A failure shows on the file once it is sent, which tries again.
+    initCrypto().catch(() => {})
     getFileRequestPublic(token)
       .then((info) => {
         setRequestInfo(info)
@@ -197,7 +202,7 @@ export function UploadRequestPage() {
       if (added.length === 0) return
       setItems((prev) => [
         ...prev,
-        ...added.map<UploadItem>((file) => ({ id: String(nextId.current++), file, status: 'queued', progress: 0 })),
+        ...added.map<UploadItem>((file) => ({ id: crypto.randomUUID(), file, status: 'queued', progress: 0 })),
       ])
     },
     [room, isWorking],
@@ -222,7 +227,7 @@ export function UploadRequestPage() {
 
   /** Encrypt + seal a single file into the body of its upload. */
   const prepareUpload = useCallback(
-    async (file: File, onProgress: (fraction: number) => void): Promise<FormData> => {
+    async (id: string, file: File, onProgress: (fraction: number) => void): Promise<FormData> => {
       if (!rPub) throw new Error('This link is incomplete.')
 
       // 1. Fresh random content key C for this file.
@@ -243,7 +248,7 @@ export function UploadRequestPage() {
           plan = { chunk_size_bytes: size, chunk_count: Math.max(1, Math.ceil(file.size / size)) }
         }
 
-        const form = new FormData()
+        const chunks: Blob[] = []
         for (let i = 0; i < plan.chunk_count; i++) {
           const start = i * plan.chunk_size_bytes
           const end = Math.min(start + plan.chunk_size_bytes, file.size)
@@ -252,14 +257,15 @@ export function UploadRequestPage() {
           const blob = new Uint8Array(enc.nonce.length + enc.ciphertext.length)
           blob.set(enc.nonce, 0)
           blob.set(enc.ciphertext, enc.nonce.length)
-          form.append(`chunk_${i}`, new Blob([blob as BlobPart], { type: 'application/octet-stream' }))
+          chunks.push(new Blob([blob as BlobPart], { type: 'application/octet-stream' }))
           onProgress((i + 1) / plan.chunk_count)
         }
 
         // 4. Seal C to the request public key (fresh ephemeral keypair in core).
         const { ePub, wrappedKey } = await sealToRequest(rPub, contentKey)
 
-        // 5. Build metadata; the caller POSTs the form.
+        // 5. Metadata first, then the chunks; the caller POSTs the form.
+        const form = new FormData()
         form.append(
           'metadata',
           JSON.stringify({
@@ -267,8 +273,10 @@ export function UploadRequestPage() {
             size_bytes: file.size,
             sender_ephemeral_pubkey: toBase64(ePub),
             wrapped_key: toBase64(wrappedKey),
+            id,
           }),
         )
+        chunks.forEach((chunk, i) => form.append(`chunk_${i}`, chunk))
         return form
       } finally {
         // 6. Discard the content key.
@@ -279,11 +287,12 @@ export function UploadRequestPage() {
   )
 
   async function handleUpload() {
-    if (!token || !requestInfo || isWorking || sendable.length === 0) return
+    if (!token || !requestInfo || isWorking) return
     if (window.location.hash !== openedHash.current) {
       window.location.reload()
       return
     }
+    if (sendable.length === 0) return
 
     refusedDrop.current = false
     setPhase('working')
@@ -291,7 +300,7 @@ export function UploadRequestPage() {
     setAddNotice(null)
 
     const outcome = await deliverFiles({
-      tasks: sendable.map(({ id, file, before }) => ({ id, file, before })),
+      tasks: sendable.map(({ id, file, open }) => ({ id, file, open })),
       limits: requestInfo,
       ports: {
         prepare: prepareUpload,
@@ -312,6 +321,13 @@ export function UploadRequestPage() {
         files_received: counts.files_received,
         total_bytes_received: counts.total_bytes_received,
       })
+    }
+
+    if (window.location.hash !== openedHash.current) {
+      setLinkChanged(true)
+      setPhase('idle')
+      setErrorMsg('The link was changed while you were sending. Anything that was sent went to the earlier link. Open the new link and send your files again.')
+      return
     }
 
     // Nothing is added or removed during a run, so this covers the whole list.
@@ -359,7 +375,7 @@ export function UploadRequestPage() {
       <Shell>
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
           <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-            <Icon name="shield" size={24} className="text-red" />
+            <Icon name="shield" size={24} className="text-red-text" />
           </div>
           <h2 className="text-lg font-semibold text-ink mb-2">This link is incomplete</h2>
           <p className="text-sm text-ink-3 leading-relaxed">
@@ -378,7 +394,7 @@ export function UploadRequestPage() {
       <Shell>
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
           <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-            <Icon name="shield" size={24} className="text-red" />
+            <Icon name="shield" size={24} className="text-red-text" />
           </div>
           <h2 className="text-lg font-semibold text-ink mb-2">Link unavailable</h2>
           <p className="text-sm text-ink-3">
@@ -396,7 +412,7 @@ export function UploadRequestPage() {
         <div className="bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
           <div className="p-8 text-center">
             <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-green/10 flex items-center justify-center">
-              <Icon name="check" size={24} className="text-green" />
+              <Icon name="check" size={24} className="text-green-text" />
             </div>
             <h2 className="text-[18px] font-semibold text-ink mb-2">
               {deliveredCount === 1 ? 'File delivered securely' : `${deliveredCount} files delivered securely`}
@@ -413,7 +429,7 @@ export function UploadRequestPage() {
             </div>
           </div>
         </div>
-        <p className="text-center text-[12px] text-ink-4 mt-4">
+        <p className="text-center text-[12px] text-ink-3 mt-4">
           Want encrypted storage for your own files?{' '}
           <a href="/signup" className="text-amber-deep hover:underline">Start a 14-day free trial</a>
         </p>
@@ -423,7 +439,7 @@ export function UploadRequestPage() {
 
   // ─── Upload form (idle / working) ──────────────────────────────────────────
   const hasFiles = items.length > 0
-  const canAddMore = !isWorking && room > 0
+  const canAddMore = !isWorking && !linkChanged && room > 0
   const isRetry = sendable.length > 0 && sendable.every((it) => it.status === 'error')
 
   return (
@@ -440,7 +456,7 @@ export function UploadRequestPage() {
             </p>
           )}
           {requestInfo && (
-            <p className="text-[11px] text-ink-4 text-center font-mono mt-2">
+            <p className="text-[11px] text-ink-3 text-center font-mono mt-2">
               {requestInfo.files_received} of {requestInfo.max_files} received
               {requestInfo.max_total_bytes != null && (
                 <> · up to {formatBytes(requestInfo.max_total_bytes)} total</>
@@ -465,6 +481,7 @@ export function UploadRequestPage() {
                 onClick={() => canAddMore && fileInputRef.current?.click()}
                 className={`
                   relative rounded-xl border-2 border-dashed transition-colors
+                  has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-amber-deep
                   flex flex-col items-center justify-center gap-3 py-10 px-4
                   ${isWorking ? 'border-line bg-paper-2 cursor-not-allowed opacity-60' :
                     !canAddMore ? 'border-line bg-paper-2 cursor-not-allowed opacity-60' :
@@ -489,7 +506,7 @@ export function UploadRequestPage() {
                   <div className="text-[13px] font-medium text-ink">
                     {remainingFiles > 1 ? 'Drop files or click to browse' : 'Drop a file or click to browse'}
                   </div>
-                  <div className="text-[11px] text-ink-4 mt-1">
+                  <div className="text-[11px] text-ink-3 mt-1">
                     {remainingFiles > 1
                       ? `Any file type · up to ${remainingFiles} files`
                       : 'Any file type'}
@@ -509,18 +526,18 @@ export function UploadRequestPage() {
                         <Icon
                           name={it.status === 'done' ? 'check' : 'file'}
                           size={16}
-                          className={it.status === 'done' ? 'text-green' : 'text-amber-deep'}
+                          className={it.status === 'done' ? 'text-green-text' : 'text-amber-deep'}
                         />
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-[12px] font-medium text-ink truncate">{it.file.name}</div>
-                        <div className="text-[10px] text-ink-4 font-mono">
+                        <div className="text-[10px] text-ink-3 font-mono">
                           {formatBytes(it.file.size)}
                           {it.status === 'encrypting' && ' · encrypting…'}
-                          {it.status === 'uploading' && ' · sending…'}
+                          {it.status === 'uploading' && (it.waiting ? ' · too many uploads right now, waiting…' : ' · sending…')}
                           {it.status === 'done' && ' · delivered'}
                           {(it.status === 'error' || it.status === 'unsure') && (
-                            <span className="text-red"> · {it.error ?? 'failed'}</span>
+                            <span className="text-red-text"> · {it.error ?? 'failed'}</span>
                           )}
                         </div>
                         {(it.status === 'encrypting' || it.status === 'uploading') && (
@@ -532,11 +549,11 @@ export function UploadRequestPage() {
                           </div>
                         )}
                       </div>
-                      {!isWorking && it.status !== 'done' && (
+                      {!isWorking && !linkChanged && it.status !== 'done' && (
                         <button
                           type="button"
                           onClick={() => removeItem(it.id)}
-                          className="text-[11px] text-ink-4 hover:text-red transition-colors cursor-pointer"
+                          className="text-[11px] text-ink-3 hover:text-red-text transition-colors cursor-pointer"
                         >
                           Remove
                         </button>
@@ -547,7 +564,7 @@ export function UploadRequestPage() {
               )}
 
               {(errorMsg ?? addNotice) && (
-                <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                <div role="alert" className="mt-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                   {errorMsg ? <p>{errorMsg}</p> : null}
                   {addNotice ? <p>{addNotice}</p> : null}
                 </div>
@@ -556,7 +573,7 @@ export function UploadRequestPage() {
               {/* Submit */}
               <div className="mt-5">
                 <BBButton
-                  disabled={sendable.length === 0 || isWorking}
+                  disabled={isWorking || (sendable.length === 0 && !linkChanged)}
                   onClick={handleUpload}
                   className="w-full"
                 >
@@ -565,7 +582,7 @@ export function UploadRequestPage() {
                       <span className="inline-block h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
                       Encrypting & sending…
                     </span>
-                  ) : isRetry ? 'Try again' : sendable.length > 1 ? `Send ${sendable.length} files securely` : 'Send file securely'}
+                  ) : linkChanged ? 'Open the new link' : isRetry ? 'Try again' : sendable.length > 1 ? `Send ${sendable.length} files securely` : 'Send file securely'}
                 </BBButton>
               </div>
             </>

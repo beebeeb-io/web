@@ -12,8 +12,8 @@ interface BBChipProps {
 const variantClasses: Record<Variant, string> = {
   default: 'bg-paper-2 text-ink-2 border border-line',
   amber: 'bg-amber-bg text-amber-deep',
-  green: 'bg-green/10 text-green',
-  red: 'bg-red/10 text-red',
+  green: 'bg-green/10 text-green-text',
+  red: 'bg-red/10 text-red-text',
 }
 
 export function BBChip({ variant = 'default', className = '', children }: BBChipProps) {

@@ -357,7 +357,7 @@ export function CliAuth() {
                   Continue
                 </BBButton>
 
-                <p className="mt-3 text-center text-[11px] text-ink-4">
+                <p className="mt-3 text-center text-[11px] text-ink-3">
                   Nothing is shared with the device until you approve it on the next screen.
                 </p>
               </form>
@@ -406,7 +406,7 @@ export function CliAuth() {
                         Called <span className="font-medium">“{state.request.device_name}”</span>
                       </div>
                     )}
-                    <p className="mt-1.5 text-[11px] text-ink-4 leading-relaxed">
+                    <p className="mt-1.5 text-[11px] text-ink-3 leading-relaxed">
                       Reported by the device itself, so it can be wrong or made up. The address and time above were
                       measured by Beebeeb.
                     </p>
@@ -437,7 +437,7 @@ export function CliAuth() {
                       {isUnlocked ? 'Signed in · Vault unlocked' : 'Signed in · Vault locked'}
                     </div>
                   </div>
-                  {isUnlocked && <Icon name="check" size={13} className="text-green shrink-0" />}
+                  {isUnlocked && <Icon name="check" size={13} className="text-green-text shrink-0" />}
                 </div>
 
                 {/* Vault lock warning */}
@@ -449,7 +449,7 @@ export function CliAuth() {
                 )}
 
                 {approvalProblem && (
-                  <p className="mb-3 text-[12px] text-red leading-relaxed" role="alert">
+                  <p className="mb-3 text-[12px] text-red-text leading-relaxed" role="alert">
                     {approvalProblem}
                   </p>
                 )}
@@ -469,7 +469,7 @@ export function CliAuth() {
                   </BBButton>
                 </div>
 
-                <p className="mt-3 text-center text-[11px] text-ink-4">
+                <p className="mt-3 text-center text-[11px] text-ink-3">
                   You&apos;ll be asked for your password or passkey first. Your key is end-to-end encrypted before it
                   leaves this page.
                 </p>
@@ -484,26 +484,26 @@ export function CliAuth() {
           {state.kind === 'success' && (
             <>
               <div className="px-6 py-4 border-b border-line flex items-center gap-2.5">
-                <Icon name="check" size={14} className="text-green" />
+                <Icon name="check" size={14} className="text-green-text" />
                 <span className="text-sm font-semibold text-ink">Device approved</span>
               </div>
               <div className="p-6 text-center">
                 <div className="w-14 h-14 mx-auto mb-4 rounded-full bg-green/10 flex items-center justify-center">
-                  <Icon name="check" size={24} className="text-green" />
+                  <Icon name="check" size={24} className="text-green-text" />
                 </div>
                 <h2 className="text-[15px] font-semibold text-ink mb-2">You&apos;re all set</h2>
                 <p className="text-sm text-ink-3 leading-relaxed">
                   The device has been signed in as <span className="font-medium text-ink">{user.email}</span>.
                   You can close this tab and return to it.
                 </p>
-                <p className="mt-4 font-mono text-[11px] text-ink-4">
+                <p className="mt-4 font-mono text-[11px] text-ink-3">
                   It has its own session, shown as “CLI (bb)” under Settings → Security → Devices &amp; sessions.
                   This browser stays signed in.
                 </p>
                 <p className="mt-3 text-[12px] text-ink-3">
                   Didn&apos;t expect this?{' '}
                   <Link to="/settings/security" className="text-amber-deep underline">
-                    Revoke it now
+                    Sign it out now
                   </Link>
                   .
                 </p>
@@ -515,7 +515,7 @@ export function CliAuth() {
           {state.kind === 'error' && (
             <>
               <div className="px-6 py-4 border-b border-line flex items-center gap-2.5">
-                <Icon name="x" size={14} className="text-red" />
+                <Icon name="x" size={14} className="text-red-text" />
                 <span className="text-sm font-semibold text-ink">Nothing was approved</span>
               </div>
               <div className="p-6">

@@ -87,7 +87,7 @@ const SECTIONS: NotificationSection[] = [
     title: 'Security',
     icon: 'shield',
     note:
-      'Password changes are always emailed to you. New sign-ins arrive as a push notification on devices with the Beebeeb app. Two-factor and recovery-phrase alerts are not emailed yet.',
+      'Password changes are always emailed to you. New sign-ins arrive as a push notification on devices with the Beebeeb app. Two-factor and master key alerts are not emailed yet.',
     rows: [
       {
         key: 'new_device_login',
@@ -101,7 +101,7 @@ const SECTIONS: NotificationSection[] = [
       },
       {
         key: 'two_fa_changes',
-        label: '2FA changes',
+        label: 'Two-factor changes',
         description: 'Two-factor authentication was enabled or disabled.',
       },
       {
@@ -379,7 +379,7 @@ export function SettingsNotifications() {
               {/* Section note (what is and is not emailed) */}
               {section.note && (
                 <div className="px-7 mt-2">
-                  <p className="text-[11px] text-ink-4 leading-relaxed flex items-center gap-1.5">
+                  <p className="text-[11px] text-ink-3 leading-relaxed flex items-center gap-1.5">
                     <Icon name="lock" size={10} className="text-ink-4 shrink-0" />
                     {section.note}
                   </p>

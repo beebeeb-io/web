@@ -447,7 +447,7 @@ export function DevicesPage() {
 
           {/* Error */}
           {error && !loading && (
-            <div className="rounded-lg border border-red/20 bg-red/5 px-4 py-3 text-[13px] text-red">
+            <div className="rounded-lg border border-red/20 bg-red/5 px-4 py-3 text-[13px] text-red-text">
               {error}
             </div>
           )}
@@ -523,7 +523,7 @@ export function DevicesPage() {
                         type="button"
                         onClick={() => void handleForgetDevice(device)}
                         disabled={forgettingDeviceId === device.id}
-                        className="shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                        className="shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                         title="Forget this device — removes the device and all its folder syncs"
                       >
                         <Icon name="trash" size={13} />
@@ -563,7 +563,7 @@ export function DevicesPage() {
                                     type="button"
                                     onClick={() => void handleForget(session)}
                                     disabled={forgettingId === session.id}
-                                    className="shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                                    className="shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                                     title="Forget this session — permanently removes the row and its history"
                                   >
                                     <Icon name="trash" size={13} />

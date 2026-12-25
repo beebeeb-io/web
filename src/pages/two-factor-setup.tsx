@@ -35,7 +35,7 @@ export function TwoFactorSetup() {
         setQrDataUrl(dataUrl)
       })
       .catch((err) => {
-        setError(err instanceof Error ? err.message : 'Failed to set up 2FA')
+        setError(err instanceof Error ? err.message : 'Failed to set up two-factor authentication')
       })
       .finally(() => setLoading(false))
   }, [])
@@ -99,7 +99,7 @@ export function TwoFactorSetup() {
   if (success) {
     return (
       <AuthShell
-        title="2FA enabled"
+        title="Two-factor authentication enabled"
         subtitle="Save these backup codes somewhere safe. Each can be used once if you lose your authenticator."
         step={3}
         totalSteps={3}
@@ -211,7 +211,7 @@ export function TwoFactorSetup() {
           ))}
         </div>
 
-        {error && <p className="text-xs text-red mb-3">{error}</p>}
+        {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
         <div className="flex gap-2.5 mt-2">
           <BBButton
@@ -228,7 +228,7 @@ export function TwoFactorSetup() {
             className="flex-1"
             disabled={submitting || digits.some((d) => !d)}
           >
-            {submitting ? 'Verifying...' : 'Enable 2FA'}
+            {submitting ? 'Verifying...' : 'Enable two-factor'}
           </BBButton>
         </div>
       </form>

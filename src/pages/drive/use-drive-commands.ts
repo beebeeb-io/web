@@ -4,6 +4,8 @@ import type { NavigateFunction } from 'react-router-dom'
 import type { DriveFile } from '../../lib/api'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { FolderSuggestion } from './drive-banners'
+import { attemptsOf, type PendingUpload } from './use-drive-uploads'
+import { forgetSentUpload } from '../../lib/sent-upload'
 import type { UploadItem } from '../../components/upload-progress'
 import type { NewDocumentType } from '../../lib/new-document'
 import type { useKeys } from '../../lib/key-context'
@@ -16,7 +18,8 @@ import type { useOnboarding } from '../../lib/onboarding-context'
 import type { useToast } from '../../components/toast'
 import { timeAgo } from '../../components/file-list'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../../lib/new-folder'
-import { createOwnerFolder, moveOwnerItems } from '../../lib/owner-upload-key'
+import { moveToast } from '../../lib/bulk-toast'
+import { createOwnerFolder, moveOwnerItems, publishForMembers } from '../../lib/owner-upload-key'
 import { ownedItem } from '../../lib/owned-item'
 import { foldName, NewDocumentNameClashError } from '../../lib/new-document'
 import { blankDocumentBytes } from '../../lib/office/blank-documents'
@@ -27,7 +30,7 @@ import { decryptFileMetadata, encryptFileMetadata, serializeEncryptedBlob } from
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { deleteFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
 import { noteDriveFolderClick, publishDeferredOnAnchoredSite } from '../../lib/drive-anchors'
-import { dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
+import { dropAnchor, dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 
 export interface DriveCommandsParams {
   keys: ReturnType<typeof useKeys>
@@ -61,7 +64,7 @@ export interface DriveCommandsParams {
   setStarPulseId: Dispatch<SetStateAction<string | null>>
   setUploads: Dispatch<SetStateAction<UploadItem[]>>
   uploadAbortRef: MutableRefObject<Map<string, AbortController>>
-  uploadFilesRef: MutableRefObject<Map<string, File>>
+  uploadFilesRef: MutableRefObject<Map<string, PendingUpload>>
 }
 
 export function useDriveCommands(params: DriveCommandsParams) {
@@ -120,6 +123,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
         getFileKey: (id) => getFileKey(id),
         getMasterKey,
         seal: encryptFileMetadata,
+        say: showToast,
       })
 
       const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')
@@ -156,7 +160,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
   // "encrypting" line until the file exists, then navigates to the editor.
   function handleCreateDocument(type: NewDocumentType, name: string): Promise<void> {
     if (!isUnlocked || !cryptoReady) {
-      return Promise.reject(new Error('Your vault is locked. Log in again to unlock encryption, then try again.'))
+      return Promise.reject(new Error('Your vault is locked. Sign in again to unlock encryption, then try again.'))
     }
     if (type.editor === 'office' && !FEATURE_OFFICE_EDITOR) {
       return Promise.reject(new Error('The Office editor is not enabled on this device.'))
@@ -164,6 +168,8 @@ export function useDriveCommands(params: DriveCommandsParams) {
     // A tab handle, not the create id: the id is minted in core below, after
     // this function has already returned to the click that opened the tab.
     const tabToken = crypto.randomUUID()
+    // Where the person is now: they may open another folder while it is made.
+    const anchor = dropAnchor(currentParentId)
     let tab: Window | null = null
     if (type.editor === 'office') {
       tab = window.open('', `bb-office-${tabToken}`)
@@ -219,6 +225,15 @@ export function useDriveCommands(params: DriveCommandsParams) {
           undefined,
           { newItemId },
         )
+        if (currentParentId) {
+          await publishForMembers({
+            parentId: currentParentId,
+            fileId: created.id,
+            keys: async () => ({ masterKey: getMasterKey(), fileKey }),
+            anchor,
+            say: showToast,
+          })
+        }
         const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')
         const now = new Date().toISOString()
         indexFile(created.id, {
@@ -275,6 +290,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
       : files.filter((f) => !f.is_folder && f.mime_type === 'application/pdf')
 
     setSuggestionCreating(true)
+    let created: DriveFile | null = null
     try {
       const folderNewItemId = await ownedItem.mint(getMasterKey(), 'owner')
       const folderId = folderNewItemId.idText
@@ -282,27 +298,33 @@ export function useDriveCommands(params: DriveCommandsParams) {
       const enc = await encryptFileMetadata(folderKey, folderName)
       const nameEncrypted = await serializeEncryptedBlob(enc.nonce, enc.ciphertext)
       const result = await createOwnerFolder({ nameEncrypted, folderId, masterKey: getMasterKey(), newItemId: folderNewItemId })
+      created = result
 
       // Move all matching files into it
       // A folder created for the suggestion is not a picker answer for a
       // shared root: no answer, so no wraps are published (L15 (b)3).
-      await moveOwnerItems({ ids: filesToMove.map((f) => f.id), destinationId: result.id, rows: filesToMove, masterKey: getMasterKey(), viewerId: user?.user_id ?? null, pickerRootId: null })
+      const outcome = await moveOwnerItems({ ids: filesToMove.map((f) => f.id), destinationId: result.id, rows: filesToMove, masterKey: getMasterKey(), viewerId: user?.user_id ?? null, pickerRootId: null })
 
-      showToast({
-        icon: 'folder',
-        title: `${folderName} folder created`,
-        description: `${filesToMove.length} file${filesToMove.length !== 1 ? 's' : ''} moved.`,
-      })
-      setFolderSuggestion(null)
-      fetchFiles()
+      showToast(moveToast(outcome, {
+        all: {
+          title: `${folderName} folder created`,
+          description: `${filesToMove.length} file${filesToMove.length !== 1 ? 's' : ''} moved.`,
+        },
+        nameOf: (id) => externalDecryptedNames[id],
+      }))
     } catch (err) {
       showToast({
         icon: 'x',
-        title: 'Could not create folder',
+        title: created ? 'Move failed' : 'Could not create folder',
         description: userFriendlyError(err),
         danger: true,
       })
     } finally {
+      // The folder exists, whatever happened to the move.
+      if (created) {
+        setFolderSuggestion(null)
+        fetchFiles()
+      }
       setSuggestionCreating(false)
     }
   }
@@ -363,7 +385,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
         // L15: a trashed item loses its deferred publish on this client.
         const queue = localStorageQueue()
         if (queue) dropDeferredForItems(queue, [file.id])
-        showToast({ icon: 'trash', title: 'Moved to trash', description: trashName })
+        showToast({ icon: 'trash', title: 'Moved to Trash', description: trashName })
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
@@ -371,7 +393,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
       } catch (err) {
         // A backup device or category folder: confirm the password, then try once more.
         if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => performSingleTrash(file, token))
-        else showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+        else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
       } finally {
         setTrashingIds((prev) => { const next = new Set(prev); next.delete(file.id); return next })
       }
@@ -424,9 +446,12 @@ export function useDriveCommands(params: DriveCommandsParams) {
     if (controller) {
       controller.abort()
     } else {
-      // For queued/error items not currently in flight, remove the card and
-      // drop the cached File — there's nothing to cancel via signal.
+      // Not in flight: remove the card and end what the attempt left behind,
+      // so it isn't offered again as a paused upload.
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      const upload = uploadFilesRef.current.get(uploadId)
+      const attempts = upload ? attemptsOf(upload) : []
+      if (attempts.length > 0) void Promise.all(attempts.map(forgetSentUpload)).then(() => fetchFiles())
     }
     uploadFilesRef.current.delete(uploadId)
   }
@@ -535,7 +560,6 @@ export function useDriveCommands(params: DriveCommandsParams) {
       region: undefined,
       nameEncrypted: file.name_encrypted,
       writeTarget: file,
-      noteEncrypted: file.note_encrypted ?? null,
     }
   }
 

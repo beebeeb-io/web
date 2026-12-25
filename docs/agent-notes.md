@@ -39,7 +39,7 @@ File-name search runs on core's **unified sharded** primitive (HKDF label `beebe
 
 ## Design tokens (Tailwind 4 @theme)
 
-Defined in `src/index.css`. Key colors: `paper`/`paper-2`/`paper-3` (warm off-whites), `ink`/`ink-2`/`ink-3`/`ink-4` (warm darks), `amber`/`amber-deep`/`amber-bg` (THE accent — encryption state + primary CTAs only), `green` (success), `red` (danger), `line`/`line-2` (borders). Typography: `font-sans` (Inter), `font-mono` (JetBrains Mono). Spacing 4px base (xs=4, sm=8, md=12, lg=18, xl=24, 2xl=36). Radii sm=4, md=6, lg=10, xl=14. Shadows shadow-1 (subtle), shadow-2 (medium), shadow-3 (elevated).
+Defined in `packages/shared/src/tokens.css`, imported by `src/index.css`. Text on `amber` is `on-amber`, never `ink`. Red and green words use `red-text` and `green-text`; a filled destructive button is `red-fill` with `on-red`. Key colors: `paper`/`paper-2`/`paper-3` (warm off-whites), `ink`/`ink-2`/`ink-3`/`ink-4` (warm darks), `amber`/`amber-deep`/`amber-bg` (THE accent — encryption state + primary CTAs only), `green` (success), `red` (danger), `line`/`line-2` (borders). Typography: `font-sans` (Inter), `font-mono` (JetBrains Mono). Spacing 4px base (xs=4, sm=8, md=12, lg=18, xl=24, 2xl=36). Radii sm=4, md=6, lg=10, xl=14. Shadows shadow-1 (subtle), shadow-2 (medium), shadow-3 (elevated).
 
 ## Design references
 

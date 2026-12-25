@@ -5,7 +5,7 @@ import { AuthShell } from '../components/auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { ApiError } from '@beebeeb/shared'
+import { ApiError, getAuthStamp, isCurrentAuthStamp } from '@beebeeb/shared'
 import type { LoginResult } from '@beebeeb/shared'
 import { TwoFactorPrompt } from '../components/two-factor-prompt'
 import { LoginProvisionBranch } from '../components/login-provision-branch'
@@ -15,11 +15,13 @@ import { forgetProvision, rememberProvision, wasProvisioning } from '../lib/prov
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { devAutoAuth } from '../lib/dev-auth'
-import { startPasskeyLogin, finishPasskeyLogin, setToken, clearLegacyBearer, opaqueLoginStart as apiOpaqueLoginStart, opaqueLoginFinish as apiOpaqueLoginFinish, serverOptsToGetOptions, credentialToAuthenticationJSON, getVaultKeyEscrow } from '../lib/api'
-import { opaqueLoginStart, opaqueLoginFinish, toBase64, fromBase64 } from '../lib/crypto'
+import { startPasskeyLogin, finishPasskeyLogin, setToken, clearLegacyBearer, opaqueLoginStart as apiOpaqueLoginStart, opaqueLoginFinish as apiOpaqueLoginFinish, serverOptsToGetOptions, credentialToAuthenticationJSON } from '../lib/api'
+import { opaqueLoginStart, opaqueLoginFinish, toBase64 } from '../lib/crypto'
 import { autoUpgradeToV1 } from '../lib/auto-upgrade'
-import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
-import { prfExtensionInputs, extractPrfOutput, getVaultWrapKey, decryptVaultBlob } from '../lib/passkey-vault'
+import { PASSKEY_COPY_PASSWORD, passkeyLoginErrorMessage } from '../lib/passkey-errors'
+import { prfExtensionInputs, getVaultWrapKey } from '../lib/passkey-vault'
+import { hasVault } from '../lib/vault'
+import { openFilesWithPasskey } from '../lib/passkey-copy'
 import { sanitizeRedirect } from '../lib/safe-redirect'
 import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
@@ -35,7 +37,7 @@ export function Login() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const { user, refreshUser, verify2fa } = useAuth()
-  const { unlockVault, unlockVaultWithPasskey, vaultExists, cryptoReady, cryptoError, isUnlocked, isUnlockedFor, setMasterKeyFromPasskey, getMasterKey, discardStalePasswordVault, lock } = useKeys()
+  const { unlockVault, unlockVaultWithPasskey, vaultExists, cryptoReady, cryptoError, isUnlockedFor, getResidentUserId, setMasterKeyFromPasskey, holdPasskeyProof, getMasterKey, discardStalePasswordVault, lock } = useKeys()
 
   // Task 1525: the "you already have an account" signup-exists email links
   // here with ?email=<address> so a user who mistakenly tries to sign up
@@ -124,9 +126,23 @@ export function Login() {
   const [needsKsfMigration, setNeedsKsfMigration] = useState(false)
 
   // Passkey vault fallback — passkey auth succeeded but vault couldn't auto-unlock
-  // (no PRF, no localStorage key, no escrow, or decryption failed).
+  // (no PRF result, no copy on the server, or a copy it could not use).
   // User needs to enter their password so we can unlock or provision the vault.
   const [passkeyNeedsPassword, setPasskeyNeedsPassword] = useState(false)
+  // The account that passkey proved.
+  const passkeyUserId = useRef('')
+  // The passkey gave its key but has no copy of the master key yet: the password or the 12 words make one,
+  // and the screen that asks for them says so. The key itself waits in the key context.
+  const [passkeyCopy, setPasskeyCopy] = useState(false)
+  // Leaving this page wipes that key, also when a passkey's answer comes after that.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+      holdPasskeyProof(null)
+    }
+  }, [holdPasskeyProof])
   const [passkeyFallbackPassword, setPasskeyFallbackPassword] = useState('')
   const [passkeyFallbackShowPw, setPasskeyFallbackShowPw] = useState(false)
   const [passkeyFallbackSubmitting, setPasskeyFallbackSubmitting] = useState(false)
@@ -323,7 +339,7 @@ export function Login() {
       clearLegacyBearer()
 
       if (!verifyResult.user_id) {
-        setError('Could not confirm account identity. Try logging in again.')
+        setError('Could not confirm account identity. Try signing in again.')
         setPartialToken(null)
         return
       }
@@ -357,7 +373,7 @@ export function Login() {
       // Back to the password step (where `error` is rendered) rather than
       // blaming the code.
       setPartialToken(null)
-      setError('Could not unlock vault. Try logging in again.')
+      setError('Could not unlock vault. Try signing in again.')
     }
   }
 
@@ -371,6 +387,8 @@ export function Login() {
     }
 
     setPasskeyFallbackSubmitting(true)
+    // Only the two steps that check the password can say that it is wrong.
+    let wrongPassword = false
 
     try {
       // Run OPAQUE to validate the password (also refreshes the session)
@@ -379,7 +397,15 @@ export function Login() {
       const serverMsg = Uint8Array.from(atob(serverResp.server_message), c => c.charCodeAt(0))
       const ksfVersion = serverResp.ksf_version
       const loginFinish = await opaqueLoginFinish(loginStart.state, passkeyFallbackPassword, serverMsg, ksfVersion)
+        .catch((err: unknown) => {
+          wrongPassword = true
+          throw err
+        })
       const fallbackLoginResult = await apiOpaqueLoginFinish(email, toBase64(loginFinish.message), serverResp.server_state)
+        .catch((err: unknown) => {
+          wrongPassword = err instanceof ApiError && err.status === 401
+          throw err
+        })
       // Drop any stale localStorage bearer so the fresh bb_session cookie
       // is the only auth carried on subsequent requests.
       //
@@ -389,12 +415,21 @@ export function Login() {
       // fallback just authenticated the user, it did not log them out.
       clearLegacyBearer()
       await refreshUser()
+      // With two-step sign-in on, the answer to the right password names no account: it asks for a code. The
+      // session is the passkey's then, and the account is the one the passkey proved. The same address was
+      // used for both; an answer that names another account is refused.
+      const userId = fallbackLoginResult.user_id || passkeyUserId.current
+      if (userId !== passkeyUserId.current) {
+        setPasskeyFallbackError('Could not confirm account identity. Try signing in again.')
+        return
+      }
 
       // Try unlocking the local vault with this password
-      if (vaultExists) {
+      // (asked of the store, as in `handlePasskeyLogin`).
+      if (await hasVault().catch(() => vaultExists)) {
         // task 1531/1534 (P0): bind to the account this OPAQUE finish
         // response just proved, not whatever key may already be resident.
-        const outcome = await unlockProvenVault(passkeyFallbackPassword, fallbackLoginResult.user_id)
+        const outcome = await unlockProvenVault(passkeyFallbackPassword, userId)
         if (outcome !== 'unlocked') {
           // See handleSubmit's identical branch.
           setPassword(passkeyFallbackPassword)
@@ -407,7 +442,7 @@ export function Login() {
         }
         // Mirror of handleSubmit: silently upgrade a legacy (v0) account to V1
         // now that it's authenticated + unlocked. Best-effort, fire-and-forget.
-        if (ksfVersion === 0) void autoUpgradeToV1(passkeyFallbackPassword, getMasterKey(fallbackLoginResult.user_id))
+        if (ksfVersion === 0) void autoUpgradeToV1(passkeyFallbackPassword, getMasterKey(userId))
         navigateAfterLogin()
       } else {
         // No local vault — hand off to device provisioning (master key).
@@ -435,7 +470,7 @@ export function Login() {
         setPasskeyFallbackSubmitting(false)
         return
       }
-      setPasskeyFallbackError('Wrong password. Please try again.')
+      setPasskeyFallbackError(wrongPassword ? 'Wrong password. Please try again.' : 'Authentication failed. Please try again.')
     } finally {
       setPasskeyFallbackSubmitting(false)
     }
@@ -449,8 +484,11 @@ export function Login() {
       return
     }
     setError('')
+    setPasskeyCopy(false)
+    holdPasskeyProof(null)
 
     setPasskeyLoading(true)
+    let wrapKey: Uint8Array | null = null
     try {
       // Step 1: Get challenge from server (binary fields are base64url strings)
       const startRes = await startPasskeyLogin(email)
@@ -475,6 +513,9 @@ export function Login() {
         setPasskeyLoading(false)
         return
       }
+
+      // The key this passkey gives, or null. In memory only, wiped below.
+      wrapKey = await getVaultWrapKey(credential)
 
       // Step 4: Convert credential response to JSON for webauthn-rs
       const credentialData = credentialToAuthenticationJSON(credential)
@@ -533,46 +574,38 @@ export function Login() {
         // the LIVE ref and compares it against `authedUserId` — the
         // account THIS passkey ceremony just proved, from the very same
         // auth response, not a React state snapshot.
+        const proof = wrapKey && { credentialId: credential.id, userId: authedUserId, wrapKey }
         if (isUnlockedFor(authedUserId)) {
+          // The files are open already: make this passkey's copy if it has none.
+          if (proof) holdPasskeyProof(proof)
           navigateAfterLogin()
           return
         }
-        if (isUnlocked) {
-          // A key WAS resident but for a DIFFERENT account — never let it
-          // leak into this account's session. Clear it; the escrow/PRF
-          // unlock below loads `authedUserId`'s REAL key.
-          lock()
-        }
+        // Any key that is still resident is ANOTHER account's — never let it
+        // leak into this account's session. Clear it; the escrow/PRF unlock
+        // below loads `authedUserId`'s REAL key.
+        if (getResidentUserId()) lock()
 
         // Step 5: Attempt passkey vault unlock via escrow.
         // Wrapped in try-catch so any failure in the PRF/escrow/decrypt
         // path gracefully falls through to the password prompt instead
         // of showing a generic "Passkey authentication failed" error.
+        const stamp = getAuthStamp()
         try {
-          const credentialId = credential.id
-          const extensionResults = credential.getClientExtensionResults()
-          const prfOutput = extractPrfOutput(extensionResults)
-
-          // Retrieve vault wrap key (from PRF output or localStorage fallback)
-          const wrapKey = await getVaultWrapKey(credentialId, prfOutput, false)
-
-          if (wrapKey) {
-            // Try local passkey vault first, then server escrow
-            const localOk = await unlockVaultWithPasskey(wrapKey, authedUserId)
-            if (localOk) {
-              navigateAfterLogin()
-              return
-            }
-
-            const escrowBlob = await getVaultKeyEscrow(credentialId)
-            if (escrowBlob) {
-              const masterKey = await decryptVaultBlob(wrapKey, fromBase64(escrowBlob))
-              if (masterKey) {
-                await setMasterKeyFromPasskey(masterKey, wrapKey, authedUserId)
-                navigateAfterLogin()
-                return
-              }
-            }
+          const opened = proof && await openFilesWithPasskey(proof, { unlockVaultWithPasskey, setMasterKeyFromPasskey })
+          if (opened === 'opened') {
+            navigateAfterLogin()
+            return
+          }
+          if (!here.current) return
+          if (!isCurrentAuthStamp(stamp)) {
+            // Somebody signed in or out meanwhile, here or in another tab: start again.
+            setError(passkeyLoginErrorMessage(null))
+            return
+          }
+          if (proof && opened === 'no_copy') {
+            holdPasskeyProof(proof)
+            setPasskeyCopy(true)
           }
         } catch (vaultErr) {
           if (import.meta.env.DEV) {
@@ -580,7 +613,9 @@ export function Login() {
           }
         }
 
-        if (vaultExists) {
+        passkeyUserId.current = authedUserId
+        // `vaultExists` is from the render of the click, when the check may not have been done.
+        if (await hasVault().catch(() => vaultExists)) {
           setPasskeyNeedsPassword(true)
         } else {
           // Pure passkey auth, no vault, no PRF/escrow unlock — `password`
@@ -597,6 +632,7 @@ export function Login() {
       const deletedMsg = accountDeletedMessage(err)
       setError(deletedMsg ?? passkeyLoginErrorMessage(err))
     } finally {
+      wrapKey?.fill(0)
       setPasskeyLoading(false)
     }
   }
@@ -606,7 +642,7 @@ export function Login() {
     return (
       <AuthShell
         title="Two-factor authentication"
-        subtitle="Your account is protected with 2FA."
+        subtitle="Your account is protected with two-factor authentication."
       >
         <TwoFactorPrompt
           onVerify={handle2faVerify}
@@ -624,12 +660,12 @@ export function Login() {
     return (
       <AuthShell
         title="Unlock your vault"
-        subtitle="Passkey verified. Enter your password to decrypt your files on this device."
+        subtitle={passkeyCopy ? PASSKEY_COPY_PASSWORD : 'Passkey verified. Enter your password to decrypt your files on this device.'}
       >
         <form onSubmit={handlePasskeyFallback}>
           {/* Success indicator */}
           <div className="flex items-start gap-2.5 mb-5 px-3.5 py-3 rounded-md bg-green/5 border border-green/15">
-            <Icon name="check" size={14} className="text-green shrink-0 mt-px" />
+            <Icon name="check" size={14} className="text-green-text shrink-0 mt-px" />
             <p className="text-xs text-ink-2 leading-relaxed">
               Identity confirmed via passkey. Your vault still needs your password to unlock.
             </p>
@@ -662,8 +698,8 @@ export function Login() {
 
           {passkeyFallbackError && (
             <div className="flex items-start gap-2 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-              <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-              <p className="text-xs text-red leading-relaxed">{passkeyFallbackError}</p>
+              <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+              <p className="text-xs text-red-text leading-relaxed">{passkeyFallbackError}</p>
             </div>
           )}
 
@@ -676,7 +712,7 @@ export function Login() {
           >
             {passkeyFallbackSubmitting ? (
               <span className="flex items-center gap-2">
-                <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                 Unlocking vault...
               </span>
             ) : (
@@ -724,9 +760,9 @@ export function Login() {
         <button
           type="button"
           className="w-full mt-4 text-xs text-ink-3 hover:text-ink-2 transition-colors cursor-pointer"
-          onClick={() => { setNeedsKsfMigration(false); setError('') }}
+          onClick={() => { setNeedsKsfMigration(false); setPasskeyCopy(false); holdPasskeyProof(null); setError('') }}
         >
-          Back to sign-in
+          Back to sign in
         </button>
       </AuthShell>
     )
@@ -743,6 +779,7 @@ export function Login() {
         email={email}
         onProvisioned={finishProvision}
         staleVault={provisionStaleVault}
+        passkeyCopy={passkeyCopy}
       />
     )
   }
@@ -821,8 +858,8 @@ export function Login() {
         {/* Error message */}
         {error && (
           <div className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
-            <Icon name="shield" size={14} className="text-red shrink-0 mt-px" />
-            <p className="text-xs text-red leading-relaxed">{error}</p>
+            <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
+            <p className="text-xs text-red-text leading-relaxed">{error}</p>
           </div>
         )}
 
@@ -837,7 +874,7 @@ export function Login() {
             >
               {passkeyLoading ? (
                 <span className="flex items-center gap-2">
-                  <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                  <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                   Waiting for device...
                 </span>
               ) : (
@@ -867,7 +904,7 @@ export function Login() {
             >
               {submitting ? (
                 <span className="flex items-center gap-2">
-                  <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+                  <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
                   Unlocking vault...
                 </span>
               ) : (
@@ -885,7 +922,7 @@ export function Login() {
 
                 <button
                   type="button"
-                  className="w-full flex items-center justify-center gap-2.5 px-lg py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-deep focus-visible:ring-offset-2"
+                  className="w-full flex items-center justify-center gap-2.5 px-lg py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer"
                   onClick={() => {
                     setPasskeyMode(true)
                     setError('')

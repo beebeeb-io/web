@@ -46,7 +46,7 @@ export function SignOut() {
           end them on the <Link to="/sessions" className="text-amber-deep hover:underline">Sessions</Link> page.
         </p>
       </div>
-      {error && <p role="alert" className="text-xs text-red mb-3">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-text mb-3">{error}</p>}
       <BBButton type="button" variant="amber" size="lg" className="w-full" onClick={() => void handleSignOut()} disabled={busy}>
         {busy ? 'Signing out...' : 'Sign out here'}
       </BBButton>

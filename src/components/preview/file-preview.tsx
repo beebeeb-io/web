@@ -41,9 +41,11 @@ import { DOWNLOAD_CARD_COPY, mediaKindFor } from '../../lib/media-stream/path'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, pickRenderer, type ImageControlProps } from './pick-renderer'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
 import { Icon } from '@beebeeb/shared'
+import { useToast } from '../toast'
 import { useKeys } from '../../lib/key-context'
 import { contentKeyBytes, isRequestUpload, type ContentKey } from '../../lib/request-row'
 import { needsOwnership, sharedRootFor } from '../../lib/owner-adoption'
+import { sayCopyUnpublished } from '../../lib/owner-upload-key'
 import { sharedFoldersEnabled } from '../../lib/use-feature-flag'
 import { useAuth } from '../../lib/auth-context'
 import { decryptFileMetadata } from '../../lib/crypto'
@@ -53,6 +55,7 @@ import { UnsavedChangesDialog } from '../editor/unsaved-changes-dialog'
 import { resolveOfficeFileKind } from '../../lib/office/office-file-kind'
 import { isOfficeLabsEnabled } from '../../lib/office/office-labs'
 import { rawInfoRowsOf } from '../../lib/raw-info-rows'
+import { formatDocumentDate } from '../../lib/dates'
 
 interface FilePreviewProps {
   file: DriveFile
@@ -201,6 +204,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // `null` = cannot open with no known label.
   const [shareOrigin, setShareOrigin] = useState<string | null | undefined>(undefined)
   const { user } = useAuth()
+  const { showToast } = useToast()
   const sharedFile = needsOwnership(file, user?.user_id)
 
   /** Every load path asks here: an ordinary file derives from the master key,
@@ -550,6 +554,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         version,
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
+        getFileKeyForFile,
       })
       // After restore: refetch versions, refresh the file the caller holds (its size and sealed name
       // are the restored version's now), then snap back to live.
@@ -566,7 +571,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     } catch (err) {
       setError(ownerWriteRefusal(err) ?? 'Restore failed. The version may have been deleted.')
     }
-  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, onVersionRestored])
+  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, getFileKeyForFile, onVersionRestored])
 
   // ── Text/markdown/code editor (task 1563) ─────────────────────────────────
   // Editing is only offered for the LIVE version — editing a historical
@@ -698,6 +703,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     setDirty(false)
     setEditing(false)
     onVersionRestored?.()
+    void sayCopyUnpublished(file.parent_id, showToast)
   }
 
 
@@ -965,7 +971,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             kind={kindLabel}
             size={sizeStr}
             items={[
-              ['Modified', new Date(file.updated_at).toLocaleDateString()],
+              ['Modified', formatDocumentDate(file.updated_at)],
               ...rawInfoRows,
             ]}
             cipher={CONTENT_CIPHER_LABEL}

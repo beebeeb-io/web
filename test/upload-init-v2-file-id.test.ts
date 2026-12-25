@@ -38,6 +38,11 @@ describe('buildUploadInitV2Body() — v2 upload init carries file_id', () => {
     expect('file_id' in json).toBe(false)
   })
 
+  test('sends the version a new version replaces, only when it is known', () => {
+    expect(buildUploadInitV2Body({ ...base, file_id: 'abc', base_version_number: 3 }).base_version_number).toBe(3)
+    expect('base_version_number' in buildUploadInitV2Body({ ...base, file_id: 'abc' })).toBe(false)
+  })
+
   test('keeps the rest of the v2 contract unchanged', () => {
     const body = buildUploadInitV2Body({ ...base, file_id: 'abc', is_media: true, conflict_created: true, parent_id: 'p1' })
     expect(body).toEqual({

@@ -228,8 +228,10 @@ describe('surfaces', () => {
     expect(html).toContain('This account is not active')
     expect(html).toContain('Sign out')
     expect(html).toContain('mailto:support@beebeeb.io')
+    // The words a person can read, not the names of styles (`disabled:…`).
+    const words = html.replace(/ class="[^"]*"/g, '')
     for (const why of [/suspend/i, /disabl/i, /ban/i, /abuse/i, /violat/i, /deleted/i, /fraud/i]) {
-      expect(html).not.toMatch(why)
+      expect(words).not.toMatch(why)
     }
   })
 })

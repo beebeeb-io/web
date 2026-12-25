@@ -4,6 +4,7 @@
 // rightmost dot (newest); historical versions extend to the left.
 
 import { Icon } from '@beebeeb/shared'
+import { formatDateTime } from '../../lib/dates'
 
 export interface ScrubberVersion {
   id: string
@@ -80,7 +81,7 @@ export function VersionScrubber({
                   type="button"
                   onClick={() => onSelect(isCurrent ? null : v.id)}
                   className="group relative flex flex-col items-center gap-0.5"
-                  title={`v${v.version_number} · ${new Date(v.created_at).toLocaleString('en-GB')}`}
+                  title={`v${v.version_number} · ${formatDateTime(v.created_at)}`}
                 >
                   <span
                     className={`block rounded-full border transition-all ${

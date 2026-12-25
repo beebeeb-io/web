@@ -1,7 +1,7 @@
 // Account-recovery API calls: password change, forgot/reset, and opaque set-password.
 import { resetFinalizeRequest } from './api-reset-finalize'
-import { clearToken, request, setToken } from '@beebeeb/shared'
-import { postEraseRequestOnce } from './erase-request-transport'
+import { ApiError, getApiUrl, getToken, provenanceHeaders, request, setToken } from '@beebeeb/shared'
+import { postConfirmedOnce, postEraseRequestOnce, type OnceDeps } from './erase-request-transport'
 import { setEmail } from './api-session'
 import { ResetFinalizeResult } from './api-auth-opaque'
 
@@ -147,30 +147,58 @@ export async function resetPassword(
 }
 
 /**
- * `storeRenewalKnown`: the person read that a plan paid through Apple goes on. Without it the server
- * answers `managed_by_apple` for such a plan, and leaves the confirm token and the code unused.
+ * `POST /api/v1/auth/account/delete-request`: asks for the email with the link that confirms the
+ * deletion. It deletes and schedules nothing. Sent once: the confirm token is spent on the first
+ * attempt. `code` is the second factor of an account that has one. `storeRenewalKnown`: the person
+ * read that a plan paid through Apple goes on; without it the server answers `managed_by_apple`
+ * for such a plan, and that answer alone leaves the confirm token and the code unused.
  */
-export async function deleteAccountPermanently(
-  confirmation: string,
-  confirmToken?: string,
+export async function requestAccountDeletion(
+  confirmToken: string,
   code?: string,
   storeRenewalKnown = false,
-): Promise<{ message: string; shred_after: string }> {
-  const trimmed = code?.trim()
-  const data = await request<{ message: string; shred_after: string }>(
-    '/api/v1/auth/account',
-    {
-      method: 'DELETE',
-      headers: confirmToken ? { 'X-Confirm-Token': confirmToken } : undefined,
-      body: JSON.stringify({
-        confirmation,
-        ...(trimmed && { code: trimmed }),
-        ...(storeRenewalKnown && { store_renewal_known: true }),
-      }),
-    },
-  )
-  clearToken()
-  return data
+  deps?: OnceDeps,
+): Promise<{ linkExpiresAt: string | null }> {
+  const payload = { ...(code && { code: code.trim() }), ...(storeRenewalKnown && { store_renewal_known: true }) }
+  return emailedLink(await postConfirmedOnce('/api/v1/auth/account/delete-request', payload, confirmToken, deps))
+}
+
+/**
+ * `POST /api/v1/auth/account/delete-resend`: a new link for the deletion that was asked for, without
+ * the password or a code. The link sent before works until the new email is out. Sent once.
+ */
+export async function resendAccountDeletion(deps?: OnceDeps): Promise<{ linkExpiresAt: string | null }> {
+  return emailedLink(await postConfirmedOnce('/api/v1/auth/account/delete-resend', {}, null, deps))
+}
+
+function emailedLink(body: unknown): { linkExpiresAt: string | null } {
+  const answer = body as { email_link_sent?: unknown; link_expires_at?: unknown } | null
+  if (answer?.email_link_sent !== true) throw new ApiError('Unexpected answer.', 0)
+  return { linkExpiresAt: typeof answer.link_expires_at === 'string' ? answer.link_expires_at : null }
+}
+
+/**
+ * `GET /api/v1/auth/account/deletion`: whether a deletion is asked for or scheduled (parsed in
+ * `account-deletion.ts`). The app asks this by itself, so a failure stays quiet: not through
+ * `request()`, which shows a message when there is no connection.
+ */
+export async function getAccountDeletion(deps: Pick<OnceDeps, 'fetchImpl' | 'apiUrl' | 'token'> = {}): Promise<unknown> {
+  const token = deps.token === undefined ? getToken() : deps.token
+  const res = await (deps.fetchImpl ?? fetch)(`${deps.apiUrl ?? getApiUrl()}/api/v1/auth/account/deletion`, {
+    headers: { ...provenanceHeaders(), ...(token && { Authorization: `Bearer ${token}` }) },
+    credentials: 'include',
+  })
+  if (!res.ok) throw new ApiError('No clear answer.', res.status)
+  return res.json()
+}
+
+/**
+ * `POST /api/v1/auth/account/delete-cancel` without a link token: the signed-in person keeps the
+ * account. Sent once, like the request above.
+ */
+export async function cancelAccountDeletion(confirmToken: string, deps?: OnceDeps): Promise<void> {
+  const body = await postConfirmedOnce('/api/v1/auth/account/delete-cancel', {}, confirmToken, deps)
+  if ((body as { cancelled?: unknown } | null)?.cancelled !== true) throw new ApiError('Unexpected answer.', 0)
 }
 
 // Task 1918: "Erase all files" from the locked screen is a server-side request with a

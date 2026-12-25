@@ -365,7 +365,7 @@ export function OnboardingTour() {
           zIndex: 61,
           outline: 'none',
         }}
-        className="bg-ink text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/20"
+        className="bg-ink [--color-amber-deep:var(--color-paper)] text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/20"
       >
         {/* Arrow */}
         <Arrow side={arrowSide} />
@@ -400,7 +400,7 @@ export function OnboardingTour() {
           <button
             type="button"
             onClick={isLast ? handleSkip : handleNext}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber text-ink text-[12.5px] font-semibold hover:bg-amber/90 transition-colors"
+            className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-amber text-on-amber text-[12.5px] font-semibold hover:brightness-95 active:brightness-90 transition-all"
           >
             {isLast ? 'Get started' : 'Next'}
             {!isLast && (

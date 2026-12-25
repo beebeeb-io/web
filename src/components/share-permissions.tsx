@@ -4,6 +4,7 @@ import { BBButton } from '@beebeeb/shared'
 import { BBToggle } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { patchInvite } from '../lib/api'
+import { formatDateTime } from '../lib/dates'
 
 interface SharePermissionsProps {
   open: boolean
@@ -24,17 +25,6 @@ const EXPIRY_PRESETS = [
   { label: '30 days', hours: 24 * 30 },
   { label: 'Never', hours: null },
 ] as const
-
-function formatExpiry(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
 
 export function SharePermissions({
   open,
@@ -200,7 +190,7 @@ export function SharePermissions({
         </div>
         {expiresAt && (
           <div className="text-[11px] text-ink-3 font-mono mt-2">
-            Expires {formatExpiry(expiresAt)}
+            Expires {formatDateTime(expiresAt)}
           </div>
         )}
       </div>

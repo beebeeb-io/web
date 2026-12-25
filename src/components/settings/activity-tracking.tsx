@@ -139,7 +139,7 @@ export function ActivityTrackingSettings() {
                 </div>
               )}
 
-              <p className="text-[11px] text-ink-4 leading-relaxed">
+              <p className="text-[11px] text-ink-3 leading-relaxed">
                 When enabled: we log which devices signed in, and high-level file actions (not file contents — we cannot read them).
                 Disabling deletes all collected data within 30 days.
 

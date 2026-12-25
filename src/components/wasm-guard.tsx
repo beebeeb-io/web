@@ -1,7 +1,7 @@
 // The guard that blocks crypto UI until the wasm bundle is verified.
 import { type ReactNode } from 'react'
 import { useKeys } from '../lib/key-context'
-import { BBLogo } from '@beebeeb/shared'
+import { BBButton, BBLogo } from '@beebeeb/shared'
 
 export function WasmGuard({ children }: { children: ReactNode }) {
   const { cryptoReady, cryptoLoading, cryptoError } = useKeys()
@@ -42,6 +42,25 @@ export function WasmGuard({ children }: { children: ReactNode }) {
     )
   }
 
+  // The browser can run it, so it did not load: most often the connection.
+  if (cryptoError && typeof WebAssembly !== 'undefined' && typeof Worker !== 'undefined') {
+    return (
+      <div className="min-h-screen bg-paper flex items-center justify-center p-xl">
+        <div className="max-w-[440px] w-full text-center">
+          <div className="mb-xl">
+            <BBLogo size={28} />
+          </div>
+          <h1 className="text-lg font-semibold text-ink mb-sm">Encryption could not be loaded</h1>
+          <p className="text-sm text-ink-3 mb-lg">Check your connection and reload the page.</p>
+          <BBButton variant="amber" onClick={() => window.location.reload()}>Reload</BBButton>
+          {import.meta.env.DEV && (
+            <p className="mt-lg text-[11px] font-mono text-red-text break-all leading-relaxed">{cryptoError}</p>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   if (cryptoError) {
     return (
       <div className="min-h-screen bg-paper flex items-center justify-center p-xl">
@@ -67,14 +86,6 @@ export function WasmGuard({ children }: { children: ReactNode }) {
               <li>Edge 90+</li>
             </ul>
           </div>
-
-          {import.meta.env.DEV && (
-            <div className="text-left bg-paper-2 border border-line rounded-md p-md">
-              <p className="text-[11px] font-mono text-red break-all leading-relaxed">
-                {cryptoError}
-              </p>
-            </div>
-          )}
         </div>
       </div>
     )
@@ -96,7 +107,7 @@ export function WasmGuard({ children }: { children: ReactNode }) {
           </p>
           <button
             onClick={() => window.location.reload()}
-            className="bg-amber text-ink font-medium text-sm px-lg py-sm rounded-md hover:bg-amber-deep transition-colors"
+            className="bg-amber text-on-amber font-medium text-sm px-lg py-sm rounded-lg hover:brightness-95 transition-all"
           >
             Refresh page
           </button>

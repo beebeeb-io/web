@@ -22,6 +22,7 @@ import { Zip, ZipPassThrough, ZipDeflate, strToU8 } from 'fflate'
 import { decryptToBlob } from './encrypted-download'
 import { listAllFiles, type DriveFile } from './api'
 import { decryptFileMetadata } from './crypto'
+import { awaitController } from './download/streaming-to-disk'
 import { ensureArchiveNameWasm, safeArchiveName } from './archive-name'
 import { contentKeyBytes, type ContentKey } from './request-row'
 
@@ -206,13 +207,9 @@ async function createSwSink(
 ): Promise<ZipSink | null> {
   if (!canStreamToServiceWorker()) return null
 
-  let registration: ServiceWorkerRegistration | undefined
-  try {
-    registration = await navigator.serviceWorker.ready
-  } catch {
-    return null
-  }
-  const worker = registration.active ?? navigator.serviceWorker.controller
+  // Not `ready`: that never settles when the browser refused the service worker.
+  const registration = await navigator.serviceWorker.getRegistration().catch(() => undefined)
+  const worker = registration?.active ?? (await awaitController())
   if (!worker) return null
 
   // Generate a download ID.

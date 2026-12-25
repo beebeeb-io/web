@@ -260,7 +260,7 @@ export function Signup() {
         </p>
 
         {error && (
-          <p className="text-xs text-red mb-3">{error}</p>
+          <p className="text-xs text-red-text mb-3">{error}</p>
         )}
 
         <BBButton
@@ -277,7 +277,7 @@ export function Signup() {
         >
           {submitting ? (
             <span className="flex items-center justify-center gap-2">
-              <span className="inline-block w-3.5 h-3.5 border-2 border-ink/20 border-t-ink rounded-full animate-spin" />
+              <span className="inline-block w-3.5 h-3.5 border-2 border-on-amber/20 border-t-on-amber rounded-full animate-spin" />
               Sending code...
             </span>
           ) : (
@@ -291,7 +291,7 @@ export function Signup() {
             to="/login"
             className="text-amber-deep font-medium hover:underline"
           >
-            Log in
+            Sign in
           </Link>
         </p>
 

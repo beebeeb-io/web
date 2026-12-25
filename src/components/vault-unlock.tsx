@@ -1,16 +1,14 @@
 // The vault-unlock screen: password or master key.
-import { type FormEvent, useState, useCallback } from 'react'
+import { type FormEvent, useState, useCallback, useEffect, useRef } from 'react'
 import { AuthShell } from './auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
-import { fromBase64 } from '../lib/crypto'
 import {
   listPasskeys,
   startPasskeyLogin,
   finishPasskeyLogin,
-  getVaultKeyEscrow,
   serverOptsToGetOptions,
   credentialToAuthenticationJSON,
   getEmail,
@@ -18,20 +16,49 @@ import {
 } from '../lib/api'
 import {
   prfExtensionInputs,
-  extractPrfOutput,
   getVaultWrapKey,
-  decryptVaultBlob,
 } from '../lib/passkey-vault'
-import { passkeyLoginErrorMessage } from '../lib/passkey-errors'
+import { openFilesWithPasskey } from '../lib/passkey-copy'
+import {
+  NO_PASSWORD_HERE,
+  NO_PASSWORD_HERE_PASSKEY,
+  PASSKEY_CANNOT_OPEN,
+  PASSKEY_CANNOT_OPEN_NO_PASSWORD,
+  PASSKEY_COPY_PASSWORD,
+  passkeyLoginErrorMessage,
+} from '../lib/passkey-errors'
+import { hasPasswordVault } from '../lib/vault'
 
 export function VaultUnlock() {
-  const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey } = useKeys()
+  const { unlockVault, unlockVaultWithPasskey, vaultExists, setMasterKeyFromPasskey, holdPasskeyProof } = useKeys()
   const { user, logout, refreshUser } = useAuth()
   const [password, setPassword] = useState('')
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [passkeyLoading, setPasskeyLoading] = useState(false)
+  // The passkey gave its key but has no copy of the master key yet: the password makes one.
+  const [passkeyCopy, setPasskeyCopy] = useState(false)
+  // This browser holds nothing that this account's password opens, so the password is not asked for.
+  const [noPassword, setNoPassword] = useState(false)
+  const userId = user?.user_id
+  useEffect(() => {
+    if (!userId) return
+    let current = true
+    hasPasswordVault(userId)
+      .then((has) => { if (current) setNoPassword(!has) })
+      .catch(() => { /* the store cannot be read: the password form says so when it is used */ })
+    return () => { current = false }
+  }, [userId])
+  // Leaving this screen wipes the key a passkey gave, also when its answer comes after that.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+      holdPasskeyProof(null)
+    }
+  }, [holdPasskeyProof])
 
   // Check if passkeys are available (browser supports WebAuthn)
   const canUsePasskey = typeof window !== 'undefined' && !!window.PublicKeyCredential
@@ -56,7 +83,9 @@ export function VaultUnlock() {
         // (see key-context.tsx's unlockVault doc comment). VaultUnlock has
         // no in-place provisioning flow of its own; route the user through
         // logout → login, which does (login.tsx's needsProvision screen).
-        setError('This device’s saved vault doesn’t match your account. Log out and sign in again to set it up.')
+        setError('This device’s saved vault doesn’t match your account. Sign out and sign in again to set it up.')
+      } else if (outcome === 'no_password_entry') {
+        setNoPassword(true)
       } else if (outcome !== 'unlocked') {
         setError('Wrong password. Try again.')
       }
@@ -69,10 +98,13 @@ export function VaultUnlock() {
 
   const handlePasskeyUnlock = useCallback(async () => {
     setError('')
+    setPasskeyCopy(false)
+    holdPasskeyProof(null)
     setPasskeyLoading(true)
+    let wrapKey: Uint8Array | null = null
 
     try {
-      const email = getEmail()
+      const email = user?.email ?? getEmail()
       if (!email) {
         setError('Could not determine account email for passkey lookup.')
         return
@@ -89,7 +121,7 @@ export function VaultUnlock() {
       }
 
       if (!hasPasskeys) {
-        setError('No passkeys registered. Use your password to unlock.')
+        setError(noPassword ? 'No passkeys registered.' : 'No passkeys registered. Use your password to unlock.')
         return
       }
 
@@ -114,6 +146,8 @@ export function VaultUnlock() {
         return
       }
 
+      wrapKey = await getVaultWrapKey(credential)
+
       // Step 4: Complete server-side authentication
       const credentialData = credentialToAuthenticationJSON(credential)
       const finishResult = await finishPasskeyLogin(credentialData, startRes.auth_state, startRes.user_id)
@@ -123,17 +157,10 @@ export function VaultUnlock() {
       // immediately, same as login.tsx's passkey/password paths, so it
       // can't outlive the cookie and silently re-authenticate later.
       //
-      // clearLegacyBearer(), NOT clearToken() (PR #109 review round 2,
-      // Codex P2): `email` above (this same handler) was just read via
-      // getEmail() precisely because the NEXT time the vault locks and
-      // this handler runs again, bb_email needs to still be there.
-      // clearToken() also fires the registered onTokenCleared callback
-      // (src/lib/api.ts → clearEmail()), which would wipe bb_email even
-      // though the user is not logging out — this IS the step-up unlock,
-      // not a logout. clearLegacyBearer() drops only the redundant
-      // localStorage token.
+      // clearLegacyBearer(), NOT clearToken(): that one also forgets the
+      // email of the signed-in account, and this is an unlock, not a
+      // sign-out.
       clearLegacyBearer()
-      await refreshUser()
 
       // Task 1531/1534 (P0 continuation, web PR #85, crypto-security-
       // reviewer P2): bind to `finishResult.user_id` — the response that
@@ -145,97 +172,98 @@ export function VaultUnlock() {
         return
       }
       const authedUserId = finishResult.user_id
-
-      // Step 5: Retrieve and decrypt vault key
-      const credentialId = credential.id
-      const extensionResults = credential.getClientExtensionResults()
-      const prfOutput = extractPrfOutput(extensionResults)
-      const wrapKey = await getVaultWrapKey(credentialId, prfOutput, false)
-
-      if (!wrapKey) {
-        setError('Passkey verified, but no vault key is linked to it. Use your password.')
+      if (user && authedUserId !== user.user_id) {
+        setError('This passkey belongs to another account. Sign out and sign in again.')
         return
       }
+      await refreshUser()
 
-      const localOk = await unlockVaultWithPasskey(wrapKey, authedUserId)
-      if (localOk) return
-
-      // Fall back to server escrow
-      const escrowBlob = await getVaultKeyEscrow(credentialId)
-      if (!escrowBlob) {
-        setError('Passkey verified, but no vault key found. Use your password.')
-        return
+      // Step 5: open the files with the key this passkey gives. Without a copy to open, keep the key
+      // until the password has opened them: that makes the copy.
+      const proof = wrapKey && { credentialId: credential.id, userId: authedUserId, wrapKey }
+      const opened = proof
+        ? await openFilesWithPasskey(proof, { unlockVaultWithPasskey, setMasterKeyFromPasskey })
+        : 'closed'
+      if (proof && opened === 'no_copy' && !noPassword && here.current) {
+        holdPasskeyProof(proof)
+        setPasskeyCopy(true)
+      } else if (opened !== 'opened') {
+        setError(noPassword ? PASSKEY_CANNOT_OPEN_NO_PASSWORD : PASSKEY_CANNOT_OPEN)
       }
-
-      const masterKey = await decryptVaultBlob(wrapKey, fromBase64(escrowBlob))
-      if (!masterKey) {
-        setError('Failed to decrypt vault key. Use your password.')
-        return
-      }
-
-      await setMasterKeyFromPasskey(masterKey, wrapKey, authedUserId)
     } catch (err) {
       setError(passkeyLoginErrorMessage(err))
     } finally {
+      wrapKey?.fill(0)
       setPasskeyLoading(false)
     }
-  }, [unlockVaultWithPasskey, setMasterKeyFromPasskey, refreshUser])
+  }, [user, noPassword, unlockVaultWithPasskey, setMasterKeyFromPasskey, holdPasskeyProof, refreshUser])
 
   if (!vaultExists) return null
 
   return (
     <AuthShell
       title="Vault locked"
-      subtitle="Enter your password to unlock your encrypted files."
+      subtitle={
+        !noPassword
+          ? 'Enter your password to unlock your encrypted files.'
+          : canUsePasskey ? NO_PASSWORD_HERE_PASSKEY : NO_PASSWORD_HERE
+      }
     >
       <form onSubmit={handleSubmit}>
-        <div className="mb-3.5">
-          <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
-          <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
-            <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
-            <input
-              type={showPassword ? 'text' : 'password'}
-              placeholder="Your password"
-              value={password}
-              onChange={(e) => setPassword(e.currentTarget.value)}
-              className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
-              autoFocus
-              required
-            />
-            <button
-              type="button"
-              className="text-ink-3 hover:text-ink-2 transition-colors"
-              onClick={() => setShowPassword(!showPassword)}
-              tabIndex={-1}
-            >
-              <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
-            </button>
+        {!noPassword && (
+          <div className="mb-3.5">
+            <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
+            <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
+              <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
+              <input
+                type={showPassword ? 'text' : 'password'}
+                placeholder="Your password"
+                value={password}
+                onChange={(e) => setPassword(e.currentTarget.value)}
+                className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
+                autoFocus
+                required
+              />
+              <button
+                type="button"
+                className="text-ink-3 hover:text-ink-2 transition-colors"
+                onClick={() => setShowPassword(!showPassword)}
+                tabIndex={-1}
+              >
+                <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
 
-        {error && <p className="text-xs text-red mb-3">{error}</p>}
+        {passkeyCopy && !noPassword && <p role="status" className="text-xs text-ink-2 mb-3">{PASSKEY_COPY_PASSWORD}</p>}
+        {error && <p className="text-xs text-red-text mb-3">{error}</p>}
 
-        <BBButton
-          type="submit"
-          variant="amber"
-          size="lg"
-          className="w-full"
-          disabled={submitting || !password}
-        >
-          {submitting ? 'Unlocking...' : 'Unlock vault'}
-        </BBButton>
+        {!noPassword && (
+          <BBButton
+            type="submit"
+            variant="amber"
+            size="lg"
+            className="w-full"
+            disabled={submitting || !password}
+          >
+            {submitting ? 'Unlocking...' : 'Unlock vault'}
+          </BBButton>
+        )}
 
         {canUsePasskey && (
           <>
-            <div className="flex items-center gap-3 my-4 text-[11px] text-ink-4 select-none">
-              <div className="flex-1 h-px bg-line" />
-              <span className="tracking-wider uppercase">or</span>
-              <div className="flex-1 h-px bg-line" />
-            </div>
+            {!noPassword && (
+              <div className="flex items-center gap-3 my-4 text-[11px] text-ink-4 select-none">
+                <div className="flex-1 h-px bg-line" />
+                <span className="tracking-wider uppercase">or</span>
+                <div className="flex-1 h-px bg-line" />
+              </div>
+            )}
 
             <button
               type="button"
-              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer focus-visible:ring-2 focus-visible:ring-amber-deep focus-visible:ring-offset-2 disabled:opacity-50"
+              className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 text-sm font-medium text-ink border border-line-2 rounded-lg bg-paper hover:bg-paper-2 active:bg-paper-3 transition-all cursor-pointer disabled:opacity-50"
               onClick={handlePasskeyUnlock}
               disabled={passkeyLoading}
             >
@@ -252,7 +280,7 @@ export function VaultUnlock() {
           onClick={logout}
           className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors"
         >
-          Log out and use a different account
+          {noPassword ? 'Sign out' : 'Sign out and use a different account'}
         </button>
       </form>
     </AuthShell>

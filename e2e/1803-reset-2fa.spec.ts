@@ -101,7 +101,7 @@ test('TOTP account: recovery-phrase finalize also ends at the 2FA code step', as
   await g.goto('/recover-with-phrase?nodev=1')
   await g.getByLabel('Email address').fill(email)
   await g.getByPlaceholder(/word1 word2/).fill(recoveryPhrase)
-  await g.getByRole('button', { name: /verify phrase/i }).click()
+  await g.getByRole('button', { name: /verify master key/i }).click()
 
   await g.getByLabel('New password').fill(NEW_PW)
   await g.getByLabel('Confirm password').fill(NEW_PW)

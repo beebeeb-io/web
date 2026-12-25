@@ -73,8 +73,8 @@ export function BBToggle({
         }`}
       >
         <span
-          className={`inline-block rounded-full bg-white shadow-1 transition-transform ${knobClasses[size]} ${
-            on ? knobOnClasses[size] : 'translate-x-0.5'
+          className={`inline-block rounded-full shadow-1 transition-transform ${knobClasses[size]} ${
+            on ? `bg-on-amber ${knobOnClasses[size]}` : 'bg-white translate-x-0.5'
           }`}
         />
       </span>

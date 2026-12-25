@@ -203,7 +203,7 @@ describe('A7: a create whose init answers a different id aborts at every upload 
   })
 
   test('member-write.ts:99 never re-derives for a substituted id; the upload counts as failed', async () => {
-    const { memberUploadFiles } = await import('../src/lib/member-write')
+    const { memberUploadFiles, memberUploadTasks } = await import('../src/lib/member-write')
     echo.init = () => 'server-chosen-id'
     const result = await memberUploadFiles(
       {
@@ -211,11 +211,10 @@ describe('A7: a create whose init answers a different id aborts at every upload 
         format: 'l7', level: 'add', displayName: 'M', masterKey: new Uint8Array(32).fill(3),
         fileKeys: {},
       },
-      null,
-      [new File(['z'], 'z.txt')],
+      memberUploadTasks('folder-1', [{ file: new File(['z'], 'z.txt'), relativePath: 'z.txt' }]),
       () => {},
     )
-    expect(result).toMatchObject({ added: 0, failed: [expect.any(String)] })
+    expect(result).toMatchObject({ added: 0, failed: [{ relativePath: 'z.txt' }] })
     expectNothingWritten()
   })
 })

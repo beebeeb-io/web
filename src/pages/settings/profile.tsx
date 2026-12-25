@@ -18,7 +18,7 @@ import {
   computeRecoveryCheck, deriveX25519Public, toBase64, fromBase64,
 } from '../../lib/crypto'
 import { useKeys } from '../../lib/key-context'
-import { formatDocumentDate } from '../../lib/format'
+import { formatDocumentDate } from '../../lib/dates'
 
 export function SettingsProfile() {
   const { user, refreshUser } = useAuth()
@@ -217,7 +217,7 @@ export function SettingsProfile() {
         subtitle="Your identity and how you appear to others."
       />
 
-      <SettingsRow label="Email" hint="Your login email.">
+      <SettingsRow label="Email" hint="The email you sign in with.">
         <BBInput value={email} readOnly className="max-w-[340px]" />
       </SettingsRow>
 
@@ -282,13 +282,13 @@ export function SettingsProfile() {
 
       {/* ── Danger zone ──────────────────────────────────────────────────── */}
       <div className="mt-4 mb-1 border-t border-line pt-4">
-        <h2 className="text-[11px] font-semibold uppercase tracking-widest text-red px-7 py-3">
+        <h2 className="text-[11px] font-semibold uppercase tracking-widest text-red-text px-7 py-3">
           Danger zone
         </h2>
       </div>
 
       <div className="mx-7 mb-6 rounded-lg border border-red/20 bg-red/5 overflow-hidden">
-        <SettingsRow label="Change email" hint="Update the email address used to log in." danger>
+        <SettingsRow label="Change email" hint="Change the email address you sign in with." danger>
           <BBButton size="sm" variant="ghost" onClick={() => setEmailChangePwOpen(true)}>
             Change email
           </BBButton>

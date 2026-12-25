@@ -430,7 +430,7 @@ export function UpgradeNudgeModal({
 
           {/* Error */}
           {checkoutError && (
-            <p className="px-5 pb-3 text-[12px] text-red">{checkoutError}</p>
+            <p className="px-5 pb-3 text-[12px] text-red-text">{checkoutError}</p>
           )}
 
           {/* Actions */}
@@ -495,38 +495,38 @@ export function StorageFullBanner({ currentPlan, onUpgrade, subscription = null 
 
   return (
     <div
-      className="px-5 py-2.5 border-b border-amber/40 bg-amber flex items-center gap-3"
+      className="px-5 py-2.5 border-b border-amber/40 bg-amber [--color-amber-deep:var(--color-on-amber)] flex items-center gap-3"
       role="alert"
     >
-      <Icon name="upload" size={13} className="text-[oklch(0.22_0.01_70)] shrink-0" />
-      <span className="text-[13px] font-medium text-[oklch(0.22_0.01_70)] flex-1">
+      <Icon name="upload" size={13} className="text-on-amber shrink-0" />
+      <span className="text-[13px] font-medium text-on-amber flex-1">
         Storage full — uploads are paused.
       </span>
       {cardTrial ? (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-[oklch(0.22_0.01_70)] underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Plan and billing
         </button>
       ) : canAddAddon ? (
         <button
           onClick={() => navigate(PAID_CHECKOUT_PATH)}
-          className="shrink-0 text-[12.5px] font-semibold text-[oklch(0.22_0.01_70)] underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Add storage
         </button>
       ) : nextInfo ? (
         <button
           onClick={onUpgrade}
-          className="shrink-0 text-[12.5px] font-semibold text-[oklch(0.22_0.01_70)] underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Upgrade to {nextInfo.label}
         </button>
       ) : (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-[oklch(0.22_0.01_70)] underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           View plans
         </button>

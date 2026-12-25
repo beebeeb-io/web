@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import {
   PUBLISH_QUEUE_KEY,
   PUBLISH_QUEUE_TTL_MS,
-  canPublishAnchored,
+  dropAnchor,
   deferPublish,
   dropDeferredForItems,
   noteFolderClick,
@@ -32,9 +32,24 @@ const FOLDER = '22222222-2222-4222-8222-222222222222'
 const ELSEWHERE = '33333333-3333-4333-8333-333333333333'
 const ITEM = '44444444-4444-8444-8444-444444444444'
 
+/** The rule of publishOrDeferOwnerUpload: R is on the click path that ends at the destination. */
+const canPublishAnchored = (folderId: string, rootId: string) => dropAnchor(folderId).trail.includes(rootId)
+
 beforeEach(() => resetAnchorsForTests())
 
 describe('anchored publishes (L15/§14)', () => {
+  test('a dropped folder keeps the path of the drop, and only when it led to the open folder', () => {
+    noteFolderClick(ROOT)
+    noteFolderClick(FOLDER)
+    noteUrlFolder(FOLDER)
+    const anchor = dropAnchor(FOLDER)
+    noteUrlFolder(ELSEWHERE)
+    expect(anchor.trail).toEqual([ROOT, FOLDER])
+    // Opened by a link, a pin or the search: nothing was clicked through.
+    expect(dropAnchor(ELSEWHERE).trail).toEqual([])
+    expect(dropAnchor(undefined).trail).toEqual([])
+  })
+
   test('A14: a folder the user clicked through in this tab anchors', () => {
     noteFolderClick(ROOT)
     noteFolderClick(FOLDER)
@@ -163,6 +178,13 @@ describe('deferrals (L15)', () => {
         row(),
       ]),
     )
+    expect(readDeferredPublishes(store).map((r) => r.id)).toEqual([ITEM])
+  })
+
+  test('a row without a root stays only with the click path of its drop', () => {
+    const store = new MemoryStore()
+    deferPublish(store, row({ rootId: '', trail: [ROOT, FOLDER] }))
+    deferPublish(store, row({ id: '55555555-5555-8555-5555-555555555555', rootId: '', trail: [] }))
     expect(readDeferredPublishes(store).map((r) => r.id)).toEqual([ITEM])
   })
 

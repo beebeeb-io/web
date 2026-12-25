@@ -171,7 +171,7 @@ export function UploadProgress({
                   {isDone ? (
                     <Icon name="check" size={11} className="text-amber-deep" />
                   ) : isError ? (
-                    <Icon name="x" size={11} className="text-red" />
+                    <Icon name="x" size={11} className="text-red-text" />
                   ) : (
                     <Icon name="file" size={10} className="text-ink-3" />
                   )}
@@ -183,7 +183,7 @@ export function UploadProgress({
                 {/* Percentage / Failed badge */}
                 {isError ? (
                   <span
-                    className="font-mono text-[10.5px] font-medium ml-auto shrink-0 tabular-nums uppercase tracking-wider text-red"
+                    className="font-mono text-[10.5px] font-medium ml-auto shrink-0 tabular-nums uppercase tracking-wider text-red-text"
                   >
                     Failed
                   </span>
@@ -232,7 +232,7 @@ export function UploadProgress({
                   <button
                     onClick={() => onCancel(item.id)}
                     aria-label={isError ? 'Dismiss failed upload' : 'Cancel upload'}
-                    className="p-0.5 text-ink-3 hover:text-red transition-colors shrink-0"
+                    className="p-0.5 text-ink-3 hover:text-red-text transition-colors shrink-0"
                   >
                     <Icon name="x" size={12} />
                   </button>
@@ -244,7 +244,7 @@ export function UploadProgress({
                 className="ml-[26px] mb-1.5 text-[11px] truncate"
                 style={{
                   color: isError
-                    ? 'var(--color-red)'
+                    ? 'var(--color-red-text)'
                     : stage === 'encrypt'
                       ? 'var(--color-amber-deep)'
                       : stage === 'confirm'

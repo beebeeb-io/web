@@ -1,4 +1,5 @@
-import { test, expect, type Page } from '@playwright/test'
+import { test, expect } from '@playwright/test'
+import { lockVault } from './helpers/passkey'
 import { signupAndUnlock } from './helpers/signup'
 
 /**
@@ -44,29 +45,6 @@ import { signupAndUnlock } from './helpers/signup'
  */
 
 const TEST_PASSWORD = 'LeftoverToken1234'
-
-/** Simulates "the vault just locked" without waiting out the real 60-minute
- *  TTL (see e2e/1532-stay-unlocked-sliding-expiry.spec.ts for the same
- *  concern solved differently there): wipes ONLY the ephemeral
- *  session-persist cache (session-persist.ts's `bb_spt` localStorage key +
- *  its `beebeeb_session_persist` IndexedDB database) while leaving the
- *  password-wrapped vault entry (a SEPARATE IndexedDB database, `beebeeb_vault`
- *  — see vault.ts) and the httpOnly session cookie untouched. After a
- *  reload, key-context.tsx's boot effect finds `hasVault() === true` (so
- *  `vaultExists` stays true) but `restoreCachedKey()` finds nothing (so
- *  `isUnlocked` is false) — exactly what a real TTL expiry produces —
- *  landing ProtectedRoute on `<VaultUnlock/>` rather than `/login`. */
-async function lockVault(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    localStorage.removeItem('bb_spt')
-    await new Promise<void>((resolve) => {
-      const req = indexedDB.deleteDatabase('beebeeb_session_persist')
-      req.onsuccess = () => resolve()
-      req.onerror = () => resolve()
-      req.onblocked = () => resolve()
-    })
-  })
-}
 
 test.describe('Signup no longer leaves a stale bb_session bearer token (1553)', () => {
   // Fresh, unauthenticated signup — block the dev auto-login bypass so the

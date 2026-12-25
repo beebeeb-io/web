@@ -41,7 +41,7 @@ function describeWithName(type: string, name: string): string | null {
     case 'file.delete':
       return `Deleted ${name}`
     case 'file.trash':
-      return `Moved ${name} to trash`
+      return `Moved ${name} to Trash`
     case 'file.permanent_delete':
       return `Permanently deleted ${name}`
     case 'file.restore':

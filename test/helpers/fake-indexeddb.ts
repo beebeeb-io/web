@@ -61,10 +61,19 @@ class FakeObjectStore {
     this.rows.clear()
     return FakeIDBRequest.succeed(undefined)
   }
+
+  /** upload-resume.ts makes an index and never reads through it. */
+  createIndex(): void {}
 }
 
 class FakeTransaction {
   constructor(private readonly store: FakeObjectStore) {}
+
+  /** Every write above is done at once, so the transaction completes as soon as somebody listens. */
+  set oncomplete(listener: Listener) {
+    queueMicrotask(() => listener?.())
+  }
+
   objectStore(_name: string): FakeObjectStore {
     return this.store
   }

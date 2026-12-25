@@ -20,6 +20,7 @@ import {
   decryptActivitySnapshotName,
   hydrateActivityEventDescriptions,
 } from '../lib/account-activity-names'
+import { formatDocumentDate } from '../lib/dates'
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -48,8 +49,8 @@ function scoreColors(label: string) {
     case 'Strong':
       return {
         dot: 'bg-green',
-        text: 'text-green',
-        badge: 'bg-green/10 text-green border-green/20',
+        text: 'text-green-text',
+        badge: 'bg-green/10 text-green-text border-green/20',
       }
     case 'Good':
       return {
@@ -60,8 +61,8 @@ function scoreColors(label: string) {
     default:
       return {
         dot: 'bg-red',
-        text: 'text-red',
-        badge: 'bg-red/10 text-red border-red/20',
+        text: 'text-red-text',
+        badge: 'bg-red/10 text-red-text border-red/20',
       }
   }
 }
@@ -87,7 +88,7 @@ function timeAgo(iso: string): string {
   if (h < 24) return `${h}h ago`
   const d = Math.floor(h / 24)
   if (d < 7) return `${d}d ago`
-  return new Date(iso).toLocaleDateString()
+  return formatDocumentDate(iso)
 }
 
 // ── Sub-components ────────────────────────────────────────────────────────────
@@ -149,7 +150,7 @@ function SecurityScoreCard({ score, summary }: SecurityScoreCardProps) {
             <Icon
               name={factor.satisfied ? 'check' : 'x'}
               size={11}
-              className={factor.satisfied ? 'text-green shrink-0' : 'text-ink-4 shrink-0'}
+              className={factor.satisfied ? 'text-green-text shrink-0' : 'text-ink-4 shrink-0'}
             />
             <span className={`text-[12px] ${factor.satisfied ? 'text-ink-2' : 'text-ink-4'}`}>
               {FACTOR_LABELS[factor.key] ?? factor.key.replace(/_/g, ' ')}
@@ -193,7 +194,7 @@ function SessionRow({ session, revoking, onRevoke }: SessionRowProps) {
       <div
         className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 ${
           session.is_current
-            ? 'bg-amber text-ink'
+            ? 'bg-amber text-on-amber'
             : 'bg-paper-2 border border-line-2 text-ink-3'
         }`}
       >
@@ -205,7 +206,7 @@ function SessionRow({ session, revoking, onRevoke }: SessionRowProps) {
         <div className="flex items-center gap-2">
           <span className="text-[13px] font-medium text-ink truncate">{session.device_name}</span>
           {session.is_current && (
-            <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber text-ink leading-none">
+            <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber text-on-amber leading-none">
               This device
             </span>
           )}
@@ -228,7 +229,7 @@ function SessionRow({ session, revoking, onRevoke }: SessionRowProps) {
           variant="ghost"
           onClick={() => onRevoke(session.id)}
           disabled={revoking}
-          className="shrink-0 text-ink-3 hover:text-red"
+          className="shrink-0 text-ink-3 hover:text-red-text"
         >
           {revoking
             ? <span className="w-3 h-3 border-[1.5px] border-current border-t-transparent rounded-full animate-spin inline-block" />
@@ -274,7 +275,7 @@ function ActivityRow({ event, last }: ActivityRowProps) {
 
       {/* Failure badge */}
       {event.outcome === 'failure' && (
-        <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-red/10 text-red border border-red/20 leading-none mt-0.5">
+        <span className="shrink-0 text-[9px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded bg-red/10 text-red-text border border-red/20 leading-none mt-0.5">
           Failed
         </span>
       )}
@@ -328,9 +329,9 @@ export function AccountActivityPanel() {
     try {
       await revokeAccountSession(id)
       setSessions(prev => prev.filter(s => s.id !== id))
-      showToast({ icon: 'check', title: 'Session signed out' })
+      showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out session', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out that device', danger: true })
     } finally {
       setRevoking(null)
     }
@@ -347,7 +348,7 @@ export function AccountActivityPanel() {
         title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}`,
       })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out all sessions', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions', danger: true })
     } finally {
       setRevokingAll(false)
     }
@@ -390,7 +391,7 @@ export function AccountActivityPanel() {
                     <span className="w-3 h-3 border-[1.5px] border-current border-t-transparent rounded-full animate-spin mr-1.5 inline-block" />
                     Signing out…
                   </>
-                : 'Sign out all others'}
+                : 'Sign out everywhere else'}
             </BBButton>
           )}
         </div>

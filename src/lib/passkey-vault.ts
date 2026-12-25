@@ -1,18 +1,14 @@
-// ─── Passkey vault key wrapping ────────────────────
-// Handles vault key wrapping for passkey-based vault unlock.
+// ─── Passkey master key wrapping ───────────────────
+// A passkey opens the files through its PRF result: WebAuthn's PRF extension
+// gives 32 bytes that only this passkey can give, the same on every device that
+// holds it. HKDF turns them into the wrap key, and the wrap key locks the copy
+// of the master key that the server keeps (the escrow API). The server cannot
+// open that copy. No PRF result means no wrap key and no copy.
 //
-// Strategy:
-// 1. PRF extension (ideal): derive vault_wrap_key from the passkey's PRF output.
-//    The key never leaves the authenticator — even XSS cannot extract it.
-// 2. localStorage fallback: store a random vault_wrap_key keyed by credential ID.
-//    Less secure (XSS-accessible) but functional on all browsers.
-//
-// The encrypted master key (vault blob) is stored server-side via the escrow API.
-// Only the vault_wrap_key (from PRF or localStorage) can decrypt it.
+// The PRF result and the wrap key live in memory only: never stored, never sent.
 
 const NONCE_BYTES = 12
-const KEY_BYTES = 32
-const LS_PREFIX = 'bb_vwk_' // vault wrap key prefix in localStorage
+const PRF_BYTES = 32
 
 // ─── PRF support detection ─────────────────────────
 
@@ -50,58 +46,45 @@ export function isPrfSupported(extensionResults: AuthenticationExtensionsClientO
 
 /**
  * Extract the PRF output from WebAuthn extension results.
- * Returns null if PRF was not available.
+ * Returns null if PRF was not available. Anything but 32 bytes counts as not
+ * available: a key derived from less would not be secret.
  */
 export function extractPrfOutput(extensionResults: AuthenticationExtensionsClientOutputs): Uint8Array | null {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const prf = (extensionResults as any)?.prf
-  if (!prf?.results?.first) return null
+  if (prf?.results?.first?.byteLength !== PRF_BYTES) return null
   return new Uint8Array(prf.results.first as ArrayBuffer)
 }
 
-// ─── Vault wrap key management ─────────────────────
+// ─── Vault wrap key ────────────────────────────────
 
 /**
- * Derive or retrieve the vault wrap key for a credential.
- *
- * If PRF output is available, derives a 256-bit key via HKDF.
- * Otherwise falls back to a random key stored in localStorage.
- *
- * @param credentialId  The base64url credential ID
- * @param prfOutput     PRF extension output (null if not supported)
- * @param generateFallback  If true, generate and store a new fallback key
- * @returns The 32-byte vault wrap key, or null if no key is available
+ * The wrap key a passkey gives in the ceremony that made `credential`, or null
+ * when the device gave no PRF result. The PRF output is wiped after use; the
+ * caller wipes the wrap key.
  */
-export async function getVaultWrapKey(
-  credentialId: string,
-  prfOutput: Uint8Array | null,
-  generateFallback: boolean,
-): Promise<Uint8Array | null> {
-  if (prfOutput) {
-    return deriveWrapKeyFromPrf(prfOutput)
+export async function getVaultWrapKey(credential: PublicKeyCredential): Promise<Uint8Array | null> {
+  const prfOutput = extractPrfOutput(credential.getClientExtensionResults())
+  if (!prfOutput) return null
+  try {
+    return await deriveWrapKeyFromPrf(prfOutput)
+  } catch {
+    return null
+  } finally {
+    prfOutput.fill(0)
   }
-
-  // Fallback: localStorage
-  const stored = localStorage.getItem(LS_PREFIX + credentialId)
-  if (stored) {
-    return base64ToBytes(stored)
-  }
-
-  if (generateFallback) {
-    const key = crypto.getRandomValues(new Uint8Array(KEY_BYTES))
-    localStorage.setItem(LS_PREFIX + credentialId, bytesToBase64(key))
-    return key
-  }
-
-  return null
 }
 
 /**
- * Remove the localStorage fallback key for a credential.
- * Called when a passkey is deleted.
+ * Remove the wrap keys an earlier version kept in localStorage (`bb_vwk_…`).
+ * Nothing reads them. Runs at start.
  */
-export function removeVaultWrapKey(credentialId: string): void {
-  localStorage.removeItem(LS_PREFIX + credentialId)
+export function removeStoredWrapKeys(): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('bb_vwk_')) localStorage.removeItem(key)
+    }
+  } catch { /* localStorage unavailable */ }
 }
 
 // ─── AES-256-GCM vault blob encryption ────────────
@@ -118,7 +101,7 @@ export async function encryptVaultBlob(
 
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
-    vaultWrapKey.buffer as ArrayBuffer,
+    vaultWrapKey as unknown as BufferSource,
     { name: 'AES-GCM' },
     false,
     ['encrypt'],
@@ -127,7 +110,7 @@ export async function encryptVaultBlob(
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: nonce, tagLength: 128 },
     cryptoKey,
-    masterKey.buffer as ArrayBuffer,
+    masterKey as unknown as BufferSource,
   )
 
   // Wire format: nonce(12) || ciphertext(32 + 16 tag = 48)
@@ -153,7 +136,7 @@ export async function decryptVaultBlob(
 
   const cryptoKey = await crypto.subtle.importKey(
     'raw',
-    vaultWrapKey.buffer as ArrayBuffer,
+    vaultWrapKey as unknown as BufferSource,
     { name: 'AES-GCM' },
     false,
     ['decrypt'],
@@ -177,7 +160,7 @@ export async function decryptVaultBlob(
 async function deriveWrapKeyFromPrf(prfOutput: Uint8Array): Promise<Uint8Array> {
   const keyMaterial = await crypto.subtle.importKey(
     'raw',
-    prfOutput.buffer as ArrayBuffer,
+    prfOutput as unknown as BufferSource,
     'HKDF',
     false,
     ['deriveBits'],
@@ -193,23 +176,4 @@ async function deriveWrapKeyFromPrf(prfOutput: Uint8Array): Promise<Uint8Array> 
   )
 
   return new Uint8Array(bits)
-}
-
-// ─── Base64 helpers (not base64url) ────────────────
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i])
-  }
-  return btoa(binary)
-}
-
-function base64ToBytes(b64: string): Uint8Array {
-  const binary = atob(b64)
-  const bytes = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-  return bytes
 }

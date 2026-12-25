@@ -80,13 +80,15 @@ function childWrap(id: string): string {
   ).toString('base64')
 }
 
-type Row = { id: string; parent_id: string | null; name_encrypted: string; is_folder: boolean }
+type Row = { id: string; parent_id: string | null; name_encrypted: string; is_folder: boolean; owner_wrapped_file_key?: string | null }
 let rows: Record<string, Row> = {}
 /** The wrap rows R's inventory keeps, even for a folder moved out of R (A17c). */
 let rootInventory: Array<{ file_id: string; encrypted_file_key: string }> = []
 
 const published: Array<{ folderId: string; keys: Array<{ file_id: string; encrypted_file_key: string }> }> = []
 let inventoryReads = 0
+let publishFails = false
+let lookupFails = false
 /** N2: fires on the first inventory read, mid-call (see the test). */
 let onInventory: (() => void) | null = null
 
@@ -103,6 +105,7 @@ await mockModuleScoped('../src/lib/use-feature-flag', import.meta.dir, {
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
   getFile: async (id: string) => {
+    if (lookupFails) throw new Error('offline')
     const row = rows[id]
     if (!row) {
       const NotFound = r.ApiError as unknown as new (message: string, status: number) => Error
@@ -133,6 +136,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
       wrapped_folder_key: null,
     }
   },
+  getSentInvites: async () => [],
   listSharedFolderKeys: async () => {
     inventoryReads += 1
     const hook = onInventory
@@ -141,6 +145,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
     return { keys: rootInventory, next_cursor: null }
   },
   publishSharedFolderKeys: async (folderId: string, keys: Array<{ file_id: string; encrypted_file_key: string }>) => {
+    if (publishFails) throw new Error('offline')
     published.push({ folderId, keys })
     return { published: keys.length }
   },
@@ -194,8 +199,8 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
   },
 }))
 
-const { publishOrDeferOwnerUpload } = await import('../src/lib/owner-upload-key')
-const { noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
+const { flushDeferredOwnerPublishes, publishForMembers, publishOrDeferOwnerUpload, sayCopyUnpublished } = await import('../src/lib/owner-upload-key')
+const { dropAnchor, noteFolderClick, noteUrlFolder, resetAnchorsForTests, readDeferredPublishes, PUBLISH_QUEUE_KEY } =
   await import('../src/lib/publish-anchor')
 const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
 const adoption = await import('../src/lib/owner-adoption')
@@ -219,6 +224,8 @@ function reset(): void {
     { file_id: DECOY, encrypted_file_key: childWrap(DECOY) },
   ]
   inventoryReads = 0
+  publishFails = false
+  lookupFails = false
   onInventory = null
   published.length = 0
   store.clear()
@@ -227,12 +234,13 @@ function reset(): void {
   adoption.clearSharedFolderLookups()
 }
 
-async function create(parentId: string, fileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa') {
+async function create(parentId: string, fileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', anchor?: ReturnType<typeof dropAnchor>) {
   return publishOrDeferOwnerUpload({
     masterKey: MASTER,
     parentId,
     fileId,
     fileKey: new Uint8Array(32).fill(9),
+    anchor,
   })
 }
 
@@ -248,7 +256,7 @@ describe('A17c: a folder moved out of the shared root (the server keeps its wrap
     noteFolderClick(DEST)
     noteUrlFolder(DEST)
 
-    expect(await create(DEST)).toBe('not_published')
+    expect(await create(DEST)).toBe('not_shared')
     expect(published).toEqual([])
     expect(inventoryReads).toBe(0)
     expect(readDeferredPublishes(store)).toEqual([])
@@ -293,6 +301,27 @@ describe('A17f: no removed trigger anchors a publish', () => {
   })
 })
 
+describe('a folder dropped into the shared folder', () => {
+  const FILE_2 = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'
+
+  test('its files publish into the new folder nobody clicked, also after the user moved on; the folder is proven once', async () => {
+    noteFolderClick(ROOT)
+    noteUrlFolder(ROOT)
+    const anchor = dropAnchor(ROOT)
+    noteUrlFolder(OUTSIDE)
+    expect(await create(DEST, undefined, anchor)).toBe('published')
+    expect(await create(DEST, FILE_2, anchor)).toBe('published')
+    expect(published).toHaveLength(2)
+    expect(inventoryReads).toBe(1)
+  })
+
+  test('dropped where the user did not click through the shared folder: nothing is published', async () => {
+    noteUrlFolder(ROOT)
+    expect(await create(DEST, undefined, dropAnchor(ROOT))).toBe('not_published')
+    expect(published).toEqual([])
+  })
+})
+
 describe('A26: a plaintext-named O folder is not a proven publish destination', () => {
   test('an upload into it is deferred, not published', async () => {
     noteFolderClick(ROOT)
@@ -314,6 +343,121 @@ describe('A26: a plaintext-named O folder is not a proven publish destination', 
     noteFolderClick(PLAIN_DEST)
     noteUrlFolder(PLAIN_DEST)
     expect(await create(PLAIN_DEST)).toBe('published')
+    expect(published).toHaveLength(1)
+  })
+})
+
+describe('a publish that fails is tried again', () => {
+  const FILE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  beforeEach(() => {
+    rows[FILE] = { id: FILE, parent_id: DEST, name_encrypted: sealedName(FILE), is_folder: false }
+    noteFolderClick(ROOT)
+    noteFolderClick(DEST)
+    noteUrlFolder(DEST)
+  })
+
+  test('no connection at the publish: deferred, then sent once', async () => {
+    publishFails = true
+    expect(await create(DEST)).toBe('deferred')
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(0)
+    publishFails = false
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(1)
+    expect(published.map((p) => [p.folderId, p.keys[0].file_id])).toEqual([[ROOT, FILE]])
+    expect(readDeferredPublishes(store)).toEqual([])
+  })
+
+  test('no connection when the shared root is looked up: looked up later, and used only when it is on the path of the drop', async () => {
+    lookupFails = true
+    expect(await create(DEST)).toBe('unchecked')
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(0)
+    expect(readDeferredPublishes(store)).toHaveLength(1)
+    lookupFails = false
+    // The folder now lies in another shared folder than the one of the drop.
+    rows[DEST] = { ...rows[DEST], parent_id: R2 }
+    await flushDeferredOwnerPublishes(MASTER)
+    expect(published).toEqual([])
+    expect(readDeferredPublishes(store)).toEqual([])
+  })
+
+  test('a row of another account in this browser is neither sent nor dropped', async () => {
+    lookupFails = true
+    expect(await create(DEST)).toBe('unchecked')
+    lookupFails = false
+    const [row] = readDeferredPublishes(store)
+    store.setItem(PUBLISH_QUEUE_KEY, JSON.stringify([{ ...row, userId: 'another-account' }]))
+    delete rows[DEST]
+    expect(await flushDeferredOwnerPublishes(MASTER)).toBe(0)
+    expect(published).toEqual([])
+    expect(readDeferredPublishes(store).map((r) => r.id)).toEqual([FILE])
+  })
+
+  test('the same lookup, with the folder still where it was: published', async () => {
+    lookupFails = true
+    expect(await create(DEST)).toBe('unchecked')
+    lookupFails = false
+    await flushDeferredOwnerPublishes(MASTER)
+    expect(published.map((p) => p.folderId)).toEqual([ROOT])
+  })
+
+  test('what the person reads: once per drop, and nothing outside a shared folder', async () => {
+    const said: string[] = []
+    const add = (parentId: string, anchor: ReturnType<typeof dropAnchor>) => publishForMembers({
+      parentId,
+      fileId: FILE,
+      keys: async () => ({ masterKey: MASTER, fileKey: new Uint8Array(32).fill(9) }),
+      anchor,
+      say: (notice) => said.push(notice.description),
+    })
+    const anchor = dropAnchor(DEST)
+    publishFails = true
+    await add(DEST, anchor)
+    await add(DEST, anchor)
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('tries again')
+    await add(OUTSIDE, dropAnchor(OUTSIDE))
+    expect(said).toHaveLength(1)
+    // Queued for a later look: nothing to say. Without a click path nothing looks again.
+    lookupFails = true
+    adoption.clearSharedFolderLookups()
+    await add(DEST, dropAnchor(DEST))
+    expect(said).toHaveLength(1)
+    await add(DEST, dropAnchor(OUTSIDE))
+    expect(said[1]).toContain("couldn't check")
+  })
+})
+
+describe('a copy an editor made', () => {
+  test('in a shared folder: said, and not published; elsewhere nothing', async () => {
+    const said: string[] = []
+    await sayCopyUnpublished(DEST, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain("can't open what you added yet")
+    await sayCopyUnpublished(OUTSIDE, (notice) => said.push(notice.description))
+    await sayCopyUnpublished(null, (notice) => said.push(notice.description))
+    expect(said).toHaveLength(1)
+    expect(published).toEqual([])
+  })
+})
+
+describe('a subfolder a guest made', () => {
+  test('its key opens through the shared folder, so what the owner adds to it is published', async () => {
+    const guestFolder = (wasm.newForeignItemId(MASTER) as { idText: string }).idText
+    const key = new Uint8Array(32).fill(0x44)
+    const meta = wasm.encrypt_metadata(key, JSON.stringify({ name: 'From a guest', mime_type: null })) as {
+      nonce: Uint8Array
+      ciphertext: Uint8Array
+    }
+    rows[guestFolder] = { id: guestFolder, parent_id: ROOT, name_encrypted: encodeEnvelope(wasm, meta.nonce, meta.ciphertext), is_folder: true }
+    const wrap = (folderKey: Uint8Array) =>
+      Buffer.from(wasm.wrapFolderChild(folderKey, ROOT, guestFolder, 2, key) as Uint8Array).toString('base64')
+    noteFolderClick(ROOT)
+    noteFolderClick(guestFolder)
+    noteUrlFolder(guestFolder)
+    // A wrap that does not open under this folder's key proves nothing.
+    rootInventory = [{ file_id: guestFolder, encrypted_file_key: wrap(FOLDER_KEY_2) }]
+    expect(await create(guestFolder)).toBe('deferred')
+    rootInventory = [{ file_id: guestFolder, encrypted_file_key: wrap(FOLDER_KEY) }]
+    expect(await create(guestFolder)).toBe('published')
     expect(published).toHaveLength(1)
   })
 })

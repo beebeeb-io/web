@@ -78,11 +78,11 @@ export function OnboardingGuide({ onPickFile, onOpenShare, lastUploadedFileId }:
 
   return (
     <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 w-[min(520px,calc(100vw-2rem))] pointer-events-auto animate-slide-in-up">
-      <div className="bg-ink text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/30">
+      <div className="bg-ink [--color-amber-deep:var(--color-paper)] text-paper rounded-xl shadow-3 overflow-hidden border border-ink-2/30">
         <div className="flex items-start gap-3.5 px-5 py-4">
           {/* Icon */}
           <div className="mt-0.5 shrink-0 w-8 h-8 rounded-lg bg-amber flex items-center justify-center">
-            <Icon name={content.icon} size={15} className="text-ink" />
+            <Icon name={content.icon} size={15} className="text-on-amber" />
           </div>
 
           {/* Text */}

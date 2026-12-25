@@ -116,7 +116,7 @@ export function TwoFactorPrompt({
           </h3>
         </div>
         <p className="text-[13px] text-ink-3 leading-relaxed mb-4">
-          Enter one of the 8-digit backup codes you saved when enabling 2FA.
+          Enter one of the 8-digit backup codes you saved when turning on two-factor authentication.
         </p>
         <form onSubmit={handleBackupSubmit}>
           <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-3 focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
@@ -132,7 +132,7 @@ export function TwoFactorPrompt({
               autoFocus
             />
           </div>
-          {error && <p className="text-xs text-red mb-3">{error}</p>}
+          {error && <p className="text-xs text-red-text mb-3">{error}</p>}
           <BBButton
             type="submit"
             variant="amber"
@@ -193,7 +193,7 @@ export function TwoFactorPrompt({
         </div>
       </div>
 
-      {error && <p className="text-xs text-red mb-3 text-center">{error}</p>}
+      {error && <p className="text-xs text-red-text mb-3 text-center">{error}</p>}
 
       {submitting && (
         <p className="text-xs text-ink-3 text-center mb-3">Verifying...</p>

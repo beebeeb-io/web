@@ -8,6 +8,7 @@ import { recoveredKeyMatchesAccount } from '../lib/recovery-validation'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
 import { confirmAction, getMe, verifyRecoveryCheck } from '../lib/api'
+import { PASSKEY_COPY_WORDS } from '../lib/passkey-errors'
 import { WORD_COUNT, distributeWords, shouldWrapWithPassword, type ProvisionAuthMethod } from '../lib/device-provision-logic'
 
 // Task 1528 (Guus ruling, 2026-09-25): "username + password OR username +
@@ -42,6 +43,8 @@ interface DeviceProvisionProps {
   /** Task 1810: why the phrase is being asked for, when it is not the plain
    *  "new device" case (e.g. the vault here was sealed under a previous password). */
   notice?: string
+  /** The passkey that signed in has no copy of the master key yet: the 12 words make one. */
+  passkeyCopy?: boolean
   /** Task 1810: offers "I've lost my master key" (opens the self-service exits). */
   onLostPhrase?: () => void
   /**
@@ -52,7 +55,7 @@ interface DeviceProvisionProps {
   resumed?: { onStartOver: () => void }
 }
 
-export function DeviceProvision({ password, authMethod, onProvisioned, notice, onLostPhrase, resumed }: DeviceProvisionProps) {
+export function DeviceProvision({ password, authMethod, onProvisioned, notice, passkeyCopy, onLostPhrase, resumed }: DeviceProvisionProps) {
   const { setMasterKey, setMasterKeyDirect } = useKeys()
   // This screen only renders after OPAQUE or passkey auth already succeeded
   // server-side (the session cookie is set before login.tsx ever routes
@@ -144,7 +147,11 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
         verifyRecoveryCheck,
       })
       if (!matches) {
-        setError('Incorrect master key. Check your words and try again.')
+        // The answer was about the account of the cookie, which another tab may have replaced.
+        const now = await getMe().catch(() => null)
+        setError(now && user && now.user_id !== user.user_id
+          ? 'Another account signed in on this browser. Reload the page.'
+          : 'Incorrect master key. Check your words and try again.')
         return
       }
 
@@ -197,10 +204,13 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
       title="Set up this device"
       subtitle="This device doesn't have your encryption keys yet. Restore them to continue."
     >
-      {notice && (
+      {(notice || passkeyCopy) && (
         <div role="status" className="flex items-start gap-2.5 p-3 mb-4 bg-amber-bg border border-amber/20 rounded-md">
           <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
-          <p className="text-[12.5px] text-ink-2 leading-relaxed">{notice}</p>
+          <div className="text-[12.5px] text-ink-2 leading-relaxed space-y-1.5">
+            {notice && <p>{notice}</p>}
+            {passkeyCopy && <p>{PASSKEY_COPY_WORDS}</p>}
+          </div>
         </div>
       )}
       <form onSubmit={handleRestore}>
@@ -268,7 +278,7 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, o
         )}
 
         {error && (
-          <p className="text-xs text-red mb-3">{error}</p>
+          <p className="text-xs text-red-text mb-3">{error}</p>
         )}
 
         <BBButton

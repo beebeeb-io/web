@@ -75,7 +75,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
 
       {card === null && props.loadError && (
         <div>
-          <p role="alert" className="text-[12px] text-red mb-2">{props.loadError}</p>
+          <p role="alert" className="text-[12px] text-red-text mb-2">{props.loadError}</p>
           <BBButton type="button" variant="default" size="sm" onClick={props.onRetryLoad}>
             Try again
           </BBButton>
@@ -96,7 +96,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
           )}
           <p className="text-[12px] text-ink-3 leading-relaxed mb-2">
             We email {address} a link to confirm and a link to cancel. Nothing happens unless you confirm by
-            email. Once you do, every file and folder moves to the trash {cooldownHours} hours later, and stays
+            email. Once you do, every file and folder moves to Trash {cooldownHours} hours later, and stays
             there for {retentionDays} days, where it can still be restored, before it is deleted for good.
           </p>
           <p className="text-[12px] text-ink-2 leading-relaxed mb-2">
@@ -114,7 +114,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
               className="font-mono font-semibold"
               data-testid="erase-count-input"
             />
-            <p className="text-[11px] text-ink-4 mt-1">
+            <p className="text-[11px] text-ink-3 mt-1">
               Type <span className="font-mono">{card.liveItems}</span> to confirm
             </p>
           </div>
@@ -143,7 +143,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
                 , by <span className="text-ink">{formatDue(card.request.verify_expires_at)}</span>
               </>
             ) : null}
-            . Once you do, every file and folder ({itemsLabel(card.request.item_count)}) moves to the trash{' '}
+            . Once you do, every file and folder ({itemsLabel(card.request.item_count)}) moves to Trash{' '}
             {cooldownHours} hours later. Didn't ask for this? Cancel it {CANCEL_WHERE}.
           </p>
           <BBButton
@@ -164,12 +164,12 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
           {pastDue ? (
             <p className="text-[12px] text-ink-2 leading-relaxed mb-1" data-testid="erase-past-due">
               Erase confirmed. The wait is over: every file and folder ({itemsLabel(card.request.item_count)}) moves to
-              the trash shortly. Nothing has moved yet.
+              Trash shortly. Nothing has moved yet.
             </p>
           ) : (
             <p className="text-[12px] text-ink-2 leading-relaxed mb-1">
               Erase confirmed. On <span className="text-ink">{formatDue(card.request.due_at)}</span> every file and
-              folder ({itemsLabel(card.request.item_count)}) moves to the trash.
+              folder ({itemsLabel(card.request.item_count)}) moves to Trash.
             </p>
           )}
           <p className="text-[12px] text-ink-3 leading-relaxed mb-2.5">
@@ -190,14 +190,14 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
 
       {card?.kind === 'moving' && (
         <p className="text-[12px] text-ink-2 leading-relaxed" data-testid="erase-moving">
-          The wait is over: the files are moving to the trash now. They stay there for {retentionDays} days, where
+          The wait is over: the files are moving to Trash now. They stay there for {retentionDays} days, where
           they can still be restored, before they are deleted for good.
         </p>
       )}
 
       {card?.kind === 'done' && (
         <p className="text-[12px] text-ink-2 leading-relaxed" data-testid="erase-done">
-          {itemsLabel(card.executed.items_trashed)} moved to the trash on {formatDue(card.executed.executed_at)}.{' '}
+          {itemsLabel(card.executed.items_trashed)} moved to Trash on {formatDue(card.executed.executed_at)}.{' '}
           {card.executed.restorable_until
             ? `They can be restored until ${formatDue(card.executed.restorable_until)}; after that they are deleted for good.`
             : `They are deleted for good ${retentionDays} days after that, unless they are restored.`}
@@ -216,7 +216,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
         {props.note}
       </p>
       {props.error && (
-        <p ref={errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red mt-2 outline-none" data-testid="erase-error">
+        <p ref={errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red-text mt-2 outline-none" data-testid="erase-error">
           {props.error}
         </p>
       )}
@@ -224,7 +224,7 @@ export function EraseRequestCard(props: EraseRequestCardProps) {
       {/* A failed refresh is shown next to the last known state, never hidden behind it. */}
       {card !== null && props.loadError && (
         <div className="mt-2" data-testid="erase-refresh-error">
-          <p role="alert" className="text-[12px] text-red mb-2">
+          <p role="alert" className="text-[12px] text-red-text mb-2">
             We could not refresh this, so what you see may be out of date.
           </p>
           <BBButton type="button" variant="default" size="sm" onClick={props.onRetryLoad}>

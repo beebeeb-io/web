@@ -3,8 +3,11 @@ import { useCallback, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShell } from '../auth-shell'
 import { StepUpAuth } from '../step-up-auth'
+import { PasskeyCopyNotice } from '../passkey-copy-notice'
+import { useToast } from '../toast'
 import { confirmAction } from '../../lib/api'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
+import { passkeyAddedMessage } from '../../lib/passkey-errors'
 
 /** Sign-up step bar: the master key, the password, then the passkey and first files that follow account creation. */
 export const SIGNUP_STEP_LABELS = ['Master key', 'Password', 'Passkey', 'First files']
@@ -13,7 +16,7 @@ export const SIGNUP_STEP_LABELS = ['Master key', 'Password', 'Passkey', 'First f
 export const PASSKEY_NOT_ADDED = 'The passkey was not added.'
 
 /**
- * True when this browser can make a platform passkey that also unlocks the vault: a built-in
+ * True when this browser can make a platform passkey that can also open the files: a built-in
  * authenticator (Touch ID, Windows Hello, Face ID) and the PRF extension. When the browser
  * cannot say (no capability API), the platform check alone decides and a failed ceremony
  * lands on the "not added" card with "Not now".
@@ -37,7 +40,7 @@ export async function passkeyOfferSupported(): Promise<boolean> {
 }
 
 export interface PasskeyOfferProps {
-  /** The master key just made; wrapped under the passkey so it unlocks the vault. Not copied. */
+  /** The master key just made; for the copy that the passkey opens, when the server stores one. Not copied. */
   masterKey: Uint8Array
   /** Held only for this card: it answers the step-up without asking again. */
   password: string
@@ -46,15 +49,19 @@ export interface PasskeyOfferProps {
 }
 
 export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps) {
+  const { showToast } = useToast()
   const [error, setError] = useState('')
   const [needStepUp, setNeedStepUp] = useState(false)
   const [busy, setBusy] = useState(false)
   const getMasterKey = useCallback(() => masterKey, [masterKey])
 
-  const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
+  const { stepUpOpen, copyNotice, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked: true,
     getMasterKey,
-    onAdded: () => onDone(true),
+    onAdded: (_info, opensFiles) => {
+      if (!opensFiles) showToast({ icon: 'key', title: passkeyAddedMessage(false) })
+      onDone(true)
+    },
     onError: () => setError(PASSKEY_NOT_ADDED),
   })
 
@@ -79,7 +86,7 @@ export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps)
   return (
     <AuthShell
       title="Add a passkey"
-      subtitle="Unlock Beebeeb on this device with Touch ID, Windows Hello or Face ID instead of typing your password."
+      subtitle="Sign in with Touch ID, Windows Hello or Face ID instead of typing your password."
       step={3}
       totalSteps={4}
       stepLabels={SIGNUP_STEP_LABELS}
@@ -99,6 +106,7 @@ export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps)
           description="Confirm your password to add the passkey."
           submitLabel="Continue"
         />
+        <PasskeyCopyNotice {...copyNotice} />
         <div className="flex gap-3 p-3.5 rounded-md bg-paper-2 border border-line mb-4">
           <Icon name="key" size={14} className="text-amber-deep shrink-0 mt-0.5" />
           <p className="text-[13px] text-ink-2 leading-relaxed">
@@ -106,7 +114,7 @@ export function PasskeyOffer({ masterKey, password, onDone }: PasskeyOfferProps)
           </p>
         </div>
         {error && (
-          <p role="alert" className="text-xs text-red mb-3" data-testid="passkey-offer-error">
+          <p role="alert" className="text-xs text-red-text mb-3" data-testid="passkey-offer-error">
             {error}
           </p>
         )}

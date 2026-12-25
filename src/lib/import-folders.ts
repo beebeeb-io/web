@@ -32,6 +32,7 @@ import { ownedItem, type NewItemIdHandle } from './owned-item'
 import { deriveFileKey, encryptFilename, serializeEncryptedBlob, zeroize } from './crypto'
 import { encryptedUpload } from './encrypted-upload'
 import { errorRetryable } from './user-friendly-error'
+import type { DropAnchor } from './publish-anchor'
 
 export interface ImportFolderTree {
   /**
@@ -50,18 +51,33 @@ export interface ImportFolderTreeOptions {
    * and files under it), so the import can say which folder stopped and why.
    */
   onFolderFailed?: (folderPath: string, error: unknown) => void
+  /** The folder the tree is made in; the drive's root when left out. */
+  rootParentId?: string
+  /** Where the user was when they dropped this tree; an import has none and publishes nothing. */
+  anchor?: DropAnchor
+  /** Makes one folder; the owner's own create by default. */
+  createFolder?: typeof createOwnerFolder
+  /** Seals a folder's name; the plain file-name form by default. */
+  sealName?: typeof encryptFilename
+  /** Called once for each folder that was created. */
+  onFolderCreated?: (folder: { id: string; path: string; name: string; parentId?: string }) => void
 }
 
 /** One tree per import run: a new run mints new ids for the same paths. */
 export function createImportFolderTree(
-  masterKey: Uint8Array,
+  /** A function is asked again for every folder, so nothing holds the key between runs. */
+  masterKey: Uint8Array | (() => Uint8Array),
   options: ImportFolderTreeOptions = {},
-): ImportFolderTree {
-  const mintId = options.mintId ?? (() => ownedItem.mint(masterKey, 'owner'))
+): ImportFolderTree & { retryStopped(): void } {
+  const master = typeof masterKey === 'function' ? masterKey : () => masterKey
+  const mintId = options.mintId ?? (() => ownedItem.mint(master(), 'owner'))
+  const makeFolder = options.createFolder ?? createOwnerFolder
+  const sealName = options.sealName ?? encryptFilename
   // Keyed by the normalised path ('/A/B'). The promise is kept unless it
   // rejects with a transient error: any other rejection keeps the subtree
   // stopped for the whole run.
   const byPath = new Map<string, Promise<string>>()
+  const stopped = new Set<string>()
   // Each folder's id, minted ONCE per run, and the name sealed ONCE for it: a
   // retry sends the very same request, so a create an earlier call committed
   // is recognised byte for byte (createOwnerFolder's landed check). The minted
@@ -71,30 +87,32 @@ export function createImportFolderTree(
   async function create(key: string, parts: string[]): Promise<string> {
     // A parent that failed rejects here with its own error; it was reported
     // when IT failed, so this folder reports nothing of its own.
-    const parentId = parts.length > 1 ? await ensure(parts.slice(0, -1).join('/')) : undefined
+    const parentId = parts.length > 1 ? await ensure(parts.slice(0, -1).join('/')) : options.rootParentId
     const name = parts[parts.length - 1]
     try {
       const minted = mintedFor.get(key)
       const newItemId = minted?.newItemId ?? (await mintId())
       const folderId = newItemId.idText
-      const nameKey = await deriveFileKey(masterKey, folderId)
+      const nameKey = await deriveFileKey(master(), folderId)
       try {
         let nameEncrypted = minted?.nameEncrypted
         if (nameEncrypted === undefined) {
-          const sealed = await encryptFilename(nameKey, name)
+          const sealed = await sealName(nameKey, name)
           nameEncrypted = await serializeEncryptedBlob(sealed.nonce, sealed.ciphertext)
           mintedFor.set(key, { folderId, nameEncrypted, newItemId })
         }
         // Inside a shared folder its name-key wrap is published too.
         // It aborts unless the answer names `folderId` (L13 echo check).
-        const folder = await createOwnerFolder({
+        const folder = await makeFolder({
           nameEncrypted,
           parentId,
           folderId,
           nameKey,
-          masterKey,
+          masterKey: master(),
           newItemId,
+          anchor: options.anchor,
         })
+        options.onFolderCreated?.({ id: folder.id, path: key, name, parentId })
         return folder.id
       } finally {
         zeroize(nameKey)
@@ -108,7 +126,7 @@ export function createImportFolderTree(
 
   function ensure(folderPath: string): Promise<string | undefined> {
     const parts = folderPath.split('/').filter(Boolean)
-    if (parts.length === 0) return Promise.resolve(undefined)
+    if (parts.length === 0) return Promise.resolve(options.rootParentId)
     const key = '/' + parts.join('/')
     let pending = byPath.get(key)
     if (!pending) {
@@ -119,13 +137,21 @@ export function createImportFolderTree(
       // so the next file under this folder tries again (same minted id); any
       // other rejection stays, and keeps the subtree stopped for the run.
       attempt.catch((error: unknown) => {
-        if (errorRetryable(error) && byPath.get(key) === attempt) byPath.delete(key)
+        if (byPath.get(key) !== attempt) return
+        if (errorRetryable(error)) byPath.delete(key)
+        else stopped.add(key)
       })
     }
     return pending
   }
 
-  return { ensure }
+  /** Lets stopped folders be tried again; the folders that exist are kept. */
+  function retryStopped(): void {
+    for (const key of stopped) byPath.delete(key)
+    stopped.clear()
+  }
+
+  return { ensure, retryStopped }
 }
 
 /**

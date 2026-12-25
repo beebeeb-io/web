@@ -3,8 +3,9 @@
  * sealed. The crypto is the real core WASM behind the worker-free mirror; the
  * upload pipeline and the API are fakes that record what they were handed.
  */
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
+import { ApiError } from '@beebeeb/shared'
 import { loadWasm } from './helpers/wasm-crypto-mirror'
 import { ownedFolderCrypto } from './helpers/owned-folder-wasm'
 
@@ -39,10 +40,15 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
   // the same numeric form the assertions open with `decrypt_chunk`.
   serializeEncryptedBlob: async (nonce: Uint8Array, ciphertext: Uint8Array) =>
     JSON.stringify({ nonce: Array.from(nonce), ciphertext: Array.from(ciphertext) }),
+  readNameMetadata: async (_key: Uint8Array, name: string) => ({ name, mimeType: null, pin: 0 }),
   // The version seal is a worker crossing too; a legacy name stays a plain blob.
   sealRenameNameWithKey: async (key: Uint8Array, _current: string, newName: string) => {
     const out = wasm.encrypt_chunk(key, encoder.encode(newName))
     return JSON.stringify({ nonce: Array.from(out.nonce as Uint8Array), ciphertext: Array.from(out.ciphertext as Uint8Array) })
+  },
+  encryptFileMetadata: async (key: Uint8Array, name: string) => {
+    const out = wasm.encrypt_chunk(key, encoder.encode(JSON.stringify({ name, mime_type: null })))
+    return { nonce: out.nonce as Uint8Array, ciphertext: out.ciphertext as Uint8Array }
   },
   encryptFilename: async (key: Uint8Array, filename: string) => {
     const out = wasm.encrypt_chunk(key, encoder.encode(filename))
@@ -56,16 +62,40 @@ interface UploadCall {
 
 const uploadCalls: UploadCall[] = []
 let uploadFails = 0
+let uploadRefusal: Error | null = null
+/** Every chunk goes up, then the connection drops. */
+let answerLost = false
+/** What the server says about a file when it is looked up; null: it has none. */
+let row: ((id: string) => unknown) | null = null
+const folders: Array<{ parentId?: string; folderId: string; sharedWrite?: boolean }> = []
+const folderKeys: Array<{ sharedFolderId: string; itemId: string; isFolder: boolean }> = []
+
+await mockModuleScoped('../src/lib/owner-upload-key', import.meta.dir, {
+  createOwnerFolder: async (args: { parentId?: string; folderId: string; sharedWrite?: boolean }) => {
+    folders.push({ parentId: args.parentId, folderId: args.folderId, sharedWrite: args.sharedWrite })
+    return { id: args.folderId }
+  },
+})
 
 await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
+  uploadThumbnails: async () => undefined,
+  addSharedFolderKey: async (ctx: { sharedFolderId: string }, itemId: string, isFolder: boolean) => {
+    folderKeys.push({ sharedFolderId: ctx.sharedFolderId, itemId, isFolder })
+  },
   encryptedUpload: async (...args: unknown[]) => {
     uploadCalls.push({ args })
+    if (uploadRefusal) throw uploadRefusal
     if (uploadFails > 0) {
       uploadFails -= 1
       throw new Error('upload refused')
     }
     const file = args[0] as File
-    ;(args[5] as ((p: unknown) => void) | undefined)?.({ stage: 'Uploading', progress: 50 })
+    const onProgress = args[5] as ((p: unknown) => void) | undefined
+    if (answerLost) {
+      onProgress?.({ stage: 'Uploading', progress: 95, uploadedChunks: 1, totalChunks: 1 })
+      throw new Error('connection lost')
+    }
+    onProgress?.({ stage: 'Uploading', progress: 50 })
     return {
       id: args[1] as string,
       name_encrypted: '',
@@ -79,17 +109,22 @@ await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
   },
 })
 
-const patches: Array<{ id: string; body: unknown }> = []
-const trashes: string[][] = []
+const patches: Array<{ id: string; body: unknown; sharedWrite: unknown }> = []
+
+const forgotten: string[] = []
+await mockModuleScoped('../src/lib/upload-resume', import.meta.dir, { removeUploadState: async (id: string) => { forgotten.push(id) } })
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, {
-  updateFile: async (id: string, body: unknown) => {
-    patches.push({ id, body })
-    return { id, name_encrypted: (body as { name_encrypted: string }).name_encrypted }
+  getFile: async (id: string) => {
+    if (!row) throw new ApiError('not found', 404, 'not_found')
+    return row(id)
   },
-  bulkTrashFiles: async (ids: string[]) => {
-    trashes.push(ids)
-    return { trashed: ids, already_trashed: [], missing: [] }
+  abandonUpload: async () => {
+    throw new ApiError('not found', 404, 'not_found')
+  },
+  updateFile: async (id: string, body: unknown, _signal: unknown, sharedWrite: unknown) => {
+    patches.push({ id, body, sharedWrite })
+    return { id, name_encrypted: (body as { name_encrypted: string }).name_encrypted }
   },
 })
 
@@ -107,8 +142,8 @@ function seal(key: Uint8Array, plaintext: Uint8Array): string {
 const {
   memberPermissions,
   memberUploadFiles,
+  memberUploadTasks,
   memberRename,
-  memberTrash,
 } = await import('../src/lib/member-write')
 
 function context(
@@ -148,7 +183,6 @@ describe('memberPermissions', () => {
       canUpload: false,
       canCreateFolder: false,
       canRename: false,
-      canDelete: false,
     })
   })
 
@@ -157,28 +191,41 @@ describe('memberPermissions', () => {
       canUpload: true,
       canCreateFolder: true,
       canRename: false,
-      canDelete: false,
     })
   })
 
-  test('edit can do everything', () => {
+  test('edit can rename too; nobody but the owner can move or delete', () => {
     expect(memberPermissions('edit')).toEqual({
       canUpload: true,
       canCreateFolder: true,
       canRename: true,
-      canDelete: true,
     })
   })
 })
 
 describe('memberUploadFiles', () => {
-  test('seals each child key with the member folder key and the invite', async () => {
+  const pick = (file: File, relativePath = file.name) => ({ file, relativePath })
+  const send = (
+    ctx: ReturnType<typeof context>,
+    picked: ReturnType<typeof pick>[],
+    onProgress: (name: string) => void = () => undefined,
+  ) => memberUploadFiles(ctx, memberUploadTasks(FOLDER_ID, picked), (task) => onProgress(task.relativePath))
+  const names = (result: Awaited<ReturnType<typeof memberUploadFiles>>) => result.failed.map((task) => task.relativePath)
+
+  beforeEach(() => {
     uploadCalls.length = 0
+    forgotten.length = 0
+    folders.length = 0
+    folderKeys.length = 0
+    answerLost = false
+    row = null
+  })
+
+  test('seals each child key with the member folder key and the invite', async () => {
     const progress: string[] = []
-    const result = await memberUploadFiles(
+    const result = await send(
       context('add'),
-      FOLDER_ID,
-      [new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' })],
+      [pick(new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' }))],
       (name) => progress.push(name),
     )
 
@@ -192,37 +239,71 @@ describe('memberUploadFiles', () => {
   })
 
   test('L7b: in a custody folder the upload is handed the L7 format (also after a flag rollback: the custody read still answers)', async () => {
-    uploadCalls.length = 0
-    await memberUploadFiles(
-      context('add', undefined, 'l7'),
-      FOLDER_ID,
-      [new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' })],
-      () => undefined,
-    )
+    await send(context('add', undefined, 'l7'), [pick(new File([new Uint8Array(5)], 'note.txt', { type: 'text/plain' }))])
     expect(uploadCalls[0].args[7]).toMatchObject({ format: 'l7', sharedFolderId: FOLDER_ID })
   })
 
-  test('a top-level upload lands inside the shared folder, not the member drive', async () => {
-    uploadCalls.length = 0
-    await memberUploadFiles(
-      context('add'),
-      null,
-      [new File([new Uint8Array(5)], 'root.txt', { type: 'text/plain' })],
-      () => undefined,
-    )
-    expect(uploadCalls[0].args[4]).toBe(FOLDER_ID)
+  test('a failed file is kept for a retry and does not stop the batch', async () => {
+    uploadFails = 1
+    const result = await send(context('add'), [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'))])
+    expect(result.added).toBe(1)
+    expect(names(result)).toEqual(['a.txt'])
+    // Only this page offers it again, not Drive as a paused upload.
+    expect(forgotten).toEqual([uploadCalls[0].args[1] as string])
+
+    const again = await memberUploadFiles(context('add'), result.failed, () => undefined)
+    expect(again).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(3)
   })
 
-  test('a failed file is counted and does not stop the batch', async () => {
-    uploadCalls.length = 0
-    uploadFails = 1
-    const result = await memberUploadFiles(
-      context('add'),
-      FOLDER_ID,
-      [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')],
-      () => undefined,
-    )
-    expect(result).toEqual({ added: 1, failed: ['a.txt'] })
+  test('a server that takes no change here is asked once, and every file is reported as not sent', async () => {
+    uploadRefusal = new ApiError('refused', 403, 'shared_write_unsupported')
+    try {
+      const result = await send(context('add'), [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'))])
+      expect(result).toMatchObject({ added: 0, refusal: uploadRefusal })
+      expect(names(result)).toEqual(['a.txt', 'b.txt'])
+      expect(uploadCalls).toHaveLength(1)
+    } finally {
+      uploadRefusal = null
+    }
+  })
+
+  test('a picked folder and its subfolders are made once, each with its key for the shared folder', async () => {
+    const result = await send(context('add'), [
+      pick(new File(['a'], 'a.txt'), 'Trip/a.txt'),
+      pick(new File(['b'], 'b.txt'), 'Trip/2026/b.txt'),
+      pick(new File(['c'], 'c.txt'), 'Trip/2026/c.txt'),
+    ])
+    expect(result).toEqual({ added: 3, failed: [] })
+    expect(folders).toHaveLength(2)
+    const [trip, year] = folders
+    expect(trip).toMatchObject({ parentId: FOLDER_ID, sharedWrite: true })
+    expect(year).toMatchObject({ parentId: trip.folderId, sharedWrite: true })
+    expect(folderKeys).toEqual([
+      { sharedFolderId: FOLDER_ID, itemId: trip.folderId, isFolder: true },
+      { sharedFolderId: FOLDER_ID, itemId: year.folderId, isFolder: true },
+    ])
+    expect(uploadCalls.map((call) => call.args[4])).toEqual([trip.folderId, year.folderId, year.folderId])
+  })
+
+  test('only the answer was lost: the file counts as added and is not sent again', async () => {
+    answerLost = true
+    row = (id) => ({ id, is_uploading: false, is_trashed: false })
+    expect(await send(context('add'), [pick(new File(['a'], 'a.txt'))])).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(1)
+  })
+
+  test('no answer at all: not called failed for certain, and a retry looks before it sends', async () => {
+    answerLost = true
+    row = () => {
+      throw new ApiError('boom', 500, 'server_error')
+    }
+    const result = await send(context('add'), [pick(new File(['a'], 'a.txt'))])
+    expect(result.failed).toMatchObject([{ relativePath: 'a.txt', unsure: true }])
+
+    row = (id) => ({ id, is_uploading: false, is_trashed: false })
+    expect(await memberUploadFiles(context('add'), result.failed, () => undefined)).toEqual({ added: 1, failed: [] })
+    expect(uploadCalls).toHaveLength(1)
   })
 })
 
@@ -236,6 +317,7 @@ describe('memberRename', () => {
 
     expect(patches).toHaveLength(1)
     expect(patches[0].id).toBe(FILE_ID)
+    expect(patches[0].sharedWrite).toBe(true)
     const nameEncrypted = (patches[0].body as { name_encrypted: string }).name_encrypted
     const blob = JSON.parse(nameEncrypted) as { nonce: number[]; ciphertext: number[] }
     const plain = wasm.decrypt_chunk(
@@ -273,15 +355,6 @@ describe('memberRename', () => {
     patches.length = 0
     await expect(memberRename(ctx, file({ name_encrypted: 'x' }), 'nope.txt')).rejects.toThrow(/unknown folder wrap format/)
     expect(patches).toHaveLength(0)
-  })
-})
-
-describe('memberTrash', () => {
-  test('trashes the id in one call', async () => {
-    trashes.length = 0
-    const result = await memberTrash(context('edit'), file())
-    expect(trashes).toEqual([[FILE_ID]])
-    expect(result).toEqual({ trashed: 1 })
   })
 })
 

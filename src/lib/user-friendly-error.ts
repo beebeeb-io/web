@@ -13,7 +13,7 @@ import { consumeAccountDeletedNotice, type NoticeStorage } from './account-delet
 import { ACCOUNT_INACTIVE_NOTICE } from './account-inactive'
 import { UploadRestartFailedError } from './upload-session-reinit'
 import { isServerChangedItemIdError } from './item-id-echo'
-import { FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
+import { FILE_CHANGED_SINCE_COPY, fileChangedSince, FileChangedElsewhereError, PausedVersionRefusedError } from './upload-resume'
 import { FOLDER_NEEDS_UPGRADE, FolderUpgradeRefusedError, needsFolderUpgrade } from './folder-upgrade'
 import { isReactivateFirstCode, reactivateFirstMessage } from './checkout-same-plan'
 import { strictRefusalMessage } from './storage-regions'
@@ -25,6 +25,10 @@ export const VERSION_NEWER_APP_COPY =
 /** Client version commitment: the file's current name or details cannot be opened here, so nothing was written. */
 export const VERSION_UNREADABLE_COPY =
   "Beebeeb can't read this file's details on this device, so it left the file unchanged. Open it in the desktop app or the CLI."
+
+/** The server took no change to an item somebody else owns. */
+export const SHARED_WRITE_REFUSED_COPY =
+  "This folder belongs to somebody else and you can't change it here. Nothing was changed."
 
 /** The copy for the version-commitment refusals (426, 400, unreadable name), or null for any other error. */
 export function versionRefusalCopy(err: unknown): string | null {
@@ -41,7 +45,7 @@ const SHORT_MESSAGE_MAX = 80
 /**
  * Task 1404 — exact brand-voice copy for the `account_deleted` 403 (task
  * 1403): say what happened, say it can't be undone. Both dates are
- * date-only (no time), day first. Pure formatter, called from
+ * date-only (no time) in one fixed form. Pure formatter, called from
  * app.tsx's central `registerAccountDeletedHandler` (the ONE place that
  * receives the raw `{deleted_at, shred_after}` body — see
  * `packages/shared/src/api/request.ts`'s `fireAccountDeleted`) right before
@@ -57,7 +61,7 @@ export function formatAccountDeletedMessage(
   return `This account was deleted on ${deleted}. Its encrypted data will be shredded on ${shredded}. We can't recover it.`
 }
 
-/** RFC3339 → date-only, written out ("13 September 2026"). Null on anything unparseable. */
+/** RFC3339 → date-only, "13 September 2026". Null on anything unparseable. */
 function formatDateOnly(value: unknown): string | null {
   if (typeof value !== 'string') return null
   const d = new Date(value)
@@ -151,6 +155,7 @@ export function userFriendlyError(err: unknown): string {
   // A resume or restart met another client's live upload session (409, not ours): nothing was
   // abandoned. Its sentence is over the generic cutoff, so it is passed through whole.
   if (err instanceof FileChangedElsewhereError) return err.message
+  if (fileChangedSince(err)) return FILE_CHANGED_SINCE_COPY
 
   // Contract 2237 §2: a folder with legacy rows needs the upgrade before it can
   // get a link or a new invite. Its own sentence, never a generic conflict.
@@ -219,7 +224,7 @@ export function userFriendlyError(err: unknown): string {
     // Task 1757 (server task 1755) — the typed refusals of the no-card trial. Each has its
     // own sentence; none may fall through to a vague conflict.
     if (err.code === 'trial_ended') {
-      return 'Your trial has ended and your account holds more than its included storage, so it is read-only. Subscribe, or free up space (the trash counts), to upload again.'
+      return 'Your trial has ended and your account holds more than its included storage, so it is read-only. Subscribe, or free up space (Trash counts), to upload again.'
     }
     const sharing = shareRefusalCopy(err)
     if (sharing) return sharing
@@ -273,6 +278,7 @@ export function userFriendlyError(err: unknown): string {
       // specifics never degrade into a generic conflict line.
       return err.message || 'You already have an active subscription on this plan. Manage it in Billing.'
     }
+    if (err.code === 'shared_write_unsupported') return SHARED_WRITE_REFUSED_COPY
     // Any other coded 409 is the server saying why it refused, in its own sentence: at any length.
     if (status === 409 && err.code && err.message) return err.message
     if (err.message.startsWith('billing_profile_required')) return 'Add your billing details first.'

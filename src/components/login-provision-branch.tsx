@@ -25,7 +25,7 @@ import type { ProvisionAuthMethod } from '../lib/device-provision-logic'
  *
  * Exported through login.tsx too (test/1713-post-reset-provisioning-routing).
  */
-export function LoginProvisionBranch({ password, authMethod, email, onProvisioned, staleVault, notice, resumed }: {
+export function LoginProvisionBranch({ password, authMethod, email, onProvisioned, staleVault, notice, passkeyCopy, resumed }: {
   password: string
   authMethod: ProvisionAuthMethod
   email?: string
@@ -34,6 +34,8 @@ export function LoginProvisionBranch({ password, authMethod, email, onProvisione
   staleVault?: boolean
   /** Overrides the explanatory line above the phrase boxes. */
   notice?: string
+  /** The passkey that signed in gets its copy of the master key here; says so above the boxes. */
+  passkeyCopy?: boolean
   /** The page was loaded again at this step: see DeviceProvision. */
   resumed?: { onStartOver: () => void }
 }) {
@@ -54,6 +56,7 @@ export function LoginProvisionBranch({ password, authMethod, email, onProvisione
       email={email}
       onProvisioned={onProvisioned}
       notice={notice ?? (staleVault ? STALE_VAULT_NOTICE : undefined)}
+      passkeyCopy={passkeyCopy}
       onLostPhrase={offerExits ? () => setShowExits(true) : undefined}
       resumed={resumed}
     />

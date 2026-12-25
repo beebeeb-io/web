@@ -32,9 +32,10 @@ function key(): Uint8Array {
 }
 
 describe('task 1810: what a sign-in does with the local vault once the password is server-proven', () => {
-  test('the three outcomes map to proceed / provision / discard-then-provision', () => {
+  test('the outcomes map to proceed / provision / discard-then-provision', () => {
     expect(resolveSignInUnlock('unlocked')).toBe('proceed')
     expect(resolveSignInUnlock('needs_provisioning')).toBe('provision')
+    expect(resolveSignInUnlock('no_password_entry')).toBe('provision')
     expect(resolveSignInUnlock('wrong_password')).toBe('discard_then_provision')
   })
 

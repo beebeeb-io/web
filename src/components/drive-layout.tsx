@@ -4,6 +4,7 @@ import type { ReactNode, DragEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useFrozen } from '../hooks/use-frozen'
 import { useFocusTrap } from '../hooks/use-focus-trap'
+import { maySignOut } from '../hooks/use-leave-warning'
 import { BBLogo } from '@beebeeb/shared'
 import { Icon, type IconName } from './icons'
 import { useAuth } from '../lib/auth-context'
@@ -28,6 +29,7 @@ import { useSync } from '../lib/sync-context'
 import { useSearchIndex, type NodeNameResolver } from '../hooks/use-search-index'
 import { QuotaWarning } from './quota-warning'
 import { QuickAccess } from './quick-access'
+import { readRowName } from '../lib/row-name'
 import { EmailVerifyBanner } from './email-verify-banner'
 import { EraseRequestBanner } from './erase-request-banner'
 import { TrialBanner } from './trial-banner'
@@ -216,12 +218,12 @@ function UserCard() {
             role="menuitem"
             onClick={() => {
               setOpen(false)
-              logout()
+              if (maySignOut()) logout()
             }}
             className={itemClass}
           >
             <Icon name="x" size={13} className="shrink-0 text-ink-3" />
-            <span className="flex-1">Log out</span>
+            <span className="flex-1">Sign out</span>
           </button>
         </div>
       )}
@@ -300,7 +302,7 @@ function useRecentUploadBadge(pathname: string) {
 export function DriveLayout({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { user } = useAuth()
-  const { isUnlocked, getMasterKey, getFileKey, cryptoReady } = useKeys()
+  const { isUnlocked, getMasterKey, getFileKeyForFile, cryptoReady } = useKeys()
   const sync = useSync()
   const { reconcileFromTree } = useSearchIndex()
   const { isFrozen } = useFrozen()
@@ -342,11 +344,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
     if (!isUnlocked || !cryptoReady || !sync.ready) return
     if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current)
     backfillTimerRef.current = setTimeout(() => {
-      const resolveName: NodeNameResolver = async (node) => {
-        const key = await getFileKey(node.id)
-        const { name } = await decryptFileMetadata(key, node.name_encrypted)
-        return name && name !== 'Encrypted file' ? name : null
-      }
+      const resolveName: NodeNameResolver = (node) => readRowName(node, getFileKeyForFile)
       void reconcileFromTree(sync.allNodes(), resolveName)
     }, 1500)
     return () => { if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current) }
@@ -502,7 +500,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
                 <Icon name={item.icon} size={13} className="shrink-0" />
                 <span className="flex-1">{item.label}</span>
                 {item.label === 'Recent' && recentUploadCount > 0 && (
-                  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-semibold text-paper">
+                  <span className="ml-auto flex h-4 min-w-4 items-center justify-center rounded-full bg-amber px-1 text-[10px] font-semibold text-on-amber">
                     {recentUploadCount > 99 ? '99+' : recentUploadCount}
                   </span>
                 )}
@@ -517,7 +515,7 @@ export function DriveLayout({ children }: { children: ReactNode }) {
           onDrop={handleQuickAccessDrop}
           className={quickAccessDragOver ? 'ring-1 ring-amber/40 rounded-md bg-amber-bg/20 mx-1' : ''}
         >
-          <QuickAccess />
+          <QuickAccess sharedFolders={sharedFolders} />
           {quickAccessDragOver && (
             <div className="px-4 pb-2 text-[11px] text-amber-deep text-center">
               Drop to pin
@@ -554,8 +552,8 @@ export function DriveLayout({ children }: { children: ReactNode }) {
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); togglePin(folder.file_id) }}
                       className={`shrink-0 transition-opacity ${pinnedFolderIds.includes(folder.file_id) ? 'opacity-100 text-amber-deep' : 'opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink'}`}
-                      title={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from drive' : 'Pin to drive'}
-                      aria-label={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from drive' : 'Pin to drive'}
+                      title={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
+                      aria-label={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
                     >
                       <Icon name="star" size={11} />
                     </button>

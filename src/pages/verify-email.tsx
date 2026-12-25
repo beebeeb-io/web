@@ -155,7 +155,7 @@ export function VerifyEmail() {
         ))}
       </div>
 
-      {error && <p className="text-xs text-red mb-3 text-center">{error}</p>}
+      {error && <p className="text-xs text-red-text mb-3 text-center">{error}</p>}
 
       <BBButton
         variant="amber"

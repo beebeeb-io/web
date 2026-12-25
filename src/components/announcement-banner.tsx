@@ -51,9 +51,9 @@ function severityClasses(severity: Announcement['severity']): {
     case 'critical':
       return {
         bg: 'bg-red-bg',
-        text: 'text-red',
+        text: 'text-red-text',
         border: 'border-red/30',
-        iconClass: 'text-red',
+        iconClass: 'text-red-text',
       }
     case 'warning':
       return {

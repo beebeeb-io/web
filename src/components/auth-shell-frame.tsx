@@ -108,7 +108,7 @@ export function AuthShellFrame({
 
       {/* Trust indicator — outside the card, below */}
       {!hideTrust && (
-        <div className="auth-trust mt-6 flex items-center gap-1.5 text-[11px] text-ink-4">
+        <div className="auth-trust mt-6 flex items-center gap-1.5 text-[11px] text-ink-3">
           <Icon name="shield" size={12} className="text-amber-deep" />
           <span>End-to-end encrypted</span>
           <span className="mx-0.5 text-line-2">·</span>

@@ -34,6 +34,9 @@ export function applyOpToTree(
       if (!existing) return 'missing-node'
       tree.set(id, {
         ...existing,
+        // A new version seals the name again, bound to its own content: with the
+        // older one the new content does not open.
+        name_encrypted: (payload.name_encrypted as string | undefined) || existing.name_encrypted,
         size_bytes: (payload.size_bytes as number | undefined) ?? existing.size_bytes,
         version_number:
           (payload.version_number as number | undefined) ?? existing.version_number,

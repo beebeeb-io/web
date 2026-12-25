@@ -86,12 +86,12 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
       <Icon
         name="shield"
         size={16}
-        className={`shrink-0 ${isFull ? 'text-red' : 'text-amber-deep'}`}
+        className={`shrink-0 ${isFull ? 'text-red-text' : 'text-amber-deep'}`}
       />
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3">
-          <span className={`font-medium ${isFull ? 'text-red' : 'text-ink'}`}>
+          <span className={`font-medium ${isFull ? 'text-red-text' : 'text-ink'}`}>
             {isFull
               ? fullLine
               : isCritical
@@ -113,10 +113,10 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = n
 
       <Link
         to={noCardTrial ? PAID_CHECKOUT_PATH : '/billing'}
-        className={`shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
           isFull
-            ? 'bg-red text-paper hover:bg-red/90'
-            : 'bg-amber text-ink hover:bg-amber/90'
+            ? 'bg-red-fill text-on-red hover:brightness-95'
+            : 'bg-amber text-on-amber hover:brightness-95 active:brightness-90'
         }`}
       >
         {cardTrial || cancelledTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : storagePlan ? 'Plan and billing' : 'Upgrade'}

@@ -94,7 +94,7 @@ export function PlanComparisonTable({
                 const val = f[p] === ADDON_PRICE ? addonPrice : f[p]
                 return (
                   <td key={p} className={`text-center py-2.5 px-3 text-xs ${p === currentPlan ? 'bg-amber-bg/20' : ''}`}>
-                    {val === true ? <Icon name="check" size={14} className="text-green mx-auto" /> :
+                    {val === true ? <Icon name="check" size={14} className="text-green-text mx-auto" /> :
                      val === false ? <span className="text-ink-4">-</span> :
                      <span className="font-mono text-ink">{val}</span>}
                   </td>

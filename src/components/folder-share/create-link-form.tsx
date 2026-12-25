@@ -174,7 +174,7 @@ export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: Cr
       </label>
       {error && (
         // The upgrade notice is a fact about the folder, not a failed action.
-        <p role="alert" className={`mt-2 text-xs ${error === FOLDER_NEEDS_UPGRADE ? 'text-ink-2' : 'text-red'}`}>
+        <p role="alert" className={`mt-2 text-xs ${error === FOLDER_NEEDS_UPGRADE ? 'text-ink-2' : 'text-red-text'}`}>
           {error}
         </p>
       )}
