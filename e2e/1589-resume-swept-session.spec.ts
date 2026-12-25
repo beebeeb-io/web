@@ -264,8 +264,10 @@ test('a paused upload whose RE-INITED session is also swept surfaces a typed err
   // Bounded to ONE re-init, no retry loop.
   const inits = seen.filter((r) => r.method === 'POST' && r.url.includes('/api/v1/uploads/init'))
   expect(inits.length).toBe(3) // tab 1's original, the resume, and exactly ONE re-init
+  // Only the mock calls the resume's session gone. The server still has it and refuses the re-init, so nothing more is sent.
+  expect(inits.at(-1)?.status).toBe(409)
   const chunkPuts = seen.filter((r) => r.method === 'PUT' && /\/api\/v1\/uploads\/[^/]+\/chunks\//.test(r.url))
-  expect(chunkPuts.length).toBe(2) // one PUT per session, no retry on 404
+  expect(chunkPuts.length).toBe(1)
   console.log(`[1589 double-sweep] inits=${inits.length} chunkPUTs=${chunkPuts.length} statuses=${JSON.stringify(chunkPuts.map((r) => r.status))}`)
 
   // The dead entry is gone: a reload shows no banner and no stray card.
