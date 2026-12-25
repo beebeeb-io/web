@@ -6,8 +6,13 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
+import { preserveGlobals, setGlobal } from './helpers/scoped-global'
 import type { BulkDownloadPorts, ZipSink } from '../src/lib/bulk-download'
 import type { DriveFile } from '../src/lib/api'
+
+// Other files of the same run take the global navigator away.
+preserveGlobals('navigator')
+if (typeof navigator === 'undefined') setGlobal('navigator', {})
 
 function file(id: string, nameEncrypted: string, overrides: Partial<DriveFile> = {}): DriveFile {
   return {

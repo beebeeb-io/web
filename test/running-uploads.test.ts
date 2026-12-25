@@ -1,6 +1,11 @@
 /** An upload counts as running while some tab holds it, and as paused once nobody does. */
 import { afterEach, describe, expect, test } from 'bun:test'
+import { preserveGlobals, setGlobal } from './helpers/scoped-global'
 import { holdUpload, runningUploads } from '../src/lib/running-uploads'
+
+// Other files of the same run take the global navigator away.
+preserveGlobals('navigator')
+if (typeof navigator === 'undefined') setGlobal('navigator', {})
 
 const original = Object.getOwnPropertyDescriptor(navigator, 'locks')
 const setLocks = (value: unknown) => Object.defineProperty(navigator, 'locks', { value, configurable: true })
