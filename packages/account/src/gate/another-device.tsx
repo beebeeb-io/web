@@ -61,7 +61,7 @@ export function AnotherDeviceScreen({
           <Note kind="error">{endedText(ended, account.product.name)}</Note>
         </div>
       ) : shown ? (
-        <div className="flex flex-col items-center gap-3 mb-5">
+        <div className="flex flex-col items-center gap-3 mb-5 text-center">
           <img
             src={shown.qr}
             alt="QR code to scan from a signed-in device"

@@ -235,7 +235,7 @@ export function LockedScreen({
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">You are signed in as {profile.label}</h1>
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2 break-words">You are signed in as {profile.label}</h1>
       <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">Sign in again to open {account.product.name} in this browser.</p>
       {reason && (
         <div className="mb-4">
@@ -303,7 +303,7 @@ export function OtherAccountScreen({ account, profile }: { account: AccountClien
   return (
     <AuthLayout account={account}>
       <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">Another account is signed in</h1>
-      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6 break-words">
         {whoText} Sign out first to open {account.product.name} with your own account.
       </p>
       {error && (
