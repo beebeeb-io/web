@@ -11,7 +11,9 @@ import { movePhotoDates, startPhotoDatesMove, type PhotoDatesDeps } from '../src
 import type { RequestContentSource } from '../src/lib/request-row'
 import { preserveGlobals, setGlobal } from './helpers/scoped-global'
 
-preserveGlobals('localStorage')
+// Other files of the same run take the global navigator away.
+preserveGlobals('localStorage', 'navigator')
+if (typeof navigator === 'undefined') setGlobal('navigator', {})
 
 const KEY = new Uint8Array(32).fill(7)
 
