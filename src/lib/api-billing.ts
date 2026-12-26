@@ -162,10 +162,9 @@ interface RawVatPreview {
 
 /**
  * GET /api/v1/billing/vat-preview — the VAT-inclusive price for a plan/cycle as
- * the user picks country + customer type, BEFORE they commit. `country` + `type`
- * are passed explicitly, so this NEVER previews reverse_charge (that only applies
- * after a profile VIES pass); the conservative D5 default shows destination/home
- * VAT.
+ * the user picks country + customer type, BEFORE they commit. With `country` +
+ * `type` the server never previews reverse charge. Without them it uses the
+ * saved billing profile, including its checked VAT number.
  *
  * The server returns the VAT amount under `vat_cents`; we normalise it to
  * `vat_amount_cents` so the UI never reads an undefined key (which rendered the
@@ -174,16 +173,13 @@ interface RawVatPreview {
 export async function getVatPreview(params: {
   plan: string
   cycle: 'monthly' | 'yearly'
-  country: string
-  type: CustomerType
+  country?: string
+  type?: CustomerType
   quantity?: number
 }): Promise<VatPreview> {
-  const qs = new URLSearchParams({
-    plan: params.plan,
-    cycle: params.cycle,
-    country: params.country,
-    type: params.type,
-  })
+  const qs = new URLSearchParams({ plan: params.plan, cycle: params.cycle })
+  if (params.country) qs.set('country', params.country)
+  if (params.type) qs.set('type', params.type)
   if (params.quantity != null) qs.set('quantity', String(params.quantity))
   const raw = await request<RawVatPreview>(`/api/v1/billing/vat-preview?${qs.toString()}`)
   return {

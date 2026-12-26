@@ -11,6 +11,7 @@
  * Must not: render, or redefine the state and math the data hook owns.
  */
 
+import { useState } from 'react'
 import {
   cancelDowngrade,
   updatePaymentMethod,
@@ -33,6 +34,7 @@ import {
 } from '../../lib/checkout-same-plan'
 import { mustReactivateFirst } from '../../lib/pricing-action'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
+import { isTrialCapped } from '../../lib/trial-limits-copy'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
 import {
@@ -67,6 +69,7 @@ export function useBillingActions(data: BillingData) {
     setView,
     refreshPlanDetails,
     sub,
+    plans,
     setUpgradeOpen,
     setUpgradePlan,
     setUpgradeCycle,
@@ -97,6 +100,9 @@ export function useBillingActions(data: BillingData) {
     purchase,
     cycleSwitch,
   } = data
+
+  /** The billing-details dialog for "Add payment method" during a free period. */
+  const [convertOpen, setConvertOpen] = useState(false)
 
   const {
     payNowState,
@@ -598,14 +604,60 @@ export function useBillingActions(data: BillingData) {
   }
 
   /**
-   * Convert an active trial to a paid subscription (task 0905, UNIT B). REUSES
-   * the 0865 redirect + poll-confirmed return machine: stamp the pending-checkout
-   * marker, then redirect to the Mollie hosted checkout the server returns. The
-   * two typed 409s route the user: a lapsed trial → normal upgrade picker; an
-   * already-converted trial → billing management (this page, refreshed).
+   * The subscription's own plan and cycle for the checkout dialog: the catalogue price the
+   * pricing page shows, from the API plans with the plan table as fallback. Null when the
+   * subscription has no plan to convert.
    */
-  async function handleConvertTrial() {
+  function convertDetails(): { planId: string; planName: string; cycle: 'monthly' | 'yearly'; price: number } | null {
+    if (!sub?.plan) return null
+    const cycle = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
+    const fromApi = plans?.find((plan) => plan.id === sub.plan)
+    const known = planMeta[sub.plan]
+    const price = cycle === 'yearly'
+      ? fromApi?.price_yearly_eur ?? known?.priceYearly ?? 0
+      : fromApi?.price_eur ?? known?.priceMonthly ?? 0
+    return { planId: sub.plan, planName: fromApi?.name ?? known?.label ?? sub.plan, cycle, price }
+  }
+
+  /** The dialog's props while it is open; null otherwise. */
+  const convertDialog = convertOpen ? convertDetails() : null
+
+  /**
+   * Convert an active trial or gift to a paid subscription (task 0905, UNIT B). A plan that
+   * costs something first asks for the billing details in the checkout dialog; a plan that
+   * costs nothing now activates directly.
+   */
+  function handleConvertTrial() {
     if (!mayBuy()) return
+    const details = convertDetails()
+    // A trial without a card is refused by the server (409): ask it at once, never after a filled-in form.
+    if (!details || details.price <= 0 || isTrialCapped(sub)) {
+      // No dialog to show an error under: report it the way this button always did.
+      startConvertTrial().catch((err: unknown) => {
+        showToast({
+          icon: 'x',
+          title: 'Could not add a payment method',
+          description: userFriendlyError(err),
+          danger: true,
+        })
+      })
+      return
+    }
+    setConvertOpen(true)
+  }
+
+  /**
+   * REUSES the 0865 redirect + poll-confirmed return machine: stamp the pending-checkout
+   * marker, then redirect to the Mollie hosted checkout the server returns. The two typed
+   * 409s route the user: a lapsed trial → normal upgrade picker; an already-converted trial
+   * → billing management (this page, refreshed). Any other answer is thrown back to the
+   * checkout dialog, which shows it under the form.
+   */
+  async function startConvertTrial() {
+    if (!mayBuy()) {
+      setConvertOpen(false)
+      return
+    }
     setConvertLoading(true)
     try {
       const res = await convertTrial()
@@ -619,6 +671,7 @@ export function useBillingActions(data: BillingData) {
         })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
         await loadData()
+        setConvertOpen(false)
         setConvertLoading(false)
         return
       }
@@ -639,6 +692,7 @@ export function useBillingActions(data: BillingData) {
           description: trialBillingRefusalCopy(err) ?? 'Choose a plan and pay at checkout.',
         })
         setView('change')
+        setConvertOpen(false)
         setConvertLoading(false)
         return
       }
@@ -649,6 +703,7 @@ export function useBillingActions(data: BillingData) {
           description: 'Choose a plan to keep your extra storage.',
         })
         setView('change')
+        setConvertOpen(false)
         await loadData()
         setConvertLoading(false)
         return
@@ -660,20 +715,18 @@ export function useBillingActions(data: BillingData) {
           description: 'Your trial has already been converted.',
         })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        setConvertOpen(false)
         await loadData()
         setConvertLoading(false)
         return
       }
-      // Task 1517 — see the matching comment in handleStartTrial: never show
-      // a raw error body in a toast.
-      showToast({
-        icon: 'x',
-        title: 'Could not add a payment method',
-        description: userFriendlyError(err),
-        danger: true,
-      })
+      // Shown under the billing-details form (BillingInfoStep) via userFriendlyError.
       setConvertLoading(false)
+      throw err
     }
+  }
+  function closeConvertDialog() {
+    setConvertOpen(false)
   }
   return {
     openUpgrade,
@@ -714,6 +767,10 @@ export function useBillingActions(data: BillingData) {
     resumeReactivates,
     handleStartTrial,
     handleConvertTrial,
+    startConvertTrial,
+    convertOpen,
+    convertDialog,
+    closeConvertDialog,
     payNowState,
     payNowReturn,
     payOverdueReturn,

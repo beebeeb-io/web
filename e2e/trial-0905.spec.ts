@@ -13,9 +13,9 @@
  *   2. Trialing banner: GET /billing/subscription → {status:'trialing',
  *      trial_ends_at:<10 days out>} renders "N days left in your free trial" with
  *      an "Add payment method" convert CTA.
- *   3. Convert redirect: clicking the convert CTA issues POST /billing/trial/
- *      convert and redirects to the mocked Mollie hosted-checkout URL — REUSING
- *      the 0865 redirect plumbing (and stamping bb_pending_checkout).
+ *   3. Convert: clicking the convert CTA opens the checkout dialog; once the billing
+ *      details are saved it issues POST /billing/trial/convert and redirects to the
+ *      mocked Mollie hosted-checkout URL (and stamps bb_pending_checkout).
  *
  * Run: bunx playwright test --config=e2e/trial-0905.config.ts
  */
@@ -244,6 +244,9 @@ function installMocks(page: Page, opts: { sub: unknown }) {
 
     // ── billing ──
     if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
+    if (url.includes('/billing/vat-preview')) {
+      return json(route, { net_cents: 826, vat_rate_bps: 2100, vat_cents: 173, gross_cents: 999, treatment: 'domestic' })
+    }
     if (url.includes('/billing/subscription')) return json(route, opts.sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })
@@ -323,26 +326,24 @@ test.describe('0905 14-day free trial — web UI (UNIT C)', () => {
     await page.screenshot({ path: 'e2e/screenshots/0905-gate2-trialing-banner.png', fullPage: true })
   })
 
-  test('GATE 3 — convert click POSTs /trial/convert and redirects to the Mollie URL', async ({ page }) => {
+  test('GATE 3 — convert asks for the billing details, then POSTs /trial/convert and redirects to the Mollie URL', async ({ page }) => {
     const counters = await installMocks(page, { sub: trialingSub() })
     await bootBilling(page, '/settings/billing')
-    // Task 1449: this copy renders on BOTH surfaces (see GATE 2's comment
-    // above) — the billing-page h2 AND the global TrialBanner span
-    // (src/components/trial-banner.tsx:137-138, fed by useDriveData(), a
-    // SEPARATE fetch from billing.tsx's own `sub` state). Whichever
-    // consumer's fetch resolves first decides whether one or both are
-    // mounted at any given instant — a real race (same defect class as task
-    // 1441's triple-fetcher root cause). Missing `.first()` here threw a
-    // strict-mode violation whenever both were mounted simultaneously
-    // (reproduced: 1 of 5 harness runs — "strict mode violation: resolved to
-    // 2 elements"). `.first()` matches the pattern GATE 2 already uses.
-    await expect(page.getByText(/days left in your free trial/i).first()).toBeVisible({ timeout: 15_000 })
-
-    // Click the convert CTA. The handler stamps bb_pending_checkout (0865 reuse)
-    // then sets window.location.href to the mocked Mollie URL — assert the nav.
-    await page.getByRole('button', { name: /Add payment method/i }).first().click()
+    // The heading is on the Billing page itself: the page remounts its layout when it finishes loading, so wait for it before the click.
+    await expect(page.getByRole('heading', { name: /days left in your free trial/i })).toBeVisible({ timeout: 15_000 })
+    // The button opens the dialog: billing details first, only then the convert call and the redirect.
+    await page.getByRole('button', { name: /Add payment method/i }).last().click()
+    const dialog = page.getByTestId('checkout-dialog')
+    await expect(dialog.getByTestId('billing-info-step')).toBeVisible({ timeout: 15_000 })
+    expect(counters.convertPosts).toBe(0)
+    await dialog.getByLabel('Full name').fill('Test Trial')
+    await dialog.getByTestId('billing-country').selectOption('NL')
+    await dialog.getByLabel('Street and house number').fill('Hoofdstraat 1')
+    await dialog.getByLabel('Postal code').fill('6602 AB')
+    await dialog.getByLabel('City').fill('Wijchen')
+    await dialog.getByTestId('billing-continue').click()
     await page.waitForURL(/mollie\.com\/checkout\/trial-convert-mock/, { timeout: 15_000 })
-    expect(counters.convertPosts).toBeGreaterThanOrEqual(1)
+    expect(counters.convertPosts).toBe(1)
     await page.screenshot({ path: 'e2e/screenshots/0905-gate3-convert-redirect.png', fullPage: true })
   })
   // Flow-money #5 (P2): a no-card trial will not renew — it drops to Free on

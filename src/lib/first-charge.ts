@@ -53,3 +53,8 @@ export function cancelOutcome(sub: FirstChargeFields | null | undefined, now: nu
   }
   return 'at_period_end'
 }
+
+/** The day of the first charge as a label ("24 Jan 2027"). Mollie is given the UTC date of the end of the free period, so that day is shown and not the viewer's local one. */
+export function firstChargeDayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+}

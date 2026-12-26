@@ -1,13 +1,15 @@
 /**
  * The last step before the payment page when somebody buys outside the billing page (pricing, the
- * storage prompt): the same billing details step the upgrade dialog and /choose-plan use, with
- * what is charged and when. It never talks to the checkout itself; `start` does.
+ * storage prompt), and when somebody adds a payment method during a free trial or free period (the
+ * trial banner and the Billing page): the same billing details step the upgrade dialog and
+ * /choose-plan use, with what is charged and when. It never talks to the checkout itself; `start`
+ * does.
  */
 import { useRef } from 'react'
 import { Icon, type Subscription } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { formatEuros } from '../lib/billing/money'
-import { formatDocumentDate } from '../lib/format'
+import { firstChargeDayLabel } from '../lib/first-charge'
 import { firstChargeAfterTrial, replacesPaidPlan } from '../lib/pricing-action'
 import { BillingInfoStep } from './billing/BillingInfoStep'
 
@@ -22,6 +24,8 @@ interface CheckoutDialogProps {
   subscription: Subscription | null
   /** What an applied promo code does to the price, in the server's words. */
   promoSchedule?: string
+  /** A payment method for the free period that runs now: its storage is not limited, so nothing starts later. */
+  addsPaymentMethod?: boolean
   onClose: () => void
   /** Runs once the billing details are saved. What it throws is shown under the form. */
   start: () => Promise<void>
@@ -35,6 +39,7 @@ export function CheckoutDialog({
   price,
   subscription,
   promoSchedule,
+  addsPaymentMethod = false,
   onClose,
   start,
 }: CheckoutDialogProps) {
@@ -52,10 +57,11 @@ export function CheckoutDialog({
   }
   const unit = cycle === 'yearly' ? 'year' : 'month'
   const trialEnd = firstChargeAfterTrial(subscription)
+  const period = addsPaymentMethod ? 'free period' : 'trial'
   const note = [
     promoSchedule ? `With your code: ${promoSchedule.replace(/\.$/, '')}.` : '',
     trialEnd
-      ? `First charged on ${formatDocumentDate(trialEnd)}, when your trial ends, then every ${unit} until you cancel. Your full storage starts with that first payment.`
+      ? `First charged on ${firstChargeDayLabel(trialEnd)}, when your ${period} ends, then every ${unit} until you cancel.${addsPaymentMethod ? '' : ' Your full storage starts with that first payment.'}`
       : `Charged today, then every ${unit} until you cancel.`,
     !trialEnd && replacesPaidPlan(subscription)
       ? 'A new period starts today. Time left on your current plan is not credited.'
@@ -99,7 +105,7 @@ export function CheckoutDialog({
             summaryNote={note}
             footnote={
               trialEnd
-                ? 'Next: confirm your card at Mollie. Nothing is charged today. Paying with iDEAL is possible when your trial has ended.'
+                ? `Next: confirm your card at Mollie. Nothing is charged today. Paying with iDEAL is possible when your ${period} has ended.`
                 : 'Next: choose your payment method at Mollie.'
             }
           />
