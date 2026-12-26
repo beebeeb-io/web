@@ -1,9 +1,11 @@
 // The screens of the gate: the sign-in screen, the locked one, and the one for another account that is signed in.
 import { useCallback, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ApiError, BBButton, BBLogo, Icon } from '@beebeeb/shared'
+import { ApiError, BBButton, BBProductLockup, Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
+import { BBAuthFrame } from '@beebeeb/shared/design'
 import { Note } from '../pages/parts'
+import type { ProductFact } from '../product'
 import type { AccountClient, AccountProfile, SignedOutNotice, SignInEnd } from '../types'
 
 /** The words on the right of the sign-in screen, in the order of the cards of Drive. */
@@ -55,37 +57,36 @@ export function noticeText(notice: SignedOutNotice, productName: string): string
   }
 }
 
-/** The two columns of the sign-in screens: the mark and the content on the left, the app's facts on the right. */
+/** The card of the sign-in screens under the mark of the app, with the app's facts beside it when it has them. */
 export function AuthLayout({ account, children }: { account: AccountClient; children: ReactNode }) {
   const facts = account.product.facts ?? []
   return (
-    <div className="min-h-screen bg-paper flex items-center justify-center px-4 py-10">
-      <div className={`w-full max-w-[60rem] grid gap-10 ${facts.length > 0 ? 'md:grid-cols-2' : ''} items-center`}>
-        <div className="max-w-[26rem] w-full mx-auto">
-          <div className="flex items-center gap-2.5 mb-10">
-            <BBLogo size={22} />
+    <BBAuthFrame
+      header={<BBProductLockup product={account.product.icon} size={28} />}
+      aside={facts.length > 0 ? <Facts facts={facts} /> : undefined}
+    >
+      {children}
+    </BBAuthFrame>
+  )
+}
+
+function Facts({ facts }: { facts: readonly ProductFact[] }) {
+  return (
+    <div className="flex flex-col items-stretch gap-2 max-w-[22rem] w-full mx-auto" aria-hidden="true">
+      {facts.map((fact, i) => (
+        <div key={fact.title} className="flex flex-col items-center gap-2">
+          <div className="w-full flex items-start gap-3.5 rounded-xl border border-line bg-paper shadow-2 px-4 py-4">
+            <span className="w-10 h-10 rounded-lg bg-paper-2 flex items-center justify-center text-ink-2 shrink-0">
+              <Icon name={FACT_ICONS[i % FACT_ICONS.length]} size={18} />
+            </span>
+            <div>
+              <div className="text-[15px] font-semibold text-ink">{fact.title}</div>
+              {fact.text && <div className="text-[13px] text-ink-3 leading-snug">{fact.text}</div>}
+            </div>
           </div>
-          {children}
+          {i < facts.length - 1 && <Icon name="chevron-down" size={14} className="text-ink-3" />}
         </div>
-        {facts.length > 0 && (
-          <div className="hidden md:flex flex-col items-stretch gap-2 max-w-[22rem] w-full mx-auto" aria-hidden="true">
-            {facts.map((fact, i) => (
-              <div key={fact.title} className="flex flex-col items-center gap-2">
-                <div className="w-full flex items-start gap-3.5 rounded-xl border border-line bg-paper shadow-2 px-4 py-4">
-                  <span className="w-10 h-10 rounded-lg bg-paper-2 flex items-center justify-center text-ink-2 shrink-0">
-                    <Icon name={FACT_ICONS[i % FACT_ICONS.length]} size={18} />
-                  </span>
-                  <div>
-                    <div className="text-[15px] font-semibold text-ink">{fact.title}</div>
-                    {fact.text && <div className="text-[13px] text-ink-3 leading-snug">{fact.text}</div>}
-                  </div>
-                </div>
-                {i < facts.length - 1 && <Icon name="chevron-down" size={14} className="text-ink-3" />}
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+      ))}
     </div>
   )
 }
@@ -109,8 +110,8 @@ export function AfterSignInFailedScreen({ account, onRetry }: { account: Account
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">Something went wrong</h1>
-      <p className="text-[15px] text-ink-2 mb-7">
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">Something went wrong</h1>
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">
         Your account is signed in, but {account.product.name} could not open yet. Try again.
       </p>
       {error && (
@@ -175,8 +176,8 @@ export function SignInScreen({
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[34px] leading-tight font-semibold text-ink mb-2">Sign in</h1>
-      <p className="text-[15px] text-ink-2 mb-7">{product.welcomeText}</p>
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">Sign in</h1>
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">{product.welcomeText}</p>
       {sentence && (
         <div className="mb-4">
           <Note>{sentence}</Note>
@@ -234,8 +235,8 @@ export function LockedScreen({
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">You are signed in as {profile.label}</h1>
-      <p className="text-[15px] text-ink-2 mb-7">Sign in again to open {account.product.name} in this browser.</p>
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">You are signed in as {profile.label}</h1>
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">Sign in again to open {account.product.name} in this browser.</p>
       {reason && (
         <div className="mb-4">
           <Note kind="error">{endedText(reason, account.product.name)}</Note>
@@ -301,8 +302,8 @@ export function OtherAccountScreen({ account, profile }: { account: AccountClien
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">Another account is signed in</h1>
-      <p className="text-[15px] text-ink-2 mb-7">
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">Another account is signed in</h1>
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">
         {whoText} Sign out first to open {account.product.name} with your own account.
       </p>
       {error && (

@@ -5,6 +5,7 @@
 // import that stylesheet so the `bg-amber`, `text-ink`, `rounded-md`, etc.
 // utilities resolve correctly.
 
+export { BBAuthFrame } from './bb-auth-frame'
 export { BBButton } from './bb-button'
 export { BBChip } from './bb-chip'
 export { BBCheckbox } from './bb-checkbox'

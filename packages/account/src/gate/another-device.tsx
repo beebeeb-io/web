@@ -52,8 +52,8 @@ export function AnotherDeviceScreen({
 
   return (
     <AuthLayout account={account}>
-      <h1 className="text-[28px] leading-tight font-semibold text-ink mb-2">Sign in with another device</h1>
-      <p className="text-[14px] text-ink-2 mb-5">
+      <h1 className="text-[24px] leading-tight font-semibold tracking-tight text-ink mb-2">Sign in with another device</h1>
+      <p className="text-[14.5px] leading-relaxed text-ink-2 mb-6">
         Open Beebeeb on a device that is signed in, choose Sign in a new device, and scan this code or type it.
       </p>
       {ended ? (
