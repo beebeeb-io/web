@@ -30,7 +30,7 @@ export function Row({ label, hint, danger, children }: { label: string; hint?: R
   return (
     <div className="grid grid-cols-1 md:grid-cols-[240px_1fr] gap-1 md:gap-5 px-4 md:px-7 py-4 border-b border-line">
       <div>
-        <div className={`text-[13px] font-medium ${danger ? 'text-red' : 'text-ink'}`}>{label}</div>
+        <div className={`text-[13px] font-medium ${danger ? 'text-red-text' : 'text-ink'}`}>{label}</div>
         {hint && <div className="text-[11px] text-ink-3 mt-0.5 leading-relaxed">{hint}</div>}
       </div>
       <div className="min-w-0">{children}</div>
@@ -46,8 +46,8 @@ export function LinkRow({ icon, label, value, danger, onClick, away }: { icon: I
       onClick={onClick}
       className="w-full flex items-center gap-3 px-4 md:px-7 py-3.5 border-b border-line text-left cursor-pointer hover:bg-paper-2 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-deep"
     >
-      <Icon name={icon} size={15} className={danger ? 'text-red' : 'text-ink-3'} />
-      <span className={`flex-1 min-w-0 truncate text-[13px] font-medium ${danger ? 'text-red' : 'text-ink'}`}>{label}</span>
+      <Icon name={icon} size={15} className={danger ? 'text-red-text' : 'text-ink-3'} />
+      <span className={`flex-1 min-w-0 truncate text-[13px] font-medium ${danger ? 'text-red-text' : 'text-ink'}`}>{label}</span>
       {value && <span className="shrink-0 max-w-[50%] truncate text-[12px] text-ink-3">{value}</span>}
       <Icon name={away ? 'link' : 'chevron-right'} size={12} className="text-ink-3 shrink-0" />
     </button>
@@ -57,7 +57,7 @@ export function LinkRow({ icon, label, value, danger, onClick, away }: { icon: I
 /** One sentence in a box: something to know, or what went wrong. */
 export function Note({ kind = 'info', children }: { kind?: 'info' | 'error'; children: ReactNode }) {
   return kind === 'error' ? (
-    <div role="alert" className="px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-[12.5px] text-red leading-relaxed">{children}</div>
+    <div role="alert" className="px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-[12.5px] text-red-text leading-relaxed">{children}</div>
   ) : (
     <div className="px-3.5 py-3 rounded-md bg-paper-2 border border-line text-[12.5px] text-ink-2 leading-relaxed">{children}</div>
   )

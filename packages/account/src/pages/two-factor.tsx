@@ -263,7 +263,7 @@ export function TwoFactorPage({ account, onPage }: PageProps) {
             )}
             <div className="flex flex-col gap-2">
               <CodeInput value={code} onChange={setCode} label="6-digit code" />
-              {error && <p role="alert" className="text-xs text-red">{error}</p>}
+              {error && <p role="alert" className="text-xs text-red-text">{error}</p>}
             </div>
             <div className="flex gap-2">
               <BBButton type="button" size="sm" variant="amber" onClick={() => void enable()} disabled={code.length < 6 || busy}>
@@ -295,7 +295,7 @@ export function TwoFactorPage({ account, onPage }: PageProps) {
               <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
                 <p className="text-[12.5px] text-ink-2">Type the current code from your authenticator app to turn two-factor authentication off.</p>
                 <CodeInput value={code} onChange={setCode} label="6-digit code" />
-                {error && <p role="alert" className="text-xs text-red">{error}</p>}
+                {error && <p role="alert" className="text-xs text-red-text">{error}</p>}
                 <div className="flex gap-2">
                   <BBButton type="button" size="sm" variant="danger" onClick={() => void disable()} disabled={code.length < 6 || busy}>
                     {busy ? 'Turning off…' : 'Turn off two-factor'}
@@ -310,7 +310,7 @@ export function TwoFactorPage({ account, onPage }: PageProps) {
                   Type the current code from your app to set it up again. This replaces your secret and backup codes. Confirm your password instead if you can't use the app.
                 </p>
                 <CodeInput value={code} onChange={setCode} label="6-digit code" />
-                {error && <p role="alert" className="text-xs text-red">{error}</p>}
+                {error && <p role="alert" className="text-xs text-red-text">{error}</p>}
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <button
                     type="button"
@@ -333,7 +333,7 @@ export function TwoFactorPage({ account, onPage }: PageProps) {
               <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
                 <p className="text-[12.5px] text-ink-2">Type the current code from your app to make 8 new backup codes. The old ones stop working.</p>
                 <CodeInput value={code} onChange={setCode} label="6-digit code" />
-                {error && <p role="alert" className="text-xs text-red">{error}</p>}
+                {error && <p role="alert" className="text-xs text-red-text">{error}</p>}
                 <div className="flex gap-2">
                   <BBButton type="button" size="sm" variant="amber" onClick={() => void makeNewCodes()} disabled={code.length < 6 || busy}>
                     {busy ? 'Working…' : 'Make new codes'}
@@ -353,7 +353,7 @@ export function TwoFactorPage({ account, onPage }: PageProps) {
                 {busy ? 'Starting…' : 'Turn on'}
               </BBButton>
             </div>
-            {error && <p role="alert" className="text-xs text-red">{error}</p>}
+            {error && <p role="alert" className="text-xs text-red-text">{error}</p>}
           </div>
         </Row>
       )}

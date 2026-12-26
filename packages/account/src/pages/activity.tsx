@@ -274,7 +274,7 @@ export function RecentActivity({ account }: PageProps) {
                 {tracking.tracking_opted_in ? 'On. This page shows sign-ins and activity.' : 'Off. This page shows no sign-ins or activity.'}
               </span>
             </div>
-            {trackingError !== null && <p role="alert" className="text-xs text-red">{trackingError}</p>}
+            {trackingError !== null && <p role="alert" className="text-xs text-red-text">{trackingError}</p>}
             <p className="text-[11px] text-ink-4 leading-relaxed">
               When on, this page shows which devices signed in and what was done with files, never file contents. Turning it off erases
               the list of sign-ins; the security log we keep for your account stays.

@@ -93,8 +93,8 @@ export function AppLockPage({ account, onPage }: PageProps) {
             </select>
             {saving !== null && <span className="text-[12px] text-ink-3">Saving…</span>}
           </div>
-          {stayNotice !== null && stayNotice.kind === 'ok' && <p className="text-[12px] text-green">{stayNotice.text}</p>}
-          {stayNotice !== null && stayNotice.kind === 'error' && <p role="alert" className="text-xs text-red">{stayNotice.text}</p>}
+          {stayNotice !== null && stayNotice.kind === 'ok' && <p className="text-[12px] text-green-text">{stayNotice.text}</p>}
+          {stayNotice !== null && stayNotice.kind === 'error' && <p role="alert" className="text-xs text-red-text">{stayNotice.text}</p>}
         </div>
       </Row>
       <Row
@@ -110,7 +110,7 @@ export function AppLockPage({ account, onPage }: PageProps) {
           >
             {locking ? 'Locking…' : 'Lock now'}
           </BBButton>
-          {lockError !== null && <p role="alert" className="text-xs text-red">{lockError}</p>}
+          {lockError !== null && <p role="alert" className="text-xs text-red-text">{lockError}</p>}
         </div>
       </Row>
     </>

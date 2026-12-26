@@ -126,7 +126,7 @@ function PasskeyItem({ account, passkey, onChanged }: { account: AccountClient; 
           </div>
         </div>
       )}
-      {!renaming && error && <p role="alert" className="text-xs text-red">{error}</p>}
+      {!renaming && error && <p role="alert" className="text-xs text-red-text">{error}</p>}
     </div>
   )
 }

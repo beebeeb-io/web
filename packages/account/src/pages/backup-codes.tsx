@@ -59,7 +59,7 @@ export function BackupCodes({ codes, onSaved, onDone }: { codes: string[]; onSav
           </BBButton>
         </div>
       </div>
-      {copied && <p className="text-[11px] text-green">Copied to the clipboard. Paste them where you keep them, then copy something else.</p>}
+      {copied && <p className="text-[11px] text-green-text">Copied to the clipboard. Paste them where you keep them, then copy something else.</p>}
       {copyError && <Note kind="error">Could not copy. Select the codes and copy them by hand, or download them.</Note>}
       <div>
         <BBButton type="button" size="sm" variant="amber" onClick={onDone}>I've saved these codes</BBButton>

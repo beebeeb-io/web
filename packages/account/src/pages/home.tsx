@@ -96,7 +96,7 @@ export function HomePage({ account, onPage }: PageProps) {
               </span>
               <BBButton type="button" size="sm" variant="ghost" onClick={startEdit}>Edit</BBButton>
             </div>
-            {saved && <p className="text-[11px] text-green">Name saved.</p>}
+            {saved && <p className="text-[11px] text-green-text">Name saved.</p>}
           </div>
         )}
       </Row>

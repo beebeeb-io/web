@@ -115,7 +115,7 @@ export function actionMeta(type: string): ActionMeta {
     case 'user.password_reset_completed':
       return { label: 'Password reset', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'auth.2fa.enabled':
-      return { label: 'Two-factor on', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+      return { label: 'Two-factor on', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
     case 'auth.2fa.disabled':
       return { label: 'Two-factor off', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'auth.2fa.recovered':
@@ -123,7 +123,7 @@ export function actionMeta(type: string): ActionMeta {
     case 'auth.2fa.backup_codes_regenerated':
       return { label: 'New backup codes', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'account.passkey_added':
-      return { label: 'Passkey added', icon: 'key', badgeClass: 'bg-green/10 text-green' }
+      return { label: 'Passkey added', icon: 'key', badgeClass: 'bg-green/10 text-green-text' }
     case 'account.passkey_renamed':
       return { label: 'Passkey renamed', icon: 'key', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'account.passkey_removed':
@@ -137,29 +137,29 @@ export function actionMeta(type: string): ActionMeta {
     case 'account.recovery_pdf_download':
       return { label: 'Recovery phrase downloaded', icon: 'download', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'account.phrase_verified':
-      return { label: 'Recovery phrase verified', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+      return { label: 'Recovery phrase verified', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
     case 'share.create':
       return { label: 'Share link created', icon: 'link', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'share.revoke':
       return { label: 'Share link revoked', icon: 'link', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'account.frozen':
-      return { label: 'Account frozen', icon: 'lock', badgeClass: 'bg-red/10 text-red' }
+      return { label: 'Account frozen', icon: 'lock', badgeClass: 'bg-red/10 text-red-text' }
     case 'account.unfrozen':
-      return { label: 'Account unfrozen', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+      return { label: 'Account unfrozen', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
     case 'account.delete_requested':
-      return { label: 'Deletion requested', icon: 'trash', badgeClass: 'bg-red/10 text-red' }
+      return { label: 'Deletion requested', icon: 'trash', badgeClass: 'bg-red/10 text-red-text' }
     case 'account.delete_confirmed':
-      return { label: 'Deletion scheduled', icon: 'trash', badgeClass: 'bg-red/10 text-red' }
+      return { label: 'Deletion scheduled', icon: 'trash', badgeClass: 'bg-red/10 text-red-text' }
     case 'account.delete_cancelled':
-      return { label: 'Deletion stopped', icon: 'shield', badgeClass: 'bg-green/10 text-green' }
+      return { label: 'Deletion stopped', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
     case 'admin.user.impersonation_start':
     case 'admin.user.impersonation_session_created':
-      return { label: 'Admin access', icon: 'eye', badgeClass: 'bg-red/10 text-red' }
+      return { label: 'Admin access', icon: 'eye', badgeClass: 'bg-red/10 text-red-text' }
     case 'file.create':
       return { label: 'Folder created', icon: 'folder', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'file.upload':
     case 'file.uploaded':
-      return { label: 'Upload', icon: 'upload', badgeClass: 'bg-green/10 text-green border border-green/20' }
+      return { label: 'Upload', icon: 'upload', badgeClass: 'bg-green/10 text-green-text border border-green/20' }
     case 'file.downloaded':
       return { label: 'Download', icon: 'download', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     case 'file.rename':
@@ -168,11 +168,11 @@ export function actionMeta(type: string): ActionMeta {
     case 'file.trash.bulk':
       return { label: 'Moved to trash', icon: 'trash', badgeClass: 'bg-amber-bg text-amber-deep border border-amber-deep/20' }
     case 'file.restore':
-      return { label: 'Restored', icon: 'file', badgeClass: 'bg-green/10 text-green border border-green/20' }
+      return { label: 'Restored', icon: 'file', badgeClass: 'bg-green/10 text-green-text border border-green/20' }
     case 'file.delete':
     case 'file.permanent_delete':
     case 'file.permanent_delete.bulk':
-      return { label: 'Deleted', icon: 'trash', badgeClass: 'bg-red/10 text-red border border-red/20' }
+      return { label: 'Deleted', icon: 'trash', badgeClass: 'bg-red/10 text-red-text border border-red/20' }
     case 'file.conflict_created':
       return { label: 'Conflict copy', icon: 'copy', badgeClass: 'bg-paper-2 text-ink-2 border border-line' }
     default:
