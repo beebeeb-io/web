@@ -112,6 +112,8 @@ export function BillingInfoStep({
   const [preview, setPreview] = useState<VatPreview | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [vies, setVies] = useState<ViesState>({ kind: 'idle' })
+  /** The customer type, country and VAT number the server holds as verified, as one key; null when there is none. */
+  const [verifiedKey, setVerifiedKey] = useState<string | null>(null)
 
   // Prefill from any saved profile.
   useEffect(() => {
@@ -129,6 +131,7 @@ export function BillingInfoStep({
         setCompanyName(p.company_name ?? '')
         setVatNumber(p.vat_number ?? '')
         setRegNumber(p.company_registration_number ?? '')
+        if (p.vat_validated === 'valid') setVerifiedKey(`${p.customer_type}|${p.billing_country}|${p.vat_number ?? ''}`)
         if (p.company_registration_type) {
           setRegType(p.company_registration_type)
           setRegTypeTouched(true)
@@ -144,6 +147,21 @@ export function BillingInfoStep({
     }
   }, [])
 
+  // False once the person closed the dialog or went back.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
+  const isB2b = customerType === 'b2b'
+  const crossBorderB2b = isB2b && country !== '' && country !== 'NL' && isEuCountry(country)
+  const vatKey = `${customerType}|${country}|${vatNumber}`
+  /** The saved profile is exactly this one and its VAT number is verified: no VAT is charged. */
+  const reverseCharge = crossBorderB2b && verifiedKey === vatKey
+
   // Live VAT preview — re-fetch when country, customer type, plan, or cycle
   // change. Debounced so dragging through the country list doesn't spam the API.
   const previewSeq = useRef(0)
@@ -157,12 +175,9 @@ export function BillingInfoStep({
     const t = setTimeout(() => {
       void (async () => {
         try {
-          const result = await getVatPreview({
-            plan: planId,
-            cycle,
-            country,
-            type: customerType,
-          })
+          const result = await getVatPreview(
+            reverseCharge ? { plan: planId, cycle } : { plan: planId, cycle, country, type: customerType },
+          )
           if (previewSeq.current === seq) setPreview(result)
         } catch {
           if (previewSeq.current === seq) setPreview(null)
@@ -172,7 +187,7 @@ export function BillingInfoStep({
       })()
     }, 250)
     return () => clearTimeout(t)
-  }, [country, customerType, planId, cycle])
+  }, [country, customerType, planId, cycle, reverseCharge])
 
   // A change to any VAT-affecting field invalidates a prior VIES verdict.
   useEffect(() => {
@@ -187,9 +202,6 @@ export function BillingInfoStep({
       setRegType(defaultRegTypeForCountry(country))
     }
   }, [country, regTypeTouched])
-
-  const isB2b = customerType === 'b2b'
-  const crossBorderB2b = isB2b && country !== '' && country !== 'NL' && isEuCountry(country)
 
   const buildPayload = useCallback(
     (): BillingProfilePayload => ({
@@ -216,6 +228,7 @@ export function BillingInfoStep({
     if (!city.trim()) errs.city = 'Required.'
     if (!postal.trim()) errs.postal = 'Required.'
     if (isB2b && !companyName.trim()) errs.companyName = 'Required for business accounts.'
+    if (isB2b && !vatNumber.trim()) errs.vatNumber = 'Required for business accounts.'
     if (isB2b && !regType) errs.regType = 'Required.'
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
@@ -235,13 +248,15 @@ export function BillingInfoStep({
     try {
       const saved = await saveBillingProfile(buildPayload())
       setVies(viesStateFromVerdict(saved.vat_validated))
+      setVerifiedKey(saved.vat_validated === 'valid' ? vatKey : null)
     } catch {
       // The PUT itself failed (network / server error) — we could not reach VIES,
       // so fall back to the conservative local-VAT message.
       setVies({ kind: 'unreachable' })
+      setVerifiedKey(null)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [crossBorderB2b, vatNumber, buildPayload])
+  }, [crossBorderB2b, vatNumber, vatKey, buildPayload])
 
   async function handleProceed() {
     if (!validate()) return
@@ -249,6 +264,17 @@ export function BillingInfoStep({
     setError(null)
     try {
       const saved = await saveBillingProfile(buildPayload())
+      // Closed while the details were being saved: the person stopped, so nothing is started.
+      if (!mountedRef.current) return
+      if (reverseCharge && saved.vat_validated !== 'valid') {
+        // The number could not be verified again: VAT is charged after all, so show that total before going on.
+        const verdict = viesStateFromVerdict(saved.vat_validated)
+        setVies(verdict.kind === 'idle' ? { kind: 'unreachable' } : verdict)
+        setVerifiedKey(null)
+        setPreview(null)
+        setSubmitting(false)
+        return
+      }
       await onProceed(saved)
     } catch (err) {
       setError(userFriendlyError(err))
@@ -406,12 +432,13 @@ export function BillingInfoStep({
             hint={
               crossBorderB2b
                 ? 'EU businesses outside the Netherlands: we verify this with VIES for reverse charge.'
-                : 'Optional.'
+                : 'Required for business accounts.'
             }
             value={vatNumber}
             onChange={(e) => setVatNumber(e.target.value.toUpperCase())}
             onBlur={() => void handleVatBlur()}
             placeholder="NL123456789B01"
+            error={fieldErrors.vatNumber}
             data-testid="vat-number"
             trailing={
               vies.kind === 'checking' ? (
@@ -439,7 +466,7 @@ export function BillingInfoStep({
             <div className="flex items-start gap-2 text-[12px] text-red-text" data-testid="vies-invalid">
               <Icon name="x" size={14} className="shrink-0 mt-0.5" />
               <span>
-                This VAT number is not valid. Check it, or leave it blank to be charged local VAT.
+                This VAT number is not valid. Check it, or you are charged local VAT.
               </span>
             </div>
           )}

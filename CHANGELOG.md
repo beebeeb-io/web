@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   account has one). Nothing is deleted before that link is confirmed, and the person stays signed in.
 - Adding a passkey says before it is made that a copy of the master key, locked with that passkey, is stored on the
   server. While the server stores no copies for the account, none is made and the app does not promise one.
+- Adding a payment method during a free period asks for your billing details first and shows what is charged and when.
+- A business whose VAT number is checked sees the total without VAT before it pays. The form says that a business needs a VAT number.
 
 ### Removed
 - `design/hifi/`: a stale snapshot of UI mockups committed with the initial import (46 files). Its mockup

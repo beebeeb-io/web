@@ -36,6 +36,7 @@ export function useKeyboardShortcuts(actions: ShortcutActions) {
       const isInput =
         target.tagName === 'INPUT' ||
         target.tagName === 'TEXTAREA' ||
+        target.tagName === 'SELECT' ||
         target.isContentEditable
 
       // Escape always works (closes modals)
@@ -53,8 +54,8 @@ export function useKeyboardShortcuts(actions: ShortcutActions) {
         return
       }
 
-      // Skip remaining shortcuts while typing in inputs
-      if (isInput) return
+      // Skip the rest while typing, and while the checkout dialog lies over the page: its buttons are no inputs.
+      if (isInput || document.querySelector('[data-testid="checkout-dialog"]')) return
       if (mod && e.key.toLowerCase() === 'u') {
         e.preventDefault()
         actions.onUpload?.()

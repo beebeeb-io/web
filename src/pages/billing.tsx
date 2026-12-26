@@ -13,6 +13,7 @@ import { SettingsShell, SettingsHeader } from '../components/settings-shell'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { UpgradeDialog } from '../components/upgrade-dialog'
 import { DowngradeDialog } from '../components/downgrade-dialog'
+import { CheckoutDialog } from '../components/checkout-dialog'
 import { setPendingCheckout, makePreState } from '../lib/pending-checkout'
 import { BillingModelProvider } from './billing/model-context'
 import { useBillingPage } from './billing/use-billing-page'
@@ -45,19 +46,24 @@ export function BillingPage() {
     effectivePlan,
     usedBytes,
     purchase,
+    convertDialog,
+    closeConvertDialog,
+    startConvertTrial,
   } = model
 
   if (loading) {
     return (
-      <SettingsShell activeSection="billing">
-        <SettingsHeader title="Plan & billing" subtitle="Loading..." />
-        <div className="flex items-center justify-center py-16">
-          <svg className="animate-spin h-6 w-6 text-amber" viewBox="0 0 24 24" fill="none">
-            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-          </svg>
-        </div>
-      </SettingsShell>
+      <BillingModelProvider model={model}>
+        <SettingsShell activeSection="billing">
+          <SettingsHeader title="Plan & billing" subtitle="Loading..." />
+          <div className="flex items-center justify-center py-16">
+            <svg className="animate-spin h-6 w-6 text-amber" viewBox="0 0 24 24" fill="none">
+              <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+              <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+            </svg>
+          </div>
+        </SettingsShell>
+      </BillingModelProvider>
     )
   }
 
@@ -65,13 +71,15 @@ export function BillingPage() {
 
   if (error) {
     return (
-      <SettingsShell activeSection="billing">
-        <SettingsHeader title="Plan & billing" />
-        <div className="py-16 text-center">
-          <div className="text-sm text-red-text mb-2">{error}</div>
-          <BBButton size="sm" variant="ghost" onClick={() => void loadData()}>Retry</BBButton>
-        </div>
-      </SettingsShell>
+      <BillingModelProvider model={model}>
+        <SettingsShell activeSection="billing">
+          <SettingsHeader title="Plan & billing" />
+          <div className="py-16 text-center">
+            <div className="text-sm text-red-text mb-2">{error}</div>
+            <BBButton size="sm" variant="ghost" onClick={() => void loadData()}>Retry</BBButton>
+          </div>
+        </SettingsShell>
+      </BillingModelProvider>
     )
   }
 
@@ -132,6 +140,21 @@ export function BillingPage() {
         </div>
 
         <BillingAddonDialog />
+
+        {/* Add payment method during a free period: the billing details first, with the amount and the day it is charged. */}
+        {convertDialog && purchase === 'open' && sub?.status === 'trialing' && sub.trial_auto_converts !== true && (
+          <CheckoutDialog
+            title="Add a payment method"
+            planId={convertDialog.planId}
+            planName={convertDialog.planName}
+            cycle={convertDialog.cycle}
+            price={convertDialog.price}
+            subscription={sub}
+            addsPaymentMethod
+            onClose={closeConvertDialog}
+            start={startConvertTrial}
+          />
+        )}
 
         {/* Upgrade dialog */}
         {/* Task 1701 — rendered only when a real plan card resolves (API row or

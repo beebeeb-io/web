@@ -36,7 +36,7 @@
 
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Icon } from '@beebeeb/shared'
+import { Icon, type Plan } from '@beebeeb/shared'
 import { useDriveData } from '../lib/drive-data-context'
 import { useToast } from './toast'
 import { convertTrial, ApiError, type Subscription } from '../lib/api'
@@ -48,6 +48,9 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 import { subscribedInTrial } from '../lib/first-charge'
 import { noCardTrialStatus, trialBillingRefusalCopy } from '../lib/no-card-trial'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { PLAN_META } from '../lib/plan-constants'
+import { isTrialCapped } from '../lib/trial-limits-copy'
+import { CheckoutDialog } from './checkout-dialog'
 import { NoCardTrialStatusCard } from './no-card-trial'
 import {
   confirmPaymentBy,
@@ -139,20 +142,50 @@ export function TrialBanner() {
     )
   }
 
-  return <ConvertTrialBanner sub={sub} remaining={remaining} />
+  return <ConvertTrialBanner sub={sub} remaining={remaining} plan={planDetails.plan} />
 }
 
 /** A trial that does not charge by itself. Its button starts a purchase, so it asks the server first. */
-function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: number }) {
+function ConvertTrialBanner({ sub, remaining, plan }: { sub: Subscription; remaining: number; plan: Plan | null }) {
   const { showToast } = useToast()
   const navigate = useNavigate()
   const [converting, setConverting] = useState(false)
+  const [open, setOpen] = useState(false)
   const { access } = useCanBuy()
   const gate = purchaseGate(access, holdsWebPlan(sub, access))
 
   // Honest, urgency-aware copy near expiry.
   const nearExpiry = remaining <= 2
   const planLabel = sub.plan ? sub.plan.charAt(0).toUpperCase() + sub.plan.slice(1) : 'your plan'
+
+  // The subscription's own plan and cycle, priced like the pricing page: the API plan row,
+  // with the plan table as fallback.
+  const cycle: 'monthly' | 'yearly' = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
+  const fromApi = plan && plan.id === sub.plan ? plan : null
+  const known = PLAN_META[sub.plan]
+  const price = cycle === 'yearly'
+    ? fromApi?.price_yearly_eur ?? known?.priceYearly ?? 0
+    : fromApi?.price_eur ?? known?.priceMonthly ?? 0
+  const planName = fromApi?.name ?? known?.label ?? planLabel
+
+  /** A plan that costs nothing now goes straight on; anything else asks for billing details first. */
+  function openConvert() {
+    if (gate !== 'open' || converting) return
+    // A trial without a card is refused by the server (409): ask it at once, never after a filled-in form.
+    if (price <= 0 || isTrialCapped(sub)) {
+      // No dialog to show an error under: report it the way this button always did.
+      handleConvert().catch((err: unknown) => {
+        showToast({
+          icon: 'x',
+          title: 'Could not add a payment method',
+          description: userFriendlyError(err),
+          danger: true,
+        })
+      })
+      return
+    }
+    setOpen(true)
+  }
 
   async function handleConvert() {
     if (converting || gate !== 'open') return
@@ -168,6 +201,7 @@ function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: 
           description: 'This plan is free right now — nothing was charged.',
         })
         navigate('/billing')
+        setOpen(false)
         setConverting(false)
         return
       }
@@ -193,6 +227,7 @@ function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: 
             description: trialBillingRefusalCopy(err) ?? 'Choose a plan and pay at checkout.',
           })
           navigate(PAID_CHECKOUT_PATH)
+          setOpen(false)
           setConverting(false)
           return
         }
@@ -203,6 +238,7 @@ function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: 
             description: 'Choose a plan to keep your extra storage.',
           })
           navigate('/billing')
+          setOpen(false)
           setConverting(false)
           return
         }
@@ -213,28 +249,14 @@ function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: 
             description: 'Manage your plan from billing.',
           })
           navigate('/billing')
-          setConverting(false)
-          return
-        }
-        if (err.status === 400) {
-          showToast({
-            icon: 'x',
-            title: 'Payments not available yet',
-            description: 'We could not start checkout. Please try again shortly.',
-            danger: true,
-          })
+          setOpen(false)
           setConverting(false)
           return
         }
       }
-      // Task 1517 — never surface a raw error body in this toast.
-      showToast({
-        icon: 'x',
-        title: 'Could not add a payment method',
-        description: userFriendlyError(err),
-        danger: true,
-      })
+      // Shown under the billing-details form (BillingInfoStep) via userFriendlyError.
       setConverting(false)
+      throw err
     }
   }
 
@@ -242,47 +264,63 @@ function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: 
   if (access.kind === 'apple') return null
 
   return (
-    <div
-      role="status"
-      aria-live="polite"
-      className="flex items-center gap-3 px-4 py-2.5 bg-amber-bg border-b border-amber/30 text-[12.5px] text-ink"
-    >
-      <Icon name="shield" size={12} className="text-amber-deep shrink-0" />
-
-      <span className="flex-1 text-ink-2">
-        {nearExpiry ? (
-          <>
-            Your trial ends in{' '}
-            <span className="font-mono font-semibold text-ink">
-              {remaining} {remaining === 1 ? 'day' : 'days'}
-            </span>
-            {gate === 'open' ? ` — add a payment method to keep ${planLabel}.` : '.'}
-          </>
-        ) : (
-          <>
-            <span className="font-mono font-semibold text-ink">{remaining} days</span>{' '}
-            left in your free trial. No card required — cancel anytime, you keep your files.
-          </>
-        )}
-      </span>
-
-      {gate === 'open' && (
-        <button
-          type="button"
-          onClick={handleConvert}
-          disabled={converting}
-          className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
-        >
-          {converting ? 'Redirecting…' : 'Add payment method'}
-        </button>
-      )}
-
-      <Link
-        to="/billing"
-        className="shrink-0 text-[12px] text-ink-3 hover:text-ink underline underline-offset-2 transition-colors"
+    <>
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex items-center gap-3 px-4 py-2.5 bg-amber-bg border-b border-amber/30 text-[12.5px] text-ink"
       >
-        Details
-      </Link>
-    </div>
+        <Icon name="shield" size={12} className="text-amber-deep shrink-0" />
+
+        <span className="flex-1 text-ink-2">
+          {nearExpiry ? (
+            <>
+              Your trial ends in{' '}
+              <span className="font-mono font-semibold text-ink">
+                {remaining} {remaining === 1 ? 'day' : 'days'}
+              </span>
+              {gate === 'open' ? ` — add a payment method to keep ${planLabel}.` : '.'}
+            </>
+          ) : (
+            <>
+              <span className="font-mono font-semibold text-ink">{remaining} days</span>{' '}
+              left in your free trial. No card required — cancel anytime, you keep your files.
+            </>
+          )}
+        </span>
+
+        {gate === 'open' && (
+          <button
+            type="button"
+            onClick={openConvert}
+            disabled={converting}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
+          >
+            {converting ? 'Redirecting…' : 'Add payment method'}
+          </button>
+        )}
+
+        <Link
+          to="/billing"
+          className="shrink-0 text-[12px] text-ink-3 hover:text-ink underline underline-offset-2 transition-colors"
+        >
+          Details
+        </Link>
+      </div>
+
+      {open && gate === 'open' && (
+        <CheckoutDialog
+          title="Add a payment method"
+          planId={sub.plan}
+          planName={planName}
+          cycle={cycle}
+          price={price}
+          subscription={sub}
+          addsPaymentMethod
+          onClose={() => setOpen(false)}
+          start={handleConvert}
+        />
+      )}
+    </>
   )
 }
