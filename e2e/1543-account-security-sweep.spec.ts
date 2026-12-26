@@ -44,7 +44,7 @@ async function setTrackingOptedIn(page: Page, optedIn: boolean) {
   if (!res.ok()) throw new Error(`failed to set tracking preference: ${res.status()} ${await res.text()}`)
 }
 
-// ── Finding 1 + 4: bulk "sign out everywhere" + per-session device details ──
+// ── Finding 1 + 4: bulk "sign out everywhere else" + per-session device details ──
 
 test('finding 1+4: Devices & sessions shows real device data and a working bulk sign-out', async ({ page }) => {
   // Every page load re-runs /dev/auto-login (task-1543 investigation: each
@@ -66,14 +66,14 @@ test('finding 1+4: Devices & sessions shows real device data and a working bulk 
   // "Session" literal).
   await expect(page.getByText('Unknown device').first()).toBeVisible({ timeout: 10_000 })
 
-  // Finding 1: a bulk "sign out everywhere" action must be reachable.
-  const bulkButton = page.getByRole('button', { name: /sign out everywhere/i })
+  // Finding 1: a bulk "sign out everywhere else" action must be reachable.
+  const bulkButton = page.getByRole('button', { name: /sign out everywhere else/i })
   await expect(bulkButton).toBeVisible({ timeout: 10_000 })
   await bulkButton.click()
   await expect(page.getByText(/signed out of \d+ other/i)).toBeVisible({ timeout: 10_000 })
 
   // After the bulk action, only the current session remains.
-  await expect(page.getByRole('button', { name: /^revoke$/i })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^sign out$/i })).toHaveCount(0)
 })
 
 // ── Finding 2: recovery contact must not promise an unimplemented feature ──

@@ -1,6 +1,6 @@
 // The storage breakdown bar by file category.
 import { useEffect, useState } from 'react'
-import { formatBytes } from '../lib/format'
+import { formatSize } from '../lib/format'
 
 export interface StorageBreakdownProps {
   usageBytes: number
@@ -68,7 +68,7 @@ export function StorageBreakdown({
       <div>
         <div className="flex items-baseline justify-between mb-2">
           <span className="text-sm font-semibold text-ink">
-            {formatBytes(usageBytes)} of {formatBytes(quotaBytes)} used
+            {formatSize(usageBytes)} of {formatSize(quotaBytes)} used
           </span>
           <span className="text-[11px] font-mono text-ink-4 capitalize">{planName}</span>
         </div>
@@ -96,7 +96,7 @@ export function StorageBreakdown({
                 />
               </div>
               <span className="text-[12px] font-mono text-ink-3 w-16 text-right shrink-0">
-                {formatBytes(bytes)}
+                {formatSize(bytes)}
               </span>
             </div>
           ))}
@@ -105,7 +105,7 @@ export function StorageBreakdown({
 
       {/* Available space */}
       <div className="text-[13px] text-ink-2">
-        <span className="font-mono font-semibold text-ink">{formatBytes(availableBytes)}</span>
+        <span className="font-mono font-semibold text-ink">{formatSize(availableBytes)}</span>
         {' '}available
       </div>
 
@@ -119,14 +119,14 @@ export function StorageBreakdown({
           {onUpgrade ? (
             <button
               onClick={onUpgrade}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-ink hover:brightness-105 transition-all"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium bg-amber text-on-amber hover:brightness-95 active:brightness-90 transition-all"
             >
               Upgrade
             </button>
           ) : (
             <a
               href="/pricing"
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-[12.5px] font-medium bg-amber text-ink hover:brightness-105 transition-all no-underline"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12.5px] font-medium bg-amber text-on-amber hover:brightness-95 active:brightness-90 transition-all no-underline"
             >
               Upgrade
             </a>

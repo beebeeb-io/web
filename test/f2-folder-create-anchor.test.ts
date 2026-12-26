@@ -76,15 +76,19 @@ beforeEach(() => {
 })
 
 describe('F2: a created folder publishes its name-key wrap only from an anchored site', () => {
-  test('an import into a server-walked R publishes no folder name key', async () => {
+  test('an import into a server-walked R publishes no folder name key, and says so', async () => {
+    const said: string[] = []
     await createOwnerFolder({
       nameEncrypted: SEALED_NAME,
       parentId: ROOT,
       folderId: NEW_FOLDER,
       nameKey: NAME_KEY,
       masterKey: MASTER,
+      say: (notice) => said.push(notice.description),
     })
     expect(published).toEqual([])
+    expect(said).toHaveLength(1)
+    expect(said[0]).toContain('Open Share on the shared folder')
   })
 
   test('the same create after the tab clicked into R publishes the folder wrap', async () => {

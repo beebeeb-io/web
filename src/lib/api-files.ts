@@ -87,10 +87,12 @@ export async function createFolder(
   nameEncrypted: string,
   parentId: string | undefined,
   folderId: string,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   const created = await request<DriveFile>('/api/v1/files/folder', {
     method: 'POST',
     body: JSON.stringify({ name_encrypted: nameEncrypted, parent_id: parentId, folder_id: folderId }),
+    headers: uploadStepHeaders(false, sharedWrite),
   })
   assertEchoedItemId(folderId, created.id)
   return created
@@ -127,6 +129,9 @@ export type UploadInitResponse =
   | (UploadInitV1Response & { protocol: 'v1' })
   | (UploadInitV2Response & { protocol: 'v2' })
 
+/** Kept short: `userFriendlyError` shows only a short sentence as it is. */
+export const UPLOAD_FOLDER_GONE_COPY = 'The folder this file goes into is no longer there. Choose another folder.'
+
 /**
  * Open an upload for the item this client names (`metadata.file_id`: its own
  * minted id for a create, the listed row's id for a replace or version).
@@ -138,14 +143,13 @@ export type UploadInitResponse =
 export async function initUpload(
   metadata: UploadInitMetadata & { file_id: string },
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<UploadInitResponse> {
   try {
     const v2 = await request<UploadInitV2Response>('/api/v1/uploads/init', {
       method: 'POST',
       body: JSON.stringify(buildUploadInitV2Body(metadata)),
-      headers: metadata.version_metadata_encrypted !== undefined
-        ? versionMetadataHeaders(['file-write-v2'])
-        : undefined,
+      headers: uploadStepHeaders(metadata.version_metadata_encrypted !== undefined, sharedWrite),
       signal,
     })
     assertEchoedItemId(metadata.file_id, v2.file_id)
@@ -156,6 +160,15 @@ export async function initUpload(
     }
   }
 
+  // The server says the same 404 when the folder is not there.
+  if (metadata.parent_id) {
+    const parent: (DriveFile & { is_trashed?: boolean }) | null = await getFile(metadata.parent_id).catch((err: unknown) => {
+      if (err instanceof ApiError && err.status === 404) return null
+      throw err
+    })
+    if (!parent || parent.is_trashed) throw new Error(UPLOAD_FOLDER_GONE_COPY)
+  }
+
   // The v1 route cannot carry a version commitment: never post a plain name for a protected file.
   if (metadata.version_metadata_encrypted !== undefined) {
     throw new Error('This server cannot accept a protected upload; nothing was sent.')
@@ -163,6 +176,7 @@ export async function initUpload(
   const v1 = await request<UploadInitV1Response>('/api/v1/files/upload/init', {
     method: 'POST',
     body: JSON.stringify(metadata),
+    headers: uploadStepHeaders(false, sharedWrite),
     signal,
   })
   assertEchoedItemId(metadata.file_id, v1.file_id)
@@ -175,6 +189,7 @@ export async function uploadChunk(
   data: Uint8Array,
   uploadSessionId?: string | null,
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<{ index: number; size: number; skipped?: boolean }> {
   // A v2 session's chunks go to the session route ONLY. There is deliberately
   // no fallback to the legacy `/files/{id}/chunks` route on a v2 404 (task
@@ -183,17 +198,18 @@ export async function uploadChunk(
   // the file has NOW — possibly another device's upload after a takeover.
   // The caller (encryptedUpload → runWithSessionReinit) re-inits instead.
   if (uploadSessionId) {
-    return uploadChunkRequest(`/api/v1/uploads/${uploadSessionId}/chunks/${index}`, data, signal)
+    return uploadChunkRequest(`/api/v1/uploads/${uploadSessionId}/chunks/${index}`, data, signal, sharedWrite)
   }
 
   // v1 protocol (the init itself answered from the legacy route).
-  return uploadChunkRequest(`/api/v1/files/${fileId}/chunks/${index}`, data, signal)
+  return uploadChunkRequest(`/api/v1/files/${fileId}/chunks/${index}`, data, signal, sharedWrite)
 }
 
 async function uploadChunkRequest(
   path: string,
   data: Uint8Array,
-  signal?: AbortSignal,
+  signal: AbortSignal | undefined,
+  sharedWrite: boolean,
 ): Promise<{ index: number; size: number; skipped?: boolean }> {
   const token = getToken()
   const headers: Record<string, string> = {
@@ -205,6 +221,7 @@ async function uploadChunkRequest(
     // mutating request.
     ...provenanceHeaders(),
     ...expectedUserHeaders(),
+    ...uploadStepHeaders(false, sharedWrite),
   }
   if (token) {
     headers['Authorization'] = `Bearer ${token}`
@@ -267,6 +284,7 @@ export async function completeUpload(
   uploadSessionId?: string | null,
   /** The sealed name of a protected upload, sent as both fields (the same value as at init). */
   versionName?: string,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   if (versionName !== undefined && !uploadSessionId) {
     throw new Error('A protected upload cannot complete on the v1 route; nothing was sent.')
@@ -280,11 +298,12 @@ export async function completeUpload(
             ? { name_encrypted: versionName, version_metadata_encrypted: versionName }
             : {},
         ),
-        headers: versionName !== undefined ? versionMetadataHeaders(['file-write-v2']) : undefined,
+        headers: uploadStepHeaders(versionName !== undefined, sharedWrite),
       })
     : await request<DriveFile>(`/api/v1/files/${fileId}/upload/complete`, {
         method: 'POST',
         body: JSON.stringify({}),
+        headers: uploadStepHeaders(false, sharedWrite),
       })
   assertEchoedItemId(fileId, completed.id, 'complete')
   return completed
@@ -312,6 +331,26 @@ export async function abandonUpload(fileId: string): Promise<UploadAbandonRespon
     method: 'POST',
     body: JSON.stringify({}),
   })
+}
+
+/**
+ * True when this account's upload session is still open. The server renews its
+ * lease with the same call; a finished, swept or unknown session answers 404 or
+ * 409. One in somebody else's folder answers `shared_write_unsupported`, because
+ * this call does not declare that write, and the server ends it with that answer.
+ * Any other error is no answer and is thrown.
+ */
+export async function uploadSessionIsOpen(uploadSessionId: string): Promise<boolean> {
+  try {
+    await request(`/api/v1/uploads/${uploadSessionId}/heartbeat`, {
+      method: 'POST',
+      headers: versionMetadataHeaders(['file-write-v2']),
+    })
+    return true
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 409 || err.code === 'shared_write_unsupported')) return false
+    throw err
+  }
 }
 
 export async function getFile(id: string): Promise<DriveFile> {
@@ -343,10 +382,24 @@ export function versionMetadataHeaders(extra: string[] = []): Record<string, str
   return { 'X-Beebeeb-Capabilities': [VERSION_METADATA_CAPABILITY, ...extra].join(',') }
 }
 
+/**
+ * The promise of ONE call that writes into somebody else's folder: the name and
+ * content it sends are sealed with a key the item's owner can open. Never a
+ * default: only a call that seals that way may pass `sharedWrite`.
+ */
+export const SHARED_WRITE_CAPABILITY = 'shared-write-v1'
+
+/** The capabilities of one upload step: a sealed version name, and a write into somebody else's folder. */
+function uploadStepHeaders(versioned: boolean, sharedWrite: boolean): Record<string, string> | undefined {
+  if (versioned) return versionMetadataHeaders(['file-write-v2', ...(sharedWrite ? [SHARED_WRITE_CAPABILITY] : [])])
+  return sharedWrite ? { 'X-Beebeeb-Capabilities': SHARED_WRITE_CAPABILITY } : undefined
+}
+
 export async function updateFile(
   fileId: string,
   updates: { parent_id?: string | null; name_encrypted?: string; note_encrypted?: string | null },
   signal?: AbortSignal,
+  sharedWrite = false,
 ): Promise<DriveFile> {
   // SF-0002: a row recovered under the uppercase repair convention is
   // read-only. Its NAME and NOTE are content of that row — a move (parent_id
@@ -358,7 +411,9 @@ export async function updateFile(
   return request<DriveFile>(`/api/v1/files/${fileId}`, {
     method: 'PATCH',
     body: JSON.stringify(updates),
-    headers: updates.name_encrypted !== undefined ? versionMetadataHeaders() : undefined,
+    headers: updates.name_encrypted !== undefined
+      ? versionMetadataHeaders(sharedWrite ? [SHARED_WRITE_CAPABILITY] : [])
+      : undefined,
     signal,
   })
 }
@@ -413,6 +468,16 @@ export async function permanentDeleteFile(
   })
 }
 
+export interface PermanentDeleteResult {
+  deleted: string[]
+  skipped_not_trashed: string[]
+  missing: string[]
+  /** Folders that still hold something outside the trash. */
+  kept: string[]
+  /** Folders that sit in a loop of folders. */
+  cycles: string[]
+}
+
 /**
  * Permanently erase many already-trashed files/folders in ONE request, gated by
  * a SINGLE step-up confirmation token (`POST /api/v1/files/permanent`). The
@@ -420,16 +485,36 @@ export async function permanentDeleteFile(
  * pool byte/object counts, deletes the rows, and emits per-row delete ops — so
  * "empty trash" / "delete selected" is one round-trip, not N. Only owned + trashed
  * ids are erased; live ids are skipped server-side, unknown ids reported missing.
+ *
+ * A folder that still holds something outside the trash is kept while the rest
+ * is erased; the server says so with a 409 that carries the same lists. That is
+ * an answer, not a failure: those folders are in `kept` or `cycles`. Its sentence
+ * is not passed on: it speaks for one request, and a selection can take several.
  */
 export async function bulkPermanentDelete(
   ids: string[],
   confirmToken: string,
-): Promise<void> {
-  await request<void>('/api/v1/files/permanent', {
-    method: 'POST',
-    headers: { 'X-Confirm-Token': confirmToken },
-    body: JSON.stringify({ ids }),
-  })
+): Promise<PermanentDeleteResult> {
+  try {
+    const answer = await request<Omit<PermanentDeleteResult, 'kept' | 'cycles'>>('/api/v1/files/permanent', {
+      method: 'POST',
+      headers: { 'X-Confirm-Token': confirmToken },
+      body: JSON.stringify({ ids }),
+    })
+    return { ...answer, kept: [], cycles: [] }
+  } catch (err) {
+    const details = err instanceof ApiError && err.status === 409 ? err.details : undefined
+    if (!details || !Array.isArray(details.deleted)) throw err
+    const list = (value: unknown): string[] => (Array.isArray(value) ? (value as string[]) : [])
+    const refused = Array.isArray(details.refused) ? (details.refused as { id: string }[]) : []
+    return {
+      deleted: list(details.deleted),
+      skipped_not_trashed: list(details.skipped_not_trashed),
+      missing: list(details.missing),
+      kept: refused.map((folder) => folder.id),
+      cycles: list(details.cycles),
+    }
+  }
 }
 
 export async function toggleStar(

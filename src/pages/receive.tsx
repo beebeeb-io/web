@@ -55,6 +55,7 @@ import { useKeys } from '../lib/key-context'
 import { encryptedUpload } from '../lib/encrypted-upload'
 import { ownedItem } from '../lib/owned-item'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { formatDateTime } from '../lib/dates'
 
 type Phase =
   | 'idle'        // code input shown
@@ -511,7 +512,7 @@ function TransferReceipt({ proof }: { proof: ProofData }) {
 
   const handlePrint = () => {
     // Open a minimal print window with the receipt
-    const localTime = new Date(proof.timestamp).toLocaleString()
+    const localTime = formatDateTime(proof.timestamp)
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -588,7 +589,7 @@ function TransferReceipt({ proof }: { proof: ProofData }) {
             <ReceiptRow label="Size" value={formatBytes(proof.fileSizeBytes)} />
             <ReceiptRow
               label="Timestamp"
-              value={new Date(proof.timestamp).toLocaleString()}
+              value={formatDateTime(proof.timestamp)}
               sub={proof.timestamp}
             />
             <ReceiptRow

@@ -34,7 +34,7 @@ export type CancelView =
 export function cancelAnnouncement(view: CancelView): string {
   switch (view.kind) {
     case 'cancelled':
-      return 'Erase cancelled. Nothing will be moved to the trash.'
+      return 'Erase cancelled. Nothing will be moved to Trash.'
     case 'invalid':
       return 'This link can no longer cancel anything.'
     case 'unavailable':
@@ -106,7 +106,7 @@ function cancelContent(view: CancelView, onCancel: () => void): { title: string;
       body: (
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-link-ready">
           <p>
-            Someone signed in to this Beebeeb account asked to move every file and folder in it to the trash.
+            Someone signed in to this Beebeeb account asked to move every file and folder in it to Trash.
             Cancelling stops that: nothing moves.
           </p>
           <p>If you didn't ask for the erase yourself, cancel it, then reset your password.</p>
@@ -131,7 +131,7 @@ function cancelContent(view: CancelView, onCancel: () => void): { title: string;
       title: 'Erase cancelled',
       body: (
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-link-cancelled">
-          <p>Nothing will be moved to the trash. Your files stay where they are.</p>
+          <p>Nothing will be moved to Trash. Your files stay where they are.</p>
           <p>
             If you didn't ask for the erase yourself, someone else knows your password or can read your
             email. Reset your password now.
@@ -167,9 +167,9 @@ function cancelContent(view: CancelView, onCancel: () => void): { title: string;
       title: "This link can't cancel anything now",
       body: (
         <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed" data-testid="erase-link-invalid">
-          <p>The request it belongs to was already cancelled, it lapsed, or the move to the trash has started.</p>
+          <p>The request it belongs to was already cancelled, it lapsed, or the move to Trash has started.</p>
           <p>
-            Sign in to see where things stand. Anything that was moved is in the trash, where it can still be
+            Sign in to see where things stand. Anything that was moved is in Trash, where it can still be
             restored before it is deleted for good.
           </p>
           <a href="/login" className="text-amber-deep font-medium hover:underline">

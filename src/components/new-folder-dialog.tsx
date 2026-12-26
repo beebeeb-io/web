@@ -78,7 +78,7 @@ export function NewFolderDialog({ open, onClose, onCreate, existingNames = [], n
             />
           </div>
           {reason && (
-            <p role="alert" className="mt-1.5 text-xs text-red">{reason}</p>
+            <p role="alert" className="mt-1.5 text-xs text-red-text">{reason}</p>
           )}
           {!reason && name.trim() && !namesReady && (
             <p className="mt-1.5 text-xs text-ink-3">Checking the names in this folder…</p>

@@ -24,6 +24,8 @@ import type { DriveFile } from '../../lib/api'
 import { abandonUpload, getFile, listVersions } from '../../lib/api'
 import { discardInFlightUpload } from '../../lib/upload-discard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
+import { readFileMetadata } from '../../lib/crypto'
+import { fileChangedSince } from '../../lib/upload-resume'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
 import { editorSaveFailure, freshSaveTargetFor } from '../../lib/owner-save-target'
 import { useKeys } from '../../lib/key-context'
@@ -582,7 +584,7 @@ export function OfficeEditor({
     [officeApp],
   )
 
-  async function performUpload(targetFileId: string | undefined, conflictCreated: boolean, signal: AbortSignal, savedBytes: Uint8Array, nameOverride?: string): Promise<DriveFile> {
+  async function performUpload(targetFileId: string | undefined, conflictCreated: boolean, signal: AbortSignal, savedBytes: Uint8Array, baseVersionNumber: number | undefined, nameOverride?: string): Promise<DriveFile> {
     // A9b: a save that targets a REQUEST row's own id mints a fresh owner item
     // and lands there — never as a version under the request row's id and never
     // under its content key C. Every other save keeps its id and replaces the
@@ -598,15 +600,18 @@ export function OfficeEditor({
     // or repair row opens under its own key, not the plain derivation). A new
     // item's key is the plain derivation of its freshly minted id.
     const fileKey = target.replaceOf ? contentKeyBytes(await getFileKeyForFile(current)) : await getFileKey(uploadFileId)
-    const name = nameOverride ?? decryptedName
+    // A new version keeps the name the file has now, also when it was renamed since it was opened.
+    const name = nameOverride ?? (target.replaceOf
+      ? await readFileMetadata(fileKey, current.name_encrypted).then((m) => m.name, () => decryptedName)
+      : decryptedName)
     const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
     const mimeType = EXT_MIME[ext] ?? 'application/octet-stream'
     const uploadFile = new File([savedBytes as BlobPart], name, { type: mimeType })
     const masterKey = getMasterKey()
-    return encryptedUpload(uploadFile, uploadFileId, fileKey, masterKey, file.parent_id ?? undefined, undefined, undefined, undefined, signal, { conflictCreated, replaceOf: target.replaceOf, newItemId: target.newItemId })
+    return encryptedUpload(uploadFile, uploadFileId, fileKey, masterKey, file.parent_id ?? undefined, undefined, undefined, undefined, signal, { conflictCreated, replaceOf: target.replaceOf, baseVersionNumber, newItemId: target.newItemId })
   }
 
-  const handleSave = useCallback(async () => {
+  const saveDoc = useCallback(async function save(checkedAgain: boolean): Promise<void> {
     if (isOwnerRepairReadOnly(file.id)) {
       setSaveError(OWNER_REPAIR_READ_ONLY)
       return
@@ -626,13 +631,16 @@ export function OfficeEditor({
     // target the wrong row, so leave it null.
     const requestSave = isRequestUpload(file)
     inFlightFileIdRef.current = requestSave ? null : file.id
+    let checkAgain = false
     const runSave = (async () => {
+      let baseVersionNumber: number | undefined
       try {
         // A request row is never versioned by the owner's editor (A9b: the edit
         // becomes a new owner item), so its request-side version history is not
         // this save's baseline and must not raise a conflict dialog.
         if (!requestSave) {
           const { current_version: serverVersion } = await listVersions(file.id)
+          baseVersionNumber = serverVersion
           if (controller.signal.aborted) return
           if (hasVersionConflict({ openedVersion: versionNumber, serverVersion })) {
             setConflict({ latestVersionNumber: serverVersion })
@@ -640,7 +648,7 @@ export function OfficeEditor({
           }
         }
         const savedBytes = await bridgeRef.current!.save()
-        const updated = await performUpload(file.id, false, controller.signal, savedBytes)
+        const updated = await performUpload(file.id, false, controller.signal, savedBytes, baseVersionNumber)
         reportDirty(false)
         setLastSavedAt(new Date())
         if (updated.id === file.id) {
@@ -656,7 +664,9 @@ export function OfficeEditor({
           onSiblingCreated(updated, decryptedName)
         }
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        if (fileChangedSince(err) && !checkedAgain && !controller.signal.aborted) {
+          checkAgain = true
+        } else if (!(err instanceof DOMException && err.name === 'AbortError')) {
           setSaveError(editorSaveFailure(err).message)
         }
       } finally {
@@ -669,9 +679,12 @@ export function OfficeEditor({
     })()
     inFlightUploadPromiseRef.current = runSave
     await runSave
+    // Somebody saved between the check and the upload: check again, which asks what to do.
+    if (checkAgain) await save(true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saving, dirty, file, versionNumber, reportDirty, onSaved, onSiblingCreated, decryptedName])
 
+  const handleSave = useCallback(() => saveDoc(false), [saveDoc])
   handleSaveRef.current = handleSave
 
   const handleConflictAction = useCallback(
@@ -708,11 +721,12 @@ export function OfficeEditor({
       const controller = new AbortController()
       inFlightUploadRef.current = controller
       inFlightFileIdRef.current = isRequestUpload(file) ? null : (resolution.fileId ?? null)
+      let checkAgain = false
       const runSave = (async () => {
         try {
           const savedBytes = await bridgeRef.current!.save()
           const nameOverride = resolution.nameSuffix ? insertBeforeExtension(decryptedName, resolution.nameSuffix) : undefined
-          const updated = await performUpload(resolution.fileId, resolution.conflictCreated, controller.signal, savedBytes, nameOverride)
+          const updated = await performUpload(resolution.fileId, resolution.conflictCreated, controller.signal, savedBytes, conflict.latestVersionNumber, nameOverride)
           reportDirty(false)
           setConflict(null)
           if (updated.id === file.id) {
@@ -733,7 +747,9 @@ export function OfficeEditor({
             onSiblingCreated(updated, nameOverride ?? decryptedName)
           }
         } catch (err) {
-          if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          if (fileChangedSince(err) && !controller.signal.aborted) {
+            checkAgain = true
+          } else if (!(err instanceof DOMException && err.name === 'AbortError')) {
             setSaveError(editorSaveFailure(err).message)
           }
         } finally {
@@ -746,9 +762,14 @@ export function OfficeEditor({
       })()
       inFlightUploadPromiseRef.current = runSave
       await runSave
+      if (checkAgain) {
+        // Yet another version since the question: ask again about that one.
+        setConflict(null)
+        await saveDoc(true)
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [conflict, saving, file, decryptedName, onSaved, onSiblingCreated, onExit, reportDirty],
+    [conflict, saving, file, decryptedName, onSaved, onSiblingCreated, onExit, reportDirty, saveDoc],
   )
 
   const requestExit = useCallback(() => {
@@ -847,12 +868,12 @@ export function OfficeEditor({
         />
       )}
       {saveError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="office-save-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="office-save-error">
           {saveError}
         </div>
       )}
       {imageInsertError && (
-        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red" data-testid="office-insert-error">
+        <div className="shrink-0 border-b border-red-border bg-red-bg px-3 py-1.5 text-[11.5px] text-red-text" data-testid="office-insert-error">
           {imageInsertError}
         </div>
       )}

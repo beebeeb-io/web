@@ -4,15 +4,19 @@ import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
-import { listVersions, type VersionListItem } from '../lib/api'
+import { FILE_COLORS, getFileType } from './file-icon'
+import { getFile, listVersions, type VersionListItem } from '../lib/api'
 import { canDeleteVersion, versionContentBytes, versionDeleteCopy } from '../lib/version-delete-copy'
 import { useVersionDelete, VersionDeleteConfirm } from './version-delete'
 import { useKeys } from '../lib/key-context'
 import { fetchAndDecryptThumbnail } from '../lib/thumbnail'
 import { isPreviewable } from '../lib/preview'
 import { openFileNote, writeFileNote, UNVERIFIED_NOTE_OWNER_COPY } from '../lib/file-note'
-import { ownerWriteRefusal, type WriteTarget } from '../lib/owner-write-guard'
+import { isForeignId, ownerWriteRefusal, type WriteTarget } from '../lib/owner-write-guard'
 import { UnverifiedFileMetadataError } from '../lib/crypto'
+import { contentKeyBytes } from '../lib/request-row'
+import { loadItemAccess, type FileAccessEntry } from '../lib/item-access'
+import { useWsEvent } from '../lib/ws-context'
 
 // ─── Versions tab (inline, inside the detail panel) ─────────────────────────
 
@@ -150,7 +154,7 @@ function VersionsTab({
                       type="button"
                       onClick={() => del.request(v.id)}
                       aria-label={`Delete version ${v.version_number}`}
-                      className="ml-auto text-[10.5px] text-red hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep rounded-sm"
+                      className="ml-auto text-[10.5px] text-red-text hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep rounded-sm"
                     >
                       Delete
                     </button>
@@ -193,25 +197,27 @@ function VersionsTab({
 
 // ─── Encrypted note section (server-synced, E2EE) ────────────────────────────
 
+const NOTE_NOT_SAVED = 'Your note was not saved. To try again, click in the note and then next to it.'
+const NOTE_NOT_OPENED = "This note could not be opened, so you can't change it now. Close these details and open them again."
+
 function EncryptedNoteSection({
   fileId,
   nameEncrypted,
-  noteEncrypted,
   writeTarget,
   getFileKey,
-  onNoteUpdated,
 }: {
   fileId: string
   /** The file's current `name_encrypted`: its pin decides how the note is sealed (task 1943). */
   nameEncrypted: string
-  noteEncrypted: string | null | undefined
   /** The row the note belongs to, for the write-time read-only check (SF-0002). */
   writeTarget: WriteTarget
   getFileKey: (id: string) => Promise<Uint8Array>
-  onNoteUpdated?: (fileId: string, noteEncrypted: string | null) => void
 }) {
   const { getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const [text, setText] = useState('')
+  /** The note as it is stored; null while it is not open. Only a change to it is saved. */
+  const [stored, setStored] = useState<string | null>(null)
+  const [openFailed, setOpenFailed] = useState(false)
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [refused, setRefused] = useState(false)
@@ -219,28 +225,29 @@ function EncryptedNoteSection({
   const [writeRefusal, setWriteRefusal] = useState<string | null>(null)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Decrypt the note on mount / when the file changes
+  const getFileKeyRef = useRef(getFileKey)
+  useEffect(() => { getFileKeyRef.current = getFileKey }, [getFileKey])
+
+  // The note comes from the server's row: a row built from the sync tree carries none.
   useEffect(() => {
-    setText('')
-    setSaved(false)
-    setRefused(false)
-    setWriteRefusal(null)
-    if (!noteEncrypted) return
     let cancelled = false
-    getFileKey(fileId)
-      .then(async (fileKey) => {
-        try {
-          // Core's note reader: the note subkey, then the legacy raw key, so
-          // notes stored before task 1943 keep opening.
-          const plain = await openFileNote(fileKey, noteEncrypted)
-          if (!cancelled) setText(plain)
-        } catch {
-          // Decryption failed — leave blank
-        }
-      })
-      .catch(() => { /* key not available */ })
+    setOpenFailed(false)
+    const open = async () => {
+      const { note_encrypted: sealed } = await getFile(fileId)
+      // Core's note reader: the note subkey, then the legacy raw key, so
+      // notes stored before task 1943 keep opening.
+      return sealed ? openFileNote(await getFileKeyRef.current(fileId), sealed) : ''
+    }
+    open().then(
+      (plain) => {
+        if (cancelled) return
+        setText(plain)
+        setStored(plain)
+      },
+      () => { if (!cancelled) setOpenFailed(true) },
+    )
     return () => { cancelled = true }
-  }, [fileId, noteEncrypted, getFileKey])
+  }, [fileId])
 
   // Clean up saved timer on unmount
   useEffect(() => {
@@ -250,14 +257,14 @@ function EncryptedNoteSection({
   }, [])
 
   const handleBlur = useCallback(async () => {
-    if (saving) return
+    if (saving || stored === null || text === stored) return
     setSaving(true)
     setRefused(false)
     setWriteRefusal(null)
     try {
       // SF-0002 round 2 (W4): the write-time read-only check runs before the
       // note is sealed or cleared (lib/file-note.ts writeFileNote).
-      const stored = await writeFileNote({
+      await writeFileNote({
         target: writeTarget,
         text,
         owner: { nameEncrypted },
@@ -265,20 +272,20 @@ function EncryptedNoteSection({
         residentUserId: getResidentUserId(),
         getFileKey,
       })
-      onNoteUpdated?.(fileId, stored)
+      setStored(text)
       setSaved(true)
       if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
       savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
     } catch (err) {
       // A refused owner is permanent: say so. A read-only or unchecked row
-      // says so too. Anything else (network) fails silently and the user can
-      // retry by blurring again.
+      // says so too. Anything else (no connection, no key here) can be tried
+      // again by leaving the box once more.
       if (err instanceof UnverifiedFileMetadataError) setRefused(true)
-      else setWriteRefusal(ownerWriteRefusal(err))
+      else setWriteRefusal(ownerWriteRefusal(err) ?? NOTE_NOT_SAVED)
     } finally {
       setSaving(false)
     }
-  }, [fileId, nameEncrypted, text, saving, writeTarget, isUnlocked, getMasterKey, getResidentUserId, getFileKey, onNoteUpdated])
+  }, [nameEncrypted, text, stored, saving, writeTarget, isUnlocked, getMasterKey, getResidentUserId, getFileKey])
 
   return (
     <div className="px-xl pt-lg pb-lg border-b border-line">
@@ -290,31 +297,37 @@ function EncryptedNoteSection({
           rows={3}
           value={text}
           maxLength={254}
+          readOnly={stored === null}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => { void handleBlur() }}
-          placeholder="Add a note..."
-          className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4 outline-none focus:border-amber focus:ring-2 focus:ring-amber/20 transition-colors"
+          placeholder={stored !== null ? 'Add a note...' : openFailed ? '' : 'Opening note...'}
+          className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4"
           style={{ lineHeight: 1.5 }}
         />
         {/* Saved confirmation */}
         <span
-          className="absolute bottom-2 right-2 text-[10px] text-ink-4 font-mono transition-opacity duration-300"
+          className="absolute bottom-2 right-2 text-[10px] text-ink-3 font-mono transition-opacity duration-300"
           style={{ opacity: saved ? 1 : 0 }}
         >
           Saved
         </span>
       </div>
-      <div className="mt-1.5 text-[10px] text-ink-4 flex items-center gap-1">
+      <div className="mt-1.5 text-[10px] text-ink-3 flex items-center gap-1">
         <Icon name="lock" size={9} />
         {saving ? 'Saving...' : 'Encrypted · synced across devices'}
       </div>
+      {openFailed && (
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text">
+          {NOTE_NOT_OPENED}
+        </div>
+      )}
       {refused && (
-        <div role="alert" className="mt-1.5 text-[10px] text-red">
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text">
           {UNVERIFIED_NOTE_OWNER_COPY}
         </div>
       )}
       {writeRefusal && (
-        <div role="alert" className="mt-1.5 text-[10px] text-red" data-testid="note-write-refused">
+        <div role="alert" className="mt-1.5 text-[10px] text-red-text" data-testid="note-write-refused">
           {writeRefusal}
         </div>
       )}
@@ -339,15 +352,8 @@ export interface FileDetailsMeta {
   region?: string
   /** The file's (or folder's) current `name_encrypted`; the note writer reads its pin from it. */
   nameEncrypted: string
-  noteEncrypted?: string | null
   /** The listed row: a note write runs the SF-0002 write-time read-only check on it. */
   writeTarget: WriteTarget
-}
-
-export interface FileAccessEntry {
-  name: string
-  role: string
-  initials: string
 }
 
 export interface FileActivityEntry {
@@ -360,7 +366,6 @@ interface FileDetailsPanelProps {
   open: boolean
   onClose: () => void
   file: FileDetailsMeta | null
-  access?: FileAccessEntry[]
   activity?: FileActivityEntry[]
   onDownload?: () => void
   onShare?: () => void
@@ -370,7 +375,6 @@ interface FileDetailsPanelProps {
   onVersionHistory?: () => void
   onPreview?: () => void
   isStarred?: boolean
-  onNoteUpdated?: (fileId: string, noteEncrypted: string | null) => void
 }
 
 function typeLabel(ext: string, mime: string | null): string {
@@ -393,22 +397,6 @@ function typeLabel(ext: string, mime: string | null): string {
   return map[ext.toLowerCase()] ?? mime ?? 'File'
 }
 
-function extColor(ext: string): string {
-  const colors: Record<string, string> = {
-    pdf: '#e85a4f',
-    md: '#6b7280',
-    zip: '#f59e0b',
-    m4a: '#8b5cf6',
-    mp3: '#8b5cf6',
-    mp4: '#3b82f6',
-    mov: '#3b82f6',
-    png: '#10b981',
-    jpg: '#10b981',
-    jpeg: '#10b981',
-  }
-  return colors[ext.toLowerCase()] ?? 'var(--color-ink-3)'
-}
-
 const accessColors = [
   'oklch(0.7 0.1 55)',
   'oklch(0.7 0.1 220)',
@@ -421,7 +409,6 @@ export function FileDetailsPanel({
   open,
   onClose,
   file,
-  access = [],
   activity = [],
   onDownload,
   onShare,
@@ -431,11 +418,33 @@ export function FileDetailsPanel({
   onVersionHistory,
   onPreview,
   isStarred = false,
-  onNoteUpdated,
 }: FileDetailsPanelProps) {
   const panelRef = useRef<HTMLDivElement>(null)
   const [activeTab, setActiveTab] = useState<'info' | 'versions'>('info')
-  const { getFileKey, isUnlocked } = useKeys()
+  const { getFileKey: deriveKey, getFileKeyForFile, isUnlocked } = useKeys()
+  // A file a guest or member added is not sealed under a key of its id.
+  const getFileKey = useCallback(
+    async (id: string) =>
+      (await isForeignId(id)) ? contentKeyBytes(await getFileKeyForFile(await getFile(id))) : deriveKey(id),
+    [deriveKey, getFileKeyForFile],
+  )
+
+  // ─── Who has access ───────────────────────────────
+  // Null while loading or when the answer is not known: the panel then says
+  // nothing about access, never "Only you".
+  const [access, setAccess] = useState<{ fileId: string; entries: FileAccessEntry[] } | null>(null)
+  const [accessRead, setAccessRead] = useState(0)
+  const fileId = file?.id
+  useEffect(() => {
+    setAccess(null)
+    if (!open || !fileId) return
+    let cancelled = false
+    void loadItemAccess(fileId).then((entries) => {
+      if (!cancelled && entries) setAccess({ fileId, entries })
+    })
+    return () => { cancelled = true }
+  }, [open, fileId, accessRead])
+  useWsEvent(['share.created', 'share.revoked'], () => setAccessRead((n) => n + 1))
 
   // ─── Thumbnail loading ────────────────────────────
   const [thumbnailUrl, setThumbnailUrl] = useState<string | null>(null)
@@ -478,8 +487,9 @@ export function FileDetailsPanel({
 
   if (!open || !file) return null
 
+  const accessList = access?.fileId === file.id ? access.entries : null
   const ext = file.extension.toUpperCase()
-  const color = extColor(file.extension)
+  const color = FILE_COLORS[getFileType(file.name, file.isFolder)]
 
   const details: [string, string][] = [
     ['Type', typeLabel(file.extension, file.mimeType)],
@@ -560,7 +570,7 @@ export function FileDetailsPanel({
                   letterSpacing: 0.5,
                 }}
               >
-                {ext.slice(0, 4)}
+                {file.isFolder ? '' : ext.slice(0, 4)}
               </div>
             )}
             <div className="flex-1 min-w-0">
@@ -661,21 +671,21 @@ export function FileDetailsPanel({
           ) : (
             /* ── Info tab (default) ───────────────────────────────────────── */
             <>
-              {/* Who has access */}
-              <div className="px-xl py-lg border-b border-line">
+              {/* Who has access: only when we know it */}
+              {accessList && <div className="px-xl py-lg border-b border-line">
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 mb-2.5">
                   Who has access
                 </div>
-                {access.length > 0 ? (
+                {accessList.length > 0 ? (
                   <>
                     <div className="flex flex-col gap-2">
-                      {access.map((p, i) => (
+                      {[{ name: 'You', role: 'Owner' } as FileAccessEntry, ...accessList].map((p, i) => (
                         <div key={i} className="flex items-center gap-2.5">
                           <div
                             className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 text-white text-[9.5px] font-semibold"
                             style={{ background: accessColors[i % accessColors.length] }}
                           >
-                            {p.initials}
+                            {p.icon ? <Icon name={p.icon} size={11} /> : p.name.slice(0, 1).toUpperCase()}
                           </div>
                           <div className="flex-1 min-w-0">
                             <div className="text-[11.5px] font-medium text-ink truncate">{p.name}</div>
@@ -700,7 +710,7 @@ export function FileDetailsPanel({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="text-[11.5px] font-medium text-ink">Only you</div>
-                      <div className="text-[10px] text-ink-3">Private — not shared</div>
+                      <div className="text-[10px] text-ink-3">Not shared</div>
                     </div>
                     <BBButton
                       size="sm"
@@ -712,7 +722,7 @@ export function FileDetailsPanel({
                     </BBButton>
                   </div>
                 )}
-              </div>
+              </div>}
 
               {/* Details grid */}
               <div className="px-xl py-lg border-b border-line">
@@ -750,10 +760,6 @@ export function FileDetailsPanel({
                     <Icon name="chevron-right" size={9} className="text-ink-4" />
                     <span className="text-amber-deep font-medium">sealed</span>
                   </div>
-                  <div className="flex items-center gap-1.5 mt-2 text-[11px] text-ink-3">
-                    <Icon name="shield" size={11} className="text-amber-deep" />
-                    MAC verified — ciphertext integrity confirmed
-                  </div>
                 </div>
               )}
 
@@ -789,12 +795,11 @@ export function FileDetailsPanel({
 
               {/* Encrypted note — synced server-side, decrypted with file key */}
               <EncryptedNoteSection
+                key={file.id}
                 fileId={file.id}
                 nameEncrypted={file.nameEncrypted}
-                noteEncrypted={file.noteEncrypted}
                 writeTarget={file.writeTarget}
                 getFileKey={getFileKey}
-                onNoteUpdated={onNoteUpdated}
               />
             </>
           )}
@@ -805,8 +810,8 @@ export function FileDetailsPanel({
           <BBButton size="sm" variant="ghost" className="gap-1.5" onClick={onMove}>
             <Icon name="folder" size={11} /> Move
           </BBButton>
-          <BBButton size="sm" variant="ghost" className="gap-1.5 ml-auto text-red" onClick={onTrash}>
-            <Icon name="trash" size={11} /> Trash
+          <BBButton size="sm" variant="ghost" className="gap-1.5 ml-auto text-red-text" onClick={onTrash}>
+            <Icon name="trash" size={11} /> Move to Trash
           </BBButton>
         </div>
       </div>

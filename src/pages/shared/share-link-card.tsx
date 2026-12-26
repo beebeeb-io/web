@@ -79,7 +79,7 @@ export function SharedLinkCard({
           <span
             className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10.5px] font-medium ${
               isExpired(share.expires_at)
-                ? 'bg-red/10 text-red border border-red/20'
+                ? 'bg-red/10 text-red-text border border-red/20'
                 : share.expires_at
                   ? 'bg-amber-bg text-amber-deep border border-amber/30'
                   : 'bg-paper-2 text-ink-3 border border-line'
@@ -126,7 +126,7 @@ export function SharedLinkCard({
               </button>
             </div>
           ) : (
-            <div className="flex items-start gap-1.5 mb-3 text-[11.5px] text-ink-4 leading-snug">
+            <div className="flex items-start gap-1.5 mb-3 text-[11.5px] text-ink-3 leading-snug">
               <Icon name="lock" size={11} className="text-ink-4 shrink-0 mt-0.5" />
               <span>
                 The key for this link isn&apos;t stored here. Use the full link from
@@ -165,7 +165,7 @@ export function SharedLinkCard({
             <BBButton
               size="sm"
               variant="ghost"
-              className="text-red hover:text-red border-red/20 hover:border-red/40"
+              className="text-red-text hover:text-red-text border-red/20 hover:border-red/40"
               onClick={onRevoke}
               disabled={isRevoking}
             >

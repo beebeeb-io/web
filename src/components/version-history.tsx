@@ -21,6 +21,7 @@ import {
 import { ownerWriteRefusal, restoreOwnerVersion } from '../lib/owner-write-guard'
 import { canDeleteVersion, versionContentBytes, versionDeleteCopy } from '../lib/version-delete-copy'
 import { useVersionDelete, VersionDeleteConfirm } from './version-delete'
+import { formatDateTime } from '../lib/dates'
 
 interface VersionHistoryProps {
   open: boolean
@@ -64,7 +65,7 @@ export function VersionHistory({
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [loading, setLoading] = useState(false)
   const { showToast } = useToast()
-  const { getFileKey, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
+  const { getFileKeyForFile, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
   const navigate = useNavigate()
   const { planDetails } = useDriveData()
@@ -111,7 +112,10 @@ export function VersionHistory({
 
   async function handleDownload(version: VersionListItem) {
     try {
-      const fileKey = await getFileKey(fileId)
+      const fileKey = await getFileKeyForFile(
+        file && file.id === fileId ? file : await getFile(fileId),
+        { plaintextChunk: true },
+      )
       const plaintext = await decryptVersionToBlob(
         fileId,
         version.id,
@@ -148,6 +152,7 @@ export function VersionHistory({
         version,
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
+        getFileKeyForFile,
       })
       showToast({ icon: 'check', title: `Restored to version ${version.version_number}` })
       fetchVersions()
@@ -204,7 +209,7 @@ export function VersionHistory({
           ) : versions.length === 0 ? (
             <div className="px-xl py-12 text-center">
               <div className="text-sm text-ink-3">No previous versions</div>
-              <div className="text-[11px] text-ink-4 mt-1">
+              <div className="text-[11px] text-ink-3 mt-1">
                 Versions are created when you re-upload a file with the same name
               </div>
             </div>
@@ -261,7 +266,7 @@ export function VersionHistory({
                     </div>
 
                     <div className="text-[11px] text-ink-4 mt-0.5 font-mono">
-                      {new Date(v.created_at).toLocaleString()}
+                      {formatDateTime(v.created_at)}
                     </div>
 
                     {isSelected && (

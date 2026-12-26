@@ -4,9 +4,11 @@ import type { DriveFile } from '../../lib/api'
 import type { BackupsDeleteRequest } from './drive-creation-overlays'
 import { decryptFileMetadata, readFileMetadata } from '../../lib/crypto'
 import { moveOwnerItems } from '../../lib/owner-upload-key'
-import { dropDeferredForItems, localStorageQueue, navigationSettled } from '../../lib/publish-anchor'
+import { dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 import { renameOwnerRow } from '../../lib/owner-rename'
-import { bulkTrashFiles, getFile } from '../../lib/api'
+import { getFile } from '../../lib/api'
+import { trashItems } from '../../lib/bulk-trash'
+import { moveToast, trashToast } from '../../lib/bulk-toast'
 import { downloadAsZip, ZIP_SIZE_WARNING_BYTES } from '../../lib/bulk-download'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { isRequestUpload } from '../../lib/request-row'
@@ -123,6 +125,12 @@ export function useDriveActions(params: DriveActionsParams) {
     })
   }, [buildIndexPathForParent, reindexFields])
 
+  /** For naming an item in a message; undefined when its row is not loaded here. */
+  const nameOf = (id: string) => {
+    const file = files.find((f) => f.id === id)
+    return file && displayName(file)
+  }
+
   // ─── Move handler ─────────────────────────────────
 
   async function handleMoveConfirm(destinationId: string | null, _mode: 'move' | 'copy', pickerRootId: string | null) {
@@ -130,9 +138,9 @@ export function useDriveActions(params: DriveActionsParams) {
     if (intoBackups(destinationId)) { refuseReadOnly(); setMoveFileId(null); return }
     try {
       // rv-web198c P2-5: a move into a shared folder publishes its wraps.
-      await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
-      reindexAfterMove([moveFileId], destinationId)
-      showToast({ icon: 'folder', title: 'File moved', description: 'Moved successfully.' })
+      const outcome = await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
+      reindexAfterMove(outcome.done, destinationId)
+      showToast(moveToast(outcome, { all: { title: 'File moved', description: 'Moved successfully.' }, nameOf }))
       fetchFiles()
     } catch (err) {
       showToast({
@@ -287,34 +295,23 @@ export function useDriveActions(params: DriveActionsParams) {
   async function handleDropToFolder(ids: string[], targetFolder: DriveFile, knownFolderName?: string) {
     if (refuseProtected(ids, 'move')) return
     if (intoBackups(targetFolder.id)) { refuseReadOnly(); return }
-    // L15 (b)3: while a navigation is in flight the drop site is not settled,
-    // so nothing may be anchored from it — the move still happens, owner-only,
-    // and the toast below says so. Anchoring never gates the user's write.
-    const anchored = navigationSettled()
     // Use the pre-decrypted name from the event if available (covers pinned
     // folders that may not be in the current `files` list / decryptedNames map).
     const targetName = knownFolderName || displayName(targetFolder) || 'folder'
     try {
       // A drop onto a row shows a destination, not a picker answer for its
-      // root: no answer, so no wraps are published (L15 (b)3). The items stay
-      // shareable through "Share N items".
-      await moveOwnerItems({ ids, destinationId: targetFolder.id, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId: null })
-      reindexAfterMove(ids, targetFolder.id)
-      if (ids.length === 1) {
-        const movedFile = files.find((f) => f.id === ids[0])
-        const movedName = movedFile ? displayName(movedFile) : 'File'
-        showToast({
-          icon: 'folder',
-          title: `Moved to ${targetName}`,
-          description: anchored ? movedName || undefined : 'Only you can open this until you share it.',
-        })
-      } else {
-        showToast({
-          icon: 'folder',
-          title: `Moved ${ids.length} items to ${targetName}`,
-          description: anchored ? undefined : 'Only you can open this until you share it.',
-        })
-      }
+      // root: no answer, so no wraps are published (L15 (b)3), and the toast
+      // says so. The items stay shareable through "Share N items".
+      const outcome = await moveOwnerItems({ ids, destinationId: targetFolder.id, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId: null })
+      reindexAfterMove(outcome.done, targetFolder.id)
+      const movedName = ids.length === 1 ? (nameOf(ids[0]) ?? 'File') : ''
+      showToast(moveToast(outcome, {
+        all: {
+          title: ids.length === 1 ? `Moved to ${targetName}` : `Moved ${ids.length} items to ${targetName}`,
+          description: movedName || undefined,
+        },
+        nameOf,
+      }))
       fetchFiles()
     } catch (err) {
       showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move files.', danger: true })
@@ -362,24 +359,24 @@ export function useDriveActions(params: DriveActionsParams) {
   }
 
   async function performBulkTrash(ids: string[], confirmToken?: string) {
-    const count = ids.length
     setTrashingIds(new Set(ids))
     return new Promise<void>((resolve) => {
       setTimeout(async () => {
         try {
-          await bulkTrashFiles(ids, confirmToken)
+          const outcome = await trashItems(ids, confirmToken)
+          const trashed = outcome.done
           // L15: trashed items lose their deferred publish on this client.
           const queue = localStorageQueue()
-          if (queue) dropDeferredForItems(queue, ids)
-          for (const id of ids) unindexFile(id)
+          if (queue) dropDeferredForItems(queue, trashed)
+          for (const id of trashed) unindexFile(id)
           // Drop any trashed folders from Quick Access (no-op for unpinned ids).
-          unpinFolders(ids)
-          showToast({ icon: 'trash', title: 'Moved to trash', description: `${count} file${count !== 1 ? 's' : ''} moved to trash` })
+          unpinFolders(trashed)
+          showToast(trashToast(outcome, nameOf))
           fetchFiles()
         } catch (err) {
           // A backup device or category folder in the batch: confirm the password, then once more.
           if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performBulkTrash(ids, token) })
-          else showToast({ icon: 'trash', title: 'Failed to trash', description: userFriendlyError(err), danger: true })
+          else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         } finally {
           setTrashingIds(new Set())
           resolve()
@@ -393,9 +390,12 @@ export function useDriveActions(params: DriveActionsParams) {
     if (intoBackups(destinationId)) { refuseReadOnly(); setBulkMoveOpen(false); setBulkMoveIds([]); return }
     const count = ids.length
     try {
-      await moveOwnerItems({ ids, destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
-      reindexAfterMove(ids, destinationId)
-      showToast({ icon: 'folder', title: 'Files moved', description: `${count} file${count !== 1 ? 's' : ''} moved successfully.` })
+      const outcome = await moveOwnerItems({ ids, destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
+      reindexAfterMove(outcome.done, destinationId)
+      showToast(moveToast(outcome, {
+        all: { title: 'Files moved', description: `${count} file${count !== 1 ? 's' : ''} moved successfully.` },
+        nameOf,
+      }))
       fetchFiles()
     } catch (err) {
       showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move files.', danger: true })

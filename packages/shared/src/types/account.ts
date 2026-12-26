@@ -3,6 +3,8 @@ export interface PasskeyInfo {
   id: string
   name: string
   created_at: string
+  /** The server has a copy of the master key that this passkey opens. Absent on an older server. */
+  prf?: boolean
 }
 
 export interface PasskeyRegisterStartResponse {
@@ -16,6 +18,8 @@ export interface PasskeyRegisterStartResponse {
    * `reg_state: string`, a client-editable base64 blob).
    */
   reg_id: string
+  /** The server will store a copy of the master key for this passkey. Absent on an older server: it will not. */
+  stores_key_copy?: boolean
 }
 
 export interface PasskeyLoginStartResponse {

@@ -6,11 +6,15 @@ import { BBCheckbox } from '@beebeeb/shared'
 import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
-import { listAllFiles, restoreFile, bulkPermanentDelete, confirmAction, ApiError, type DriveFile } from '../lib/api'
+import { listAllFiles, restoreFile, bulkPermanentDelete, confirmAction, ApiError, type DriveFile, type RestoreFileResult } from '../lib/api'
 import { useToast } from '../components/toast'
+import { runEach, type BulkFailure, type BulkOutcome } from '../lib/bulk-outcome'
+import { bulkToast } from '../lib/bulk-toast'
 import { useKeys } from '../lib/key-context'
+import { useFocusTrap } from '../hooks/use-focus-trap'
 import { TrashRowSkeleton } from '@beebeeb/shared'
 import { readNameMetadata } from '../lib/crypto'
+import { isRequestContentSource } from '../lib/request-row'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { EmptyTrash } from '../components/empty-states/empty-trash'
 import { RestoreFromEraseOffer } from '../components/restore-from-erase'
@@ -58,26 +62,42 @@ function getIconForName(name: string, isFolder: boolean): IconName {
 interface ConfirmDeleteDialogProps {
   open: boolean
   count: number
+  /** Emptying the whole Trash, not deleting chosen files. */
+  all: boolean
   onConfirm: () => void
   onCancel: () => void
 }
 
-function ConfirmDeleteDialog({ open, count, onConfirm, onCancel }: ConfirmDeleteDialogProps) {
+function ConfirmDeleteDialog({ open, count, all, onConfirm, onCancel }: ConfirmDeleteDialogProps) {
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
   if (!open) return null
+
+  const title = all ? 'Empty Trash?' : 'Delete permanently?'
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onCancel}>
       <div className="absolute inset-0 bg-ink/20" />
       <div
+        ref={focusTrapRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            onCancel()
+          }
+        }}
         className="relative w-full max-w-[440px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden"
       >
         <div className="px-xl py-lg border-b border-line">
           <div className="flex items-center gap-2.5">
-            <Icon name="trash" size={14} className="text-red" />
-            <span className="text-sm font-semibold text-ink">Permanent deletion</span>
+            <Icon name="trash" size={14} className="text-red-text" />
+            <span className="text-sm font-semibold text-ink">{title}</span>
             <button
               onClick={onCancel}
+              aria-label="Close"
               className="ml-auto text-ink-3 hover:text-ink transition-colors cursor-pointer"
             >
               <Icon name="x" size={14} />
@@ -86,9 +106,9 @@ function ConfirmDeleteDialog({ open, count, onConfirm, onCancel }: ConfirmDelete
         </div>
         <div className="p-xl">
           <div className="flex items-start gap-2.5 px-3 py-2.5 mb-lg rounded-md border border-red-border bg-red-bg">
-            <Icon name="shield" size={12} className="text-red mt-0.5 shrink-0" />
+            <Icon name="shield" size={12} className="text-red-text mt-0.5 shrink-0" />
             <p className="text-[12px] text-ink-2 leading-relaxed">
-              This will permanently delete {count} file{count !== 1 ? 's' : ''}. Your vault key{count !== 1 ? 's' : ''} for {count !== 1 ? 'these files' : 'this file'} will be destroyed. This cannot be undone.
+              This will permanently delete {count} file{count !== 1 ? 's' : ''}. {count !== 1 ? 'They' : 'It'} can't be restored by you or by Beebeeb.
             </p>
           </div>
           <div className="flex gap-2 justify-end">
@@ -108,7 +128,7 @@ function ConfirmDeleteDialog({ open, count, onConfirm, onCancel }: ConfirmDelete
 export function Trash() {
   const navigate = useNavigate()
   const { showToast } = useToast()
-  const { getFileKey, isUnlocked } = useKeys()
+  const { getFileKeyForFile, isUnlocked } = useKeys()
   const { previewFile, openPreview, closePreview } = useFilePreview()
   const [files, setFiles] = useState<(DriveFile & { was_in: string })[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
@@ -118,6 +138,7 @@ export function Trash() {
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean
     fileIds: string[]
+    all?: boolean
   }>({ open: false, fileIds: [] })
   const [pwPrompt, setPwPrompt] = useState<{ open: boolean; fileIds: string[] }>({
     open: false,
@@ -142,7 +163,7 @@ export function Trash() {
       setFiles(data.map((f) => ({ ...f, was_in: '/' })))
     } catch (err) {
       console.error('[Trash] Failed to load trashed files:', err)
-      showToast({ icon: 'x', title: 'Failed to load trash', danger: true })
+      showToast({ icon: 'x', title: 'Could not load Trash', danger: true })
       setFiles([])
     } finally {
       setLoading(false)
@@ -187,7 +208,8 @@ export function Trash() {
       if (!file.name_encrypted.startsWith('{')) {
         return file.name_encrypted
       }
-      const fileKey = await getFileKey(file.id)
+      const fileKey = await getFileKeyForFile(file)
+      if (isRequestContentSource(fileKey)) return fileKey.name ?? 'Encrypted file'
       // Core's display reader (task 1943): name subkey first, then the legacy
       // raw key; a {name, mime_type} plaintext or a bare legacy filename.
       const { name } = await readNameMetadata(fileKey, file.name_encrypted)
@@ -229,12 +251,13 @@ export function Trash() {
     }
     decryptAll()
     return () => { cancelled = true }
-  }, [files, isUnlocked, getFileKey])
+  }, [files, isUnlocked, getFileKeyForFile])
 
   /** Get the display name for a file (decrypted if available, raw otherwise). */
   function displayName(file: DriveFile): string {
     return decryptedNames[file.id] ?? 'Encrypted file'
   }
+  const nameOf = (id: string) => decryptedNames[id]
 
   const toggleSelect = (id: string) => {
     setSelected((prev) => {
@@ -273,8 +296,8 @@ export function Trash() {
           title: 'Restoring in the background',
           description:
             result.remaining != null
-              ? `${result.remaining} more items come back over the next minutes; the trash updates as they do.`
-              : 'The rest comes back over the next minutes; the trash updates as it does.',
+              ? `${result.remaining} more items come back over the next minutes; Trash updates as they do.`
+              : 'The rest comes back over the next minutes; Trash updates as it does.',
         })
       }
     } catch (err) {
@@ -292,7 +315,7 @@ export function Trash() {
 
   /** Show confirmation before emptying trash (all files). */
   const requestEmptyTrash = () => {
-    setConfirmDialog({ open: true, fileIds: files.map((f) => f.id) })
+    setConfirmDialog({ open: true, fileIds: files.map((f) => f.id), all: true })
   }
 
   /** Show confirmation before permanent delete of selected files. */
@@ -336,48 +359,49 @@ export function Trash() {
     setLoading(true)
     erasingRef.current = true
 
-    const erased = new Set<string>()
+    // Erased now, or already gone: a folder in an earlier batch takes its contents along.
+    const gone = new Set<string>()
+    const failed: BulkFailure[] = []
     try {
       for (let c = 0; c < chunks.length; c++) {
         const chunk = chunks[c]
         // First chunk reuses the modal's token; subsequent chunks mint a fresh
         // single-use token (the X-Confirm-Token is consumed per request).
         const token = c === 0 ? confirmToken : (await confirmAction(password)).confirmation_token
-        await bulkPermanentDelete(chunk, token)
-        chunk.forEach((id) => erased.add(id))
-        setDeleteProgress({ current: erased.size, total: ids.length })
+        const answer = await bulkPermanentDelete(chunk, token)
+        for (const id of [...answer.deleted, ...answer.missing]) gone.add(id)
+        for (const item of answer.skipped_not_trashed) failed.push({ item, reason: 'No longer in Trash.' })
+        for (const item of answer.kept) {
+          failed.push({ item, reason: 'It still holds items that are not in Trash. Restore it to see what is inside.' })
+        }
+        for (const item of answer.cycles) {
+          failed.push({ item, reason: 'It sits in a loop of folders. Move it into another folder first.' })
+        }
+        setDeleteProgress({ current: gone.size, total: ids.length })
       }
+    } catch (error) {
+      const reason = error instanceof ApiError && (error.status === 403 || error.status === 401)
+        ? 'Re-authentication expired — please try again.'
+        : undefined
+      const answered = new Set(failed.map((f) => f.item))
+      for (const item of ids) if (!gone.has(item) && !answered.has(item)) failed.push({ item, error, reason })
+    }
 
-      setFiles((prev) => prev.filter((f) => !erased.has(f.id)))
-      setSelected((prev) => {
-        const next = new Set(prev)
-        erased.forEach((id) => next.delete(id))
-        return next
-      })
-      showToast({
+    try {
+      setFiles((prev) => prev.filter((f) => !gone.has(f.id)))
+      setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
+      showToast(bulkToast({ done: [...gone], failed }, {
         icon: 'trash',
-        title: `Permanently deleted ${erased.size} file${erased.size !== 1 ? 's' : ''}`,
-        description: 'Vault keys destroyed. Data is unrecoverable.',
-      })
-    } catch (err) {
-      const message =
-        err instanceof ApiError && (err.status === 403 || err.status === 401)
-          ? 'Re-authentication expired — please try again.'
-          : err instanceof Error
-            ? err.message
-            : 'Unknown error'
-      // Some chunks may have succeeded before the failure — report partial progress.
-      showToast({
-        icon: 'x',
-        title:
-          erased.size > 0
-            ? `Deleted ${erased.size} of ${ids.length} — then failed`
-            : 'Permanent delete failed',
-        description: message,
-        danger: true,
-      })
-      // Some batches may have been erased: resync from the server.
-      refreshAfterEraseRef.current = true
+        all: {
+          title: `Permanently deleted ${gone.size} file${gone.size !== 1 ? 's' : ''}`,
+          description: `${gone.size !== 1 ? 'They' : 'It'} can't be restored by you or by Beebeeb.`,
+        },
+        none: 'Permanent delete failed',
+        did: 'permanently deleted',
+        nameOf,
+      }))
+      // The list may differ from what the server holds: read it again.
+      if (failed.length > 0) refreshAfterEraseRef.current = true
     } finally {
       trashChanged()
       erasingRef.current = false
@@ -391,32 +415,34 @@ export function Trash() {
   }
 
   /**
-   * Restore every id, bounding concurrency to waves of WAVE_SIZE so restoring
-   * thousands of trashed rows doesn't fire thousands of parallel requests at
-   * once. Throws on the first wave that fails (the caller refetches to resync
-   * after partial progress). Task 1918 round 4b: returns which ids came back now
-   * and which are large folders the server restores in the background (202).
+   * Restore every id, at most WAVE_SIZE at a time so restoring thousands of
+   * trashed rows doesn't fire thousands of parallel requests at once. Returns
+   * which ids came back now, which are large folders the server restores in the
+   * background (202), and which failed.
    */
-  const restoreInWaves = async (ids: string[]): Promise<{ done: string[]; background: string[] }> => {
+  const restoreInWaves = async (ids: string[]): Promise<BulkOutcome & { background: string[] }> => {
     const WAVE_SIZE = 20
-    const done: string[] = []
-    const background: string[] = []
-    for (let i = 0; i < ids.length; i += WAVE_SIZE) {
-      const wave = ids.slice(i, i + WAVE_SIZE)
-      const results = await Promise.all(wave.map((id) => restoreFile(id)))
-      const split = splitRestored(wave, results)
-      done.push(...split.done)
-      background.push(...split.background)
-    }
-    return { done, background }
+    const results = new Map<string, RestoreFileResult>()
+    const { done, failed } = await runEach(ids, async (id) => results.set(id, await restoreFile(id)), WAVE_SIZE)
+    return { ...splitRestored(done, done.map((id) => results.get(id)!)), failed }
   }
 
   /** Rows that came back leave the list; large folders restoring in the background stay. */
-  const applyBulkRestore = (outcome: { done: string[]; background: string[] }) => {
+  const applyBulkRestore = (outcome: BulkOutcome & { background: string[] }) => {
     const gone = new Set(outcome.done)
     setFiles((prev) => prev.filter((f) => !gone.has(f.id)))
     setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
-    showToast({ icon: 'check', ...restoreToast(outcome.done.length, outcome.background.length) })
+    const { done, background, failed } = outcome
+    showToast(bulkToast(outcome, {
+      icon: 'check',
+      all: restoreToast(done.length, background.length),
+      none: 'Restore failed',
+      did: 'restored',
+      nameOf,
+      total: done.length + background.length + failed.length,
+      note: background.length > 0 ? `${restoreToast(0, background.length).title}.` : undefined,
+    }))
+    if (failed.length > 0) fetchTrash()
   }
 
   const handleRestoreSelected = async () => {
@@ -425,9 +451,6 @@ export function Trash() {
     setLoading(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
-    } catch (err) {
-      showToast({ icon: 'x', title: 'Restore failed', description: err instanceof Error ? err.message : 'Some files could not be restored', danger: true })
-      fetchTrash()
     } finally {
       trashChanged()
       setLoading(false)
@@ -440,9 +463,6 @@ export function Trash() {
     setLoading(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
-    } catch (err) {
-      showToast({ icon: 'x', title: 'Restore all failed', description: err instanceof Error ? err.message : 'Some files could not be restored', danger: true })
-      fetchTrash()
     } finally {
       trashChanged()
       setLoading(false)
@@ -467,7 +487,6 @@ export function Trash() {
       keyId: isUnlocked ? file.id : undefined,
       nameEncrypted: file.name_encrypted,
       writeTarget: file,
-      noteEncrypted: file.note_encrypted ?? null,
     }
   }
 
@@ -479,6 +498,7 @@ export function Trash() {
         <ConfirmDeleteDialog
           open={confirmDialog.open}
           count={confirmDialog.fileIds.length}
+          all={confirmDialog.all ?? false}
           onConfirm={executePermanentDelete}
           onCancel={() => setConfirmDialog({ open: false, fileIds: [] })}
         />
@@ -499,7 +519,7 @@ export function Trash() {
           <div className="flex-1">
             <div className="text-sm font-semibold text-ink">Trash</div>
             <div className="text-[11px] text-ink-3">
-              Items auto-shredded 30 days after deletion -- your vault key is destroyed last
+              Items are permanently deleted after 30 days in Trash
             </div>
           </div>
           <div className="flex gap-2">
@@ -512,7 +532,7 @@ export function Trash() {
               onClick={requestEmptyTrash}
               disabled={loading || files.length === 0}
             >
-              Empty trash
+              Empty Trash
             </BBButton>
           </div>
         </div>
@@ -534,7 +554,7 @@ export function Trash() {
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Was in</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Deleted</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Shreds in</span>
+          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Time left</span>
           <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
           <span />
         </div>
@@ -584,7 +604,7 @@ export function Trash() {
                   <span className="font-mono text-[11px] text-ink-3">{timeAgo(file.updated_at)}</span>
                   <span
                     className={`font-mono text-[11px] ${
-                      urgent ? 'font-semibold text-red' : 'text-ink-3'
+                      urgent ? 'font-semibold text-red-text' : 'text-ink-3'
                     }`}
                   >
                     {days} day{days !== 1 ? 's' : ''}
@@ -604,7 +624,9 @@ export function Trash() {
                     <button
                       onClick={() => requestPermanentDelete(file.id)}
                       disabled={loading}
-                      className="text-red text-[11.5px] font-medium cursor-pointer hover:underline"
+                      title="Delete permanently"
+                      aria-label="Delete permanently"
+                      className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
                     >
                       Delete
                     </button>
@@ -624,11 +646,6 @@ export function Trash() {
               openPreview(selectedFile)
               setSelectedFileId(null)
             }
-          }}
-          onNoteUpdated={(fid, enc) => {
-            setFiles((prev) =>
-              prev.map((f) => (f.id === fid ? { ...f, note_encrypted: enc } : f)),
-            )
           }}
         />
 
@@ -652,13 +669,13 @@ export function Trash() {
         {/* Status bar */}
         <div className="px-5 py-2 border-t border-line bg-paper-2 flex items-center gap-3.5 text-[11px] text-ink-3">
           {deleteProgress ? (
-            <span className="font-mono text-red flex items-center gap-1.5">
-              <Icon name="trash" size={12} className="text-red" />
+            <span className="font-mono text-red-text flex items-center gap-1.5">
+              <Icon name="trash" size={12} className="text-red-text" />
               Deleting {deleteProgress.total} file{deleteProgress.total !== 1 ? 's' : ''}…
             </span>
           ) : (
             <>
-              <span className="font-mono">{files.length} item{files.length !== 1 ? 's' : ''} in trash</span>
+              <span className="font-mono">{files.length} item{files.length !== 1 ? 's' : ''} in Trash</span>
               <span>--</span>
               <span className="flex items-center gap-1.5">
                 <Icon name="shield" size={12} className="text-amber-deep" />

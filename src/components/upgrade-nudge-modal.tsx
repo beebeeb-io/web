@@ -4,15 +4,15 @@
  * Rules:
  *   - Triggers at used/quota >= 0.80
  *   - Auto-recommends the next plan tier (free → basic → pro → business)
- *   - "Upgrade now" starts a hosted checkout directly
- *   - "View all plans" navigates to /billing
+ *   - The buy button asks the billing details first, with the amount and the day it is charged
+ *   - "View all plans" navigates to the plans on /billing
  *   - Shown once per browser session (sessionStorage flag)
  *   - Top-of-drive banner at 100% is always visible (separate export)
  */
 
 import { useState, useCallback } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { BBButton } from '@beebeeb/shared'
+import { ApiError, BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import type { Subscription } from '@beebeeb/shared'
 import { createCheckoutSession } from '../lib/api'
@@ -23,9 +23,20 @@ import {
   billingResetNavigationState,
   type BillingResetNavigationState,
 } from '../lib/billing-reset'
-import { formatBytes } from '../lib/format'
+import { useCanBuy } from '../hooks/use-can-buy'
+import { useFocusTrap } from '../hooks/use-focus-trap'
+import { firstChargeAhead, subscribedInTrial } from '../lib/first-charge'
+import { formatEuros } from '../lib/billing/money'
+import { PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { PAY_OPEN_AMOUNT_PATH } from '../lib/checkout-same-plan'
+import { firstChargeAfterTrial, pricingAction } from '../lib/pricing-action'
+import { CheckoutDialog } from './checkout-dialog'
+import { holdsWebPlan, purchaseGate } from '../lib/can-buy'
+import { formatDocumentDate, formatSize } from '../lib/format'
+import { noCardTrialStatus } from '../lib/no-card-trial'
+import { PurchaseGateNotice } from './billing/purchase-gate-notice'
 import { planCanAddStorage } from '../lib/plan-pricing'
-import { isCurrentPlanCycle, isSamePlanActiveError, samePlanConflictMessage } from '../lib/checkout-same-plan'
+import { isCurrentPlanCycle, isReactivateFirstCode, isSamePlanActiveError, reactivateFirstMessage, samePlanConflictMessage } from '../lib/checkout-same-plan'
 import {
   PLAN_META,
   UPGRADE_CHAIN,
@@ -117,6 +128,11 @@ export function effectiveUpgradeTarget(
   return chainSlug
 }
 
+/** A trial that turns into a paid plan by itself: its storage only grows with the first payment. */
+function isCardTrial(sub: Subscription | null | undefined): boolean {
+  return (sub?.status === 'trialing' && sub.trial_auto_converts === true) || subscribedInTrial(sub)
+}
+
 /** What `handleUpgrade`'s catch block should do with a failed checkout,
  * decided by `resolveUpgradeCheckoutFailure`. */
 export interface UpgradeCheckoutFailure {
@@ -167,8 +183,15 @@ export async function resolveUpgradeCheckoutFailure(
     options.refreshPlanDetails()
     return { navigateTo: null, localError: samePlanConflictMessage(err) }
   }
-  // Pre-1707 behaviour kept verbatim (task 1518's contract test asserts the
-  // non-Error fallback): only the same-plan 409 gets the new treatment.
+  // Every other 409 stays on the modal too, or the server's sentence would never be read.
+  if (err instanceof ApiError && err.status === 409) {
+    // A plan that was cancelled elsewhere: read it again, so the buttons fit.
+    if (isReactivateFirstCode(err.code)) {
+      options.refreshPlanDetails()
+      return { navigateTo: null, localError: reactivateFirstMessage(err) }
+    }
+    return { navigateTo: null, localError: err.message }
+  }
   return {
     navigateTo: '/billing',
     localError: err instanceof Error ? err.message : 'Could not start checkout',
@@ -193,9 +216,17 @@ export function UpgradeNudgeModal({
   onClose,
 }: UpgradeNudgeModalProps) {
   const navigate = useNavigate()
-  const [loading, setLoading] = useState(false)
+  const [buying, setBuying] = useState(false)
   const [checkoutError, setCheckoutError] = useState<string | null>(null)
-  const { refreshPlanDetails } = useDriveData()
+  const { refreshPlanDetails, accountDocument } = useDriveData()
+  // A first purchase needs the server's yes; a change to a plan paid here does not.
+  const { access, checking, recheck } = useCanBuy()
+  const gate = purchaseGate(
+    access,
+    holdsWebPlan(subscription, access, noCardTrialStatus(accountDocument) !== null),
+  )
+  const cardTrial = isCardTrial(subscription)
+  const refused = !cardTrial && gate !== 'open' && gate !== 'checking'
 
   // Task 1707 — the chain target only when the upgrade can actually happen:
   // if the live subscription snapshot already IS the chain target on the
@@ -205,7 +236,21 @@ export function UpgradeNudgeModal({
   const nextSlug = effectiveUpgradeTarget(currentPlan, subscription)
   const currentInfo = PLAN_INFO[currentPlan] ?? PLAN_INFO.free
   const nextInfo = nextSlug ? PLAN_INFO[nextSlug] : null
-  const canAddAddonStorage = planCanAddStorage(currentPlan)
+  // During a trial the server sells no extra storage.
+  const canAddAddonStorage = planCanAddStorage(currentPlan) && !cardTrial && subscription?.status !== 'trialing'
+  // The same answer the pricing page uses, so the button says what it does. This prompt starts no trial.
+  const action = nextSlug && nextInfo
+    ? pricingAction({
+        signedIn: true,
+        sub: subscription,
+        trialClosed: true,
+        plan: { id: nextSlug, name: nextInfo.label },
+        cycle: 'yearly',
+        promo: false,
+        free: nextInfo.priceYearly === 0,
+      })
+    : null
+  const trialEnd = firstChargeAfterTrial(subscription) ?? firstChargeAhead(subscription)
 
   const pctUsed = quotaBytes > 0 ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100)) : 0
 
@@ -213,41 +258,70 @@ export function UpgradeNudgeModal({
     try { sessionStorage.setItem(SESSION_KEY, '1') } catch { /* ignore */ }
     onClose()
   }, [onClose])
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(!buying, dismiss)
 
-  const handleUpgrade = useCallback(async () => {
-    if (!nextSlug) return
-    setLoading(true)
+  const handleUpgrade = () => {
+    if (!action || gate !== 'open') return
     setCheckoutError(null)
+    if (action.kind === 'checkout') {
+      setBuying(true)
+      return
+    }
+    dismiss()
+    navigate(action.kind === 'pay_open' ? PAY_OPEN_AMOUNT_PATH : PAID_CHECKOUT_PATH)
+  }
+
+  const startPayment = async () => {
+    if (!nextSlug) return
     try {
       const { url } = await startUpgradeCheckout(nextSlug, subscription)
       window.location.href = url
     } catch (err) {
-      setLoading(false)
       const failure = await resolveUpgradeCheckoutFailure(err, { refreshPlanDetails })
-      if (failure.localError) setCheckoutError(failure.localError)
-      // Task 1707 — navigateTo is null for the same-plan 409: the modal stays
-      // up and its inline error IS the friendly copy the user needs.
-      if (failure.navigateTo) {
-        navigate(failure.navigateTo, failure.navigateState ? { state: failure.navigateState } : undefined)
+      if (failure.navigateTo && failure.navigateState) {
+        navigate(failure.navigateTo, { state: failure.navigateState })
+        return
       }
+      // Task 1707 — a refusal (409): back to the prompt, which shows the server's sentence.
+      if (failure.navigateTo === null) {
+        setCheckoutError(failure.localError ?? null)
+        setBuying(false)
+        return
+      }
+      // Anything else is shown under the billing details, where they can try again.
+      throw err
     }
-  }, [nextSlug, navigate, subscription, refreshPlanDetails])
+  }
 
-  const handleAddStorage = useCallback(() => {
-    dismiss()
-    navigate('/billing')
-  }, [dismiss, navigate])
-
+  // Extra storage and the plans both live in the change-plan view.
   const handleViewPlans = useCallback(() => {
     dismiss()
-    navigate('/billing')
-  }, [dismiss, navigate])
+    navigate(refused || cardTrial ? '/billing' : PAID_CHECKOUT_PATH)
+  }, [dismiss, navigate, refused, cardTrial])
 
   // For plans that can add storage (pro/business), show add-storage option
   // even if there is no next plan tier.
-  if (!nextInfo && !canAddAddonStorage) return null
+  if (!cardTrial && !nextInfo && !canAddAddonStorage) return null
 
+  const title = refused || cardTrial
+    ? pctUsed >= 100 ? 'Your storage is full' : 'Your storage is almost full'
+    : action ? action.label : 'Add more storage'
   const mult = nextInfo ? multiplierLabel(currentInfo.storageGB, nextInfo.storageGB) : ''
+
+  if (buying && action && nextSlug && nextInfo) {
+    return (
+      <CheckoutDialog
+        title={action.label}
+        planId={nextSlug}
+        planName={nextInfo.label}
+        cycle="yearly"
+        price={nextInfo.priceYearly}
+        subscription={subscription}
+        onClose={() => setBuying(false)}
+        start={startPayment}
+      />
+    )
+  }
 
   return (
     <>
@@ -260,10 +334,11 @@ export function UpgradeNudgeModal({
 
       {/* Dialog */}
       <div
+        ref={focusTrapRef}
         className="fixed inset-0 z-50 flex items-center justify-center p-4 pointer-events-none"
         role="dialog"
         aria-modal="true"
-        aria-label={nextInfo ? `Upgrade to ${nextInfo.label}` : 'Add more storage'}
+        aria-label={title}
       >
         <div className="pointer-events-auto w-full max-w-[460px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden">
 
@@ -274,11 +349,11 @@ export function UpgradeNudgeModal({
                 You've used{' '}
                 <span className="font-semibold text-ink">{pctUsed}%</span>
                 {' '}of your{' '}
-                <span className="font-semibold text-ink">{formatBytes(quotaBytes)}</span>
+                <span className="font-semibold text-ink">{formatSize(quotaBytes)}</span>
                 {' '}{currentInfo.label} storage
               </p>
               <h2 className="text-[17px] font-bold text-ink">
-                {nextInfo ? `Upgrade to ${nextInfo.label}` : 'Add more storage'}
+                {title}
               </h2>
             </div>
             <button
@@ -291,7 +366,23 @@ export function UpgradeNudgeModal({
           </div>
 
           {/* Plan callout — show next plan tier or add-storage option */}
-          {nextInfo ? (
+          {refused ? (
+            <div className="mx-5 mb-4">
+              <PurchaseGateNotice
+                gate={gate}
+                checking={checking}
+                onRetry={() => {
+                  recheck()
+                  refreshPlanDetails()
+                }}
+              />
+            </div>
+          ) : cardTrial ? (
+            <p className="mx-5 mb-4 text-[13px] text-ink-2 leading-relaxed">
+              A trial holds up to {formatSize(quotaBytes)}. Your full plan storage starts with your first payment
+              {trialEnd ? ` on ${formatDocumentDate(trialEnd)}` : ''}.
+            </p>
+          ) : nextInfo ? (
             <div className="mx-5 mb-4 rounded-lg bg-amber-bg border border-amber/30 px-4 py-3.5">
               <div className="flex items-start justify-between gap-4">
                 <div>
@@ -305,19 +396,21 @@ export function UpgradeNudgeModal({
                     )}
                   </div>
                   <div className="text-[12px] text-ink-3 mt-1.5">
-                    Same encryption. Same EU hosting.
+                    {trialEnd
+                      ? `Your full storage starts with your first payment on ${formatDocumentDate(trialEnd)}.`
+                      : 'Same encryption. Same EU hosting.'}
                   </div>
                 </div>
                 <div className="text-right shrink-0">
                   <div className="font-mono text-[18px] font-bold text-ink leading-none">
-                    {nextInfo.priceMonthly === 0 ? 'Free' : `€${nextInfo.priceMonthly.toFixed(2)}`}
-                    {nextInfo.priceMonthly > 0 && (
-                      <span className="text-[12px] font-normal text-ink-3">/mo</span>
+                    {nextInfo.priceYearly === 0 ? 'Free' : formatEuros(nextInfo.priceYearly)}
+                    {nextInfo.priceYearly > 0 && (
+                      <span className="text-[12px] font-normal text-ink-3"> / year</span>
                     )}
                   </div>
-                  {nextInfo.priceYearly > 0 && (
-                    <div className="font-mono text-[10.5px] text-ink-4 mt-1">
-                      €{nextInfo.priceYearly.toFixed(2)}/yr billed annually
+                  {nextInfo.priceMonthly > 0 && (
+                    <div className="font-mono text-[10.5px] text-ink-3 mt-1">
+                      or {formatEuros(nextInfo.priceMonthly)} / month in all plans
                     </div>
                   )}
                 </div>
@@ -337,40 +430,33 @@ export function UpgradeNudgeModal({
 
           {/* Error */}
           {checkoutError && (
-            <p className="px-5 pb-3 text-[12px] text-red">{checkoutError}</p>
+            <p className="px-5 pb-3 text-[12px] text-red-text">{checkoutError}</p>
           )}
 
           {/* Actions */}
           <div className="flex items-center gap-2.5 px-5 pb-5">
-            {nextInfo ? (
+            {refused || cardTrial ? null : nextInfo ? (
               <BBButton
                 variant="amber"
                 size="lg"
                 className="flex-1 justify-center"
-                onClick={() => void handleUpgrade()}
-                disabled={loading}
+                onClick={handleUpgrade}
+                disabled={gate !== 'open'}
               >
-                {loading ? (
-                  <>
-                    <span className="w-3.5 h-3.5 border-2 border-current border-t-transparent rounded-full animate-spin mr-2 inline-block shrink-0" />
-                    Redirecting...
-                  </>
-                ) : (
-                  'Upgrade now'
-                )}
+                {action?.label}
               </BBButton>
             ) : canAddAddonStorage ? (
               <BBButton
                 variant="amber"
                 size="lg"
                 className="flex-1 justify-center"
-                onClick={handleAddStorage}
+                onClick={handleViewPlans}
               >
                 Add storage
               </BBButton>
             ) : null}
-            <BBButton variant="ghost" size="lg" onClick={handleViewPlans} disabled={loading}>
-              {canAddAddonStorage && !nextInfo ? 'View plans' : 'View all plans'}
+            <BBButton variant="ghost" size="lg" onClick={handleViewPlans}>
+              {refused || cardTrial ? 'Plan and billing' : canAddAddonStorage && !nextInfo ? 'View plans' : 'View all plans'}
             </BBButton>
           </div>
         </div>
@@ -404,35 +490,43 @@ export function StorageFullBanner({ currentPlan, onUpgrade, subscription = null 
   // drop the upgrade claim when the user already holds the target plan+cycle.
   const nextSlug = effectiveUpgradeTarget(currentPlan, subscription)
   const nextInfo = nextSlug ? PLAN_INFO[nextSlug] : null
-  const canAddAddon = planCanAddStorage(currentPlan)
+  const cardTrial = isCardTrial(subscription)
+  const canAddAddon = planCanAddStorage(currentPlan) && !cardTrial && subscription?.status !== 'trialing'
 
   return (
     <div
-      className="px-5 py-2.5 border-b border-amber/40 bg-amber flex items-center gap-3"
+      className="px-5 py-2.5 border-b border-amber/40 bg-amber [--color-amber-deep:var(--color-on-amber)] flex items-center gap-3"
       role="alert"
     >
-      <Icon name="upload" size={13} className="text-ink shrink-0" />
-      <span className="text-[13px] font-medium text-ink flex-1">
+      <Icon name="upload" size={13} className="text-on-amber shrink-0" />
+      <span className="text-[13px] font-medium text-on-amber flex-1">
         Storage full — uploads are paused.
       </span>
-      {canAddAddon ? (
+      {cardTrial ? (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
+        >
+          Plan and billing
+        </button>
+      ) : canAddAddon ? (
+        <button
+          onClick={() => navigate(PAID_CHECKOUT_PATH)}
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Add storage
         </button>
       ) : nextInfo ? (
         <button
           onClick={onUpgrade}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           Upgrade to {nextInfo.label}
         </button>
       ) : (
         <button
           onClick={() => navigate('/billing')}
-          className="shrink-0 text-[12.5px] font-semibold text-ink underline underline-offset-2 hover:opacity-80 transition-opacity"
+          className="shrink-0 text-[12.5px] font-semibold text-on-amber underline underline-offset-2 hover:opacity-80 transition-opacity"
         >
           View plans
         </button>

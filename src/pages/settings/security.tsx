@@ -20,9 +20,11 @@ import {
   type AccountSession, type PasskeyInfo, type MySignIn,
 } from '../../lib/api'
 import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist'
-import { removeVaultWrapKey } from '../../lib/passkey-vault'
+import { PasskeyCopyNotice } from '../../components/passkey-copy-notice'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
+import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../../lib/passkey-errors'
 import QRCode from 'qrcode'
+import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 
 /* ── Master key ────────────────────────────── */
 
@@ -34,7 +36,7 @@ function RecoveryPhraseSection() {
     >
       <div className="flex flex-col gap-3 max-w-[460px]">
         <div className="flex items-center gap-2">
-          <Icon name="check" size={14} className="text-green" />
+          <Icon name="check" size={14} className="text-green-text" />
           <span className="text-[14px] text-ink">Master key saved during account setup</span>
         </div>
         <p className="text-[12px] text-ink-3 mt-1">
@@ -46,7 +48,7 @@ function RecoveryPhraseSection() {
             Your master key was shown once during onboarding. If you downloaded it then, keep it safe. It cannot be shown again.
           </p>
         </div>
-        <p className="text-[11px] text-ink-4 leading-relaxed">
+        <p className="text-[11px] text-ink-3 leading-relaxed">
           We cannot retrieve, reset, or regenerate your master key.
           This is by design — zero-knowledge means only you have access.
         </p>
@@ -56,14 +58,6 @@ function RecoveryPhraseSection() {
 }
 
 /* ── Recent sign-ins ─────────────────────────────── */
-
-function formatSignInTime(iso: string): string {
-  const d = new Date(iso)
-  return d.toLocaleString(undefined, {
-    year: 'numeric', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  })
-}
 
 function deviceLabel(ua: string | null): string {
   if (!ua) return 'Unknown device'
@@ -135,14 +129,14 @@ function RecentSignInsSection() {
               <tbody>
                 {signIns.map((s, i) => (
                   <tr key={i} className="border-b border-line last:border-b-0">
-                    <td className="px-3 py-2 font-mono text-[11.5px] text-ink-2">{formatSignInTime(s.at)}</td>
+                    <td className="px-3 py-2 font-mono text-[11.5px] text-ink-2">{formatDateTime(s.at)}</td>
                     <td className="px-3 py-2 text-ink-2">{deviceLabel(s.user_agent)}</td>
                     <td className="px-3 py-2 font-mono text-ink-3">{s.country_code ?? '—'}</td>
                     <td className="px-3 py-2">
                       {s.success ? (
                         <BBChip variant="green">Success</BBChip>
                       ) : (
-                        <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red">
+                        <span className="inline-flex items-center px-sm py-xs text-xs font-medium rounded-sm bg-red/10 text-red-text">
                           Failed
                         </span>
                       )}
@@ -213,7 +207,7 @@ function VaultTimeoutSection() {
       <select
         value={ttl}
         onChange={handleChange}
-        className="rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink font-sans focus:outline-none focus:ring-2 focus:ring-amber/30 focus:border-amber cursor-pointer"
+        className="rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink font-sans cursor-pointer"
       >
         {TTL_OPTIONS.map(opt => (
           <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -227,7 +221,7 @@ function VaultTimeoutSection() {
 
 function PasskeysSection() {
   const { showToast } = useToast()
-  const { getMasterKey, isUnlocked } = useKeys()
+  const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
   const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
@@ -238,14 +232,14 @@ function PasskeysSection() {
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
-  // modal + the WebAuthn create ceremony + vault-key escrow wrapping —
+  // modal + the WebAuthn create ceremony + the master key copy —
   // shared with passkey-setup.tsx and security.tsx.
-  const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
+  const { stepUpOpen, copyNotice, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
-    onAdded: (info) => {
+    onAdded: (info, opensFiles) => {
       setPasskeys((prev) => [...prev, info])
-      showToast({ icon: 'check', title: 'Passkey added' })
+      showToast({ icon: 'check', title: passkeyAddedMessage(opensFiles) })
     },
     onError: (message) => {
       showToast({ icon: 'x', title: message, danger: true })
@@ -259,14 +253,14 @@ function PasskeysSection() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await deletePasskey(id)
-      removeVaultWrapKey(id) // Clean up localStorage fallback key
+      void forgetRemovedPasskeyVault()
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
       setDeletingId(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
     } catch {
       showToast({ icon: 'x', title: 'Failed to remove passkey', danger: true })
     }
-  }, [showToast])
+  }, [showToast, forgetRemovedPasskeyVault])
 
   return (
     <SettingsRow
@@ -280,6 +274,7 @@ function PasskeysSection() {
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
       />
+      <PasskeyCopyNotice {...copyNotice} />
       <div className="flex flex-col gap-2 max-w-[420px]">
         {passkeys.map((pk) => (
           <div key={pk.id ?? ''} className="flex flex-col gap-1">
@@ -291,8 +286,11 @@ function PasskeysSection() {
               <div className="flex-1 min-w-0">
                 <div className="text-[13px] font-medium text-ink truncate">{pk.name ?? '—'}</div>
                 <div className="text-[11px] font-mono text-ink-3">
-                  Added {pk.created_at ? new Date(pk.created_at).toLocaleDateString() : '—'}
+                  Added {pk.created_at ? formatDocumentDate(pk.created_at) : '—'}
                 </div>
+                {pk.prf === false && (
+                  <div className="text-[11px] text-ink-3 mt-0.5">{PASSKEY_SIGNS_IN_ONLY}</div>
+                )}
               </div>
               <BBButton
                 size="sm"
@@ -384,7 +382,7 @@ export function TotpSection() {
         setPanel('reauth')
         return
       }
-      showToast({ icon: 'x', title: 'Failed to start 2FA setup', danger: true })
+      showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
     }
   }, [runSetup, refreshUser, showToast])
 
@@ -411,7 +409,7 @@ export function TotpSection() {
       setPanel('none')
       setReauthCode('')
     } catch {
-      showToast({ icon: 'x', title: 'Failed to start 2FA setup', danger: true })
+      showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
     }
   }, [runSetup, showToast])
 
@@ -493,7 +491,7 @@ export function TotpSection() {
               className="max-w-[200px] font-mono"
               maxLength={6}
             />
-            {error && <div className="text-xs text-red">{error}</div>}
+            {error && <div className="text-xs text-red-text">{error}</div>}
           </div>
           <div className="flex gap-2">
             <BBButton size="sm" onClick={handleVerify} disabled={code.length < 6}>
@@ -512,7 +510,7 @@ export function TotpSection() {
   if (step === 'backup') {
     const copyBackupCodes = async () => {
       const text = backupCodes.map((c, i) => `${String(i + 1).padStart(2, '0')}. ${c}`).join('\n')
-      const full = `Beebeeb — 2FA Backup Codes\n${'─'.repeat(30)}\n\n${text}\n\nEach code can only be used once.\nGenerated: ${new Date().toISOString()}`
+      const full = `Beebeeb — Two-factor backup codes\n${'─'.repeat(30)}\n\n${text}\n\nEach code can only be used once.\nGenerated: ${new Date().toISOString()}`
       await navigator.clipboard.writeText(full)
       // Auto-clear clipboard after 60s to limit exposure of backup codes
       setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60000)
@@ -578,7 +576,7 @@ export function TotpSection() {
           </div>
           {panel === 'disable' && (
             <div className="flex flex-col gap-2 p-3 bg-paper-2 border border-line rounded-md">
-              <div className="text-[12.5px] text-ink-2">Enter your current authenticator code to turn off 2FA.</div>
+              <div className="text-[12.5px] text-ink-2">Enter your current authenticator code to turn off two-factor authentication.</div>
               <BBInput
                 value={disableCode}
                 onChange={(e) => setDisableCode(e.target.value)}
@@ -586,10 +584,10 @@ export function TotpSection() {
                 className="max-w-[200px] font-mono"
                 maxLength={6}
               />
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
                 <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={disableCode.length < 6}>
-                  Turn off 2FA
+                  Turn off two-factor
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => { setPanel('none'); setDisableCode(''); setError('') }}>
                   Cancel
@@ -610,7 +608,7 @@ export function TotpSection() {
                 className="max-w-[200px] font-mono"
                 maxLength={6}
               />
-              {error && <div className="text-xs text-red">{error}</div>}
+              {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
@@ -683,7 +681,7 @@ function timeAgoLabel(iso: string): string {
   if (hours < 24) return `Active ${hours}h ago`
   const days = Math.floor(hours / 24)
   if (days < 30) return `Active ${days}d ago`
-  return `Active ${new Date(iso).toLocaleDateString()}`
+  return `Active ${formatDocumentDate(iso)}`
 }
 
 function DevicesSessionsSection() {
@@ -702,9 +700,9 @@ function DevicesSessionsSection() {
       await revokeAccountSession(id)
       setSessions((prev) => prev.filter((s) => s.id !== id))
       setRevoking(null)
-      showToast({ icon: 'check', title: 'Session revoked' })
+      showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to revoke session', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out that device', danger: true })
     }
   }, [showToast])
 
@@ -721,7 +719,7 @@ function DevicesSessionsSection() {
       const n = result.revoked
       showToast({ icon: 'check', title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
     } catch {
-      showToast({ icon: 'x', title: 'Failed to sign out other sessions', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions', danger: true })
     } finally {
       setRevokingAll(false)
     }
@@ -742,14 +740,14 @@ function DevicesSessionsSection() {
               variant="ghost"
               onClick={() => void handleRevokeAll()}
               disabled={revokingAll}
-              className="text-ink-3 hover:text-red"
+              className="text-ink-3 hover:text-red-text"
             >
               {revokingAll ? (
                 <>
                   <span className="w-3 h-3 border-[1.5px] border-current border-t-transparent rounded-full animate-spin mr-1.5 inline-block" />
                   Signing out…
                 </>
-              ) : 'Sign out everywhere'}
+              ) : 'Sign out everywhere else'}
             </BBButton>
           </div>
         )}
@@ -785,7 +783,7 @@ function DevicesSessionsSection() {
                 </div>
                 {!s.is_current && (
                   <BBButton size="sm" variant="ghost" onClick={() => setRevoking(s.id)}>
-                    Revoke
+                    Sign out
                   </BBButton>
                 )}
               </div>
@@ -793,7 +791,7 @@ function DevicesSessionsSection() {
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                   <span className="text-xs text-ink-2 flex-1">This device will be signed out.</span>
                   <BBButton size="sm" variant="danger" onClick={() => confirmRevoke(s.id)}>
-                    Confirm revoke
+                    Sign out
                   </BBButton>
                   <BBButton size="sm" variant="ghost" onClick={() => setRevoking(null)}>
                     Cancel
@@ -815,7 +813,7 @@ export function SettingsSecurity() {
     <SettingsShell activeSection="security">
       <SettingsHeader
         title="Security"
-        subtitle="Your vault keys, authentication methods, and active sessions."
+        subtitle="Your master key, sign-in methods, and active sessions."
       />
       <RecoveryPhraseSection />
       <RecentSignInsSection />

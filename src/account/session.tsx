@@ -1,7 +1,16 @@
 // Who is signed in, from GET /auth/me. Nothing is stored: the cookie on the API is the session.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { ApiError, registerSessionExpiredHandler, type AuthUser } from '@beebeeb/shared'
+import {
+  ApiError,
+  bumpAuthGeneration,
+  clearSessionConfirmed,
+  isCurrentAuthStamp,
+  registerSessionExpiredHandler,
+  type AuthUser,
+} from '@beebeeb/shared'
+import { clearSignedOutInactive, markSignedOut } from '../lib/account-inactive'
+import { registerDeviceRevokedHandler } from '../lib/device-revoked'
 import { getMe, signOut as apiSignOut } from './api'
 
 interface SessionState {
@@ -21,6 +30,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     try {
       const u = await getMe()
+      clearSignedOutInactive()
       setUser(u)
       return u
     } catch (err) {
@@ -42,6 +52,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // A 401 on any call after a confirmed session: the session ended (here, in Drive or elsewhere).
   useEffect(() => {
     registerSessionExpiredHandler(() => setUser(null))
+  }, [])
+
+  // Another device signed this browser out: the sign-in page says so.
+  useEffect(() => {
+    registerDeviceRevokedHandler((stamp) => {
+      if (!isCurrentAuthStamp(stamp)) return
+      bumpAuthGeneration()
+      clearSessionConfirmed()
+      markSignedOut('device_revoked')
+      setUser(null)
+    })
+    return () => registerDeviceRevokedHandler(null)
   }, [])
 
   // Drive's sign-out ends this session too; check again when the tab comes back.

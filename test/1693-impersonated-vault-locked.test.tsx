@@ -107,14 +107,19 @@ function installDom(): { storage: PersistentSessionStorage } {
 
 let restoreDom: (() => void) | null = null
 beforeEach(() => {
+  // An empty key store left by another file would say that no password opens anything here.
+  const g = globalThis as { indexedDB?: unknown }
+  const store = g.indexedDB
+  delete g.indexedDB
   installDom()
   restoreDom = () => {
-    const g = globalThis as Record<string, unknown>
-    delete g.window
-    delete g.document
-    delete g.sessionStorage
-    delete g.localStorage
-    delete g.navigator
+    if (store) g.indexedDB = store
+    const dom = globalThis as Record<string, unknown>
+    delete dom.window
+    delete dom.document
+    delete dom.sessionStorage
+    delete dom.localStorage
+    delete dom.navigator
   }
 })
 afterEach(() => {
@@ -178,7 +183,7 @@ async function renderProtectedRoute(opts: { email?: string; adminId?: string; im
       isUnlocked: false,           // the locked-vault branch is the thing under test
       vaultExists: opts.vaultExists ?? true,
       vaultChecked: true,
-      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {},
+      setMasterKey: async () => {}, setMasterKeyDirect: () => {}, setMasterKeyFromPasskey: async () => {}, holdPasskeyProof: () => {},
       unlockVault: async () => 'wrong_password' as const,
       unlockVaultWithPasskey: async () => false,
       unlock: async () => {},

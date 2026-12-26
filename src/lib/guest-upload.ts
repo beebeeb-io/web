@@ -26,7 +26,7 @@ import {
   serializeEncryptedBlob,
 } from './crypto'
 import type { Proof } from './folder-link-types'
-import { throwFolderResponseError } from './folder-link-public'
+import { fetchAllFolderItems, throwFolderResponseError } from './folder-link-public'
 import { sealChildKey } from './folder-share-crypto'
 import { API_URL } from './api'
 
@@ -109,6 +109,24 @@ export async function resolveGuestName(
     if (!existing.has(siblingKey(parentId, candidate))) return candidate
   }
   return `${stem} (${Date.now()})${ext}`
+}
+
+/**
+ * The id each file was last sent under while no answer came: it may be there.
+ * Adding the same file to the same folder again looks for it first.
+ */
+const unanswered = new Map<string, string>()
+
+const sameFileKey = (token: string, parentId: string | null, file: File, name: string): string =>
+  JSON.stringify([token, parentId, name, file.size, file.lastModified])
+
+/** Whether the file sent under `id` is in the folder; false as well when the server can't be asked. */
+async function guestFileArrived(token: string, parentId: string | null, proof: Proof | null, id: string): Promise<boolean> {
+  try {
+    return (await fetchAllFolderItems(token, parentId, proof, Infinity)).some((item) => item.id === id)
+  } catch {
+    return false
+  }
 }
 
 function proofHeaders(proof: Proof | null): Record<string, string> {
@@ -299,9 +317,24 @@ export async function uploadGuestFiles(args: {
     const report = (state: GuestUploadState) =>
       args.onEvent({ task, relativePath: task.relativePath, name: desired, state })
 
+    /** Set from the moment a request goes out, while it has no answer. */
+    let sentId: string | undefined
+    let sentKey = ''
+    let name = desired
+    let parentId: string | null = null
     try {
       const parent = await ensureDirectory(dirPath)
-      const name = await resolveGuestName(parent.id, desired, args.siblingNames)
+      parentId = parent.id
+      sentKey = sameFileKey(args.token, parentId, task.file, desired)
+      const earlier = unanswered.get(sentKey)
+      if (earlier && (await guestFileArrived(args.token, parentId, args.proof, earlier))) {
+        unanswered.delete(sentKey)
+        args.siblingNames.set(siblingKey(parentId, name), earlier)
+        added += 1
+        report({ name: 'added', fileId: earlier })
+        continue
+      }
+      name = await resolveGuestName(parent.id, desired, args.siblingNames)
       const plan = await planGuestChunks(task.file.size)
       report({ name: 'uploading', percent: 0 })
 
@@ -346,12 +379,16 @@ export async function uploadGuestFiles(args: {
           const form = new FormData()
           form.append('metadata', JSON.stringify(metadata))
           frames.forEach((frame, index) => form.append(`chunk_${index}`, frame))
-          return fetch(`${API_URL}/api/v1/f/${encodeURIComponent(args.token)}/upload`, {
+          sentId = id
+          const response = await fetch(`${API_URL}/api/v1/f/${encodeURIComponent(args.token)}/upload`, {
             method: 'POST',
             headers: proofHeaders(args.proof),
             body: form,
             signal: args.signal,
           })
+          // A refusal is an answer: nothing was stored.
+          if (response.status >= 400 && response.status < 500) sentId = undefined
+          return response
         })
         const result = (await response.json()) as { file_id?: unknown }
         // The wrap is bound to `id`; a file stored under any other id is unreadable.
@@ -361,6 +398,7 @@ export async function uploadGuestFiles(args: {
         fileKey.fill(0)
       }
 
+      unanswered.delete(sentKey)
       args.siblingNames.set(siblingKey(parent.id, name), fileId)
       added += 1
       report({ name: 'added', fileId })
@@ -371,6 +409,17 @@ export async function uploadGuestFiles(args: {
           : (error as { name?: string })?.name === 'AbortError'
             ? 'network'
             : 'network'
+      if (reason === 'network' && sentId) {
+        // Only the answer may be lost.
+        if (await guestFileArrived(args.token, parentId, args.proof, sentId)) {
+          unanswered.delete(sentKey)
+          args.siblingNames.set(siblingKey(parentId, name), sentId)
+          added += 1
+          report({ name: 'added', fileId: sentId })
+          continue
+        }
+        unanswered.set(sentKey, sentId)
+      }
       rejected += 1
       report({ name: 'rejected', reason, message: rejectMessage(reason) })
     }

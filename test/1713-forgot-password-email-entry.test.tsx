@@ -8,8 +8,8 @@
  * password reset the server already ships (POST /api/v1/auth/forgot-password,
  * verified live: 200 enumeration-safe). This suite pins the new entry:
  *
- *   1. the chooser renders an email input + submit alongside the three
- *      existing cards (which stay byte-for-byte as they are);
+ *   1. the chooser renders an email input + submit alongside the
+ *      master key and no-recovery cards;
  *   2. submitting actually posts {email} to the endpoint — proven at the
  *      HTTP level with a capturing fetch (what leaves the browser), same
  *      pattern as test/1704-set-password-page.test.ts;
@@ -17,7 +17,7 @@
  *      plus the honest 60-minute set-password-link explanation (server truth:
  *      SET_PASSWORD_TOKEN_TTL_MINUTES = 60, repos/server/beebeeb-api/src/
  *      routes/password.rs:323) and the vault-stays-locked reality;
- *   4. regression pin: the three existing chooser cards are untouched.
+ *   4. the other two cards stay, and no card is offered that does not work.
  *
  * Harness: renderToStaticMarkup over the real components (this repo has no
  * jsdom/@testing-library — see test/1471's header note). Click wiring and
@@ -158,11 +158,13 @@ describe('task 1713 FIX A: the /forgot-password chooser exposes the email reset 
     expect(html).toContain('href="/login"')
   })
 
-  test('regression pin: the three existing chooser cards are untouched', async () => {
+  test('the master key and no-recovery cards stay, and nothing is offered that does not work', async () => {
     const html = await renderChooser()
     expect(html).toContain('I have my master key')
-    expect(html).toContain('Recover with phrase')
-    expect(html).toContain('Coming soon')
+    expect(html).toContain('Recover with master key')
+    expect(html).not.toContain('Coming soon')
+    expect(html).not.toContain('re-register')
+    expect(html.toLowerCase()).not.toContain('phrase')
     expect(html).toContain('I have neither')
     expect(html).toContain('Show my options')
     expect(html).toContain('Trouble signing in?')

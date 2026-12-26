@@ -1,17 +1,28 @@
 // The upgrade dialog with plan selection and checkout entry.
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
 import { createCheckoutSession } from '../lib/api'
-import { userFriendlyError } from '../lib/user-friendly-error'
-import { isSamePlanActiveError, samePlanConflictMessage } from '../lib/checkout-same-plan'
+import {
+  isPaymentOverdueError,
+  isReactivateFirstError,
+  isSamePlanActiveError,
+  paymentOverdueMessage,
+  reactivateFirstMessage,
+  samePlanConflictMessage,
+} from '../lib/checkout-same-plan'
 import { useDriveData } from '../lib/drive-data-context'
 import { handleBillingResetTestMode } from '../lib/billing-reset'
 import { BillingInfoStep } from './billing/BillingInfoStep'
+import { formatEuros } from '../lib/billing/money'
 import { dueTodayVatCaption } from '../lib/checkout-summary-copy'
+import { formatDocumentDate } from '../lib/format'
+import { subscribedInTrial } from '../lib/first-charge'
+import { firstChargeAfterTrial, replacesPaidPlan } from '../lib/pricing-action'
+import type { Subscription } from '@beebeeb/shared'
 
 type BillingCycle = 'monthly' | 'yearly'
 type Step = 'cycle' | 'billing-info'
@@ -66,6 +77,10 @@ interface UpgradeDialogProps {
    * plan-details refresh + the app-wide `beebeeb:plan-changed` signal.
    */
   onStaleSnapshot?: () => void
+  /** What the account holds now: a running trial moves the first charge, a paid plan is replaced today. */
+  subscription?: Subscription | null
+  /** The cycle the person already picked; yearly without it. */
+  initialCycle?: BillingCycle | null
 }
 
 export function UpgradeDialog({
@@ -80,11 +95,16 @@ export function UpgradeDialog({
   activeAddOnStorageTb = 0,
   activePlanCycle = null,
   onStaleSnapshot,
+  subscription = null,
+  initialCycle = null,
 }: UpgradeDialogProps) {
-  const [cycle, setCycle] = useState<BillingCycle>('yearly')
+  const [cycle, setCycle] = useState<BillingCycle>(initialCycle ?? 'yearly')
   const [step, setStep] = useState<Step>('cycle')
   const [error, setError] = useState<string | null>(null)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const startingRef = useRef(false)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, () => {
+    if (!startingRef.current) handleClose()
+  })
   const { showToast } = useToast()
   const { refreshPlanDetails } = useDriveData()
 
@@ -101,6 +121,22 @@ export function UpgradeDialog({
   const monthlyEquiv = yearlyTotal / 12
   const netCentsFallback = Math.round((cycle === 'yearly' ? yearlyTotal : monthlyTotal) * 100)
 
+  const unit = cycle === 'yearly' ? 'year' : 'month'
+  const priceNow = cycle === 'yearly' ? yearlyTotal : monthlyTotal
+
+  // During a trial nothing is taken today: the first charge comes when the trial ends.
+  const trialEnd = firstChargeAfterTrial(subscription)
+  const trialEndLabel = trialEnd ? formatDocumentDate(trialEnd) : null
+  const replaces = replacesPaidPlan(subscription)
+  const title = replaces || subscribedInTrial(subscription) || subscription?.status === 'past_due' ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
+
+  // Every opening starts at the cycle the person came with, not at the one of an earlier opening.
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (open) setCycle(initialCycle ?? 'yearly')
+  }
+
   // Reset to the cycle step whenever the dialog is reopened, so a closed-mid-flow
   // dialog never reopens stuck on the billing-info step.
   const handleClose = useCallback(() => {
@@ -113,6 +149,7 @@ export function UpgradeDialog({
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
   const proceedToPayment = useCallback(async () => {
+    startingRef.current = true
     try {
       const res = await createCheckoutSession({
         plan: planId,
@@ -161,13 +198,36 @@ export function UpgradeDialog({
         handleClose()
         return
       }
-      if (checkoutErr instanceof Error && 'status' in checkoutErr && (checkoutErr as { status: number }).status === 400) {
+      if (checkoutErr instanceof Error && 'status' in checkoutErr && (checkoutErr as { status: number }).status === 400 && /billing not configured/i.test(checkoutErr.message)) {
         showToast({
           icon: 'x',
           title: 'Billing not configured',
           description: 'Payments are not set up yet. Contact support to upgrade.',
           danger: true,
         })
+        handleClose()
+        return
+      }
+      // The cancelled plan still has paid time: the billing page behind this dialog brings it back.
+      if (isReactivateFirstError(checkoutErr)) {
+        showToast({
+          icon: 'info',
+          title: 'Reactivate your plan first',
+          description: reactivateFirstMessage(checkoutErr),
+        })
+        onStaleSnapshot?.()
+        handleClose()
+        return
+      }
+      // An earlier payment is still open, so nothing was charged. The billing page behind this
+      // dialog is where it is paid.
+      if (isPaymentOverdueError(checkoutErr)) {
+        showToast({
+          icon: 'info',
+          title: 'A payment is still open',
+          description: paymentOverdueMessage(checkoutErr),
+        })
+        onStaleSnapshot?.()
         handleClose()
         return
       }
@@ -198,9 +258,11 @@ export function UpgradeDialog({
         handleClose()
         return
       }
-      // Re-throw so BillingInfoStep surfaces the error inline and keeps its
+      // Re-throw so BillingInfoStep words the error inline and keeps its
       // submitting state from sticking.
-      throw new Error(userFriendlyError(checkoutErr))
+      throw checkoutErr
+    } finally {
+      startingRef.current = false
     }
   }, [planId, cycle, handleClose, showToast, onBeforeRedirect, refreshPlanDetails, onSuccess, onStaleSnapshot])
 
@@ -215,11 +277,11 @@ export function UpgradeDialog({
       />
 
       {/* Dialog */}
-      <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={`Upgrade to ${planName}`} className="relative w-full max-w-[600px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden max-h-[90vh] overflow-y-auto">
+      <div ref={focusTrapRef} role="dialog" aria-modal="true" aria-label={title} className="relative w-full max-w-[600px] mx-4 bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden max-h-[90vh] overflow-y-auto">
         {/* Header */}
         <div className="flex items-center gap-2.5 px-[22px] py-3.5 border-b border-line sticky top-0 bg-paper z-10">
           <h3 className="text-base font-bold">
-            {step === 'billing-info' ? 'Billing information' : `Upgrade to ${planName}`}
+            {step === 'billing-info' ? 'Billing information' : title}
           </h3>
           <button onClick={handleClose} aria-label="Close" className="ml-2 text-ink-3 hover:text-ink transition-colors">
             <Icon name="x" size={16} />
@@ -235,6 +297,17 @@ export function UpgradeDialog({
               netCentsFallback={netCentsFallback}
               onProceed={proceedToPayment}
               onBack={() => setStep('cycle')}
+              proceedLabel={trialEndLabel ? 'Confirm your card' : undefined}
+              summaryNote={
+                trialEndLabel
+                  ? `Nothing is taken today. First charged on ${trialEndLabel}, when your trial ends, then every ${unit} until you cancel.`
+                  : `Charged today, then every ${unit} until you cancel.${replaces ? ' Time left on your current plan is not credited.' : ''}`
+              }
+              footnote={
+                trialEndLabel
+                  ? 'Next: confirm your card at Mollie. Nothing is charged today. Paying with iDEAL is possible when your trial has ended.'
+                  : undefined
+              }
             />
           </div>
         ) : (
@@ -246,6 +319,7 @@ export function UpgradeDialog({
           <div className="grid grid-cols-2 gap-2.5 mb-[18px]">
             <button
               onClick={() => setCycle('monthly')}
+              aria-pressed={cycle === 'monthly'}
               className={`p-3 rounded-md text-left transition-all ${
                 cycle === 'monthly'
                   ? 'bg-paper border-[1.5px] border-ink'
@@ -259,17 +333,18 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'monthly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className="text-[13px] font-medium">Monthly</span>
               </div>
               <div className="font-mono text-[11px] text-ink-3 pl-[22px]">
-                EUR {monthlyTotal.toFixed(2)} / mo
+                {formatEuros(monthlyTotal)} / mo
               </div>
             </button>
             <button
               onClick={() => setCycle('yearly')}
+              aria-pressed={cycle === 'yearly'}
               className={`p-3 rounded-md text-left transition-all ${
                 cycle === 'yearly'
                   ? 'bg-amber-bg border-[1.5px] border-amber-deep'
@@ -283,18 +358,18 @@ export function UpgradeDialog({
                   }`}
                 >
                   {cycle === 'yearly' && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-ink" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />
                   )}
                 </span>
                 <span className={`text-[13px] ${cycle === 'yearly' ? 'font-semibold' : 'font-medium'}`}>
                   Yearly
                 </span>
                 <BBChip variant="amber" className="ml-auto">
-                  Save EUR {yearlySavings.toFixed(2)}
+                  Save {formatEuros(yearlySavings)}
                 </BBChip>
               </div>
               <div className="font-mono text-[11px] text-ink-3 pl-[22px]">
-                EUR {yearlyTotal.toFixed(2)} / yr · EUR {monthlyEquiv.toFixed(2)} / mo equiv.
+                {formatEuros(yearlyTotal)} / yr · {formatEuros(monthlyEquiv)} / mo equiv.
               </div>
             </button>
           </div>
@@ -306,21 +381,36 @@ export function UpgradeDialog({
             </p>
           )}
 
+          {/* There is no credit for unused time, so say it before the amount. */}
+          {replaces && (
+            <p className="text-[12px] text-ink-2 mb-3" data-testid="upgrade-no-credit">
+              {planName} starts today with a new period at the full price. Time left on your current plan is not
+              credited.
+            </p>
+          )}
+
           {/* Summary */}
           <div className="p-3.5 bg-ink text-paper rounded-md mb-3">
             <div className="flex items-baseline mb-0.5">
               <span className="text-[13px] opacity-70">Due today</span>
-              <span className="font-mono text-base font-semibold text-amber ml-auto">
-                EUR {cycle === 'yearly' ? yearlyTotal.toFixed(2) : monthlyTotal.toFixed(2)}
+              <span className="font-mono text-base font-semibold text-paper ml-auto">
+                {formatEuros(trialEndLabel ? 0 : priceNow)}
               </span>
             </div>
+            {trialEndLabel && (
+              <div className="flex items-baseline mb-0.5" data-testid="upgrade-first-charge">
+                <span className="text-[13px] opacity-70">First charge on {trialEndLabel}</span>
+                <span className="font-mono text-base font-semibold ml-auto">{formatEuros(priceNow)}</span>
+              </div>
+            )}
             <div className="text-[11px] opacity-60">
-              {dueTodayVatCaption(cycle, cycle === 'yearly' ? yearlyTotal : monthlyTotal)}
+              {dueTodayVatCaption(cycle, priceNow)}
+              {trialEndLabel && '. Your full storage starts with the first payment.'}
             </div>
           </div>
 
           {error && (
-            <div className="text-sm text-red mb-3 text-center">{error}</div>
+            <div className="text-sm text-red-text mb-3 text-center">{error}</div>
           )}
 
           <BBButton
@@ -342,8 +432,8 @@ export function UpgradeDialog({
             be an honest-voice violation. Guus to confirm the enabled method set,
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
-          <div className="text-[11px] text-ink-4 text-center mt-2">
-            Next: billing details, then choose your payment method
+          <div className="text-[11px] text-ink-3 text-center mt-2">
+            Next: billing details, then {trialEndLabel ? 'confirm your card' : 'choose your payment method'}
           </div>
         </div>
         )}

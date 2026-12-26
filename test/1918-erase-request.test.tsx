@@ -160,7 +160,7 @@ describe('the card says what happens and when (SSR markup)', () => {
     const html = renderCard()
     expect(html).toContain('Erase all files')
     // Round 3 (Guus 2026-10-18, "Verify link + 72 h"): the wait starts at the email confirmation.
-    expect(html).toContain('moves to the trash 72 hours later')
+    expect(html).toContain('moves to Trash 72 hours later')
     expect(html).toContain('We email ')
     expect(html).toContain('owner@example.org')
     expect(html).toContain('a link to confirm and a link to cancel')
@@ -176,23 +176,23 @@ describe('the card says what happens and when (SSR markup)', () => {
     expect(buttonTag(renderCard({ typed: '1239' }), 'erase-request-button')).toContain('disabled=""')
     const ready = buttonTag(renderCard({ typed: '1240' }), 'erase-request-button')
     expect(ready).toContain('data-testid="erase-request-button"')
-    expect(ready).not.toContain('disabled')
+    expect(ready).not.toContain('disabled=""')
   })
 
   test('pending: the due time, the item count and a Cancel button', () => {
     const html = renderCard({ card: eraseCard(status({ request: PENDING })) })
     expect(html).toContain('Erase confirmed.')
     expect(html).toContain(formatDue(PENDING.due_at))
-    expect(html).toContain('(1240 items) moves to the trash')
+    expect(html).toContain('(1240 items) moves to Trash')
     expect(html).toContain('with the link in the email')
     expect(buttonTag(html, 'erase-cancel-button')).toContain('Cancel the erase')
-    expect(buttonTag(html, 'erase-cancel-button')).not.toContain('disabled')
+    expect(buttonTag(html, 'erase-cancel-button')).not.toContain('disabled=""')
     expect(html).not.toContain('erase-request-button')
   })
 
   test('moving: no cancel button, and the trash is named as where the files are', () => {
     const html = renderCard({ card: eraseCard(status({ request: { ...PENDING, cancellable: false } })) })
-    expect(html).toContain('the files are moving to the trash now')
+    expect(html).toContain('the files are moving to Trash now')
     expect(html).not.toContain('erase-cancel-button')
   })
 

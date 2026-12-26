@@ -9,7 +9,8 @@
  * the plain name had already crossed the wire.)
  */
 import type { IconName } from '@beebeeb/shared'
-import { createOwnerFolder } from './owner-upload-key'
+import { createOwnerFolder, type UnpublishedNotice } from './owner-upload-key'
+import { dropAnchor } from './publish-anchor'
 import { ownedItem } from './owned-item'
 import { serializeEncryptedBlob, zeroize, type EncryptedMetadata } from './crypto'
 import { userFriendlyError } from './user-friendly-error'
@@ -36,8 +37,12 @@ export async function createNamedOwnerFolder(args: {
   getMasterKey: () => Uint8Array
   /** The site's name sealer (`encryptFileMetadata` or `encryptFilename`). */
   seal: (nameKey: Uint8Array, name: string) => Promise<EncryptedMetadata>
+  /** Shows that the people in the shared folder can't read the new folder yet. */
+  say: (notice: UnpublishedNotice) => void
 }): Promise<DriveFile> {
   if (!args.vaultReady) throw new VaultLockedFolderError()
+  // Where the person is now: they may open another folder while this one is made.
+  const anchor = dropAnchor(args.parentId)
   const masterKey = args.getMasterKey()
   // L13: the id is core's (NewItemId), never a JS v4: the tag it returns is
   // what lets a retried create prove the same id.
@@ -55,6 +60,8 @@ export async function createNamedOwnerFolder(args: {
       nameKey,
       masterKey,
       newItemId: minted,
+      anchor,
+      say: args.say,
     })
   } finally {
     zeroize(nameKey)

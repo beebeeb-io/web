@@ -29,8 +29,8 @@ describe('1899 credit-note mapping', () => {
     expect(mapBillingCreditNotes({})).toEqual([])
   })
   test('formatCreditCents renders a credit with a leading minus', () => {
-    expect(formatCreditCents(-1951)).toBe('-EUR 19.51')
-    expect(formatCreditCents(1951)).toBe('-EUR 19.51')
-    expect(formatCreditCents(0)).toBe('EUR 0.00')
+    expect(formatCreditCents(-1951)).toBe('-€19.51')
+    expect(formatCreditCents(1951)).toBe('-€19.51')
+    expect(formatCreditCents(0)).toBe('€0.00')
   })
 })

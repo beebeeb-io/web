@@ -3,24 +3,12 @@ import { useEffect, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { getInviteActivity, type InviteActivity } from '../lib/api'
+import { formatDateTime } from '../lib/dates'
 
 interface ShareActivityProps {
   open: boolean
   inviteId: string
   onClose: () => void
-}
-
-function formatDate(iso: string): string {
-  const d = new Date(iso)
-  return (
-    d.toLocaleDateString(undefined, {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-    }) +
-    ' ' +
-    d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  )
 }
 
 function Row({ label, value, mono }: { label: string; value: string; mono?: boolean }) {
@@ -109,20 +97,20 @@ export function ShareActivity({ open, inviteId, onClose }: ShareActivityProps) {
 
           {error && (
             <div className="flex items-center justify-center py-xl">
-              <p className="text-[12px] text-red">{error}</p>
+              <p className="text-[12px] text-red-text">{error}</p>
             </div>
           )}
 
           {activity && !loading && !error && (
             <div>
-              <Row label="Shared" value={formatDate(activity.created_at)} />
+              <Row label="Shared" value={formatDateTime(activity.created_at)} />
               <Row
                 label="Claimed"
-                value={activity.claimed_at ? formatDate(activity.claimed_at) : 'Not yet'}
+                value={activity.claimed_at ? formatDateTime(activity.claimed_at) : 'Not yet'}
               />
               <Row
                 label="Approved"
-                value={activity.approved_at ? formatDate(activity.approved_at) : 'Not yet'}
+                value={activity.approved_at ? formatDateTime(activity.approved_at) : 'Not yet'}
               />
 
               <div className="border-t border-line my-sm" />
@@ -134,11 +122,11 @@ export function ShareActivity({ open, inviteId, onClose }: ShareActivityProps) {
               />
               <Row
                 label="First accessed"
-                value={activity.first_accessed ? formatDate(activity.first_accessed) : 'Never'}
+                value={activity.first_accessed ? formatDateTime(activity.first_accessed) : 'Never'}
               />
               <Row
                 label="Last accessed"
-                value={activity.last_accessed ? formatDate(activity.last_accessed) : 'Never'}
+                value={activity.last_accessed ? formatDateTime(activity.last_accessed) : 'Never'}
               />
             </div>
           )}

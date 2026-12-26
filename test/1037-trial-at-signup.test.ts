@@ -170,10 +170,10 @@ describe('buildTrialPlanOptions — Starter / Basic / Pro only, never Free', () 
 describe('trial copy', () => {
   test('terms line uses N and N+1', () => {
     expect(trialTermsCopy(14)).toBe(
-      '14-day free trial. Card or iDEAL needed to start. No charge until day 15; cancel any time before.',
+      '14-day free trial, up to 25 GB. Card or iDEAL needed to start. No charge until day 15; cancel any time before.',
     )
     expect(trialTermsCopy(30)).toBe(
-      '30-day free trial. Card or iDEAL needed to start. No charge until day 31; cancel any time before.',
+      '30-day free trial, up to 25 GB. Card or iDEAL needed to start. No charge until day 31; cancel any time before.',
     )
   })
   test('primary button label', () => {

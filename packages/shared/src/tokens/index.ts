@@ -21,6 +21,11 @@ export const beebeebTailwindPreset = {
         'green-border': 'oklch(0.85 0.09 155)',
         'red-bg': 'oklch(0.97 0.02 25)',
         'red-border': 'oklch(0.88 0.05 25)',
+        'red-text': 'oklch(0.48 0.19 25)',
+        'green-text': 'oklch(0.48 0.13 155)',
+        'red-fill': 'oklch(0.55 0.2 25)',
+        'on-red': 'oklch(1 0 0)',
+        'on-amber': 'oklch(0.22 0.01 70)',
       },
       spacing: {
         xs: '4px',

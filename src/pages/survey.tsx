@@ -75,7 +75,7 @@ function Spinner() {
 function FieldError({ id, message }: { id: string; message: string | null }) {
   if (!message) return null
   return (
-    <p id={id} data-testid="survey-field-error" className="mt-1.5 text-[13px] leading-snug text-red">
+    <p id={id} data-testid="survey-field-error" className="mt-1.5 text-[13px] leading-snug text-red-text">
       {message}
     </p>
   )
@@ -496,7 +496,7 @@ export function SurveyPage() {
           <div role="status" data-testid="survey-thanks" className="flex flex-col gap-3 text-[13px] leading-relaxed text-ink-2">
             <div
               aria-hidden
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-green-border bg-green-bg text-green"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-green-border bg-green-bg text-green-text"
             >
               <Icon name="check" size={18} />
             </div>

@@ -60,6 +60,7 @@ let upgradesSent = 0
 const registered: string[] = []
 const published: string[] = []
 const adopted: { id: string; wrap: string }[] = []
+const fileRows: Record<string, { parent_id?: string | null; owner_wrapped_file_key?: string | null }> = {}
 
 /** A write's flag read that failed (rv-web198e P3); reads still see `flagOn`. */
 let flagReadFails = false
@@ -97,7 +98,7 @@ const api = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => {
     },
     getFile: async (id: string) => {
       parentCalls += 1
-      return { id, parent_id: id === ROOT ? null : id === SUB ? ROOT : SUB }
+      return { id, parent_id: id === ROOT ? null : id === SUB ? ROOT : SUB, ...fileRows[id] }
     },
     getSentInvites: async () => {
       sentInviteReads += 1
@@ -130,7 +131,7 @@ const api = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => {
 
 const share = await import('../src/lib/folder-share-crypto')
 const adoption = await import('../src/lib/owner-adoption')
-const { publishOwnerUploadKey, moveOwnerItems, MOVED_BUT_UNPUBLISHED } = await import('../src/lib/owner-upload-key')
+const { publishOwnerUploadKey, moveOwnerItems } = await import('../src/lib/owner-upload-key')
 const { ensureOwnerFolderKey, REAL_FOLDER_LINK_PORTS } = await import('../src/lib/folder-link-create')
 const { FolderNeedsUpgradeError, FolderUpgradeRefusedError, FOLDER_NEEDS_UPGRADE } = await import('../src/lib/folder-upgrade')
 const { userFriendlyError } = await import('../src/lib/user-friendly-error')
@@ -236,8 +237,8 @@ describe('rv198d N2: a flag read that says off never skips a publish for a folde
 
   test('flag read off, a move into a folder seen with custody: the move stands and says it is not readable yet', async () => {
     markCustodySeen(ROOT); flagOn = false
-    await expect(moveOwnerItems({ ids: [FILE_ID], destinationId: ROOT, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
-      .rejects.toThrow(MOVED_BUT_UNPUBLISHED)
+    expect(await moveOwnerItems({ ids: [FILE_ID], destinationId: ROOT, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
+      .toEqual({ done: [FILE_ID], failed: [], unpublished: true })
     expect(published).toEqual([])
   })
 
@@ -336,6 +337,32 @@ describe("R1: getFileKeyForFile's foreign-row branch is flag-gated (foreignRowKe
     expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
   })
 
+  test('flag on, a row of the sync tree (it names no uploader): the id decides', async () => {
+    custody = 'record'
+    const row = await share.sealChildKey(CUSTODY_KEY, { rootId: ROOT, itemId: FILE_ID, isFolder: false }, CHILD_KEY)
+    const fn = wasm.encrypt_metadata(CHILD_KEY, JSON.stringify({ name: 'a.txt', mime_type: null })) as { nonce: Uint8Array; ciphertext: Uint8Array }
+    const file = { id: FILE_ID, parent_id: ROOT, name_encrypted: encodeEnvelope(wasm, fn.nonce, fn.ciphertext) }
+    const key = await adoption.foreignRowKey({ masterKey: MASTER, file, viewerId: 'acct-owner',
+      keyIndexFor: async () => new Map([[FILE_ID, row]]) })
+    expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
+  })
+
+  test("flag on, a row of the sync tree moved out of the shared folder: the owner's own copy opens it, asked once", async () => {
+    fileRows[FILE_ID] = { parent_id: null, owner_wrapped_file_key: await adoption.wrapFileKeyToMaster(MASTER, FILE_ID, CHILD_KEY) }
+    try {
+      const file = { id: FILE_ID, parent_id: null }
+      const open = () => adoption.foreignRowKey({ masterKey: MASTER, file, viewerId: 'acct-owner', keyIndexFor })
+      expect(Array.from((await open()) ?? [])).toEqual(Array.from(CHILD_KEY))
+      const asked = parentCalls
+      expect(Array.from((await open()) ?? [])).toEqual(Array.from(CHILD_KEY))
+      expect(parentCalls).toBe(asked)
+      // A listed row already says there is no copy.
+      expect(await adoption.foreignRowKey({ masterKey: MASTER, file: { ...file, owner_wrapped_file_key: null }, viewerId: 'acct-owner', keyIndexFor })).toBeNull()
+    } finally {
+      delete fileRows[FILE_ID]
+    }
+  })
+
   test('flag on, legacy invite-only folder: no owner-side legacy read (R1)', async () => {
     sentInvites = await legacyInviteRows('approved')
     const legacyRow = await share.legacyInviteChildWrap(LEGACY_KEY, CHILD_KEY)
@@ -385,7 +412,7 @@ describe('L7d: legacy is refused when ANY ancestor is in the set, not only the r
     await expect(adoption.folderWrapFormat(SUB)).rejects.toThrow("This folder's keys are unavailable")
   })
 
-  test('an owner upload into SUB throws instead of skipping its publish (flag on)', async () => {
+  test('an owner upload into SUB is not reported as published (flag on)', async () => {
     markCustodySeen(ROOT)
     sentInvites = await subInvite()
     // The live path: the format check that walks up past SUB finds ROOT's
@@ -399,9 +426,10 @@ describe('L7d: legacy is refused when ANY ancestor is in the set, not only the r
     resetAnchorsForTests()
     noteFolderClick(SUB)
     noteUrlFolder(SUB)
-    await expect(
-      publishOrDeferOwnerUpload({ masterKey: MASTER, parentId: SUB, fileId: FILE_ID, fileKey: CHILD_KEY }),
-    ).rejects.toThrow("This folder's keys are unavailable")
+    // Tried again later where the browser can keep it; else only the owner can open it.
+    expect(['deferred', 'not_published']).toContain(
+      await publishOrDeferOwnerUpload({ masterKey: MASTER, parentId: SUB, fileId: FILE_ID, fileKey: CHILD_KEY }),
+    )
     expect(published).toEqual([])
   })
 
@@ -449,8 +477,8 @@ describe('rv-web198e P3: on a write, a failed flag read aborts; it is never "off
     flagReadFails = true
     markCustodySeen(ROOT)
     await expect(publishOwnerUploadKey(SUB, FILE_ID, CHILD_KEY, false, { rootId: ROOT, folderKey: CUSTODY_KEY })).rejects.toThrow("This folder's keys are unavailable")
-    await expect(moveOwnerItems({ ids: [FILE_ID], destinationId: SUB, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
-      .rejects.toThrow(MOVED_BUT_UNPUBLISHED)
+    expect(await moveOwnerItems({ ids: [FILE_ID], destinationId: SUB, rows: [{ id: FILE_ID }], masterKey: MASTER, viewerId: null }))
+      .toEqual({ done: [FILE_ID], failed: [], unpublished: true })
     expect(published).toEqual([])
   })
 

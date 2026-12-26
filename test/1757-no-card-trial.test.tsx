@@ -269,7 +269,7 @@ describe('the trial that ended', () => {
     expect(n.title).toBe('Your trial has ended')
     expect(n.description).toContain('Trash')
     expect(n.href).toBe(PAID_CHECKOUT_PATH)
-    expect(trialEndedUploadNotice(null).description).toContain('the trash counts')
+    expect(trialEndedUploadNotice(null).description).toContain('Trash counts')
   })
 })
 
@@ -299,7 +299,7 @@ describe('refusals while uploading, sharing, cancelling', () => {
   test('trial_ended is a lapsed-style refusal with its own words', () => {
     const err = new ApiError('x', 409, 'trial_ended')
     expect(accountStateFromError(err)).toBe('lapsed')
-    expect(userFriendlyError(err)).toContain('free up space (the trash counts)')
+    expect(userFriendlyError(err)).toContain('free up space (Trash counts)')
   })
 
   test('sharing during the trial: paused, or the five-link limit', () => {

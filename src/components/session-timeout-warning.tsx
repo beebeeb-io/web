@@ -212,7 +212,7 @@ export function SessionTimeoutWarning() {
         <div className="p-xl">
           <p className="text-sm text-ink-2 mb-lg leading-relaxed">
             {secondsLeft > 0
-              ? <>You will be logged out in <span className="font-semibold text-ink">{countdownDisplay}</span>.</>
+              ? <>You will be signed out in <span className="font-semibold text-ink">{countdownDisplay}</span>.</>
               : 'Your session has expired.'}
           </p>
 
@@ -222,7 +222,7 @@ export function SessionTimeoutWarning() {
             className="w-full justify-center mb-sm"
             onClick={() => { void handleStayLoggedIn() }}
           >
-            Stay logged in
+            Stay signed in
           </BBButton>
 
           <div className="text-center">
@@ -230,7 +230,7 @@ export function SessionTimeoutWarning() {
               onClick={() => { void handleLogout() }}
               className="text-xs text-ink-3 hover:text-ink underline transition-colors"
             >
-              Log out now
+              Sign out now
             </button>
           </div>
         </div>

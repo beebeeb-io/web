@@ -67,7 +67,7 @@ export function InvoiceList({ invoices, onError }: InvoiceListProps) {
             <Icon name="file-text" size={16} className="text-ink-3" />
           </div>
           <div className="text-sm text-ink-3 mb-0.5">No invoices yet</div>
-          <div className="text-xs text-ink-4">
+          <div className="text-xs text-ink-3">
             Invoices will appear here after your first payment.
           </div>
         </div>

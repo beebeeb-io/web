@@ -17,6 +17,7 @@ import {
   type GuestUploadTask,
 } from '../../lib/guest-upload'
 import { readActorName, readActorNameCiphertext, storeActorName, storeActorNameSkipped } from '../../lib/guest-actor-name'
+import { listNames, UNREADABLE_FILE } from '../../lib/bulk-outcome'
 import { useLeaveWarning } from '../../hooks/use-leave-warning'
 import { ActorNamePrompt } from './actor-name-prompt'
 
@@ -70,6 +71,12 @@ export function tasksFromFiles(files: File[]): GuestUploadTask[] {
   return files.map((file) => ({ file, relativePath: null }))
 }
 
+/** Files that belong together, and the folder they were dropped or picked in. */
+export interface GuestBatch {
+  parentId: string | null
+  tasks: GuestUploadTask[]
+}
+
 export function GuestUploadPanel(props: {
   token: string
   folderId: string
@@ -82,15 +89,15 @@ export function GuestUploadPanel(props: {
   queue: GuestUploadTask[]
   setQueue: (tasks: GuestUploadTask[]) => void
   /** Files dropped anywhere on the page; each new `seq` starts one batch. */
-  dropped?: { seq: number; tasks: GuestUploadTask[] } | null
+  dropped?: (GuestBatch & { seq: number; unreadable?: string[] }) | null
 }) {
   const visible = panelVisible(props.level)
   // Per task, not per name: one batch can hold two files with the same name.
   const [rows, setRows] = useState<Map<GuestUploadTask, GuestUploadState>>(new Map())
   const [busy, setBusy] = useState(false)
   const [promptOpen, setPromptOpen] = useState(false)
-  /** The batch that waits for the guest's name; empty once it is being sent. */
-  const pending = useRef<GuestUploadTask[]>([])
+  /** What waits for the guest's name; empty once it is being sent. */
+  const pending = useRef<GuestBatch[]>([])
   // The stored name is read from localStorage asynchronously; a drop that
   // arrives before the read resolves must not be mistaken for a first visit
   // and pop the prompt again on every reload.
@@ -99,6 +106,8 @@ export function GuestUploadPanel(props: {
   const encryptedNameRef = useRef<string | null>(null)
   const askedRef = useRef(false)
   const [error, setError] = useState<string | null>(null)
+  /** Dropped items this browser could not read; they are in no row below. */
+  const [unreadable, setUnreadable] = useState<string[]>([])
   // Read by `start`, which a drop can reach before `busy` has rendered.
   const busyRef = useRef(false)
 
@@ -125,28 +134,34 @@ export function GuestUploadPanel(props: {
 
   const run = useCallback(
     async (actorNameEncrypted: string | null) => {
-      const tasks = pending.current
-      if (tasks.length === 0) return
+      const batches = pending.current
+      if (batches.length === 0) return
       pending.current = []
       busyRef.current = true
       setBusy(true)
       setError(null)
       setRows(new Map())
       try {
-        const result = await uploadGuestFiles({
-          token: props.token,
-          rootId: props.folderId,
-          folderKey: props.folderKey,
-          proof: props.proof,
-          parentId: props.parentId,
-          tasks,
-          siblingNames: props.siblingNames,
-          actorNameEncrypted,
-          onEvent: (event) => {
-            setRows((current) => new Map(current).set(event.task, event.state))
-          },
-        })
-        if (result.added > 0) props.onUploaded()
+        let reload = false
+        for (const { parentId, tasks } of batches) {
+          const result = await uploadGuestFiles({
+            token: props.token,
+            rootId: props.folderId,
+            folderKey: props.folderKey,
+            proof: props.proof,
+            parentId,
+            tasks,
+            siblingNames: props.siblingNames,
+            actorNameEncrypted,
+            onEvent: (event) => {
+              setRows((current) => new Map(current).set(event.task, event.state))
+              // Without an answer the file can still be there.
+              if (event.state.name === 'rejected' && event.state.reason === 'network') reload = true
+            },
+          })
+          if (result.added > 0) reload = true
+        }
+        if (reload) props.onUploaded()
       } catch {
         setError('The upload did not finish.')
       } finally {
@@ -159,14 +174,13 @@ export function GuestUploadPanel(props: {
       props.folderId,
       props.folderKey,
       props.proof,
-      props.parentId,
       props.siblingNames,
       props.onUploaded,
     ],
   )
 
   const start = useCallback(
-    (tasks: GuestUploadTask[]) => {
+    (tasks: GuestUploadTask[], parentId: string | null) => {
       if (!visible || tasks.length === 0) return
       if (busyRef.current) {
         // A second batch would replace the rows of this one and hide what failed.
@@ -174,8 +188,9 @@ export function GuestUploadPanel(props: {
         return
       }
       const waiting = pending.current.length > 0
-      pending.current = [...pending.current, ...tasks]
-      props.setQueue(pending.current)
+      // The guest can open another folder before the name is answered: each batch keeps its own.
+      pending.current = [...pending.current, { parentId, tasks }]
+      props.setQueue(pending.current.flatMap((batch) => batch.tasks))
       // The first drop is still waiting for the name; these files go along with it.
       if (waiting) return
       void (async () => {
@@ -203,13 +218,20 @@ export function GuestUploadPanel(props: {
   const dropSeq = props.dropped?.seq
   useEffect(() => {
     if (dropSeq === undefined || !props.dropped) return
-    startRef.current(props.dropped.tasks)
+    setUnreadable(props.dropped.unreadable ?? [])
+    startRef.current(props.dropped.tasks, props.dropped.parentId)
     // Only a new drop (a new seq) starts a batch.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dropSeq])
 
-  const nameBrowse = useBrowseFiles((files) => start(tasksFromFiles(files)))
-  const folderBrowse = useBrowseFolders((entries) => start(tasksFromFolderFiles(entries)))
+  const nameBrowse = useBrowseFiles((files) => {
+    setUnreadable([])
+    start(tasksFromFiles(files), props.parentId)
+  })
+  const folderBrowse = useBrowseFolders((entries) => {
+    setUnreadable([])
+    start(tasksFromFolderFiles(entries), props.parentId)
+  })
 
   const queue = props.queue
   if (!visible) return null
@@ -281,6 +303,12 @@ export function GuestUploadPanel(props: {
         </p>
       ) : null}
 
+      {unreadable.length > 0 ? (
+        <p role="alert" className="text-[13px] text-ink-3">
+          {`Not uploaded: ${listNames(unreadable)}. ${UNREADABLE_FILE}`}
+        </p>
+      ) : null}
+
       {queue.length > 0 ? (
         <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-paper" aria-label="Uploads">
           {queue.map((task, index) => {
@@ -293,7 +321,7 @@ export function GuestUploadPanel(props: {
                 data-state={state.name}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green' : 'shrink-0 text-ink-3'} />
+                  <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green-text' : 'shrink-0 text-ink-3'} />
                   <span className="min-w-0 truncate">{task.relativePath ?? task.file.name}</span>
                 </span>
                 <span className={rejected ? 'shrink-0 text-ink-2' : 'shrink-0 font-mono text-[11px] tabular-nums text-ink-3'}>

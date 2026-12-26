@@ -134,7 +134,7 @@ export function DuplicateFileDialog({
             className="w-full flex items-start gap-3 px-4 py-3.5 rounded-lg border-2 border-amber bg-amber-bg hover:bg-amber/10 transition-colors text-left group cursor-pointer"
           >
             <div className="w-6 h-6 rounded-full bg-amber flex items-center justify-center shrink-0 mt-0.5">
-              <Icon name="upload" size={12} className="text-ink" />
+              <Icon name="upload" size={12} className="text-on-amber" />
             </div>
             <div className="flex-1 min-w-0">
               <div className="text-[13.5px] font-semibold text-ink">

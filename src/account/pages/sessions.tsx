@@ -4,6 +4,7 @@ import { BBButton, BBChip, Icon, type AccountSession, type IconName } from '@bee
 import { useToast } from '../../components/toast'
 import { endOtherSessions, endSession, getSessions } from '../api'
 import { AccountShell, PageHeader, Row, Spinner } from '../shell'
+import { formatDocumentDate } from '../../lib/dates'
 
 function kindIcon(kind: string): IconName {
   switch (kind) {
@@ -24,7 +25,7 @@ function lastActive(iso: string): string {
   if (hours < 24) return `Active ${hours} h ago`
   const days = Math.floor(hours / 24)
   if (days < 30) return `Active ${days} ${days === 1 ? 'day' : 'days'} ago`
-  return `Active ${new Date(iso).toLocaleDateString()}`
+  return `Active ${formatDocumentDate(iso)}`
 }
 
 export function Sessions() {
@@ -43,9 +44,9 @@ export function Sessions() {
       await endSession(id)
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.id !== id) : prev))
       setEnding(null)
-      showToast({ icon: 'check', title: 'Session ended' })
+      showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
-      showToast({ icon: 'x', title: 'Could not end that session. Try again.', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out that device. Try again.', danger: true })
     }
   }, [showToast])
 
@@ -55,9 +56,9 @@ export function Sessions() {
       const n = await endOtherSessions()
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current) : prev))
       setConfirmAll(false)
-      showToast({ icon: 'check', title: `Ended ${n} other ${n === 1 ? 'session' : 'sessions'}` })
+      showToast({ icon: 'check', title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
     } catch {
-      showToast({ icon: 'x', title: 'Could not end the other sessions. Try again.', danger: true })
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions. Try again.', danger: true })
     } finally {
       setEndingAll(false)
     }
@@ -69,11 +70,11 @@ export function Sessions() {
     <AccountShell>
       <PageHeader
         title="Sessions"
-        subtitle="Every device and browser signed in to your account. End any you don't recognise, then change your password in Drive."
+        subtitle="Every device and browser signed in to your account. Sign out any you don't recognise, then change your password in Drive."
       />
       <Row
         label="Signed in now"
-        hint="Ending a session signs that device out at once. Its files stay safe; it just has to sign in again."
+        hint="Signing out a device works at once. Its files stay safe; it just has to sign in again."
       >
         <div className="flex flex-col gap-2 max-w-[520px]">
           {sessions === null ? (
@@ -108,13 +109,13 @@ export function Sessions() {
                       </div>
                     </div>
                     {!s.is_current && (
-                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(s.id)}>End</BBButton>
+                      <BBButton size="sm" variant="ghost" onClick={() => setEnding(s.id)}>Sign out</BBButton>
                     )}
                   </div>
                   {ending === s.id && (
                     <div className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                       <span className="text-xs text-ink-2 flex-1 min-w-[10rem]">{s.device_name} will be signed out.</span>
-                      <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>End session</BBButton>
+                      <BBButton size="sm" variant="danger" onClick={() => void confirmEnd(s.id)}>Sign out</BBButton>
                       <BBButton size="sm" variant="ghost" onClick={() => setEnding(null)}>Cancel</BBButton>
                     </div>
                   )}
@@ -129,14 +130,14 @@ export function Sessions() {
                   {others === 1 ? 'The other session' : `All ${others} other sessions`} will be signed out. This browser stays signed in.
                 </span>
                 <BBButton size="sm" variant="danger" onClick={() => void endAll()} disabled={endingAll}>
-                  {endingAll ? 'Ending...' : 'End all others'}
+                  {endingAll ? 'Signing out...' : 'Sign out everywhere else'}
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(false)} disabled={endingAll}>Cancel</BBButton>
               </div>
             ) : (
               <div className="pt-1">
-                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red">
-                  End all other sessions
+                <BBButton size="sm" variant="ghost" onClick={() => setConfirmAll(true)} className="text-ink-3 hover:text-red-text">
+                  Sign out everywhere else
                 </BBButton>
               </div>
             )

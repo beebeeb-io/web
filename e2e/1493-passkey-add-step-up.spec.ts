@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test'
+import { passkeyStart, pastCopyNotice } from './helpers/passkey'
 
 /**
  * Task 1493 (web half) — adding a passkey now requires a fresh step-up
@@ -139,7 +140,9 @@ test.describe('task 1493: adding a passkey requires step-up', () => {
     await expect(page.getByRole('dialog', { name: 'Confirm your identity' })).toBeVisible()
 
     await page.getByLabel('Password').fill(DEV_PASSWORD)
+    const start = passkeyStart(page)
     await page.getByRole('button', { name: 'Continue' }).click()
+    await pastCopyNotice(page, start)
 
     // Step-up succeeds -> register-start (now WITH X-Confirm-Token) ->
     // navigator.credentials.create against the virtual authenticator ->

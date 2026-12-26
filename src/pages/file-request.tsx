@@ -38,6 +38,7 @@ import {
   zeroize,
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
+import { formatDocumentDate } from '../lib/dates'
 
 // ─── Small helpers ──────────────────────────────────────────────────────────
 
@@ -162,7 +163,7 @@ function FolderPicker({
 
 function StatusPill({ status }: { status: RequestStatus }) {
   const map: Record<RequestStatus, { label: string; cls: string }> = {
-    open: { label: 'Open', cls: 'bg-green/10 text-green' },
+    open: { label: 'Open', cls: 'bg-green/10 text-green-text' },
     closed: { label: 'Closed', cls: 'bg-paper-3 text-ink-3' },
     expired: { label: 'Expired', cls: 'bg-paper-3 text-ink-3' },
   }
@@ -187,7 +188,7 @@ export function FileRequestPage() {
   // Form state
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
-  const [folderPath, setFolderPath] = useState<Crumb[]>([{ id: null, name: 'My files' }])
+  const [folderPath, setFolderPath] = useState<Crumb[]>([{ id: null, name: 'All files' }])
   const [maxFiles, setMaxFiles] = useState(1)
   const [maxBytes, setMaxBytes] = useState<number | null>(null)
   const [expirySecs, setExpirySecs] = useState<number | null>(null)
@@ -226,7 +227,7 @@ export function FileRequestPage() {
   const resetForm = useCallback(() => {
     setTitle('')
     setDescription('')
-    setFolderPath([{ id: null, name: 'My files' }])
+    setFolderPath([{ id: null, name: 'All files' }])
     setMaxFiles(1)
     setMaxBytes(null)
     setExpirySecs(null)
@@ -403,7 +404,7 @@ export function FileRequestPage() {
                 <div className="mt-1">
                   <FolderPicker value={folderPath} onChange={setFolderPath} />
                 </div>
-                <p className="text-[11px] text-ink-4 mt-1">
+                <p className="text-[11px] text-ink-3 mt-1">
                   Uploads land in <span className="font-medium text-ink-3">{folderPath[folderPath.length - 1].name}</span>.
                   Open a subfolder above to change it.
                 </p>
@@ -448,7 +449,7 @@ export function FileRequestPage() {
               </div>
 
               {createError && (
-                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red">
+                <div className="mb-3 rounded-lg bg-red/5 border border-red/20 px-3 py-2 text-[12px] text-red-text">
                   {createError}
                 </div>
               )}
@@ -517,7 +518,7 @@ export function FileRequestPage() {
                           {r.expires_at && (
                             <span>
                               {status === 'expired' ? 'expired ' : 'expires '}
-                              {new Date(r.expires_at).toLocaleDateString()}
+                              {formatDocumentDate(r.expires_at)}
                             </span>
                           )}
                         </div>
@@ -541,7 +542,7 @@ export function FileRequestPage() {
                           <button
                             type="button"
                             onClick={() => setConfirmCloseId(r.id)}
-                            className="text-[12px] text-ink-3 hover:text-red transition-colors cursor-pointer"
+                            className="text-[12px] text-ink-3 hover:text-red-text transition-colors cursor-pointer"
                           >
                             Close
                           </button>
@@ -571,7 +572,7 @@ export function FileRequestPage() {
                               type="button"
                               onClick={() => handleClose(r.id)}
                               disabled={closingId === r.id}
-                              className="text-[12px] font-medium text-red hover:underline cursor-pointer"
+                              className="text-[12px] font-medium text-red-text hover:underline cursor-pointer"
                             >
                               {closingId === r.id ? 'Closing…' : 'Close request'}
                             </button>

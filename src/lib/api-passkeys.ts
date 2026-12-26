@@ -77,6 +77,13 @@ export function serverOptsToGetOptions(publicKey: any): PublicKeyCredentialReque
   return opts
 }
 
+/** The extension results for the server, without the PRF result: that one never leaves the browser. */
+function extensionsForServer(credential: PublicKeyCredential): AuthenticationExtensionsClientOutputs {
+  const extensions = { ...credential.getClientExtensionResults() } as Record<string, unknown>
+  delete extensions.prf
+  return extensions as AuthenticationExtensionsClientOutputs
+}
+
 /**
  * Convert a browser PublicKeyCredential (from navigator.credentials.create)
  * into the JSON shape expected by webauthn-rs RegisterPublicKeyCredential.
@@ -100,7 +107,7 @@ export function credentialToRegistrationJSON(credential: PublicKeyCredential): {
       attestationObject: bufferToBase64url(response.attestationObject),
       clientDataJSON: bufferToBase64url(response.clientDataJSON),
     },
-    extensions: credential.getClientExtensionResults(),
+    extensions: extensionsForServer(credential),
   }
 }
 
@@ -131,7 +138,7 @@ export function credentialToAuthenticationJSON(credential: PublicKeyCredential):
       signature: bufferToBase64url(response.signature),
       userHandle: response.userHandle ? bufferToBase64url(response.userHandle) : null,
     },
-    extensions: credential.getClientExtensionResults(),
+    extensions: extensionsForServer(credential),
   }
 }
 

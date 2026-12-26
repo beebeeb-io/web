@@ -116,6 +116,7 @@ function installMocks(page: Page, sub: unknown) {
     if (url.includes('/auth/upgrade-session')) return json(route, { ok: true })
     if (url.includes('/auth/me')) return json(route, AUTH_USER)
 
+    if (url.includes('/account/plan')) return json(route, { plan: 'none', billing_source: 'none', can_buy: true })
     if (url.includes('/billing/subscription')) return json(route, sub)
     if (url.includes('/billing/plans')) return json(route, { plans: PLANS })
     if (url.includes('/billing/invoices')) return json(route, { invoices: [] })
@@ -176,7 +177,7 @@ test.describe('1542 finding 2 — checkout VAT-inclusive caption', () => {
     await installMocks(page, FREE_SUB_TRIAL_USED)
     await bootApp(page, '/settings/billing?view=change')
 
-    await page.getByRole('button', { name: /Explore Pro|Upgrade to Pro/i }).first().click()
+    await page.getByRole('button', { name: /Subscribe to Pro|Upgrade to Pro/i }).first().click()
 
     // The paid UpgradeDialog opens on the cycle-select step.
     await expect(page.getByText(/Due today/i)).toBeVisible({ timeout: 15_000 })

@@ -15,9 +15,15 @@
  */
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
-import { ApiError, bulkTrashFiles, updateFile } from './api'
-import { sealRenameNameWithKey } from './crypto'
-import { encryptedUpload, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
+import { ApiError, updateFile } from './api'
+import { deriveFileKey, encryptFileMetadata, readNameMetadata, sealRenameNameWithKey, VersionUnreadableError } from './crypto'
+import { addSharedFolderKey, encryptedUpload, uploadThumbnails, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
+import { createImportFolderTree } from './import-folders'
+import { withNetworkRetry } from './net-retry'
+import { ownedItem } from './owned-item'
+import { createOwnerFolder } from './owner-upload-key'
+import { newFileThatLanded, type SentUpload } from './sent-upload'
+import { removeUploadState } from './upload-resume'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
 import { openFolderChild, type FolderWrapFormat } from './folder-share-crypto'
 
@@ -41,29 +47,33 @@ export interface MemberPermissions {
   canUpload: boolean
   canCreateFolder: boolean
   canRename: boolean
-  canDelete: boolean
 }
 
 /**
  * `add` may put new items into the tree (including a new folder, which is just
- * an upload of a folder); only `edit` may touch what is already there.
+ * an upload of a folder); only `edit` may touch what is already there. Nobody
+ * but the owner can move or delete here yet.
  */
 export function memberPermissions(level: FolderAccessLevel): MemberPermissions {
   return {
     canUpload: canAdd(level),
     canCreateFolder: canAdd(level),
     canRename: canEdit(level),
-    canDelete: canEdit(level),
   }
 }
 
 /**
  * A refused write is not retried: the level the page believes may be stale, so
  * a 403 re-reads `getSharedFolder` and the UI drops what the member may no
- * longer do. Anything else is just reported.
+ * longer do. Anything else is just reported, also when the server takes no
+ * change from here at all, whatever the level.
  */
 export function writeErrorAction(err: unknown): 'refetch' | 'report' {
-  return err instanceof ApiError && err.status === 403 ? 'refetch' : 'report'
+  return err instanceof ApiError && err.status === 403 && !isSharedWriteRefusal(err) ? 'refetch' : 'report'
+}
+
+export function isSharedWriteRefusal(err: unknown): boolean {
+  return err instanceof ApiError && err.code === 'shared_write_unsupported'
 }
 
 /** The item's own key: the wrapped child key, opened for exactly this row. */
@@ -75,89 +85,192 @@ async function itemFileKey(ctx: MemberContext, item: DriveFile): Promise<Uint8Ar
   throw new Error("This file's key isn't available, so it can't be changed here.")
 }
 
+/** A file in the picked or dropped folder ("Trip/2026/a.jpg"), or one on its own (just its name). */
+export interface PickedFile {
+  file: File
+  relativePath: string
+}
+
+/** What the files of one upload share. */
+interface MemberUploadBatch {
+  /** Only while it runs, so that a kept task holds no key. */
+  ctx?: MemberContext & { masterKey: Uint8Array }
+  /** The folder that was open at the start; everything goes in there. */
+  parentId: string
+  /** The folders this upload makes in it. */
+  folders: ReturnType<typeof createImportFolderTree>
+}
+
+/** One file of a member's upload; kept until it has arrived, so that a retry goes on from here. */
+export interface MemberUploadTask extends PickedFile {
+  batch: MemberUploadBatch
+  /** The last attempt that sent every chunk; a retry looks first whether it arrived. */
+  sent?: SentUpload
+  /** The server could not be asked whether it arrived. */
+  unsure?: boolean
+}
+
+function sharedFolderContext(ctx: MemberContext): SharedFolderUploadContext {
+  return { folderKey: ctx.folderKey, format: ctx.format, sharedFolderId: ctx.folderId, inviteId: ctx.inviteId }
+}
+
+/**
+ * The tasks of one upload into `parentId`, the shared folder or a folder in it.
+ * A folder that is made gets a foreign id and a name key like a member's file
+ * does, and that key goes to the owner and the other members under the shared
+ * folder's key.
+ */
+export function memberUploadTasks(parentId: string, picked: PickedFile[]): MemberUploadTask[] {
+  const running = () => {
+    if (!batch.ctx) throw new Error('The vault must be unlocked to upload.')
+    return batch.ctx
+  }
+  const batch: MemberUploadBatch = {
+    parentId,
+    folders: createImportFolderTree(() => running().masterKey, {
+      rootParentId: parentId,
+      mintId: () => ownedItem.mint(running().masterKey, 'foreign'),
+      sealName: encryptFileMetadata,
+      createFolder: async ({ nameKey, ...folder }) => {
+        if (!nameKey) throw new Error('a folder in a shared folder needs its name key')
+        const created = await createOwnerFolder({ ...folder, sharedWrite: true })
+        await addSharedFolderKey(sharedFolderContext(running()), created.id, true, nameKey)
+        return created
+      },
+    }),
+  }
+  return picked.map((pick) => ({ ...pick, batch }))
+}
+
+/** Sends one file, unless an earlier attempt turns out to have arrived. */
+async function sendMemberFile(
+  ctx: MemberContext & { masterKey: Uint8Array },
+  task: MemberUploadTask,
+  onProgress: (p: UploadProgress) => void,
+): Promise<void> {
+  const { masterKey } = ctx
+  const parentId = await task.batch.folders.ensure(task.relativePath.split('/').slice(0, -1).join('/'))
+  if (task.sent && (await landed(masterKey, task))) return
+  task.sent = undefined
+  task.unsure = undefined
+  // L13 (SF-0001, T5.1): the member's create is an F id minted by core;
+  // the file key stays derived from the MEMBER's own master under it, and
+  // core re-checks the id/tag before a chunk is sealed. encryptedUpload
+  // aborts on any other id the init answers.
+  const identity = await mintUploadIdentity(masterKey, 'foreign')
+  try {
+    await encryptedUpload(
+      task.file,
+      identity.idText,
+      identity.fileKey,
+      masterKey,
+      parentId,
+      (p) => {
+        // Only an upload whose every chunk is in can have been completed.
+        if (p.totalChunks && p.uploadedChunks === p.totalChunks) task.sent = { fileId: identity.idText, isNew: true }
+        onProgress(p)
+      },
+      undefined,
+      sharedFolderContext(ctx),
+      undefined,
+      { newItemId: { idText: identity.idText, tag: identity.tag } },
+    )
+  } catch (err) {
+    const arrived = await landed(masterKey, task).catch(() => {
+      task.unsure = true
+      return false
+    })
+    if (!arrived) {
+      // Its own "Try again" starts it over: Drive must not offer it as a paused upload as well.
+      await removeUploadState(identity.idText).catch(() => {})
+      throw err
+    }
+  }
+}
+
+/** True when the attempt did arrive and only its answer was lost. Throws when the server can't be asked. */
+async function landed(masterKey: Uint8Array, task: MemberUploadTask): Promise<boolean> {
+  const { sent } = task
+  if (!sent) return false
+  const row = await withNetworkRetry(() => newFileThatLanded(sent))
+  if (!row) return false
+  await uploadThumbnails(row.id, task.file, await deriveFileKey(masterKey, row.id))
+  return true
+}
+
+export interface MemberUploadResult {
+  added: number
+  /** The files that did not make it, in order; a retry takes them as they are. */
+  failed: MemberUploadTask[]
+  refusal?: unknown
+}
+
 export async function memberUploadFiles(
   ctx: MemberContext,
-  parentId: string | null,
-  files: File[],
-  onProgress: (name: string, p: UploadProgress) => void,
-): Promise<{ added: number; failed: string[] }> {
+  tasks: MemberUploadTask[],
+  onProgress: (task: MemberUploadTask, p: UploadProgress) => void,
+): Promise<MemberUploadResult> {
   if (!memberPermissions(ctx.level).canUpload) {
     throw new Error("This link can't add files.")
   }
-  if (!ctx.masterKey) throw new Error('The vault must be unlocked to upload.')
-
-  const sharedFolderContext: SharedFolderUploadContext = {
-    folderKey: ctx.folderKey,
-    format: ctx.format,
-    sharedFolderId: ctx.folderId,
-    inviteId: ctx.inviteId,
-  }
+  const { masterKey } = ctx
+  if (!masterKey) throw new Error('The vault must be unlocked to upload.')
+  const running = { ...ctx, masterKey }
 
   let added = 0
-  /** Names of the files that did not make it. */
-  const failed: string[] = []
-  for (const file of files) {
+  const failed: MemberUploadTask[] = []
+  let refusal: unknown
+  const batches = new Set(tasks.map((task) => task.batch))
+  for (const batch of batches) {
+    batch.ctx = running
+    batch.folders.retryStopped()
+  }
+  for (const [at, task] of tasks.entries()) {
     try {
-      // L13 (SF-0001, T5.1): the member's create is an F id minted by core;
-      // the file key stays derived from the MEMBER's own master under it, and
-      // core re-checks the id/tag before a chunk is sealed. encryptedUpload
-      // aborts on any other id the init answers.
-      const identity = await mintUploadIdentity(ctx.masterKey, 'foreign')
-      await encryptedUpload(
-        file,
-        identity.idText,
-        identity.fileKey,
-        ctx.masterKey,
-        // The shared folder's own id is the root parent: a member uploading at
-        // the top level must land inside the folder, never in their own drive.
-        parentId ?? ctx.folderId,
-        (p) => onProgress(file.name, p),
-        undefined,
-        sharedFolderContext,
-        undefined,
-        { newItemId: { idText: identity.idText, tag: identity.tag } },
-      )
+      await sendMemberFile(running, task, (p) => onProgress(task, p))
       added += 1
-    } catch {
-      failed.push(file.name)
+    } catch (err) {
+      // Every other file would get the same answer: stop, nothing is sent twice.
+      if (isSharedWriteRefusal(err)) {
+        failed.push(...tasks.slice(at))
+        refusal = err
+        break
+      }
+      failed.push(task)
     }
   }
-  return { added, failed }
+  for (const batch of batches) batch.ctx = undefined
+  return refusal ? { added, failed, refusal } : { added, failed }
 }
 
 /** Seams for the unit test (bun's mock.module is process-global). */
 export interface MemberRenameDeps {
   openKey: (ctx: MemberContext, item: DriveFile) => Promise<Uint8Array>
+  readName: typeof readNameMetadata
   seal: typeof sealRenameNameWithKey
   update: typeof updateFile
 }
 
 /**
  * Core opens the current name and carries its version commitment into the new
- * one (a legacy name stays plain). A name that cannot be read throws
+ * one (a legacy name stays plain). The file type comes from the current name too:
+ * no listing sends it. A name that cannot be read throws
  * VersionUnreadableError before anything is sent; `writeErrorAction` maps it to 'report'.
  */
 export async function memberRename(
   ctx: MemberContext,
   item: DriveFile,
   newName: string,
-  deps: MemberRenameDeps = { openKey: itemFileKey, seal: sealRenameNameWithKey, update: updateFile },
+  deps: MemberRenameDeps = { openKey: itemFileKey, readName: readNameMetadata, seal: sealRenameNameWithKey, update: updateFile },
 ): Promise<DriveFile> {
   if (!memberPermissions(ctx.level).canRename) {
     throw new Error("This link can't rename files.")
   }
   const fileKey = await deps.openKey(ctx, item)
-  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, item.mime_type ?? undefined)
-  return deps.update(item.id, { name_encrypted: sealed })
-}
-
-export async function memberTrash(
-  ctx: MemberContext,
-  item: DriveFile,
-): Promise<{ trashed: number }> {
-  if (!memberPermissions(ctx.level).canDelete) {
-    throw new Error("This link can't delete files.")
-  }
-  const result = await bulkTrashFiles([item.id])
-  return { trashed: result.trashed.length }
+  const current = await deps.readName(fileKey, item.name_encrypted).catch(() => {
+    throw new VersionUnreadableError()
+  })
+  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, current.mimeType ?? undefined)
+  // Sealed with the item's own key, which the owner has: the call may say so.
+  return deps.update(item.id, { name_encrypted: sealed }, undefined, true)
 }

@@ -17,7 +17,7 @@ export function EmptyTrash({ onGoToDrive }: EmptyTrashProps) {
         onClick: onGoToDrive,
         variant: 'default',
       }}
-      hint="Tip: right-click any file and choose Trash to move it here."
+      hint="Tip: right-click any file and choose Move to Trash."
     />
   )
 }

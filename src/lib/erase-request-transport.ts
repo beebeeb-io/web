@@ -53,21 +53,31 @@ export async function postEraseRequestOnce(
   confirmToken: string,
   deps: OnceDeps = {},
 ): Promise<unknown> {
+  return postConfirmedOnce('/api/v1/account/erase-request', { confirm_count: confirmCount }, confirmToken, deps)
+}
+
+/** The same single POST for any route that spends the `X-Confirm-Token` on the first attempt. `null`: the route takes none. */
+export async function postConfirmedOnce(
+  path: string,
+  payload: unknown,
+  confirmToken: string | null,
+  deps: OnceDeps = {},
+): Promise<unknown> {
   const doFetch = deps.fetchImpl ?? fetch
   const token = deps.token === undefined ? getToken() : deps.token
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    'X-Confirm-Token': confirmToken,
+    ...(confirmToken !== null && { 'X-Confirm-Token': confirmToken }),
     ...(deps.extraHeaders ?? { ...provenanceHeaders(), ...expectedUserHeaders() }),
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 
   let res: Response
   try {
-    res = await doFetch(`${deps.apiUrl ?? getApiUrl()}/api/v1/account/erase-request`, {
+    res = await doFetch(`${deps.apiUrl ?? getApiUrl()}${path}`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ confirm_count: confirmCount }),
+      body: JSON.stringify(payload),
       credentials: 'include',
     })
   } catch {
@@ -76,7 +86,8 @@ export async function postEraseRequestOnce(
 
   if (!res.ok) {
     const { body, code, message } = await readErrorResponse(res)
-    if (res.status === 401 || (code !== undefined && AUTH_STATE_CODES.has(code))) {
+    // `device_revoked` is acted on where every API answer passes (`device-revoked.ts`).
+    if ((res.status === 401 && code !== 'device_revoked') || (code !== undefined && AUTH_STATE_CODES.has(code))) {
       await (deps.afterAuthFailure ?? readThroughSharedClient)().catch(() => undefined)
     }
     throw new ApiError(message, res.status, code, body)

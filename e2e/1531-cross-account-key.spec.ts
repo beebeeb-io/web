@@ -1,5 +1,6 @@
 import { test, expect, type Page } from '@playwright/test'
 import { uploadTextFile } from './helpers/drive'
+import { addPasskey, addVirtualAuthenticator, PASSKEY_OPENS_FILES, signInWithPasskey } from './helpers/passkey'
 import { signupAndUnlock } from './helpers/signup'
 
 /**
@@ -42,33 +43,8 @@ import { signupAndUnlock } from './helpers/signup'
  * failed"), reproduced without ever touching prod.
  */
 
-async function addVirtualAuthenticator(page: Page): Promise<void> {
-  const client = await page.context().newCDPSession(page)
-  await client.send('WebAuthn.enable')
-  await client.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  })
-}
-
 async function waitForCryptoReady(page: Page): Promise<void> {
   await page.waitForFunction(() => document.body.dataset.cryptoReady === 'true', { timeout: 15_000 })
-}
-
-async function addPasskey(page: Page, password: string): Promise<void> {
-  await page.goto('/settings/security?nodev=1')
-  await expect(page.getByText('Devices & sessions')).toBeVisible({ timeout: 10_000 })
-  await page.getByRole('button', { name: 'Add passkey' }).click()
-  await expect(page.getByRole('dialog', { name: 'Confirm your identity' })).toBeVisible({ timeout: 10_000 })
-  await page.getByLabel('Password').fill(password)
-  await page.getByRole('button', { name: 'Continue' }).click()
-  await expect(page.getByText('Passkey added')).toBeVisible({ timeout: 15_000 })
 }
 
 // A brand-new context per test: override the [authenticated] project's
@@ -98,12 +74,12 @@ test.describe('task 1531 issue 2 (1534): cross-account master-key confusion via 
     const passwordB = 'CrossAcct1531B-Password!'
     const passwordA = 'CrossAcct1531A-Password!'
 
-    await addVirtualAuthenticator(page)
+    await addVirtualAuthenticator(page, { prf: true })
 
     // ── 1. Account B: signup, register a passkey, upload a real marker file.
     await page.goto('/?nodev=1')
     const b = await signupAndUnlock(page, { password: passwordB })
-    await addPasskey(page, passwordB)
+    await addPasskey(page, passwordB, PASSKEY_OPENS_FILES)
     await page.goto('/?nodev=1')
     await uploadTextFile(page, 'b-marker.txt', 'B real content — this is the account that is signing in')
 
@@ -149,54 +125,17 @@ test.describe('task 1531 issue 2 (1534): cross-account master-key confusion via 
 
     // ── 4. Sign in as B via passkey — B's credential is still attached to
     // THIS page's virtual authenticator from step 1.
-    await page.getByLabel(/email/i).fill(b.email)
-    await page.getByRole('button', { name: 'Sign in with passkey' }).click()
-    await page.getByRole('button', { name: /continue with passkey/i }).click()
+    await signInWithPasskey(page, b.email)
 
-    // Pre-fix: the isUnlocked shortcut fires unconditionally and lands
-    // directly on the drive using A's still-resident key — no password
-    // fallback prompt, no re-verification of any kind. Post-fix, exactly
-    // one of two SAFE outcomes can happen, and both are acceptable here
-    // (this harness's virtual authenticator does not support the PRF
-    // extension, so which one depends on whether the localStorage
-    // escrow-wrap-key fallback resolves): (a) the escrow/PRF path succeeds
-    // and lands on the drive holding B's OWN real key, or (b) it can't
-    // silently resolve a key it can't prove, so it stops and asks the user
-    // to re-verify (password fallback) rather than guessing. What must
-    // NEVER happen is reaching the drive with A's key still active.
-    const reachedDrive = page.waitForURL(/\/(?:$|\?|#)/, { timeout: 20_000 }).then(() => 'drive' as const).catch(() => null)
-    const reachedFallback = page.getByText('Passkey verified. Enter your password to decrypt your files on this device.')
-      .waitFor({ state: 'visible', timeout: 20_000 }).then(() => 'fallback' as const).catch(() => null)
-    const outcome = await Promise.race([reachedDrive, reachedFallback])
-    expect(outcome, 'passkey login for B must not hang — either the drive or the password fallback').not.toBeNull()
-
-    if (outcome === 'drive') {
-      // ── THE PROOF (outcome a): b-marker.txt was encrypted under B's real
-      // key at upload time. If the active in-memory key were still A's (the
-      // bug), its name would fail to decrypt and the UI would fall back to
-      // the literal string "Encrypted file" (file-list.tsx:433). Reaching
-      // the drive AT ALL here already means isUnlockedFor(B) correctly
-      // returned false for A's stale key (the shortcut did not fire) and a
-      // REAL escrow unlock ran instead — this assertion additionally proves
-      // that unlock loaded B's actual key, not some other wrong one.
-      await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 10_000 })
-      await expect(page.getByText('b-marker.txt', { exact: false })).toBeVisible({ timeout: 15_000 })
-      await expect(page.getByText('Encrypted file', { exact: false })).toHaveCount(0)
-    } else {
-      // ── THE PROOF (outcome b): the fix refused to silently trust A's
-      // resident key and stopped for re-verification instead — the correct,
-      // safe behavior when the client cannot prove which account's key it
-      // is holding. (This is the outcome this harness's PRF-less virtual
-      // authenticator actually produces, since the local IndexedDB
-      // 'master-passkey' entry — written only by a PRIOR successful
-      // unlock — was never created for a same-session first-time passkey
-      // login, and this specific harness could not be made to complete the
-      // server-escrow round trip within this lane's time budget; see the
-      // PR description for what was ruled out.) Confirm this is genuinely
-      // the safe fallback, not an accidental crash/blank screen.
-      await expect(page.getByText('Identity confirmed via passkey.', { exact: false })).toBeVisible()
-      await expect(page).not.toHaveURL(/\/(?:$|\?|#)/)
-    }
+    // ── THE PROOF: b-marker.txt was encrypted under B's real key at upload
+    // time. The passkey opens the server's copy of B's key (its PRF result is
+    // the only thing that can), and that key replaces A's still-resident one.
+    // Were A's key still active, the name would fail to decrypt and the UI
+    // would fall back to the literal string "Encrypted file".
+    await page.waitForURL(/\/(?:$|\?|#)/, { timeout: 20_000 })
+    await expect(page.getByText(/All files/i).first()).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByText('b-marker.txt', { exact: false })).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('Encrypted file', { exact: false })).toHaveCount(0)
 
     // An independent confirmation (a THIRD browser context: B signs in via
     // password from scratch, no shared local vault state with A at all,

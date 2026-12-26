@@ -461,13 +461,13 @@ export async function cancelErase(deps: EraseDeps, requestId: string | null = nu
 export function cancelNote(outcome: CancelOutcome): string | null {
   switch (outcome.kind) {
     case 'cancelled':
-      return 'Cancelled. Nothing will be moved to the trash.'
+      return 'Cancelled. Nothing will be moved to Trash.'
     case 'nothing_pending':
       return 'There is no erase request any more, and none ran. Nothing will be moved.'
     case 'already_executed':
-      return 'It had already run: every file is in the trash, where it can still be restored.'
+      return 'It had already run: every file is in Trash, where it can still be restored.'
     case 'already_started':
-      return 'The move to the trash has started, so it can no longer be cancelled. Everything can be restored from the trash.'
+      return 'The move to Trash has started, so it can no longer be cancelled. Everything can be restored from Trash.'
     case 'replaced':
       return 'That request is gone; a newer request is pending.'
     case 'unknown':
@@ -593,19 +593,19 @@ export function restoreLabel(executed: Pick<EraseExecuted, 'executed_at'>): stri
 }
 
 export function restoreProgressText(rowsRestored: number, inTrash: number | null): string {
-  return inTrash === null ? `${rowsRestored} restored` : `${rowsRestored} restored, ${inTrash} still in the trash`
+  return inTrash === null ? `${rowsRestored} restored` : `${rowsRestored} restored, ${inTrash} still in Trash`
 }
 
 /**
  * Round 4b: counts, never "everything is back": items may have been deleted for good one by one
  * from the trash since the erase, and those cannot come back.
  */
-export const RESTORE_DONE_TEXT = 'Nothing from this erase is left in the trash.'
+export const RESTORE_DONE_TEXT = 'Nothing from this erase is left in Trash.'
 
 /** "150 items from this erase are still in the trash" (`null`: an older server, no count). */
 export function inTrashText(inTrash: number | null): string | null {
   if (inTrash === null) return null
-  return `${itemsLabel(inTrash)} from this erase ${inTrash === 1 ? 'is' : 'are'} still in the trash`
+  return `${itemsLabel(inTrash)} from this erase ${inTrash === 1 ? 'is' : 'are'} still in Trash`
 }
 
 /**
@@ -689,7 +689,7 @@ export async function restoreEverything(deps: RestoreDeps, requestId: string): P
     if (err.status === 404 && err.code === 'erase_request_not_found') {
       return {
         kind: 'refused',
-        message: "We couldn't find that erase any more, so nothing was restored. What is still in the trash can be restored from Trash.",
+        message: "We couldn't find that erase any more, so nothing was restored. You can still restore what is in Trash.",
       }
     }
     if (err.status === 409 && err.code === 'erase_not_finished') {

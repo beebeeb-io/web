@@ -42,6 +42,8 @@ function SideCellView({ cell, border }: { cell: SideCell; border: 'left' | 'righ
   )
 }
 
+const UNREADABLE_COPY = "The other version can't be shown here. You can still choose below: nothing is overwritten."
+
 interface ConflictDialogProps {
   /** The version number that raced this edit session's save. */
   latestVersionNumber: number
@@ -49,6 +51,8 @@ interface ConflictDialogProps {
   openedVersionNumber: number
   /** Decrypted plaintext of the racing (latest) version, once loaded. */
   latestText: string | null
+  /** It could not be opened here, so there is nothing to compare. */
+  latestUnreadable?: boolean
   /** This session's current (unsaved) editor text. */
   localText: string
   /** True while a chosen resolution ('keep-both' / 'save-as-new-version') is
@@ -65,6 +69,7 @@ export function ConflictDialog({
   latestVersionNumber,
   openedVersionNumber,
   latestText,
+  latestUnreadable = false,
   localText,
   saving = false,
   onAction,
@@ -125,7 +130,9 @@ export function ConflictDialog({
               className="flex-1 overflow-auto font-mono text-[11px] leading-[1.6]"
               data-testid="editor-conflict-diff"
             >
-              {latestText === null ? (
+              {latestUnreadable ? (
+                <div className="p-4 text-ink-3">{UNREADABLE_COPY}</div>
+              ) : latestText === null ? (
                 <div className="flex items-center gap-2 p-4 text-ink-3">
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-line border-t-amber" />
                   Loading the other version…
@@ -163,7 +170,11 @@ export function ConflictDialog({
 
         {!differencesShown && (
           <div className="px-4 py-3 text-[12px] text-ink-3">
-            {diff === null
+            {latestUnreadable
+              ? UNREADABLE_COPY
+              : latestText === null
+              ? 'Loading the other version…'
+              : diff === null
               ? 'Both versions are too large to diff line-by-line here.'
               : changedLines.length === 0
                 ? 'No line differences — the content is identical.'

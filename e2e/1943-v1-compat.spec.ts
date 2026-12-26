@@ -299,7 +299,7 @@ test('1943: what the current web wrote opens byte-identical in the branch, and t
   expect(sha256(replacedDl.bytes), 'BRANCH reads the version it wrote').toBe(sha256(REPLACEMENT))
 
   await openRowMenu(branch.page, BIN)
-  await branch.page.getByRole('menuitem', { name: /^See versions/ }).click()
+  await branch.page.getByRole('menuitem', { name: /^Version history/ }).click()
   const panel = branch.page.getByRole('dialog', { name: 'Version history' })
   await expect(panel).toBeVisible()
   await expect(panel.getByRole('option')).toHaveCount(2, { timeout: 15_000 })

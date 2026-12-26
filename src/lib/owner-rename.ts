@@ -22,7 +22,7 @@ import { contentKeyBytes, isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentK
 export { RENAME_KEY_UNAVAILABLE } from './request-row'
 import { needsOwnership } from './owner-adoption'
 import { assertOwnerRepairWritable } from './owner-repair'
-import { assertCurrentVersionWritable } from './owner-write-guard'
+import { assertCurrentVersionWritable, isForeignId } from './owner-write-guard'
 
 /** The calls a rename makes; tests pass the worker's ops in process. */
 export interface RenameDeps {
@@ -52,7 +52,7 @@ export interface RenameKeyArgs {
   getFileKey: (fileId: string) => Promise<Uint8Array>
   getFileKeyForFile: (file: DriveFile) => Promise<ContentKey>
   /** Opens a stored name with a key; throws when it does not open. */
-  readName: (fileKey: Uint8Array, nameEncrypted: string) => Promise<unknown>
+  readName: (fileKey: Uint8Array, nameEncrypted: string) => Promise<{ mimeType: string | null } | void>
   /**
    * §15: seal a request row's new name through core (`sealRequestRename`), the
    * only path that exists — it derives the string-convention key from the id
@@ -62,22 +62,30 @@ export interface RenameKeyArgs {
   sealRequestRename?: (file: DriveFile, newName: string) => Promise<string>
 }
 
+/** A row sealed under its own key. The id decides first: after the owner saves a member's file, its uploader is the owner. */
+async function hasOwnKey(file: DriveFile, viewerId: string | null): Promise<boolean> {
+  return (await isForeignId(file.id)) || needsOwnership(file, viewerId)
+}
+
 export async function renameKeyFor(args: RenameKeyArgs): Promise<Uint8Array> {
-  const { file } = args
-  if (!file) return args.getFileKey(args.fileId)
+  return args.file ? (await openRow(args, args.file)).key : args.getFileKey(args.fileId)
+}
+
+/** The row's key and, for a row sealed under its own key, the file type its current name carries. */
+async function openRow(args: RenameKeyArgs, file: DriveFile): Promise<{ key: Uint8Array; mime?: string }> {
   // SF-0002 review: an OWNER row is renamed under the key that authenticated
   // its name (the resolved key), not the plain string derivation. A binary-
   // convention row therefore stays on its binary key and no mixed-key row is
   // created. Foreign rows keep the proven-name check below.
   const key = contentKeyBytes(await args.getFileKeyForFile(file))
-  if (!needsOwnership(file, args.viewerId)) return key
+  if (!(await hasOwnKey(file, args.viewerId))) return { key }
   try {
-    await args.readName(key, file.name_encrypted)
+    const current = await args.readName(key, file.name_encrypted)
+    return { key, mime: current?.mimeType ?? undefined }
   } catch {
     key.fill(0)
     throw new Error(RENAME_KEY_UNAVAILABLE)
   }
-  return key
 }
 
 /**
@@ -116,10 +124,10 @@ export async function renameOwnerRow(
     return
   }
   // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
-  if (needsOwnership(file, args.viewerId)) {
-    const fileKey = await renameKeyFor({ ...args, file })
+  if (await hasOwnKey(file, args.viewerId)) {
+    const { key: fileKey, mime } = await openRow(args, file)
     try {
-      const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName)
+      const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName, mime)
       await deps.updateFile(args.fileId, { name_encrypted: sealed })
     } finally {
       fileKey.fill(0)

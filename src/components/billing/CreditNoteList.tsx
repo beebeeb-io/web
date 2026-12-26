@@ -2,6 +2,7 @@
 import { useState, useCallback } from 'react'
 import { BBButton, BBChip, Icon } from '@beebeeb/shared'
 import { downloadCreditNotePdf, type BillingCreditNote } from '../../lib/api'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { formatDocumentDate } from '../../lib/format'
 
 interface CreditNoteListProps {
@@ -11,11 +12,9 @@ interface CreditNoteListProps {
 }
 
 /** A credit note is money going back to the customer: shown with a leading minus,
- *  e.g. -1951 → "-EUR 19.51". The server already sends the amount negative. */
+ *  e.g. -1951 → "-€19.51". The server already sends the amount negative. */
 export function formatCreditCents(cents: number): string {
-  if (!Number.isFinite(cents)) return '-EUR 0.00'
-  const abs = Math.abs(cents) / 100
-  return `${cents === 0 ? '' : '-'}EUR ${abs.toFixed(2)}`
+  return formatMoneyCents(-Math.abs(cents))
 }
 
 /** Status chip label: `issued` is the normal state; `reversed` means the credit

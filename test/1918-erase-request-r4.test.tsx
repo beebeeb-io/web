@@ -322,13 +322,13 @@ describe('4a. cancelling works where the copy says: here, the email link, or Bee
     expect(awaiting).toContain('Nothing happens unless you confirm it')
     expect(awaiting).toContain('Cancel the request')
     const pending = draw(eraseCard(status({ request: PENDING })))
-    expect(pending).toContain('moves to the trash on')
+    expect(pending).toContain('moves to Trash on')
     expect(pending).toContain('Cancel the erase')
     const pastDue = draw(eraseCard(status({ request: PENDING })), Date.parse('2026-10-22T00:00:00Z'))
-    expect(pastDue).toContain('moves to the trash shortly')
+    expect(pastDue).toContain('moves to Trash shortly')
     expect(pastDue).toContain('Cancel the erase')
     const moving = draw(eraseCard(status({ request: { ...PENDING, cancellable: false } })))
-    expect(moving).toContain('moving to the trash now')
+    expect(moving).toContain('moving to Trash now')
     expect(moving).not.toContain('data-testid="erase-banner-cancel"')
     expect(draw(null)).toBe('')
   })
@@ -344,7 +344,7 @@ describe('4a. a confirmed request past its due time stays cancellable until the 
   test('the card says the move starts shortly, nothing moved yet, and offers Cancel', () => {
     const html = renderCard({ card: eraseCard(status({ request: PENDING })), nowMs: Date.parse('2026-10-22T00:00:00Z') } as never)
     expect(html).toContain('data-testid="erase-past-due"')
-    expect(html).toContain('moves to the trash shortly. Nothing has moved yet.')
+    expect(html).toContain('moves to Trash shortly. Nothing has moved yet.')
     expect(html).toContain('data-testid="erase-cancel-button"')
   })
 })
@@ -490,10 +490,10 @@ describe('5. "Restore everything from the erase on <date>"', () => {
     expect(openTag(offer, 'erase-restore-button')).toContain('<button')
     expect(offer).toContain('Restore everything from the erase on Sunday 18 October 2026')
     const running = draw({ offer: 'running', rowsRestored: 40, inTrash: 110 })
-    expect(running).toContain('40 restored, 110 still in the trash')
+    expect(running).toContain('40 restored, 110 still in Trash')
     expect(running).not.toContain('data-testid="erase-restore-button"')
     // Round 4b: counts, never "everything is back" (items may have been deleted for good one by one).
-    expect(draw({ offer: 'done', inTrash: 0 })).toContain('Nothing from this erase is left in the trash.')
+    expect(draw({ offer: 'done', inTrash: 0 })).toContain('Nothing from this erase is left in Trash.')
     expect(draw({ offer: 'none' })).toBe('')
   })
 
@@ -577,11 +577,11 @@ describe('6. outcomes are announced, the result takes the focus, errors are aler
       ),
     )
     expect(openTag(verified, 'erase-verify-live')).toContain('role="status"')
-    expect(verified).toContain('Erase confirmed. Every file moves to the trash on')
+    expect(verified).toContain('Erase confirmed. Every file moves to Trash on')
     expect(verified).toContain('<h2 tabindex="-1"')
     const cancelled = decode(renderToStaticMarkup(React.createElement(CView, { view: { kind: 'cancelled' }, onCancel: () => {}, titleRef })))
     expect(openTag(cancelled, 'erase-link-live')).toContain('aria-live="polite"')
-    expect(cancelled).toContain('Erase cancelled. Nothing will be moved to the trash.')
+    expect(cancelled).toContain('Erase cancelled. Nothing will be moved to Trash.')
     for (const rel of ['pages/erase-request-verify.tsx', 'pages/erase-request-cancel.tsx']) {
       expect(read(rel)).toContain('titleRef.current?.focus()')
     }

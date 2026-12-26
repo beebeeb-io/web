@@ -133,9 +133,10 @@ describe('F9: a create mints through core (NewItemId)', () => {
 
   test('the uploader and the paused-resume banner mint through core, not crypto.randomUUID()', () => {
     // The two upload paths take an id per upload: a create that restarts under
-    // a fresh id. Both call the owned-item port.
+    // a fresh id. Both call the owned-item port. In a folder shared with this
+    // person the uploader asks for a foreign id.
     const upload = source('src/lib/encrypted-upload.ts')
-    expect(upload).toContain("ownedItem.mint(masterKey, 'owner')")
+    expect(upload).toContain("ownedItem.mint(masterKey, sharedFolder ? 'foreign' : 'owner')")
     expect(upload).not.toContain('crypto.randomUUID()')
     const banner = source('src/pages/drive/use-drive-uploads.ts')
     expect(banner).toContain("ownedItem.mint(getMasterKey(), 'owner')")

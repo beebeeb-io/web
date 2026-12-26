@@ -54,7 +54,7 @@ export async function openRowMenu(page: Page, filename: string): Promise<void> {
   }
 }
 
-/** Upload a text file to the drive and wait for its row to appear. */
+/** Upload a text file to the drive and wait until it is there. */
 export async function uploadTextFile(page: Page, filename: string, content: string): Promise<void> {
   await page.locator('input[type="file"]').first().setInputFiles({
     name: filename,
@@ -62,6 +62,8 @@ export async function uploadTextFile(page: Page, filename: string, content: stri
     buffer: Buffer.from(content),
   })
   await expect(page.getByText(filename, { exact: false }).first()).toBeVisible({ timeout: 60_000 })
+  // The name can be the card of an upload that still runs; leaving the page now would stop it.
+  await expect(page.getByTestId('upload-card').filter({ hasText: filename })).toHaveCount(0, { timeout: 60_000 })
 }
 
 /**
@@ -79,7 +81,7 @@ export async function createShareLink(
   if (opts.passphrase) {
     // The toggle's checkbox is sr-only (the visible control is the label) —
     // force past the visibility check; React's onChange still fires.
-    await page.getByRole('checkbox', { name: /require password/i }).check({ force: true })
+    await page.getByRole('switch', { name: /require password/i }).check()
     await page.locator('#share-passphrase').fill(opts.passphrase)
   }
   await page.getByRole('button', { name: /generate encrypted link/i }).click()

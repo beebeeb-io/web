@@ -21,7 +21,8 @@
  * returned at once (the server's `error` code kept, plus `policy: true`), the tabs
  * pause for min(wait, 60 s) and answer further requests locally with the same
  * refusal until then.
- * `server_busy` keeps its own path (server-busy-retry.ts) and passes through.
+ * `server_busy` keeps its own path (server-busy-retry.ts) and passes through. So does
+ * `delete_request_rate_limited`: it is about that one email, and the page that asked explains it.
  */
 import { SERVER_BUSY_CODE, secondsFrom, sleepAbortable } from './server-busy-retry'
 
@@ -33,6 +34,7 @@ export const RATE_LIMIT_WAIT_FLOOR_MS = 2_000
 export const RATE_LIMIT_WAIT_CAP_MS = 60_000
 const JITTER_PERCENT = 25
 export const BANNED_CODE = 'banned'
+const DELETE_EMAIL_LIMIT_CODE = 'delete_request_rate_limited'
 export const RATE_LIMIT_CHANNEL = 'bb-rate-limit'
 /** Idempotent by HTTP semantics: safe to send again without a key. */
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'PUT', 'DELETE'])
@@ -135,7 +137,7 @@ async function waitForPause(clock: Clock, signal?: AbortSignal | null): Promise<
   }
 }
 
-function isApiRequest(input: RequestInfo | URL, apiOrigin: string): boolean {
+export function isApiRequest(input: RequestInfo | URL, apiOrigin: string): boolean {
   const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
   try {
     return new URL(url, globalThis.location?.href ?? apiOrigin).origin === apiOrigin
@@ -222,7 +224,7 @@ export function withRateLimitBackoff(base: typeof fetch, opts: BackoffOptions): 
       } catch {
         /* header-only 429 */
       }
-      if (body.error === SERVER_BUSY_CODE) return res
+      if (body.error === SERVER_BUSY_CODE || body.error === DELETE_EMAIL_LIMIT_CODE) return res
       const header = res.headers.get('Retry-After')
       const seconds = Math.max(secondsFrom(header) ?? 0, secondsFrom(body.retry_after) ?? 0)
       if (body.error === BANNED_CODE || seconds > RATE_LIMIT_POLICY_SECONDS) {

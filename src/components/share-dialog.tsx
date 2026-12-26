@@ -4,6 +4,7 @@ import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { formatBytes } from '../lib/format'
 import { BBChip } from '@beebeeb/shared'
+import { BBToggle } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { FeedbackDialog } from './feedback-dialog'
 import {
@@ -405,7 +406,7 @@ function InviteForm({
       <label className="block text-xs font-medium text-ink-2 mb-1.5">
         Recipient email or handle
       </label>
-      <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-4 focus-within:border-line-2 transition-colors">
+      <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-4 focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep transition-all">
         <Icon name="mail" size={13} className="text-ink-3 shrink-0" />
         <input
           ref={inputRef}
@@ -435,7 +436,7 @@ function InviteForm({
           className={
             error === FOLDER_NEEDS_UPGRADE
               ? 'mb-4 px-3 py-2 bg-paper-2 border border-line rounded-md text-xs text-ink-2'
-              : 'mb-4 px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red'
+              : 'mb-4 px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red-text'
           }
         >
           {error}
@@ -489,7 +490,7 @@ function InviteSuccess({
   return (
     <div className="text-center py-2">
       <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-green/10 flex items-center justify-center">
-        <Icon name="check" size={18} className="text-green" />
+        <Icon name="check" size={18} className="text-green-text" />
       </div>
       <p className="text-sm font-medium text-ink mb-1">Invite sent</p>
       <p className="text-xs text-ink-3 mb-1">
@@ -636,7 +637,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
     setError(null)
 
     if (!isUnlocked) {
-      setError('Vault is locked. Log in again to share files.')
+      setError('Vault is locked. Sign in again to share files.')
       setLoading(false)
       return
     }
@@ -966,7 +967,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                     key box) were removed so every produced/copyable share
                     string is the whole link. */}
                 <label className="block text-xs font-medium text-ink-2 mb-1.5">Share link</label>
-                <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-3">
+                <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-3 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
                   <Icon name="link" size={13} className="text-ink-3 shrink-0" />
                   <input
                     value={fullShareUrl}
@@ -1046,24 +1047,19 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                     {/* Password protection toggle */}
                     <div className="mb-[18px]">
                       <label className="flex items-center gap-3 cursor-pointer mb-2">
-                        <div className="relative shrink-0">
-                          <input
-                            type="checkbox"
-                            checked={passwordEnabled}
-                            onChange={(e) => {
-                              setPasswordEnabled(e.target.checked)
-                              if (!e.target.checked) { setPassphrase(''); setError(null) }
-                            }}
-                            className="sr-only"
-                          />
-                          <div className={`w-9 h-5 rounded-full transition-colors ${passwordEnabled ? 'bg-amber' : 'bg-line-2'}`} />
-                          <div className={`absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-paper shadow-sm transition-transform ${passwordEnabled ? 'translate-x-4' : 'translate-x-0'}`} />
-                        </div>
+                        <BBToggle
+                          on={passwordEnabled}
+                          aria-label="Require password"
+                          onChange={(on) => {
+                            setPasswordEnabled(on)
+                            if (!on) { setPassphrase(''); setError(null) }
+                          }}
+                        />
                         <span className="text-[13px] font-medium text-ink">Require password</span>
                       </label>
                       {passwordEnabled && (
                         <>
-                          <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all hover:border-line-2 focus-within:border-line-2 mb-1.5">
+                          <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep mb-1.5">
                             <Icon name="lock" size={13} className="text-ink-3 shrink-0" />
                             <input
                               id="share-passphrase"
@@ -1128,7 +1124,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                     </div>
 
                     {error && (
-                      <div className="mb-4 px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red">
+                      <div className="mb-4 px-3 py-2 bg-red/10 border border-red/20 rounded-md text-xs text-red-text">
                         {error}
                       </div>
                     )}

@@ -21,9 +21,16 @@ import {
   COMPANY_REG_TYPE_OPTIONS,
   defaultRegTypeForCountry,
 } from '../../lib/countries'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 
 type BillingCycle = 'monthly' | 'yearly'
+
+/** The paid checkout label. The law asks for words like these; a trial passes its own label. */
+const ORDER_AND_PAY_LABEL = 'Order and pay'
+
+/** The right of withdrawal, for a paid order placed as a person in the EU. */
+const WITHDRAW_URL = 'https://beebeeb.io/withdraw/'
 
 interface BillingInfoStepProps {
   planId: string
@@ -35,18 +42,14 @@ interface BillingInfoStepProps {
   /** Called once the profile is persisted; the parent then redirects to Mollie. */
   onProceed: (profile: BillingProfile) => void | Promise<void>
   onBack?: () => void
-  /** Primary button label (default "Continue to payment"). Task 1037: the
-   *  trial flow uses "Start {N}-day free trial". */
+  /** Primary button label (default "Order and pay"). Task 1037: the
+   *  trial flow uses "Start {N}-day free trial" or "Confirm your card" and
+   *  does not lead to a payment today. */
   proceedLabel?: string
   /** Line under the price summary, e.g. when the total is first charged. */
   summaryNote?: string
   /** Footnote under the buttons (default: the payment-method-next-step hint). */
   footnote?: string
-}
-
-/** Money formatter — integer cents → "EUR 39.95". Amounts render in mono. */
-function eur(cents: number): string {
-  return `EUR ${(cents / 100).toFixed(2)}`
 }
 
 /** VIES feedback for a cross-border B2B VAT number. `valid`/`invalid`/`unreachable`
@@ -83,7 +86,7 @@ export function BillingInfoStep({
   netCentsFallback,
   onProceed,
   onBack,
-  proceedLabel = 'Continue to payment',
+  proceedLabel = ORDER_AND_PAY_LABEL,
   summaryNote,
   footnote = 'You will be charged local VAT where it applies. Choose your payment method on the next step.',
 }: BillingInfoStepProps) {
@@ -312,7 +315,7 @@ export function BillingInfoStep({
                       active ? 'border-amber-deep bg-amber' : 'border-line-2'
                     }`}
                   >
-                    {active && <span className="w-1.5 h-1.5 rounded-full bg-ink" />}
+                    {active && <span className="w-1.5 h-1.5 rounded-full bg-on-amber" />}
                   </span>
                   <span className="text-[13px] font-medium">{opt.label}</span>
                 </div>
@@ -353,7 +356,7 @@ export function BillingInfoStep({
             ))}
           </optgroup>
         </select>
-        {fieldErrors.country && <p className="text-xs mt-1.5 text-red">{fieldErrors.country}</p>}
+        {fieldErrors.country && <p className="text-xs mt-1.5 text-red-text">{fieldErrors.country}</p>}
       </div>
 
       {/* Address */}
@@ -417,15 +420,15 @@ export function BillingInfoStep({
                   <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
                 </svg>
               ) : vies.kind === 'valid' ? (
-                <Icon name="check" size={15} className="text-green" />
+                <Icon name="check" size={15} className="text-green-text" />
               ) : vies.kind === 'invalid' ? (
-                <Icon name="x" size={15} className="text-red" />
+                <Icon name="x" size={15} className="text-red-text" />
               ) : null
             }
           />
           {/* VIES feedback */}
           {vies.kind === 'valid' && (
-            <div className="flex items-start gap-2 text-[12px] text-green" data-testid="vies-valid">
+            <div className="flex items-start gap-2 text-[12px] text-green-text" data-testid="vies-valid">
               <Icon name="check" size={14} className="shrink-0 mt-0.5" />
               <span>
                 VAT number verified. Reverse charge applies — you will not be charged VAT (0%).
@@ -433,7 +436,7 @@ export function BillingInfoStep({
             </div>
           )}
           {vies.kind === 'invalid' && (
-            <div className="flex items-start gap-2 text-[12px] text-red" data-testid="vies-invalid">
+            <div className="flex items-start gap-2 text-[12px] text-red-text" data-testid="vies-invalid">
               <Icon name="x" size={14} className="shrink-0 mt-0.5" />
               <span>
                 This VAT number is not valid. Check it, or leave it blank to be charged local VAT.
@@ -468,7 +471,7 @@ export function BillingInfoStep({
                   </option>
                 ))}
               </select>
-              {fieldErrors.regType && <p className="text-xs mt-1.5 text-red">{fieldErrors.regType}</p>}
+              {fieldErrors.regType && <p className="text-xs mt-1.5 text-red-text">{fieldErrors.regType}</p>}
             </div>
             <BBInput
               label="Registration number"
@@ -487,7 +490,7 @@ export function BillingInfoStep({
         <div className="flex items-baseline justify-between">
           <span className="text-[12px] text-ink-2">{planName} — net</span>
           <span className="font-mono text-[13px] text-ink">
-            {eur(preview?.net_cents ?? netCentsFallback)}
+            {formatMoneyCents(preview?.net_cents ?? netCentsFallback)}
           </span>
         </div>
         <div className="flex items-baseline justify-between">
@@ -495,22 +498,22 @@ export function BillingInfoStep({
             VAT{vatRatePct != null ? ` (${vatRatePct}%)` : ''}
           </span>
           <span className="font-mono text-[13px] text-ink-3">
-            {previewLoading && !preview ? '…' : eur(preview?.vat_amount_cents ?? 0)}
+            {previewLoading && !preview ? '…' : formatMoneyCents(preview?.vat_amount_cents ?? 0)}
           </span>
         </div>
         <div className="border-t border-line pt-1.5 mt-1.5 flex items-baseline justify-between">
           <span className="text-[13px] font-semibold text-ink">Total / {interval}</span>
           <span className="font-mono text-[15px] font-bold text-ink" data-testid="vat-gross">
-            {previewLoading && !preview ? '…' : eur(grossCents)}
+            {previewLoading && !preview ? '…' : formatMoneyCents(grossCents)}
           </span>
         </div>
         {preview?.treatment === 'reverse_charge' && (
-          <div className="text-[11px] text-green pt-0.5">
+          <div className="text-[11px] text-green-text pt-0.5">
             Reverse charge — VAT accounted for by you (Art. 196).
           </div>
         )}
         {country !== '' && (preview == null && !previewLoading) && (
-          <div className="text-[11px] text-ink-4 pt-0.5">
+          <div className="text-[11px] text-ink-3 pt-0.5">
             VAT is calculated at checkout based on your billing country.
           </div>
         )}
@@ -519,9 +522,22 @@ export function BillingInfoStep({
             {summaryNote}
           </div>
         )}
+        {customerType === 'b2c' && proceedLabel === ORDER_AND_PAY_LABEL && (
+          <div className="text-[11px] text-ink-3 pt-0.5" data-testid="withdraw-notice">
+            You can withdraw within 14 days and get everything back.{' '}
+            <a
+              href={WITHDRAW_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-ink-2 hover:text-ink underline transition-colors"
+            >
+              How it works
+            </a>
+          </div>
+        )}
       </div>
 
-      {error && <div className="text-sm text-red text-center">{error}</div>}
+      {error && <div className="text-sm text-red-text text-center">{error}</div>}
 
       {/* Actions */}
       <div className="flex items-center gap-2.5">
@@ -542,7 +558,7 @@ export function BillingInfoStep({
           {!submitting && <Icon name="chevron-right" size={13} className="ml-1" />}
         </BBButton>
       </div>
-      <p className="text-[11px] text-ink-4 text-center -mt-1">
+      <p className="text-[11px] text-ink-3 text-center -mt-1">
         {footnote}
       </p>
     </div>

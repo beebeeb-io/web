@@ -5,8 +5,8 @@ import { BBButton } from '@beebeeb/shared'
 
 // Password reset is intentionally disabled. Beebeeb is zero-knowledge: a
 // server-side password reset cannot rewrap the user's encrypted vault, so it
-// would silently orphan their data. The only safe recovery is the recovery
-// phrase. The server endpoint now returns 410 Gone; this page steers anyone
+// would silently orphan their data. The only safe recovery is the master
+// key. The server endpoint now returns 410 Gone; this page steers anyone
 // who opens an old reset link to recover-with-phrase. (Track 2 B1.)
 export function ResetPassword() {
   return (
@@ -16,15 +16,15 @@ export function ResetPassword() {
     >
       <div className="flex items-start gap-2.5 p-3 mb-4 bg-amber-bg border border-amber/20 rounded-md">
         <p className="text-xs text-ink-2 leading-relaxed">
-          If you&apos;ve lost access, recover your account with your recovery
-          phrase. It re-derives your keys and lets you set a new password
+          If you&apos;ve lost access, recover your account with your master
+          key, the 12 words from account setup. It lets you set a new password
           without ever exposing your files to us.
         </p>
       </div>
 
       <Link to="/recover-with-phrase">
         <BBButton variant="amber" size="lg" className="w-full justify-center">
-          Recover with your phrase
+          Recover with master key
         </BBButton>
       </Link>
 

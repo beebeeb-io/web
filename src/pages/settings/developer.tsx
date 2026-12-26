@@ -109,7 +109,7 @@ function NewTokenBox({ result, onDismiss }: { result: CreateTokenResponse; onDis
   return (
     <div className="rounded-xl border border-amber/40 bg-amber-bg overflow-hidden">
       <div className="flex items-center gap-2 px-4 py-2.5 border-b border-amber/20">
-        <Icon name="check" size={13} className="text-green shrink-0" />
+        <Icon name="check" size={13} className="text-green-text shrink-0" />
         <span className="text-[13px] font-semibold text-ink">Token created — copy it now</span>
         <span className="ml-auto text-[11px] text-amber-deep font-medium">
           This is shown once and cannot be retrieved again.
@@ -275,7 +275,7 @@ function OnboardingResetSection() {
           Mark all steps done
         </BBButton>
       </div>
-      <p className="text-[11px] text-ink-4 mt-2">
+      <p className="text-[11px] text-ink-3 mt-2">
         "Restart" calls <code className="font-mono">/dev/reset-onboarding</code> then clears localStorage.
         Only works on dev builds where the endpoint is available.
       </p>
@@ -422,7 +422,7 @@ function _SettingsDeveloperFull() {
           <WebhooksSection />
         </div>
         {import.meta.env.DEV && <OnboardingResetSection />}
-        <div className="text-[12px] text-ink-4 flex items-start gap-2 pt-2">
+        <div className="text-[12px] text-ink-3 flex items-start gap-2 pt-2">
           <Icon name="shield" size={13} className="text-ink-4 shrink-0 mt-0.5" />
           <span>
             Treat tokens like passwords — don't commit them to source control.

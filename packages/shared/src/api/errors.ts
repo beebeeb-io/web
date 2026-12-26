@@ -137,7 +137,7 @@ export class IncorrectPasswordError extends Error {
  */
 export class SessionTooOldForConfirmationError extends Error {
   constructor(
-    message = 'For security, please log out and log back in before performing this action.',
+    message = 'For security, please sign out and sign back in before you do this.',
   ) {
     super(message)
     this.name = 'SessionTooOldForConfirmationError'

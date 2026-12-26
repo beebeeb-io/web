@@ -10,7 +10,7 @@
 
 import { ALLOWANCE_LINE, currentPlanName } from '../../lib/current-plan-display'
 import { Icon } from '@beebeeb/shared'
-import { formatStorageSI } from '../../lib/format'
+import { formatSize } from '../../lib/format'
 import { PlanCard } from './PlanCard'
 import { PaymentMethodPanel } from './PaymentMethodPanel'
 import { InvoiceList } from '../../components/billing/InvoiceList'
@@ -23,9 +23,12 @@ import {
   payNowButtonLabel,
 } from '../../lib/trial-limits-copy'
 import {
+  APPLE_PRICE_NOTE,
+  GIVEN_PLAN_NOTE,
   formatDate,
 } from './upgrade-plans'
 import { SubscriptionStatusBadge } from './SubscriptionStatusBadge'
+import { WaitingCycleNotice, WaitingPlanNotice, WaitingStorageNotice } from './ScheduledChangeNotice'
 import { useBillingModel } from './model-context'
 
 export function BillingSummaryView() {
@@ -55,6 +58,7 @@ export function BillingSummaryView() {
     heldUntil,
     trialDateLabel,
     currentExtraTB,
+    renewalExtraTB,
     billingInterval,
     addonPerTbCents,
     basePlanCents,
@@ -64,6 +68,8 @@ export function BillingSummaryView() {
     handleUpdatePaymentMethod,
     handleExportTransactions,
     payNowState,
+    billedByApple,
+    givenPlan,
   } = useBillingModel()
   return (
     <>
@@ -74,7 +80,7 @@ export function BillingSummaryView() {
               badge={effectivePlan !== 'free' && !hasNoPlan && !noCardTrial ? <SubscriptionStatusBadge sub={sub} effectivePlan={effectivePlan} /> : null}
               noCardTrial={noCardTrial}
               price={
-                effectivePlan !== 'free' && !noCardTrial
+                effectivePlan !== 'free' && !noCardTrial && !billedByApple && !givenPlan
                   ? {
                       label: meta.label,
                       totalCents: basePriceCents,
@@ -86,17 +92,28 @@ export function BillingSummaryView() {
                     }
                   : null
               }
+              priceNote={givenPlan ? GIVEN_PLAN_NOTE : billedByApple && effectivePlan !== 'free' ? APPLE_PRICE_NOTE : null}
               isFreeWithoutPlan={effectivePlan === 'free' && !hasNoPlan}
               accountState={accountState}
               accountStateLabel={accountStateLabel}
               allowanceLine={ALLOWANCE_LINE}
               uploadsBlockedNow={cancelCopy?.uploadsBlockedNow === true}
               canCancel={
+                !billedByApple &&
+                !givenPlan &&
                 effectivePlan !== 'free' &&
                 sub?.status !== 'cancelling' &&
                 sub?.status !== 'paused' &&
                 sub?.status !== 'trialing'
               }
+              canWithdraw={
+                !billedByApple &&
+                !givenPlan &&
+                effectivePlan !== 'free' &&
+                sub?.status !== 'paused' &&
+                sub?.status !== 'trialing'
+              }
+              managedElsewhere={billedByApple}
               usage={{
                 usedBytes,
                 totalStorageBytes,
@@ -117,8 +134,8 @@ export function BillingSummaryView() {
                         extra: periodLine.extra
                           ? { text: periodLine.extra.text, dateLabel: formatDate(periodLine.extra.dateIso) }
                           : null,
-                        paymentBrand: paymentMethod?.brand ?? null,
-                        includesAddon: currentExtraTB > 0,
+                        paymentBrand: billedByApple ? null : paymentMethod?.brand ?? null,
+                        includesAddon: (periodLine.label === 'Renews' ? renewalExtraTB : currentExtraTB) > 0,
                       }
                     : { kind: 'none' }
               }
@@ -126,9 +143,10 @@ export function BillingSummaryView() {
                 trialCapped,
                 explainer:
                   trialCapped && !noCardTrial && sub?.trial_storage_cap_bytes != null
-                    ? trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatStorageSI)
+                    ? trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatSize)
                     : null,
-                heldUntil: heldUntil !== null,
+                // Paying now is for a trial that still runs; after subscribing the first charge comes by itself.
+                heldUntil: heldUntil !== null || sub?.status !== 'trialing',
                 label: payNowButtonLabel(meta.label),
                 phase: payNowState.phase,
                 message: payNowState.message ?? null,
@@ -147,6 +165,10 @@ export function BillingSummaryView() {
               }}
             />
 
+            {/* A change that waits for the renewal, with the way back. */}
+            <WaitingPlanNotice />
+            <WaitingStorageNotice />
+            <WaitingCycleNotice />
 
             {/* Task 1814: redeem a coupon link or code. Only for an account that holds no plan
                 (the server refuses one that does, so the card is not offered there). */}
@@ -155,7 +177,7 @@ export function BillingSummaryView() {
             {/* Payment Method card (#7) — restyled. Binds ONLY to real
                 PaymentMethod fields (type/brand/last4/iban_last4/is_default);
                 same data + same Update/Add handler as the detailed view. */}
-            {effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
+            {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status !== 'trialing' && pmLoaded && (
               <PaymentMethodPanel
                 variant="summary"
                 method={paymentMethod}

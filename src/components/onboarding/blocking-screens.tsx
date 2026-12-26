@@ -26,7 +26,7 @@ export function FallbackAction({ fallback, testId }: { fallback: Fallback; testI
       <a
         href={fallback.url ?? 'mailto:support@beebeeb.io'}
         data-testid={testId}
-        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-[oklch(0.22_0.01_70)] hover:brightness-95"
+        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-on-amber hover:brightness-95"
       >
         Contact support
       </a>
@@ -38,7 +38,7 @@ export function FallbackAction({ fallback, testId }: { fallback: Fallback; testI
         href={fallback.url}
         data-testid={testId}
         rel="noopener noreferrer"
-        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-[oklch(0.22_0.01_70)] hover:brightness-95"
+        className="inline-flex w-full items-center justify-center rounded-lg bg-amber px-lg py-md text-base font-medium text-on-amber hover:brightness-95"
       >
         Continue on the web
         <Icon name="chevron-right" size={16} className="ml-1.5" />

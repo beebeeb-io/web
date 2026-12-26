@@ -21,6 +21,10 @@ export function TwoFactorPrompt({
   const [error, setError] = useState('')
   const hiddenRef = useRef<HTMLInputElement>(null)
   const submitted = useRef(false)
+  // A code works once, and autofill reaches both the field and the poll below:
+  // nothing is sent while a code is on its way, and an accepted code never again.
+  const sending = useRef(false)
+  const accepted = useRef('')
 
   useEffect(() => {
     if (externalError) setError(externalError)
@@ -61,16 +65,20 @@ export function TwoFactorPrompt({
   }, [])
 
   async function doSubmit(c: string) {
+    if (sending.current || c === accepted.current) return
+    sending.current = true
     setSubmitting(true)
     setError('')
     try {
       await onVerify(c)
+      accepted.current = c
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Invalid code')
       setCode('')
       submitted.current = false
       hiddenRef.current?.focus()
     } finally {
+      sending.current = false
       setSubmitting(false)
     }
   }
@@ -108,7 +116,7 @@ export function TwoFactorPrompt({
           </h3>
         </div>
         <p className="text-[13px] text-ink-3 leading-relaxed mb-4">
-          Enter one of the 8-digit backup codes you saved when enabling 2FA.
+          Enter one of the 8-digit backup codes you saved when turning on two-factor authentication.
         </p>
         <form onSubmit={handleBackupSubmit}>
           <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-3 focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
@@ -124,7 +132,7 @@ export function TwoFactorPrompt({
               autoFocus
             />
           </div>
-          {error && <p className="text-xs text-red mb-3">{error}</p>}
+          {error && <p className="text-xs text-red-text mb-3">{error}</p>}
           <BBButton
             type="submit"
             variant="amber"
@@ -185,7 +193,7 @@ export function TwoFactorPrompt({
         </div>
       </div>
 
-      {error && <p className="text-xs text-red mb-3 text-center">{error}</p>}
+      {error && <p className="text-xs text-red-text mb-3 text-center">{error}</p>}
 
       {submitting && (
         <p className="text-xs text-ink-3 text-center mb-3">Verifying...</p>

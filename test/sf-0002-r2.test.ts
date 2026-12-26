@@ -248,6 +248,24 @@ describe('W2: no verdict is a refusal, never "writable"', () => {
   })
 })
 
+describe('a file under its own key stays so after the owner saved it', () => {
+  beforeEach(() => clearOwnerRepairReadOnly())
+
+  test('no uploader named, but a foreign id: not probed with the owner key', async () => {
+    const master = hexToBytes(V1.master_key_hex)
+    const id = loadWasm().newForeignItemId(master).idText
+    const net = installFetch(() => new Response(new Uint8Array(64).fill(1), { status: 200 }))
+    try {
+      await expect(
+        assertCurrentVersionWritable(row({ id, size_bytes: 36, chunk_count: 1, uploaded_by: null }), master, { viewerId: 'owner-1' }),
+      ).resolves.toBeUndefined()
+      expect(net.downloads()).toHaveLength(0)
+    } finally {
+      net.restore()
+    }
+  })
+})
+
 // ── W3: the flag-off key path is main's ─────────────────────────────────────
 
 const { resolveOwnerKeyForFile } = await import('../src/lib/key-context')

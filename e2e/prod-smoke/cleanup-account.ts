@@ -94,7 +94,7 @@ async function main(): Promise<number> {
     // Task 1528: DeviceProvision is now 12 individually-labeled word boxes,
     // not one textarea.
     const phraseInput = page.getByLabel('Recovery word 1', { exact: true })
-    const errorBox = page.locator('p.text-red, p.text-xs.text-red').first()
+    const errorBox = page.locator('p.text-red-text').first()
     const outcome = await Promise.race([
       page
         .waitForURL(/\/(?:$|\?|#)/, { timeout: 30_000 })

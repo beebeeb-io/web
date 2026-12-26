@@ -83,10 +83,10 @@ export function exceedsQuota(items: QuotaCheckItem[], remaining: number | null):
  *
  * queueResolvedUploads' quota check runs against `storageUsage`, which is
  * React state that only updates after a fetch/refresh completes -- a real
- * network round trip. The duplicate-warning banner's "Upload anyway" path
- * calls queueResolvedUploads TWICE in quick succession for one selection
- * (once directly for the confirmed-duplicate file, once for the rest via
- * handleFilesSelected) -- both calls can run, and both would pass their
+ * network round trip. A selection with a duplicate in it
+ * calls queueResolvedUploads TWICE in quick succession (once for the files
+ * that are no duplicate, once when the duplicate-file question is answered
+ * with "Upload") -- both calls can run, and both would pass their
  * OWN check, against the exact same stale storageUsage snapshot, together
  * exceeding the real remaining quota. A reservation persists across those
  * calls until the upload it belongs to settles (success or failure), so a

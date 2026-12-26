@@ -95,7 +95,7 @@ export interface ColorPickersProps {
  *  (ribbon.tsx) so this doesn't introduce a second visual language for the
  *  same kind of control. */
 const selectClass =
-  'h-[30px] shrink-0 appearance-none rounded-md border border-line bg-paper px-2 pr-6 text-[12.5px] text-ink outline-none hover:bg-paper-3 focus-visible:ring-1 focus-visible:ring-amber'
+  'h-[30px] shrink-0 appearance-none rounded-md border border-line bg-paper px-2 pr-6 text-[12.5px] text-ink hover:bg-paper-3'
 
 function SelectChevron() {
   return <IconChevronDown size={10} className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-ink-3" />

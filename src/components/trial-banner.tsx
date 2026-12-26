@@ -39,10 +39,13 @@ import { Link, useNavigate } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
 import { useDriveData } from '../lib/drive-data-context'
 import { useToast } from './toast'
-import { convertTrial, ApiError } from '../lib/api'
+import { convertTrial, ApiError, type Subscription } from '../lib/api'
+import { useCanBuy } from '../hooks/use-can-buy'
+import { holdsWebPlan, purchaseGate } from '../lib/can-buy'
 import { persistTrialConvertIntent } from '../lib/pending-checkout'
 import { trialAutoConvertCopy, trialRenewalAmount } from '../lib/trial-checkout'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { subscribedInTrial } from '../lib/first-charge'
 import { noCardTrialStatus, trialBillingRefusalCopy } from '../lib/no-card-trial'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
 import { NoCardTrialStatusCard } from './no-card-trial'
@@ -62,9 +65,6 @@ function daysLeft(iso: string): number {
 
 export function TrialBanner() {
   const { planDetails, accountDocument, usage } = useDriveData()
-  const { showToast } = useToast()
-  const navigate = useNavigate()
-  const [converting, setConverting] = useState(false)
 
   const sub = planDetails.subscription
 
@@ -78,8 +78,10 @@ export function TrialBanner() {
 
   // Only show for an ACTIVE trial with a future end date. A lapsed trial has
   // status back to a non-trialing value (free/cancelled), so this is also the
-  // guard against a stale banner.
-  if (!sub || sub.status !== 'trialing' || !sub.trial_ends_at) return null
+  // guard against a stale banner. Somebody who subscribed during the trial is 'active'; their first
+  // charge still lies ahead.
+  const subscribed = subscribedInTrial(sub)
+  if (!sub || (sub.status !== 'trialing' && !subscribed) || !sub.trial_ends_at) return null
   const remaining = daysLeft(sub.trial_ends_at)
   if (remaining <= 0) return null
 
@@ -100,7 +102,7 @@ export function TrialBanner() {
         <Link
           to={CONFIRM_PAYMENT_TRIAL_PATH}
           data-testid="trial-banner-confirm-cta"
-          className="shrink-0 px-2.5 py-1 rounded bg-amber text-ink text-[12px] font-medium hover:brightness-105 transition-all"
+          className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium hover:brightness-95 active:brightness-90 transition-all"
         >
           {CONFIRM_PAYMENT_CTA}
         </Link>
@@ -109,7 +111,7 @@ export function TrialBanner() {
   }
 
   // Task 1037 — mandate already captured: it converts on its own.
-  if (chargesAutomatically(sub)) {
+  if (chargesAutomatically(sub) || subscribed) {
     const amount = trialRenewalAmount(sub, planDetails.plan)
     const cycle = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
     return (
@@ -137,12 +139,23 @@ export function TrialBanner() {
     )
   }
 
+  return <ConvertTrialBanner sub={sub} remaining={remaining} />
+}
+
+/** A trial that does not charge by itself. Its button starts a purchase, so it asks the server first. */
+function ConvertTrialBanner({ sub, remaining }: { sub: Subscription; remaining: number }) {
+  const { showToast } = useToast()
+  const navigate = useNavigate()
+  const [converting, setConverting] = useState(false)
+  const { access } = useCanBuy()
+  const gate = purchaseGate(access, holdsWebPlan(sub, access))
+
   // Honest, urgency-aware copy near expiry.
   const nearExpiry = remaining <= 2
   const planLabel = sub.plan ? sub.plan.charAt(0).toUpperCase() + sub.plan.slice(1) : 'your plan'
 
   async function handleConvert() {
-    if (converting) return
+    if (converting || gate !== 'open') return
     setConverting(true)
     try {
       const res = await convertTrial()
@@ -225,6 +238,9 @@ export function TrialBanner() {
     }
   }
 
+  // Apple renews this plan: a payment method here would do nothing.
+  if (access.kind === 'apple') return null
+
   return (
     <div
       role="status"
@@ -239,8 +255,8 @@ export function TrialBanner() {
             Your trial ends in{' '}
             <span className="font-mono font-semibold text-ink">
               {remaining} {remaining === 1 ? 'day' : 'days'}
-            </span>{' '}
-            — add a payment method to keep {planLabel}.
+            </span>
+            {gate === 'open' ? ` — add a payment method to keep ${planLabel}.` : '.'}
           </>
         ) : (
           <>
@@ -250,14 +266,16 @@ export function TrialBanner() {
         )}
       </span>
 
-      <button
-        type="button"
-        onClick={handleConvert}
-        disabled={converting}
-        className="shrink-0 px-2.5 py-1 rounded bg-amber text-ink text-[12px] font-medium disabled:opacity-50 hover:brightness-105 transition-all cursor-pointer"
-      >
-        {converting ? 'Redirecting…' : 'Add payment method'}
-      </button>
+      {gate === 'open' && (
+        <button
+          type="button"
+          onClick={handleConvert}
+          disabled={converting}
+          className="shrink-0 px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
+        >
+          {converting ? 'Redirecting…' : 'Add payment method'}
+        </button>
+      )}
 
       <Link
         to="/billing"

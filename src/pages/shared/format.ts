@@ -1,5 +1,6 @@
 // Formatting helpers shared by the shared views.
 import type { MyShare } from '../../lib/api'
+import { formatDocumentDate } from '../../lib/dates'
 
 export function timeAgo(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime()
@@ -38,13 +39,13 @@ export function formatExpiry(iso: string | null): string {
   return `Expires in ${days}d`
 }
 
-/** Returns a date string like "May 17" for use in expiry badges. */
+/** Returns a date string like "Expires 17 May 2026" for use in expiry badges. */
 export function formatExpiryDate(iso: string | null): string {
   if (!iso) return 'No expiry'
   const d = new Date(iso)
   const now = new Date()
   if (d < now) return 'Expired'
-  return `Expires ${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`
+  return `Expires ${formatDocumentDate(iso)}`
 }
 
 export function isExpired(iso: string | null): boolean {

@@ -133,7 +133,7 @@ export function FolderSharePanelBody({
       </div>
 
       {error && (
-        <p role="alert" className="mt-2 text-xs text-red">
+        <p role="alert" className="mt-2 text-xs text-red-text">
           {error}
         </p>
       )}

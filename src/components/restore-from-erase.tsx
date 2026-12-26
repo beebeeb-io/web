@@ -93,7 +93,7 @@ export function RestoreFromEraseView(props: RestoreFromEraseViewProps) {
       {offer === 'offer' && (
         <>
           <p className="text-[12px] text-ink-2 leading-relaxed mb-2" data-testid="erase-restore-left">
-            {left ?? 'Files from this erase are still in the trash'}
+            {left ?? 'Files from this erase are still in Trash'}
             {executed.restorable_until ? (
               <>
                 {' '}until <span className="text-ink">{formatEraseDate(executed.restorable_until)}</span>
@@ -124,7 +124,7 @@ export function RestoreFromEraseView(props: RestoreFromEraseViewProps) {
         {status}
       </p>
       {props.error && (
-        <p ref={props.errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red mt-2 outline-none" data-testid="erase-restore-error">
+        <p ref={props.errorRef} tabIndex={-1} role="alert" className="text-[12px] text-red-text mt-2 outline-none" data-testid="erase-restore-error">
           {props.error}
         </p>
       )}

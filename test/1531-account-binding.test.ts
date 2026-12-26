@@ -65,6 +65,9 @@ const {
   unwrapWithPasskey,
   tagVaultEntry,
   tagPasskeyVaultEntry,
+  passkeyVaultOwner,
+  clearPasskeyVault,
+  hasPasswordVault,
 } = await import('../src/lib/vault')
 const { initSessionVault, cacheVaultKey, getVaultKey } = await import('../src/lib/session-vault-cache')
 const { persistSession, restoreSession } = await import('../src/lib/session-persist')
@@ -246,10 +249,39 @@ describe('task 1531/1534 (P0): vault.ts passkey-vault rejects a wrong-account un
   test('unwrapWithPasskey(rightWrapKey, wrongExpectedUserId) returns null', async () => {
     const key = randomKey()
     const wrapKey = crypto.getRandomValues(new Uint8Array(32))
-    await wrapAndStoreWithPasskey(key, wrapKey, ACCOUNT_A)
+    await wrapAndStoreWithPasskey(key, wrapKey, ACCOUNT_A, 'cred')
 
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_B)).toBeNull()
     expect(await unwrapWithPasskey(wrapKey, ACCOUNT_A)).toEqual({ key, untagged: false })
+  })
+})
+
+describe('hasPasswordVault: can a password of this account open anything here', () => {
+  test('no entry, only a passkey entry, or another account’s entry: no', async () => {
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    await wrapAndStoreWithPasskey(randomKey(), crypto.getRandomValues(new Uint8Array(32)), ACCOUNT_A, 'cred')
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    await wrapAndStore(randomKey(), 'a password', ACCOUNT_B)
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(false)
+    expect(await hasPasswordVault(ACCOUNT_B)).toBe(true)
+  })
+
+  test('an entry without an account may be theirs: yes', async () => {
+    await writeUntaggedVaultEntry(randomKey(), 'a password')
+    expect(await hasPasswordVault(ACCOUNT_A)).toBe(true)
+  })
+})
+
+describe('the passkey entry names its passkey and goes alone', () => {
+  test('passkeyVaultOwner reads it; clearPasskeyVault leaves the password entry', async () => {
+    const key = randomKey()
+    expect(await passkeyVaultOwner()).toBeNull()
+    await wrapAndStore(key, 'a real password', ACCOUNT_A)
+    await wrapAndStoreWithPasskey(key, crypto.getRandomValues(new Uint8Array(32)), ACCOUNT_A, 'cred')
+    expect(await passkeyVaultOwner()).toEqual({ userId: ACCOUNT_A, credentialId: 'cred' })
+    await clearPasskeyVault()
+    expect(await passkeyVaultOwner()).toBeNull()
+    expect(await unwrap('a real password', ACCOUNT_A)).toEqual({ key, untagged: false })
   })
 })
 

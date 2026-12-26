@@ -139,16 +139,6 @@ export function ShareInfoModal({
     }
   }, [onRevoked, showToast])
 
-  // NOTE (0709): this modal deliberately does NOT offer "Copy link". The share's
-  // decryption key (K_c) is generated at creation and stored NOWHERE — so the
-  // only correct link is the one the owner copied at creation time. The previous
-  // code rebuilt `#key=` from the FILE KEY, which is the wrong key for the
-  // double-encrypted shares we create today (the recipient unwraps wrapped_file_key
-  // with K_c, not the file key) — every such link failed to decrypt while a toast
-  // claimed "Includes the decryption key." That confidently-wrong UI is removed.
-  // Re-copyable links return with the server-synced owner-wrapped K_c (0709 A+);
-  // until then this surface states the situation honestly.
-
   if (!isOpen) return null
 
   return (
@@ -188,11 +178,11 @@ export function ShareInfoModal({
         {/* Body */}
         <div className="max-h-[60vh] overflow-y-auto">
           {loading && shares.length === 0 ? (
-            <div className="py-10 text-center text-[12px] text-ink-4">Loading…</div>
+            <div className="py-10 text-center text-[12px] text-ink-3">Loading…</div>
           ) : shares.length === 0 ? (
             <div className="py-10 px-5 text-center">
               <div className="text-[13px] text-ink-2 mb-1">No active share links</div>
-              <div className="text-[11.5px] text-ink-4">
+              <div className="text-[11.5px] text-ink-3">
                 Create one to send this file with end-to-end encryption.
               </div>
             </div>
@@ -212,13 +202,13 @@ export function ShareInfoModal({
                       ? `${share.token.slice(0, 12)}…${share.token.slice(-4)}`
                       : 'Share link'}
                   </span>
-                  <span className="text-[11px] text-ink-4 shrink-0">
+                  <span className="text-[11px] text-ink-3 shrink-0">
                     {formatExpiry(share.expires_at)}
                   </span>
                 </div>
 
                 {/* Opens count */}
-                <div className="text-[11px] text-ink-4">
+                <div className="text-[11px] text-ink-3">
                   {share.max_opens
                     ? `${share.open_count} / ${share.max_opens} opens`
                     : `${share.open_count} ${share.open_count === 1 ? 'open' : 'opens'}`}
@@ -245,8 +235,8 @@ export function ShareInfoModal({
                       Copy link
                     </BBButton>
                   ) : (
-                    <p className="text-[11px] text-ink-4 leading-snug flex items-start gap-1.5 flex-1 min-w-0">
-                      <Icon name="lock" size={11} className="text-ink-4 shrink-0 mt-px" />
+                    <p className="text-[11px] text-ink-3 leading-snug flex items-start gap-1.5 flex-1 min-w-0">
+                      <Icon name="lock" size={11} className="text-ink-3 shrink-0 mt-px" />
                       <span>
                         The key for this link isn&apos;t stored here. Use the full link from
                         when you created it, or create a new link.
@@ -258,7 +248,7 @@ export function ShareInfoModal({
                     variant="ghost"
                     onClick={() => void handleRevoke(share)}
                     disabled={revokingId === share.id}
-                    className="text-red hover:text-red shrink-0"
+                    className="text-red-text hover:text-red-text shrink-0"
                   >
                     {revokingId === share.id ? 'Revoking…' : 'Revoke'}
                   </BBButton>
@@ -270,16 +260,19 @@ export function ShareInfoModal({
 
         {/* Footer */}
         <div className="px-5 py-3 bg-paper-2 border-t border-line flex items-center justify-between gap-3">
-          <p className="text-[11px] text-ink-4 leading-snug">
-            The decryption key lives only in the link you copied when you created
-            the share — never on our servers, and not here.
-          </p>
+          {/* Only true for a link we can copy again; the others say so in their row. */}
+          {shares.some((share) => canRebuildShareLink(share, isUnlocked)) && (
+            <p className="text-[11px] text-ink-3 leading-snug">
+              We cannot read the key. We keep only a copy locked with your master
+              key, so you can copy the link again.
+            </p>
+          )}
           {onCreateNew && (
             <BBButton
               variant="amber"
               size="sm"
               onClick={() => { onCreateNew(); onClose() }}
-              className="gap-1.5 shrink-0"
+              className="gap-1.5 shrink-0 ml-auto"
             >
               <Icon name="plus" size={12} />
               Create new share

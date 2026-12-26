@@ -3,6 +3,7 @@ import { useState, useEffect } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../components/settings-shell'
 import { StepUpAuth } from '../components/step-up-auth'
+import { PasskeyCopyNotice } from '../components/passkey-copy-notice'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
@@ -12,8 +13,9 @@ import {
   type PasskeyInfo,
 } from '../lib/api'
 import { useKeys } from '../lib/key-context'
-import { removeVaultWrapKey } from '../lib/passkey-vault'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
+import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../lib/passkey-errors'
+import { formatDocumentDate } from '../lib/dates'
 
 // ─── Device detection ──────────────────────────────
 
@@ -69,7 +71,7 @@ function detectDevice(): DeviceInfo {
 
 export function PasskeySetup() {
   const navigate = useNavigate()
-  const { getMasterKey, isUnlocked } = useKeys()
+  const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
   const [device] = useState(detectDevice)
   const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
   const [error, setError] = useState('')
@@ -91,14 +93,14 @@ export function PasskeySetup() {
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
   // issue a registration challenge. `useAddPasskeyFlow` owns the step-up
-  // modal + the WebAuthn create ceremony + vault-key escrow wrapping —
+  // modal + the WebAuthn create ceremony + the master key copy —
   // shared with security.tsx and settings/security.tsx.
-  const { stepUpOpen, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
+  const { stepUpOpen, copyNotice, adding, requestAddPasskey, closeStepUp, handleStepUpConfirmed } = useAddPasskeyFlow({
     isUnlocked,
     getMasterKey,
-    onAdded: () => {
+    onAdded: (_info, opensFiles) => {
       setError('')
-      setSuccess('Passkey created successfully')
+      setSuccess(passkeyAddedMessage(opensFiles))
       loadPasskeys()
     },
     onError: (message) => {
@@ -116,7 +118,7 @@ export function PasskeySetup() {
   async function handleDelete(id: string) {
     try {
       await deletePasskey(id)
-      removeVaultWrapKey(id) // Clean up localStorage fallback key
+      void forgetRemovedPasskeyVault()
       setPasskeys((prev) => prev.filter((p) => p.id !== id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove passkey')
@@ -132,9 +134,10 @@ export function PasskeySetup() {
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
       />
+      <PasskeyCopyNotice {...copyNotice} />
       <SettingsHeader
         title="Passkeys"
-        subtitle="Faster sign-in. Tied to this device's secure enclave. Replaces your password on trusted devices."
+        subtitle="A passkey signs you in without your password."
       />
 
       <div className="p-7">
@@ -164,7 +167,7 @@ export function PasskeySetup() {
         >
           <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
           <p className="text-xs text-ink-2 leading-relaxed">
-            Your passkey never leaves this device. Beebeeb only sees its public half — not enough to impersonate you.
+            Beebeeb only gets the public half of your passkey. That is not enough to sign in as you.
           </p>
         </div>
 
@@ -181,11 +184,11 @@ export function PasskeySetup() {
         </BBButton>
 
         {error && (
-          <p className="text-xs text-red mt-3">{error}</p>
+          <p className="text-xs text-red-text mt-3">{error}</p>
         )}
 
         {success && (
-          <p className="text-xs text-green mt-3">{success}</p>
+          <p className="text-xs text-green-text mt-3">{success}</p>
         )}
 
         <div className="text-center mt-3.5">
@@ -217,8 +220,11 @@ export function PasskeySetup() {
                     <BBChip variant="green" className="text-[9.5px]">Active</BBChip>
                   </div>
                   <div className="text-[11px] text-ink-3 mt-0.5 font-mono">
-                    Created {new Date(pk.created_at).toLocaleDateString()}
+                    Created {formatDocumentDate(pk.created_at)}
                   </div>
+                  {pk.prf === false && (
+                    <div className="text-[11px] text-ink-3 mt-0.5">{PASSKEY_SIGNS_IN_ONLY}</div>
+                  )}
                 </div>
                 <BBButton
                   size="sm"

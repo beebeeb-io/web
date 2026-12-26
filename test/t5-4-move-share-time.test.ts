@@ -26,6 +26,8 @@ const FOLDER_KEY = new Uint8Array(32).fill(0x5a)
 
 const published: Array<{ root: string; keys: { file_id: string; encrypted_file_key: string }[] }> = []
 let flagOn = true
+/** An item that lies in R before the move. */
+let inRoot: string | null = null
 
 await mockModuleScoped('../src/lib/use-feature-flag', import.meta.dir, (r) => ({
   ...r,
@@ -50,7 +52,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
       wrapped_folder_key: null,
     }
   },
-  getFile: async (id: string) => ({ id, parent_id: id === DEST ? ROOT : null }),
+  getFile: async (id: string) => ({ id, parent_id: id === DEST || id === inRoot ? ROOT : null }),
   getSentInvites: async () => [],
   listFilesPage: async () => ({ files: [], next_cursor: null }),
   publishSharedFolderKeys: async (root: string, keys: { file_id: string; encrypted_file_key: string }[]) => {
@@ -125,6 +127,7 @@ function nameOf(id: string): string {
 
 beforeEach(() => {
   flagOn = true
+  inRoot = null
   published.length = 0
   clearSharedFolderLookups()
   resetCustodyMemoryForTests()
@@ -206,6 +209,21 @@ describe('T5.4: moveOwnerItems publishes only what the picker showed and the res
       pickerRootId: null,
     })
     expect(published).toEqual([])
+  })
+
+  test('a move that publishes nothing says so, but not for what was in R already', async () => {
+    const drag = () => moveOwnerItems({
+      ids: [FILE_ID],
+      destinationId: DEST,
+      rows: [{ id: FILE_ID, name_encrypted: nameOf(FILE_ID) }],
+      masterKey: MASTER,
+      viewerId: 'owner-user',
+      pickerRootId: null,
+    })
+    expect((await drag()).notOpenable).toBe('not_published')
+    clearSharedFolderLookups()
+    inRoot = FILE_ID
+    expect((await drag()).notOpenable).toBeUndefined()
   })
 
   test('a plaintext-named row is shown but never sealed under a guessed derived key', async () => {

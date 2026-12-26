@@ -3,6 +3,7 @@
 // uploads that were interrupted (browser close, crash, etc).
 
 import { fileStorageCountry } from './storage-regions'
+import type { ReplacedVersion } from './sent-upload'
 
 const DB_NAME = 'beebeeb_uploads'
 const DB_VERSION = 1
@@ -56,6 +57,8 @@ export async function computeFingerprint(file: File): Promise<string> {
 // ─── IndexedDB wrapper ──────────────────────────────
 
 export interface UploadState {
+  /** The account that made this upload. */
+  userId?: string
   fingerprint: string
   fileId: string
   fileName: string
@@ -92,6 +95,11 @@ export interface UploadState {
    * marks a replace: `planResume` restarts it as a version of that row.)
    */
   replace_pin_file_id?: string
+  /**
+   * What the replaced file was when the person chose to replace it. A resume
+   * replaces it only while it still is that; without this it asks first.
+   */
+  replaces?: ReplacedVersion
   /**
    * L13 (contract 2275, SF-0001): this session's `fileId` is one THIS client
    * chose (a minted id, or a listed row's id), never an id the server handed
@@ -196,6 +204,17 @@ export function conflictIsOurOwnOrStale(
   return !!ownSessionId && d.upload_session_id === ownSessionId
 }
 
+/** What the person reads when the file got another version or name after this upload read it. */
+export const FILE_CHANGED_SINCE_COPY =
+  'This file was changed or renamed in the meantime, so nothing was replaced. Try again.'
+
+/** The server refused a new version because the file is no longer the one it was meant to replace. */
+export function fileChangedSince(err: unknown): boolean {
+  const e = err as { status?: number; code?: string; message?: string } | null | undefined
+  if (e?.status !== 409) return false
+  return e.code === 'file_changed_during_upload' || /stale base version/i.test(e.message ?? '')
+}
+
 /**
  * Run `init`; on a 409 abandon (file-wide) and retry ONLY when the 409 proves the open session is ours
  * or stale. Any other 409 is another client's live upload: it is left alone and the person is told.
@@ -209,7 +228,7 @@ export async function initOverOwnSession(
     await init()
   } catch (err) {
     const e = err as { status?: number; details?: Record<string, unknown> }
-    if (e?.status !== 409) throw err
+    if (e?.status !== 409 || fileChangedSince(err)) throw err
     if (!conflictIsOurOwnOrStale(e, ownSessionId)) throw new FileChangedElsewhereError()
     await abandon()
     await init()
@@ -333,9 +352,16 @@ export async function saveUploadState(state: UploadState): Promise<void> {
   })
 }
 
-export async function getActiveUploads(): Promise<UploadState[]> {
+/** A paused upload is offered this long, then its record goes. */
+const KEPT_MS = 7 * 24 * 60 * 60 * 1000
+
+/**
+ * The records of this account. The store is one per browser, so a record of
+ * another account, or one that does not say whose it is, is never returned.
+ */
+export async function getActiveUploads(userId: string | null | undefined): Promise<UploadState[]> {
   const db = await openDB()
-  return new Promise((resolve, reject) => {
+  const all = await new Promise<UploadState[]>((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readonly')
     const req = tx.objectStore(STORE_NAME).getAll()
     req.onsuccess = () => {
@@ -347,6 +373,10 @@ export async function getActiveUploads(): Promise<UploadState[]> {
       reject(req.error)
     }
   })
+  const cutoff = Date.now() - KEPT_MS
+  // Old records go, whoever they belong to.
+  for (const old of all) if (old.createdAt <= cutoff) removeUploadState(old.fileId).catch(() => {})
+  return all.filter((u) => u.createdAt > cutoff && !!userId && u.userId === userId)
 }
 
 export async function removeUploadState(fileId: string): Promise<void> {
@@ -367,19 +397,7 @@ export async function removeUploadState(fileId: string): Promise<void> {
 
 export async function findByFingerprint(
   fingerprint: string,
+  userId: string | null | undefined,
 ): Promise<UploadState | null> {
-  const db = await openDB()
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly')
-    const index = tx.objectStore(STORE_NAME).index('fingerprint')
-    const req = index.get(fingerprint)
-    req.onsuccess = () => {
-      db.close()
-      resolve((req.result as UploadState) ?? null)
-    }
-    req.onerror = () => {
-      db.close()
-      reject(req.error)
-    }
-  })
+  return (await getActiveUploads(userId)).find((u) => u.fingerprint === fingerprint) ?? null
 }

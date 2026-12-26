@@ -119,6 +119,8 @@ export interface PaymentStatusResult {
   payment_id: string
   status: 'open' | 'pending' | 'authorized' | 'paid' | 'failed' | 'canceled' | 'expired' | 'unknown'
   converged: boolean
+  /** Only with `converged`: the server pays this payment back. Older servers do not send it. */
+  refunding?: boolean
   cached: boolean
   checked: boolean
   timed_out?: boolean
@@ -151,13 +153,15 @@ export async function getInvoices(): Promise<Invoice[]> {
     hosted_invoice_url?: string
     invoice_pdf?: string
   }
+  const day = (seconds: number) =>
+    new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
   const data = await request<{ invoices: RawInvoice[] }>('/api/v1/billing/invoices')
   return data.invoices.map((raw) => ({
     id: raw.id,
     number: raw.number,
     amount_eur: raw.amount_paid / 100,
     date: new Date(raw.created * 1000).toISOString(),
-    period: `${new Date(raw.period_start * 1000).toLocaleDateString()} – ${new Date(raw.period_end * 1000).toLocaleDateString()}`,
+    period: `${day(raw.period_start)} – ${day(raw.period_end)}`,
     status: raw.status,
     url: raw.hosted_invoice_url,
     pdf_url: raw.invoice_pdf,

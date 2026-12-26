@@ -341,7 +341,7 @@ export function BundleShareView({
             )}
 
             {downloadError && (
-              <div className="mt-3 px-3 py-2 bg-red/10 border border-red/30 rounded-md text-xs text-red text-center">
+              <div className="mt-3 px-3 py-2 bg-red/10 border border-red/30 rounded-md text-xs text-red-text text-center">
                 {downloadError}
               </div>
             )}

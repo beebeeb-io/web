@@ -153,13 +153,13 @@ test('1527: picking a file marks "upload" done and keeps the checklist open', as
   await expect(uploadButton).toBeHidden({ timeout: 10_000 })
 })
 
-test('1527: "Set up 2FA" hides the checklist, and it reopens with the same progress on the next visit', async ({ page }) => {
+test('1527: "Set up two-factor" hides the checklist, and it reopens with the same progress on the next visit', async ({ page }) => {
   const intro = await signUpToChecklist(page, 'WelcomeChecklist1527TwoFactor!')
 
   // 'upload' is the first incomplete step, so it's expanded by default —
   // click the 2FA step's own row to expand it and reveal its action button.
-  await page.getByRole('button', { name: 'Set up two-factor auth' }).click()
-  const setup2fa = page.getByRole('button', { name: /^Set up 2FA$/ })
+  await page.getByRole('button', { name: 'Set up two-factor authentication' }).click()
+  const setup2fa = page.getByRole('button', { name: /^Set up two-factor$/ })
   await expect(setup2fa).toBeVisible({ timeout: 5_000 })
   await setup2fa.click()
 

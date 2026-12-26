@@ -2,8 +2,12 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
-import { formatStorageSI } from '../lib/format'
+import type { Subscription } from '@beebeeb/shared'
+import { formatDocumentDate, formatSize } from '../lib/format'
 import { planCanAddStorage } from '../lib/plan-pricing'
+import { PAID_CHECKOUT_PATH } from '../lib/account-state'
+import { firstChargeAhead, subscribedInTrial } from '../lib/first-charge'
+import { isNeverPaidCancelledTrial } from '../lib/trial-limits-copy'
 
 const DISMISS_KEY = 'bb_quota_warning_dismissed_at'
 const DISMISS_DURATION_MS = 24 * 60 * 60 * 1000 // 24 hours
@@ -13,9 +17,11 @@ interface QuotaWarningProps {
   limitBytes: number
   /** Current plan slug, e.g. "pro", "business" — used to show "Add storage" for eligible plans. */
   planSlug?: string
+  /** Tells a trial from a paid plan: in a trial no plan or storage that is bought lifts the limit. */
+  subscription?: Subscription | null
 }
 
-export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningProps) {
+export function QuotaWarning({ usedBytes, limitBytes, planSlug, subscription = null }: QuotaWarningProps) {
   const [dismissed, setDismissed] = useState(false)
 
   const usedPct = limitBytes > 0 ? (usedBytes / limitBytes) * 100 : 0
@@ -43,6 +49,26 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
   const isFull = usedPct >= 100
   const isCritical = usedPct >= 95
 
+  const cardTrial = (subscription?.status === 'trialing' && subscription.trial_auto_converts === true) || subscribedInTrial(subscription)
+  const noCardTrial = !cardTrial && subscription?.status === 'trialing'
+  const firstCharge = firstChargeAhead(subscription)
+  const storagePlan = !cardTrial && !noCardTrial && !!planSlug && planCanAddStorage(planSlug)
+  // The billing page sells storage only to a running plan that is paid here; `is_mock` is one that
+  // Apple bills or that we gave.
+  const addsStorage = storagePlan && subscription?.status === 'active' && subscription.is_mock !== true
+  const cancelledTrial = isNeverPaidCancelledTrial(subscription)
+  const fullLine = cancelledTrial
+    ? 'Storage full. Uploads are off because you cancelled your trial.'
+    : cardTrial
+      ? `Storage full. Your full storage starts with your first payment${firstCharge ? ` on ${formatDocumentDate(firstCharge)}` : ''}.`
+      : noCardTrial
+        ? 'Storage full. Choose a plan to continue uploading.'
+        : addsStorage
+          ? 'Storage full. Add storage to continue uploading.'
+          : storagePlan
+            ? 'Storage full. Free up space to continue uploading.'
+            : 'Storage full. Upgrade your plan to continue uploading.'
+
   function handleDismiss() {
     setDismissed(true)
     localStorage.setItem(DISMISS_KEY, String(Date.now()))
@@ -60,17 +86,17 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
       <Icon
         name="shield"
         size={16}
-        className={`shrink-0 ${isFull ? 'text-red' : 'text-amber-deep'}`}
+        className={`shrink-0 ${isFull ? 'text-red-text' : 'text-amber-deep'}`}
       />
 
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-3">
-          <span className={`font-medium ${isFull ? 'text-red' : 'text-ink'}`}>
+          <span className={`font-medium ${isFull ? 'text-red-text' : 'text-ink'}`}>
             {isFull
-              ? `Storage full. Upgrade your plan to continue uploading.`
+              ? fullLine
               : isCritical
-                ? `Almost full -- ${formatStorageSI(usedBytes)} of ${formatStorageSI(limitBytes)} used. New uploads will be blocked when full.`
-                : `You've used ${formatStorageSI(usedBytes)} of ${formatStorageSI(limitBytes)}`}
+                ? `Almost full -- ${formatSize(usedBytes)} of ${formatSize(limitBytes)} used. New uploads will be blocked when full.`
+                : `You've used ${formatSize(usedBytes)} of ${formatSize(limitBytes)}`}
           </span>
         </div>
 
@@ -86,14 +112,14 @@ export function QuotaWarning({ usedBytes, limitBytes, planSlug }: QuotaWarningPr
       </div>
 
       <Link
-        to="/billing"
-        className={`shrink-0 px-3 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+        to={noCardTrial ? PAID_CHECKOUT_PATH : '/billing'}
+        className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
           isFull
-            ? 'bg-red text-paper hover:bg-red/90'
-            : 'bg-amber text-ink hover:bg-amber/90'
+            ? 'bg-red-fill text-on-red hover:brightness-95'
+            : 'bg-amber text-on-amber hover:brightness-95 active:brightness-90'
         }`}
       >
-        {planSlug && planCanAddStorage(planSlug) ? 'Add storage' : 'Upgrade'}
+        {cardTrial || cancelledTrial ? 'Plan and billing' : noCardTrial ? 'Choose a plan' : addsStorage ? 'Add storage' : storagePlan ? 'Plan and billing' : 'Upgrade'}
       </Link>
 
       {/* Dismiss button -- not shown when storage is full */}

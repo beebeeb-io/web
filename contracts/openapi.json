@@ -572,6 +572,10 @@
       "AdminTeamMember": {
         "description": "One admin or superadmin account.",
         "properties": {
+          "activity_tracking": {
+            "description": "Whether this person has activity tracking on.",
+            "type": "boolean"
+          },
           "created_at": {
             "type": "string"
           },
@@ -583,7 +587,7 @@
             "type": "string"
           },
           "last_login_at": {
-            "description": "Last session start for this account, null when it never signed in.",
+            "description": "Last session start for this account. Null when it never signed in, or when it is not shown because\n`activity_tracking` is off.",
             "type": [
               "string",
               "null"
@@ -598,7 +602,8 @@
           "id",
           "email",
           "role",
-          "created_at"
+          "created_at",
+          "activity_tracking"
         ],
         "type": "object"
       },
@@ -650,8 +655,12 @@
       "AdminUserLoginIpsResponse": {
         "description": "`GET /api/v1/admin/users/{id}/login-ips` — addresses this user signed in from.",
         "properties": {
+          "activity_tracking": {
+            "description": "Whether this person has activity tracking on. With it off no address is kept.",
+            "type": "boolean"
+          },
           "ips": {
-            "description": "Most recently seen first.",
+            "description": "Most recently seen first. Empty while `activity_tracking` is false.",
             "items": {
               "$ref": "#/components/schemas/AdminUserLoginIp"
             },
@@ -659,7 +668,8 @@
           }
         },
         "required": [
-          "ips"
+          "ips",
+          "activity_tracking"
         ],
         "type": "object"
       },
@@ -678,6 +688,10 @@
       "AuthResponse": {
         "description": "Successful authentication response.",
         "properties": {
+          "key_state": {
+            "description": "Server-side authorization state stored on this session.",
+            "type": "string"
+          },
           "salt": {
             "description": "Hex-encoded Argon2id salt for client-side key derivation.",
             "type": "string"
@@ -694,7 +708,68 @@
         "required": [
           "user_id",
           "session_token",
+          "key_state",
           "salt"
+        ],
+        "type": "object"
+      },
+      "BTreeMap": {
+        "additionalProperties": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "propertyNames": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "propertyNames": {
+          "type": "string"
+        },
+        "type": "object"
+      },
+      "BackupsRootId": {
+        "description": "The account's Backups root (`GET /backups/root`).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "BackupsRootOutcome": {
+        "description": "How `PUT /backups/root` resolved the account's Backups root.",
+        "enum": [
+          "existing",
+          "claimed",
+          "created"
+        ],
+        "type": "string"
+      },
+      "BackupsRootResponse": {
+        "description": "The account's Backups root (`PUT /backups/root`).",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/BackupsRootOutcome"
+          }
+        },
+        "required": [
+          "id",
+          "outcome"
         ],
         "type": "object"
       },
@@ -740,6 +815,17 @@
           },
           "storage_label": {
             "type": "string"
+          },
+          "store_products": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/BTreeMap",
+                "description": "Store product ids of a purchasable plan: `{provider: {app: {monthly, yearly}}}`. Ids are not\nprices, so they stay under a hidden-price row. Absent when the plan has no rows."
+              }
+            ]
           },
           "tier_rank": {
             "description": "Task 1743: the server's own tier order (free 0 < starter < basic < pro < business),\nthe order the upgrade cap uses.",
@@ -1299,6 +1385,13 @@
       "CreateShareRequest": {
         "description": "Create a share link.",
         "properties": {
+          "access": {
+            "description": "`view` or `download` (default): what the owner asks of viewers. A hint for the share page, never\nenforced: a link carries the key that opens the file. Not accepted as `view` for a bundle.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "expires_in_hours": {
             "description": "Expiry in hours, e.g. 24.  Omit for no expiry.",
             "format": "int64",
@@ -1736,6 +1829,13 @@
           "is_uploading": {
             "type": "boolean"
           },
+          "managed_by": {
+            "description": "Task 2377: the service that manages this folder (`\"mail_backup\"`), stored as the row's `files.system_role` but\nnever sent as `system_role`; absent on every other row, the Backups root included.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name_encrypted": {
             "type": "string"
           },
@@ -1778,6 +1878,13 @@
               "null"
             ]
           },
+          "preview_sealed": {
+            "description": "The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters\nthe server cannot open. Absent when the file has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sender_ephemeral_pubkey": {
             "type": [
               "string",
@@ -1803,6 +1910,14 @@
               {
                 "$ref": "#/components/schemas/StorageLocation"
               }
+            ]
+          },
+          "system_role": {
+            "description": "LD-0113: `\"backups_root\"` on the account's Backups root, `null` on every other row. Always present.",
+            "example": "backups_root",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "thumbnail_bytes": {
@@ -1979,6 +2094,10 @@
       "FileShareItem": {
         "description": "One share of a single file (returned by `GET /shares/by-file/{file_id}`).",
         "properties": {
+          "access": {
+            "description": "`view` or `download`, as in [`ShareListItem`].",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -2030,6 +2149,13 @@
           },
           "passphrase_protected": {
             "type": "boolean"
+          },
+          "wrapped_file_key": {
+            "description": "The link's stored wrapped file key (this list holds live links only, so it is there unless the row\npredates the column).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -2038,7 +2164,8 @@
           "open_count",
           "download_count",
           "passphrase_protected",
-          "double_encrypted"
+          "double_encrypted",
+          "access"
         ],
         "type": "object"
       },
@@ -2083,6 +2210,76 @@
         ],
         "type": "object"
       },
+      "FolderDigestChild": {
+        "description": "One child in a [`FolderDigestPage`].",
+        "properties": {
+          "digest": {
+            "description": "Folders only: that folder's digest, 64 lowercase hex.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "is_folder": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "is_folder"
+        ],
+        "type": "object"
+      },
+      "FolderDigestPage": {
+        "description": "A folder's digest and one page of its children (`GET /folder-digests`, folder digest v1).",
+        "properties": {
+          "algorithm": {
+            "description": "`bb-folder-digest-v1`.",
+            "type": "string"
+          },
+          "child_count": {
+            "format": "int64",
+            "type": "integer"
+          },
+          "children": {
+            "description": "Children ordered by id ascending (empty for `limit=0`).",
+            "items": {
+              "$ref": "#/components/schemas/FolderDigestChild"
+            },
+            "type": "array"
+          },
+          "digest": {
+            "description": "The folder's digest, 64 lowercase hex.",
+            "type": "string"
+          },
+          "folder_id": {
+            "description": "The folder; null = the caller's root.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "next_cursor": {
+            "description": "Opaque keyset cursor of the next page; null on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "algorithm",
+          "digest",
+          "child_count",
+          "children"
+        ],
+        "type": "object"
+      },
       "FolderItemResponse": {
         "description": "One child of the shared folder, as the public page lists it.",
         "properties": {
@@ -2105,6 +2302,13 @@
           },
           "parent_id": {
             "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "preview_sealed": {
+            "description": "The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters\nthe server cannot open. Absent when the file has none.",
             "type": [
               "string",
               "null"
@@ -2602,6 +2806,13 @@
               "null"
             ]
           },
+          "preview_sealed": {
+            "description": "The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters\nthe server cannot open. Absent when the file has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sender_ephemeral_pubkey": {
             "type": [
               "string",
@@ -2624,6 +2835,14 @@
               {
                 "$ref": "#/components/schemas/StorageLocation"
               }
+            ]
+          },
+          "system_role": {
+            "description": "LD-0113: `\"backups_root\"` on the account's Backups root, `null` on every other row. Always present.",
+            "example": "backups_root",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "thumbnail_bytes": {
@@ -2777,6 +2996,18 @@
           "recipient_email",
           "created_at",
           "download_count"
+        ],
+        "type": "object"
+      },
+      "InviteDeclinedResponse": {
+        "description": "`POST /shares/invites/{id}/decline`: the invite's new state.",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ],
         "type": "object"
       },
@@ -3004,6 +3235,13 @@
           "is_uploading": {
             "type": "boolean"
           },
+          "managed_by": {
+            "description": "Task 2377: the service that manages this folder (`\"mail_backup\"`), stored as the row's `files.system_role` but\nnever sent as `system_role`; absent on every other row, the Backups root included.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "name_encrypted": {
             "type": "string"
           },
@@ -3046,6 +3284,13 @@
               "null"
             ]
           },
+          "preview_sealed": {
+            "description": "The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters\nthe server cannot open. Absent when the file has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "sender_ephemeral_pubkey": {
             "type": [
               "string",
@@ -3068,6 +3313,14 @@
               {
                 "$ref": "#/components/schemas/StorageLocation"
               }
+            ]
+          },
+          "system_role": {
+            "description": "LD-0113: `\"backups_root\"` on the account's Backups root, `null` on every other row. Always present.",
+            "example": "backups_root",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "thumbnail_bytes": {
@@ -3130,6 +3383,28 @@
           "email": {
             "type": "string"
           },
+          "email_code_ticket": {
+            "description": "Single-use ticket from the login email-code verification route.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardware_id": {
+            "description": "Stable hardware UUID. Required when new-device email codes are enabled.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardware_identity_secret": {
+            "description": "Server-issued secret proving this hardware identity was seen before.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "password": {
             "type": "string"
           }
@@ -3171,6 +3446,18 @@
             "description": "True when the calling session was minted by an admin impersonation.",
             "type": "boolean"
           },
+          "password_counter": {
+            "description": "How many times the account's password credential was replaced (two-level lock S1). A\ndevice deletes its offline password record when this differs from the record's counter.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "products": {
+            "description": "Products the account can use: `[\"drive\"]` or `[\"drive\",\"pass\"]` (Pass is a closed beta).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "role": {
             "type": "string"
           },
@@ -3189,7 +3476,9 @@
           "created_at",
           "role",
           "totp_enabled",
-          "is_impersonation"
+          "is_impersonation",
+          "password_counter",
+          "products"
         ],
         "type": "object"
       },
@@ -3255,6 +3544,13 @@
             "format": "int32",
             "type": [
               "integer",
+              "null"
+            ]
+          },
+          "preview_sealed": {
+            "description": "The photo's small colour preview, sealed on the device under the thumbnail's key: 124 base64url characters\nthe server cannot open. Absent when the file has none.",
+            "type": [
+              "string",
               "null"
             ]
           },
@@ -3331,6 +3627,75 @@
         ],
         "type": "object"
       },
+      "NotificationItem": {
+        "description": "One notification.",
+        "properties": {
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "RFC 3339, on the server's clock.",
+            "type": "string"
+          },
+          "data": {
+            "description": "Type-specific fields (spec 2026-11-06 backup-from-source, Amendments\n12 and 12a for `files_removed` and `backup_deleted`)."
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "read": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "type": {
+            "description": "The notification type, e.g. `share_received`, `security`,\n`files_removed`, `backup_deleted`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "title",
+          "read",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "NotificationListResponse": {
+        "description": "The notification list.",
+        "properties": {
+          "next_cursor": {
+            "description": "Present only when `type`, `since` or `cursor` was given.\nNon-null when the page stopped at its size and more rows may match:\npass it back as `cursor` with the same filter. Null means the listing\nis complete.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notifications": {
+            "description": "Newest first.",
+            "items": {
+              "$ref": "#/components/schemas/NotificationItem"
+            },
+            "type": "array"
+          },
+          "unread_count": {
+            "description": "Every unread notification of the account, whatever the filter.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "notifications",
+          "unread_count"
+        ],
+        "type": "object"
+      },
       "OkResponse": {
         "description": "Acknowledgement for an idempotent write (`{\"ok\": true}`).",
         "properties": {
@@ -3340,6 +3705,165 @@
         },
         "required": [
           "ok"
+        ],
+        "type": "object"
+      },
+      "PassResumeRequest": {
+        "description": "Body of `POST /pass/resume` and `POST /pass/resume/unlock`.",
+        "properties": {
+          "device_id": {
+            "description": "The extension's device id: 8 to 64 characters of `[A-Za-z0-9-]`.",
+            "type": "string"
+          },
+          "minutes": {
+            "description": "The user's \"stay unlocked\" time in minutes (`POST /pass/resume` only). The share is kept that long, at most 30 days;\nabsent (an older client) means 30 days.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "verifier": {
+            "description": "Base64 of 32 bytes: HKDF-SHA256 of the extension's random secret.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id",
+          "verifier"
+        ],
+        "type": "object"
+      },
+      "PassResumeResponse": {
+        "description": "The server's half of the resume key.",
+        "properties": {
+          "server_share": {
+            "description": "Base64 of 32 random bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_share"
+        ],
+        "type": "object"
+      },
+      "PasskeyRegisterStartResponse": {
+        "description": "The start of adding a passkey.",
+        "properties": {
+          "publicKey": {
+            "description": "WebAuthn creation options for `navigator.credentials.create`.",
+            "type": "object"
+          },
+          "reg_id": {
+            "description": "Send it back with the finished credential. Single use, valid for 5 minutes.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "stores_key_copy": {
+            "description": "Whether the account can store a key copy for this passkey now. False: a store answers 409\n`password_wrap_not_yet`; the passkey itself can be added and signs in.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "publicKey",
+          "reg_id",
+          "stores_key_copy"
+        ],
+        "type": "object"
+      },
+      "PasswordProofFinishRequest": {
+        "properties": {
+          "client_message": {
+            "description": "base64: the OPAQUE credential finalization (client login finish).",
+            "type": "string"
+          },
+          "server_state": {
+            "description": "base64: the `server_state` of the start.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_message",
+          "server_state"
+        ],
+        "type": "object"
+      },
+      "PasswordProofFinishResponse": {
+        "properties": {
+          "password_counter": {
+            "description": "The account's password counter this password was proven at.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "proven": {
+            "description": "Always true: the proof was accepted. Nothing else is granted.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "proven",
+          "password_counter"
+        ],
+        "type": "object"
+      },
+      "PasswordProofStartRequest": {
+        "properties": {
+          "client_message": {
+            "description": "base64: the OPAQUE credential request (client login start).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_message"
+        ],
+        "type": "object"
+      },
+      "PasswordProofStartResponse": {
+        "properties": {
+          "ksf_version": {
+            "description": "The account's OPAQUE key-stretch version (0 = legacy, 1 = Argon2id).",
+            "format": "int32",
+            "type": "integer"
+          },
+          "server_message": {
+            "description": "base64: the OPAQUE credential response.",
+            "type": "string"
+          },
+          "server_state": {
+            "description": "base64: sealed server state, echoed back at the finish.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "server_message",
+          "server_state",
+          "ksf_version"
+        ],
+        "type": "object"
+      },
+      "PasswordWrapResponse": {
+        "properties": {
+          "password_counter": {
+            "description": "The account's current `password_counter`; send it back with a `PUT`.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "password_wrap": {
+            "description": "Base64 blob. Present only for a session from a password sign-in in the last 10 minutes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stored": {
+            "description": "A copy exists for the account's current password.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "stored",
+          "password_counter"
         ],
         "type": "object"
       },
@@ -3459,6 +3983,10 @@
       "PlansResponse": {
         "description": "Billing plan list.",
         "properties": {
+          "default_plan": {
+            "description": "The plan a client offers first: the `default_plan` setting when it names a purchasable plan, else `basic`.",
+            "type": "string"
+          },
           "plans": {
             "items": {
               "$ref": "#/components/schemas/BillingPlan"
@@ -3467,7 +3995,8 @@
           }
         },
         "required": [
-          "plans"
+          "plans",
+          "default_plan"
         ],
         "type": "object"
       },
@@ -3601,6 +4130,98 @@
         "required": [
           "user_id",
           "public_key"
+        ],
+        "type": "object"
+      },
+      "PublicShareChunk": {
+        "description": "One stored encrypted chunk in a public-share download manifest.",
+        "properties": {
+          "index": {
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "size_bytes"
+        ],
+        "type": "object"
+      },
+      "PublicShareChunkManifestResponse": {
+        "description": "A counted public-share download. The signed token authorizes every chunk\nin this one manifest without counting each chunk as another download.",
+        "properties": {
+          "chunk_count": {
+            "format": "int32",
+            "type": "integer"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareChunk"
+            },
+            "type": "array"
+          },
+          "download_token": {
+            "type": "string"
+          },
+          "download_token_expires_at": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "chunk_count",
+          "size_bytes",
+          "chunks",
+          "download_token",
+          "download_token_expires_at"
+        ],
+        "type": "object"
+      },
+      "PutBackupsRootRequest": {
+        "description": "Find, claim or create the account's Backups root (`PUT /backups/root`, LD-0113 §5.2).",
+        "properties": {
+          "folder_id": {
+            "description": "The folder to claim (a live, root-level folder of the caller's) or, when it does not exist, the id to create\nthe root with. Ignored when the account already has a root.",
+            "format": "uuid",
+            "type": "string"
+          },
+          "name_encrypted": {
+            "description": "The sealed name for a create (JSON-serialised `EncryptedBlob`, validated like `POST /files/folder`). Omit it to\nonly claim.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "folder_id"
+        ],
+        "type": "object"
+      },
+      "PutPasswordWrapRequest": {
+        "properties": {
+          "password_counter": {
+            "description": "The `password_counter` the copy was made at.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "password_wrap": {
+            "description": "Base64, 93 bytes.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "password_wrap",
+          "password_counter"
         ],
         "type": "object"
       },
@@ -3963,6 +4584,13 @@
       },
       "SetPublicKeyRequest": {
         "properties": {
+          "email_code_ticket": {
+            "description": "Optional one-use login email ticket for the first anchor fill on new\nhardware. Ignored for identical resends and conflicts.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "public_key": {
             "description": "Base64-encoded 32-byte X25519 public key.",
             "type": "string"
@@ -4008,6 +4636,10 @@
       "ShareListItem": {
         "description": "Share link list item (returned by `GET /shares/mine`).",
         "properties": {
+          "access": {
+            "description": "`view` or `download`: what the owner asked of viewers (a hint, never enforced).",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -4073,6 +4705,13 @@
           },
           "share_type": {
             "type": "string"
+          },
+          "wrapped_file_key": {
+            "description": "The link's stored file key, wrapped under the link's own key `K_c` (the same opaque blob the public\nread hands a viewer). With `owner_wrapped_key` the owner's client checks a link it rebuilds before\ncopying it again. `null` once revoked, and for a bundle (its keys are per item).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -4085,7 +4724,8 @@
           "has_passphrase",
           "revoked",
           "created_at",
-          "file"
+          "file",
+          "access"
         ],
         "type": "object"
       },
@@ -4150,6 +4790,10 @@
       "ShareResponse": {
         "description": "Share link information (single-file share).",
         "properties": {
+          "access": {
+            "description": "`view` or `download`: what the owner asked of viewers. A hint for the share page, never enforced.",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -4190,7 +4834,8 @@
           "share_type",
           "double_encrypted",
           "has_passphrase",
-          "created_at"
+          "created_at",
+          "access"
         ],
         "type": "object"
       },
@@ -4245,6 +4890,10 @@
       "SharedFileResponse": {
         "description": "Single-file share metadata (public read; no owner identity).",
         "properties": {
+          "access": {
+            "description": "`view` or `download`: what the owner asked of viewers. A hint for the share page, never enforced\n(the link carries the key that opens the file).",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -4260,6 +4909,11 @@
               "string",
               "null"
             ]
+          },
+          "file_id": {
+            "description": "The shared file's id. Every v2 content frame binds it, so the recipient needs it to decrypt.",
+            "format": "uuid",
+            "type": "string"
           },
           "id": {
             "format": "uuid",
@@ -4297,12 +4951,14 @@
         "required": [
           "id",
           "share_type",
+          "file_id",
           "name_encrypted",
           "size_bytes",
           "open_count",
           "download_count",
           "created_at",
-          "double_encrypted"
+          "double_encrypted",
+          "access"
         ],
         "type": "object"
       },
@@ -4313,12 +4969,34 @@
             "description": "Valid email address.",
             "type": "string"
           },
+          "hardware_id": {
+            "description": "Stable hardware UUID. Required when locked sessions and login email\ncodes are both enabled.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "password": {
             "description": "Minimum 12 characters.",
             "type": "string"
           },
+          "recovery_check": {
+            "description": "Base64 32-byte recovery-key check. Required when key proof is enabled.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "referral_code": {
             "description": "Referral code from an existing user.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "x25519_public_key": {
+            "description": "Base64 32-byte X25519 public key. Required when key proof is enabled.",
             "type": [
               "string",
               "null"
@@ -4328,6 +5006,39 @@
         "required": [
           "email",
           "password"
+        ],
+        "type": "object"
+      },
+      "StartLimitedResponse": {
+        "description": "The 429 body of a start this limit refused. The same wait is in the `Retry-After` header.",
+        "properties": {
+          "error": {
+            "description": "The route's own code: `password_proof_limited` or `step_up_limited`.",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Which bucket refused: `session` (this session's starts) or `account` (all sessions of the\naccount together). When both refuse, the one with the longer wait.",
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "retry_after": {
+            "description": "Seconds until a start can be answered again (at least 1), as in the other 429 bodies of\nthis API.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "scope": {
+            "description": "The route's own label (same as `error`), like the `scope` of the other 429 bodies.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "error",
+          "message",
+          "limit",
+          "retry_after",
+          "scope"
         ],
         "type": "object"
       },
@@ -4385,6 +5096,23 @@
         ],
         "type": "object"
       },
+      "StoreVaultKeyRequest": {
+        "properties": {
+          "credential_id": {
+            "description": "The passkey's credential id, base64url without padding (`credential.id` in the browser).",
+            "type": "string"
+          },
+          "encrypted_vault_key": {
+            "description": "Base64. The account key locked by the client with the passkey.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id",
+          "encrypted_vault_key"
+        ],
+        "type": "object"
+      },
       "StrictRegionReason": {
         "enum": [
           "full",
@@ -4404,9 +5132,21 @@
               "null"
             ]
           },
+          "cycle_switched_period_end": {
+            "description": "RFC 3339 end of the period in which the billing cycle was switched, while that switch waits:\n`billing_cycle` already names the new cycle, which starts at `current_period_end`. Else `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "effective_plan": {
             "description": "Task 1601 — additive. The plan the user is entitled to RIGHT NOW:\n`plan` when `status` is an entitled status (see\n`plan_catalog::ACTIVE_SUBSCRIBER_STATUSES` — for `status = \"cancelling\"`\nspecifically, only while `current_period_end` is set and still in the\nfuture), else `\"free\"`. Prefer this over deriving from `plan` + `status`\nyourself.",
             "type": "string"
+          },
+          "extra_storage_tb": {
+            "description": "Extra storage in use now, in TB.",
+            "format": "int32",
+            "type": "integer"
           },
           "last_trial": {
             "oneOf": [
@@ -4417,6 +5157,29 @@
                 "$ref": "#/components/schemas/LastTrial",
                 "description": "Task 1757 — additive, always present. The account's most recent trial when it has\nENDED unpaid (`null` while a trial runs, when none ended, or for a trial that ended\nbefore the evidence column existed). Clients gate the one-time \"your allowance\nstays, nothing was charged\" notice on it."
               }
+            ]
+          },
+          "pending_extra_storage_tb": {
+            "description": "Extra storage from the next renewal on, in TB; `null` when no lowering waits.",
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending_storage_amount_cents": {
+            "description": "The full recurring total per billing cycle from that date, in cents, at the buyer's VAT treatment.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pending_storage_effective_at": {
+            "description": "RFC 3339 renewal date on which the lowering starts.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "plan": {
@@ -4440,7 +5203,8 @@
           "billing_cycle",
           "status",
           "quota_bytes",
-          "used_bytes"
+          "used_bytes",
+          "extra_storage_tb"
         ],
         "type": "object"
       },
@@ -4653,6 +5417,51 @@
             "type": "object"
           }
         ]
+      },
+      "UpdateShareRequest": {
+        "description": "Body of `PATCH /shares/{id}`. An absent field is unchanged; `null` clears it.",
+        "properties": {
+          "expires_in_hours": {
+            "description": "Hours from now (1..=87600), or null for a link that never expires.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "passphrase": {
+            "description": "A new passphrase, or null to remove it (an empty one is refused). Resets the verify lockout.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "UpdateShareResponse": {
+        "description": "`PATCH /shares/{id}`: the link's state after the change.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "has_passphrase": {
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "has_passphrase"
+        ],
+        "type": "object"
       },
       "UploadFileResponse": {
         "description": "A single-shot multipart upload (`POST /files/upload`).",
@@ -4895,6 +5704,10 @@
       "VerifiedFileResponse": {
         "description": "Single-file share metadata returned after a correct passphrase.\n\nSame as [`SharedFileResponse`] minus `download_count` — the verify path has\nnever returned it, and adding it would be a wire change.",
         "properties": {
+          "access": {
+            "description": "`view` or `download`, as in [`SharedFileResponse`].",
+            "type": "string"
+          },
           "created_at": {
             "type": "string"
           },
@@ -4906,6 +5719,11 @@
               "string",
               "null"
             ]
+          },
+          "file_id": {
+            "description": "The shared file's id; v2 frames bind it, so the share page needs it to decrypt.",
+            "format": "uuid",
+            "type": "string"
           },
           "id": {
             "format": "uuid",
@@ -4941,12 +5759,14 @@
         },
         "required": [
           "id",
+          "file_id",
           "share_type",
           "name_encrypted",
           "size_bytes",
           "open_count",
           "created_at",
-          "double_encrypted"
+          "double_encrypted",
+          "access"
         ],
         "type": "object"
       },
@@ -5560,7 +6380,7 @@
                 }
               }
             },
-            "description": "Wrong password or not authenticated"
+            "description": "Wrong password, not authenticated, or `session_too_old_for_confirmation`"
           },
           "403": {
             "content": {
@@ -5570,7 +6390,7 @@
                 }
               }
             },
-            "description": "Session too old to step up"
+            "description": "`session_locked`, or `step_up_proof_required`: this account has no password the server can check and this request needs a proof (use /auth/confirm-opaque-* or /auth/confirm-passkey-*)"
           }
         },
         "security": [
@@ -5617,6 +6437,16 @@
               }
             },
             "description": "Invalid credentials"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Hardware identity or email code required"
           },
           "429": {
             "content": {
@@ -5705,6 +6535,330 @@
         ]
       }
     },
+    "/api/v1/auth/passkey/register-start": {
+      "post": {
+        "description": "Takes a step-up (`X-Confirm-Token`). Send `reg_id` back with the finished credential.",
+        "operationId": "register_start",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyRegisterStartResponse"
+                }
+              }
+            },
+            "description": "The options for the browser"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated, or the step-up is another account's"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`confirmation_required`, `step_up_proof_required` or `impersonated_session_blocked`"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Start adding a passkey to the signed-in account",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password-proof/finish": {
+      "post": {
+        "description": "Accepts only a proof whose start was made by THIS session, for this purpose, at the account's\ncurrent password counter; everything else is `password_proof_stale` (no judgement). A known\nchallenge whose proof fails is the one judged refusal, `password_not_proven`.",
+        "operationId": "password_proof_finish",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordProofFinishRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordProofFinishResponse"
+                }
+              }
+            },
+            "description": "Password proven; nothing is granted"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The session ended"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`password_not_proven`, or not a plain signed-in session"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`password_proof_stale`: start again"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "`POST /api/v1/auth/password-proof/finish`",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password-proof/start": {
+      "post": {
+        "description": "Signed-in session only (no personal access token, no impersonation). Loads the caller's own\ncredential by `auth.user_id`, computes the OPAQUE answer, charges the start limit, then\nanswers. A start that is not answered (any refusal, a malformed message, a server fault) is\nnot charged.",
+        "operationId": "password_proof_start",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasswordProofStartRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordProofStartResponse"
+                }
+              }
+            },
+            "description": "OPAQUE start answered"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The session ended"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not a plain signed-in session"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`opaque_unavailable`: the account has no password credential. `password_upgrade_needed`: the credential is on the legacy key stretch, sign in again. Neither is charged to the limit"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StartLimitedResponse"
+                }
+              }
+            },
+            "description": "`password_proof_limited`: this route's own limit on answered starts, with a `Retry-After` header. Never a wrong password"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The server could not answer the start; it is not charged"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "`POST /api/v1/auth/password-proof/start`",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password-wrap": {
+      "get": {
+        "operationId": "get_password_wrap",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasswordWrapResponse"
+                }
+              }
+            },
+            "description": "`stored`, the counter, and the blob only for a fresh password sign-in"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The account can't have a copy yet"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "The state of the account's password copy, and the copy itself for a fresh password sign-in.",
+        "tags": [
+          "Auth"
+        ]
+      },
+      "put": {
+        "operationId": "put_password_wrap",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutPasswordWrapRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed blob"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`password_wrap_stale`: the password changed since this copy was made; `password_wrap_not_yet`: the account can't have a copy yet"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Store the account's password copy. Same step-up as change-password.",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/auth/public-key": {
       "post": {
         "operationId": "set_public_key",
@@ -5748,6 +6902,16 @@
               }
             },
             "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A fresh password login and a step-up token that is a proof (`X-Confirm-Token`) and, when enabled, known hardware, device approval, or an email-code ticket is required for the first binding"
           },
           "409": {
             "content": {
@@ -6015,6 +7179,83 @@
         ]
       }
     },
+    "/api/v1/auth/vault-key-escrow": {
+      "post": {
+        "description": "One copy per passkey, stored by a session of the person. `stores_key_copy` in the answer that starts adding a passkey says beforehand whether the account can store one.",
+        "operationId": "store_vault_key",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreVaultKeyRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OkResponse"
+                }
+              }
+            },
+            "description": "Stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed copy, or the passkey does not belong to this account"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated, or an access token"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`impersonated_session_blocked`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`password_wrap_not_yet`: the account can't have a copy yet; otherwise this passkey already has one"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Store the account's key copy that belongs to one passkey",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/auth/verify-email": {
       "post": {
         "operationId": "verify_email",
@@ -6067,6 +7308,94 @@
         ],
         "tags": [
           "Auth"
+        ]
+      }
+    },
+    "/api/v1/backups/root": {
+      "get": {
+        "operationId": "get_backups_root",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsRootId"
+                }
+              }
+            },
+            "description": "The account's Backups root"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The account has no Backups root yet"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "tags": [
+          "Files"
+        ]
+      },
+      "put": {
+        "operationId": "put_backups_root",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutBackupsRootRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupsRootResponse"
+                }
+              }
+            },
+            "description": "The account's Backups root: existing, claimed or created"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid name_encrypted, or a folder_id to create that is not a UUIDv4"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`backups_root_unclaimable`: folder_id names no live root-level folder of the caller's, and no folder can be created with it; or `backups_root_shared`: the folder, or one under it, is shared, linked or has a file request"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "tags": [
+          "Files"
         ]
       }
     },
@@ -7079,6 +8408,16 @@
               }
             },
             "description": "Invalid request"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed"
           }
         },
         "security": [
@@ -7176,6 +8515,16 @@
             },
             "description": "Permanently deleted"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`confirmation_required`, or `step_up_required` (LD-0113): the batch holds a Backups device or category folder and the token is not `password_step_up`"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -7184,7 +8533,7 @@
                 }
               }
             },
-            "description": "A folder still holds live rows"
+            "description": "A folder still holds live rows, or `protected_folder` (LD-0113): the batch holds the Backups root, so none of it is deleted"
           }
         },
         "security": [
@@ -7292,6 +8641,26 @@
               }
             },
             "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`step_up_required` (LD-0113): the batch holds a Backups device or category folder; send `X-Confirm-Token` with purpose `password_step_up`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`protected_folder` (LD-0113): the batch holds the Backups root, so none of it is trashed; the message is core's words"
           }
         },
         "security": [
@@ -7344,6 +8713,16 @@
             },
             "description": "Not authenticated"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -7352,7 +8731,7 @@
                 }
               }
             },
-            "description": "Strict chosen datacenter cannot take new files"
+            "description": "Strict chosen datacenter cannot take new files; or `use_upload_session` (an `ErrorResponse`): the file to replace already has versions, so new content goes through `/api/v1/uploads/init`; nothing was changed"
           },
           "413": {
             "content": {
@@ -7471,6 +8850,16 @@
             },
             "description": "Not authenticated"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`step_up_required` (LD-0113): a Backups device or category folder needs `X-Confirm-Token` with purpose `password_step_up`; `shared_write_unsupported`: somebody else's item, and the call does not declare `shared-write-v1`; `share_root`: it is the shared folder or file itself, which only its owner trashes"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -7480,6 +8869,16 @@
               }
             },
             "description": "File not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`protected_folder` (LD-0113): the Backups root is never trashed; the message is core's words. Also for somebody else's item from a desktop that does not declare `shared-write-v1`, which then puts the item back"
           }
         },
         "security": [
@@ -7561,6 +8960,16 @@
             },
             "description": "Updated metadata"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`step_up_required` (LD-0113 Amendment 11): moving a device or category folder under the Backups root needs `X-Confirm-Token` with a fresh `password_step_up` token. `shared_write_unsupported`: the item is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -7570,6 +8979,16 @@
               }
             },
             "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`protected_folder` (LD-0113): the Backups root is never renamed or moved (core's words), and a folder that is shared, linked or has a file request never moves into Backups"
           }
         },
         "security": [
@@ -7720,6 +9139,16 @@
             },
             "description": "Permanently deleted"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`confirmation_required`, or `step_up_required` (LD-0113): a Backups device or category folder needs a `password_step_up` token, not a Trash-scoped one"
+          },
           "409": {
             "content": {
               "application/json": {
@@ -7728,7 +9157,7 @@
                 }
               }
             },
-            "description": "Not in Trash or has live descendants"
+            "description": "Not in Trash, has live descendants, or `protected_folder` (LD-0113: the Backups root, with core's words)"
           }
         },
         "security": [
@@ -7832,6 +9261,15 @@
               "format": "uuid",
               "type": "string"
             }
+          },
+          {
+            "description": "The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant.",
+            "in": "query",
+            "name": "preview_sealed",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7844,6 +9282,16 @@
               }
             },
             "description": "Thumbnail stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Thumbnail too large, or preview_sealed is not a sealed preview"
           },
           "404": {
             "content": {
@@ -7954,6 +9402,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant.",
+            "in": "query",
+            "name": "preview_sealed",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7966,6 +9423,16 @@
               }
             },
             "description": "Thumbnail stored"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Thumbnail too large, or preview_sealed is not a sealed preview"
           },
           "404": {
             "content": {
@@ -8129,6 +9596,92 @@
         ]
       }
     },
+    "/api/v1/folder-digests": {
+      "get": {
+        "operationId": "folder_digests",
+        "parameters": [
+          {
+            "description": "The folder; omit for the caller's root",
+            "in": "query",
+            "name": "folder_id",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Opaque keyset cursor from a prior page's next_cursor",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Children per page, 0..=1000 (default 500); 0 = the digest only",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderDigestPage"
+                }
+              }
+            },
+            "description": "The folder's digest and a page of children"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "bad_cursor or bad_limit"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "folder_not_found"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "digests_not_ready (Retry-After: 30)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "tags": [
+          "Files"
+        ]
+      }
+    },
     "/api/v1/me/region": {
       "get": {
         "operationId": "get_preferred_region",
@@ -8200,6 +9753,105 @@
         ]
       }
     },
+    "/api/v1/notifications": {
+      "get": {
+        "description": "Without `type`, `since` and `cursor` this is the original listing: at most\n`limit` rows (default 50, at most 100) and no cursor. With any of them it\nreturns EVERY matching row: pages of `limit` rows (default and at most 500),\neach cut page with a `next_cursor` to pass back.\n\nA `files_removed` or `backup_deleted` notice the person deleted (task 2397)\nis hidden: the original listing and `unread_count` leave it out, the\nfiltered listing still returns it, unchanged, so a device's backup pass\nreads every removal.",
+        "operationId": "list_notifications",
+        "parameters": [
+          {
+            "description": "Only unread rows",
+            "in": "query",
+            "name": "unread_only",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Page size. Without a filter: default 50, at most 100. With `type`, `since` or `cursor`: default and at most 500.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "format": "int64",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Only these types, repeatable (`type=a&type=b`) or comma-separated (`type=a,b`); at most 16, each `[a-z0-9_]`, at most 64 characters",
+            "explode": true,
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          {
+            "description": "Only rows written at or after this time, on the server's clock: RFC 3339 (`2026-11-08T03:10:00.123Z`; a `+` offset may be sent raw or as `%2B`) or integer milliseconds since the Unix epoch. Empty means no lower bound.",
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The previous filtered page's `next_cursor`; send the same `type`, `since` and `unread_only` with it. Empty means the first page.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationListResponse"
+                }
+              }
+            },
+            "description": "The rows, newest first"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "A malformed `type`, `since` or `cursor`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not signed in"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "List the caller's notifications, newest first.",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
     "/api/v1/onboarding": {
       "get": {
         "operationId": "get_onboarding",
@@ -8246,6 +9898,153 @@
         ],
         "tags": [
           "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/pass/resume": {
+      "post": {
+        "operationId": "pass_resume_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassResumeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassResumeResponse"
+                }
+              }
+            },
+            "description": "Share stored; sent once per unlock"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed device id or verifier"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The device id belongs to another account"
+          }
+        },
+        "summary": "Store a fresh share for this device (replacing any earlier one); it expires after `minutes` (at most 30 days; 30 days when absent).",
+        "tags": [
+          "pass"
+        ]
+      }
+    },
+    "/api/v1/pass/resume/unlock": {
+      "post": {
+        "operationId": "pass_resume_unlock",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PassResumeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassResumeResponse"
+                }
+              }
+            },
+            "description": "The share"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No share, wrong verifier, past the deadline, or the session is gone"
+          }
+        },
+        "summary": "Release the share to the device that proves the verifier while its session is alive. No session\nneeded (the extension is locked); every refusal is the same 410.",
+        "tags": [
+          "pass"
+        ]
+      }
+    },
+    "/api/v1/pass/resume/{device_id}": {
+      "delete": {
+        "operationId": "pass_resume_remove",
+        "parameters": [
+          {
+            "description": "The device id",
+            "in": "path",
+            "name": "device_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Share deleted"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No session"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not this account's device"
+          }
+        },
+        "summary": "Forget the share for this device (Lock and Sign out call it).",
+        "tags": [
+          "pass"
         ]
       }
     },
@@ -9029,6 +10828,75 @@
         ]
       }
     },
+    "/api/v1/shares/invites/{id}/decline": {
+      "post": {
+        "description": "The caller is the recipient: the invite's `recipient_id` is me, or it has none yet and its\n`recipient_email` is my sign-in address (the comparison `list_incoming` and `hide_invite`\nuse). From `invited`, or `claimed` by me and not yet approved, the invite becomes `declined`.\nAlready `declined` answers 200 again. `approved` is 409 `invite_already_accepted`: leaving a\nshare you hold is another action. Anything else, and any invite that is not mine, is 404.\n\nIn the same transaction the invite is hidden from the recipient's own list\n(`hidden_by_recipient`) and `declined_at` is stamped. The sender's `/sent` shows\n`status: \"declined\"`; they can still cancel it. `resend` and `approve` refuse it (409\n`invite_declined`). The row is locked `FOR UPDATE` first, so a decline and a concurrent\napprove cannot both win (`approve` also guards on `status = 'claimed'`).",
+        "operationId": "decline_invite",
+        "parameters": [
+          {
+            "description": "Invite ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteDeclinedResponse"
+                }
+              }
+            },
+            "description": "Invite declined (also when it already was)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invite not found, not mine, or not declinable"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invite was already accepted (invite_already_accepted)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Decline an invite addressed to me. 200 `{ \"status\": \"declined\" }`.",
+        "tags": [
+          "Shares"
+        ]
+      }
+    },
     "/api/v1/shares/invites/{id}/deny": {
       "post": {
         "operationId": "deny_invite",
@@ -9295,6 +11163,75 @@
         ]
       }
     },
+    "/api/v1/shares/invites/{id}/leave": {
+      "post": {
+        "description": "The invite is mine when it carries my account or my sign-in address (what the access checks go by), and the item\nis not my own. `approved` becomes `left`, and with it every other approved invite of mine to the same item, so no\nolder invite keeps the door open. My sealed copy of the key goes; what I added, the owner's copy of the key and\nthe other members stay. The owner's `/sent` shows `status: \"left\"`; the owner can cancel the row or invite again.\n\nStill waiting (`invited`, `claimed`) is 409 `invite_not_accepted`: decline it instead. Anything else is 404: not\nmine, unknown, denied, declined, left before. An item inside a shared folder has no invite of its own to leave;\none that was also shared by itself has, and stays until that one is left too.\n\nIt only reduces access, so no billing gate applies. The owner's share lock is held, for a file as for a folder:\ntwo invites to one item can be left at the same moment (409 `share_busy` when it stays taken).",
+        "operationId": "leave_invite",
+        "parameters": [
+          {
+            "description": "Invite ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InviteMessageResponse"
+                }
+              }
+            },
+            "description": "Access ended; the owner sees the invite as 'left'"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invite not found, not mine, or already ended"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Invite was not accepted yet (invite_not_accepted), or another change to these shares is in progress (share_busy)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Leave a file or folder shared with me. 200 `{ \"message\": \"left share\" }`.",
+        "tags": [
+          "Shares"
+        ]
+      }
+    },
     "/api/v1/shares/invites/{id}/resend": {
       "post": {
         "operationId": "resend_invite",
@@ -9544,6 +11481,93 @@
         "tags": [
           "Shares"
         ]
+      },
+      "patch": {
+        "description": "Owner only (`created_by`) and live only: a revoked or foreign link is 404. An expired one is not revoked: it gets\nits new end date and works again. The gates of `create_share` apply to every change. A link to a folder made by\n`POST /shares/folder-links` is 400 `folder_link`: `PATCH /shares/folder-links/{id}` takes the new key wrap its\npassword change needs. A password change resets the verify lockout.",
+        "operationId": "update_share",
+        "parameters": [
+          {
+            "description": "Share ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateShareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpdateShareResponse"
+                }
+              }
+            },
+            "description": "Link updated"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), or a folder link (folder_link)"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Share not found, not yours, or revoked"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The link was expired and may not come back: the trial's link limit (trial_share_limit_reached) or a folder that is now in Backups; or another change to these shares is in progress (share_busy)"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Change a live link's end date (`expires_in_hours`, 1..=87600, or `null` for none) and/or password (`null` removes\nit). 200 `{ id, expires_at, has_passphrase }`. An absent field stays as it is.",
+        "tags": [
+          "Shares"
+        ]
       }
     },
     "/api/v1/shares/{token}": {
@@ -9573,6 +11597,200 @@
               }
             },
             "description": "Share not found, expired, or revoked"
+          }
+        },
+        "security": [],
+        "tags": [
+          "Shares"
+        ]
+      }
+    },
+    "/api/v1/shares/{token}/chunks": {
+      "get": {
+        "operationId": "public_chunk_manifest",
+        "parameters": [
+          {
+            "description": "Share token from the URL",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for passphrase-protected shares",
+            "in": "header",
+            "name": "X-Share-Passphrase",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicShareChunkManifestResponse"
+                }
+              }
+            },
+            "description": "Counted encrypted-chunk manifest and signed download token"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Passphrase missing or wrong"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Share not found or feature disabled"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Share expired"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Passphrase attempts rate limited"
+          }
+        },
+        "security": [],
+        "tags": [
+          "Shares"
+        ]
+      }
+    },
+    "/api/v1/shares/{token}/chunks/{index}": {
+      "get": {
+        "operationId": "download_public_chunk",
+        "parameters": [
+          {
+            "description": "Share token from the URL",
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Zero-based encrypted chunk index",
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "format": "int32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Token returned by the counted chunk manifest",
+            "in": "header",
+            "name": "X-Share-Download-Token",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required for passphrase-protected shares",
+            "in": "header",
+            "name": "X-Share-Passphrase",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {}
+            },
+            "description": "One stored encrypted chunk"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Chunk index out of range"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Download token or passphrase missing, invalid, or expired"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Share not found or feature disabled"
+          },
+          "410": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Share expired"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Passphrase attempts rate limited"
           }
         },
         "security": [],

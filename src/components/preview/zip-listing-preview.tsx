@@ -107,7 +107,7 @@ export function ZipListingPreview({ blob, filename }: ZipListingPreviewProps) {
         </table>
       </div>
       {listing.truncated && (
-        <p className="shrink-0 text-center text-[11px] text-ink-4">
+        <p className="shrink-0 text-center text-[11px] text-ink-3">
           Listing truncated — download the archive to see every file.
         </p>
       )}

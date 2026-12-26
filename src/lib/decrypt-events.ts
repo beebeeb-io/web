@@ -1,6 +1,6 @@
 // Cross-component signal that "a file was just decrypted in this tab".
 // Used to drive the lock-chip pulse in the file row and the
-// "Decrypted locally" subtitle in the preview chrome. Fired from the
+// "Decrypted on this device" subtitle in the preview chrome. Fired from the
 // places that actually own the fileId (download, preview, share view).
 
 const EVENT_NAME = 'beebeeb:decrypted'

@@ -10,13 +10,12 @@
 
 import { ALLOWANCE_LINE, currentPlanName } from '../../lib/current-plan-display'
 import { BBButton, BBChip, Icon } from '@beebeeb/shared'
-import {
-  cancelDowngrade,
-} from '../../lib/api'
 import { NoCardTrialPlanLines } from '../../components/no-card-trial'
-import { formatStorageSI } from '../../lib/format'
-import { formatCentsAsEur } from '../../lib/billing/money'
+import { formatSize } from '../../lib/format'
+import { formatMoneyCents } from '../../lib/billing/money'
 import { UsagePanel } from './UsagePanel'
+import { cardTrialCancelCopy, NEVER_PAID_RETENTION_DAYS } from '../../lib/no-card-trial'
+import { cancelOutcome } from '../../lib/first-charge'
 import { trialTermsLine } from '../../lib/trial-checkout'
 import {
   cancelledCompactLine,
@@ -25,6 +24,8 @@ import {
   payNowButtonLabel,
 } from '../../lib/trial-limits-copy'
 import {
+  APPLE_PRICE_NOTE,
+  GIVEN_PLAN_NOTE,
   formatDate,
   formatRemainingTime,
   orderedPaidPlans,
@@ -33,11 +34,11 @@ import {
   remainingDays,
 } from './upgrade-plans'
 import { SubscriptionStatusBadge } from './SubscriptionStatusBadge'
+import { WaitingCycleNotice, WaitingPlanNotice, WaitingStorageNotice } from './ScheduledChangeNotice'
 import { useBillingModel } from './model-context'
 
 export function CurrentPlanCard() {
   const {
-    showToast,
     navigate,
     accountStateLabel,
     trialOffer,
@@ -53,16 +54,12 @@ export function CurrentPlanCard() {
     resumeLoading,
     convertLoading,
     setDowngradeTarget,
-    cancellingDowngrade,
-    setCancellingDowngrade,
-    loadData,
     effectivePlan,
     meta,
     periodLine,
     hasUsedTrial,
     accountState,
     hasNoPlan,
-    currentPriceYearly,
     totalStorageBytes,
     usedBytes,
     usedPercent,
@@ -71,6 +68,9 @@ export function CurrentPlanCard() {
     heldUntil,
     trialDateLabel,
     canAddStorage,
+    storageBlocked,
+    planTotals,
+    upgradeNextAvailableLabel,
     baseTB,
     currentExtraTB,
     nextPlanDetails,
@@ -90,7 +90,18 @@ export function CurrentPlanCard() {
     handleStartTrial,
     handleConvertTrial,
     payNowState,
+    billedByApple,
+    givenPlan,
+    firstChargeAt,
+    lowerPlanBlocked,
+    purchase,
   } = useBillingModel()
+  const mayBuy = purchase === 'open'
+
+  const upgradeBlocked = sub?.can_upgrade === false
+  // What a cancel would do now, and whether a plan that was cancelled has already ended.
+  const outcome = cancelOutcome(sub)
+  const cancelledPlanEnded = cancelCopy?.kind === 'paid_cancelling' && !!cancelCopy.accessUntilIso && remainingDays(cancelCopy.accessUntilIso) === 0
   return (
     <>
           {/* Current plan card */}
@@ -105,10 +116,10 @@ export function CurrentPlanCard() {
                   <span className="text-[28px] font-bold tracking-tight leading-none" data-testid="chooser-current-plan-name">
                     {currentPlanName({ accountStateLabel, hasNoPlan, planLabel: meta.label, noCardTrial: noCardTrial !== null })}
                   </span>
-                  {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && !noCardTrial && (
+                  {sub?.billing_cycle === 'yearly' && effectivePlan !== 'free' && !noCardTrial && !givenPlan && (
                     <BBChip variant="amber">Yearly</BBChip>
                   )}
-                  {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !noCardTrial && (
+                  {sub?.billing_cycle === 'monthly' && effectivePlan !== 'free' && !noCardTrial && !givenPlan && (
                     <BBChip>Monthly</BBChip>
                   )}
                 </div>
@@ -120,18 +131,22 @@ export function CurrentPlanCard() {
                 {noCardTrial && <NoCardTrialPlanLines status={noCardTrial} testIdPrefix="chooser-current-plan" />}
                 {effectivePlan !== 'free' && !noCardTrial && (
                   <div className="mt-1.5 space-y-0.5">
-                    {currentExtraTB > 0 ? (
+                    {givenPlan ? (
+                      <div className="text-xs text-ink-3">{GIVEN_PLAN_NOTE}</div>
+                    ) : billedByApple ? (
+                      <div className="text-xs text-ink-3">{APPLE_PRICE_NOTE}</div>
+                    ) : currentExtraTB > 0 ? (
                       <>
                         <div className="font-mono text-sm font-semibold">
-                          EUR {formatCentsAsEur(basePriceCents)} / {billingInterval}
+                          {formatMoneyCents(basePriceCents)} / {billingInterval}
                         </div>
                         <div className="text-[11px] text-ink-3 font-mono">
-                          {meta.label} EUR {formatCentsAsEur(basePlanCents)} + {currentExtraTB} TB x EUR {formatCentsAsEur(addonPerTbCents)}
+                          {meta.label} {formatMoneyCents(basePlanCents)} + {currentExtraTB} TB x {formatMoneyCents(addonPerTbCents)} / {billingInterval}
                         </div>
                       </>
                     ) : (
                       <div className="text-xs text-ink-3 font-mono">
-                        EUR {formatCentsAsEur(basePriceCents)} / {billingInterval}
+                        {formatMoneyCents(basePriceCents)} / {billingInterval}
                       </div>
                     )}
                   </div>
@@ -148,8 +163,18 @@ export function CurrentPlanCard() {
               usedPercent={usedPercent}
               extraTb={currentExtraTB}
               baseTb={baseTB}
-              canAddStorage={canAddStorage}
+              canAddStorage={canAddStorage && mayBuy && !givenPlan && storageBlocked === null}
+              storageBlockedLine={canAddStorage && mayBuy && !givenPlan ? storageBlocked : null}
               noCardTrial={noCardTrial !== null}
+              trialCapLine={
+                trialCapped && sub?.trial_storage_cap_bytes != null
+                  ? `Your trial holds up to ${formatSize(sub.trial_storage_cap_bytes)}. ${
+                      sub.status === 'trialing'
+                        ? `Pay now to get your full ${meta.label} storage.`
+                        : `Your full ${meta.label} storage starts with your first payment${firstChargeAt ? ` on ${formatDate(firstChargeAt)}` : ''}.`
+                    }`
+                  : null
+              }
             />
 
 
@@ -220,6 +245,8 @@ export function CurrentPlanCard() {
                       <span className="text-sm font-semibold text-ink" data-testid="cancelling-headline">
                         {cancelCopy.kind === 'never_paid_trial'
                           ? cancelledCompactLine(cancelCopy, formatDate)
+                          : cancelledPlanEnded
+                          ? 'Your plan has ended'
                           : (formatRemainingTime(cancelCopy.accessUntilIso) ?? 'Expires soon')}
                       </span>
                     </div>
@@ -243,6 +270,16 @@ export function CurrentPlanCard() {
                           We can&apos;t recover this after that date. Resume your trial to upload again.
                         </p>
                       </>
+                    ) : cancelledPlanEnded ? (
+                      <p className="text-xs text-ink-2 leading-relaxed">
+                        Your account is read-only: you can still view and download. Your files are permanently deleted{' '}
+                        {cancelCopy.deletionIso ? (
+                          <>on <strong className="font-mono text-ink">{formatDate(cancelCopy.deletionIso)}</strong></>
+                        ) : (
+                          '60 days after your plan ended'
+                        )}{' '}
+                        unless you subscribe again.
+                      </p>
                     ) : (
                       <>
                         <p className="text-xs text-ink-2 leading-relaxed">
@@ -255,7 +292,7 @@ export function CurrentPlanCard() {
                           .
                           {sub?.billing_cycle === 'yearly' &&
                             cancelCopy.accessUntilIso &&
-                            remainingDays(cancelCopy.accessUntilIso) > 30 && <> You have pre-paid for the full year.</>}
+                            remainingDays(cancelCopy.accessUntilIso) > 32 && <> You have pre-paid for the full year.</>}
                         </p>
                         {/* WP-B (task 1060): the true wipe model. Task 1605: only
                             claim a deletion date the server has actually
@@ -263,7 +300,8 @@ export function CurrentPlanCard() {
                             the access date. */}
                         {cancelCopy.deletionIso ? (
                           <p className="text-xs text-ink-2 leading-relaxed">
-                            Your files will be permanently deleted on{' '}
+                            After that your account becomes read-only: you can still view and download. Your files
+                            will be permanently deleted on{' '}
                             <strong className="font-mono text-ink">{formatDate(cancelCopy.deletionIso)}</strong>
                             {(() => {
                               const left = remainingDays(cancelCopy.deletionIso)
@@ -276,24 +314,26 @@ export function CurrentPlanCard() {
                           </p>
                         ) : (
                           <p className="text-xs text-ink-2 leading-relaxed">
-                            Download your files before then — the{' '}
-                            <span className="font-mono">bb</span> CLI or the desktop app can pull your whole vault.
+                            After that your account becomes read-only: you can still view and download. Your files
+                            are permanently deleted 60 days later unless you subscribe again.
                           </p>
                         )}
                         <p className="text-xs text-ink-3 leading-relaxed">
-                          We can&apos;t recover this. Reactivate any time before then to keep everything.
+                          We can&apos;t recover deleted files. Reactivate before your plan ends and nothing changes.
                         </p>
                       </>
                     )}
                   </div>
-                  <BBButton
-                    size="sm"
-                    variant="amber"
-                    onClick={() => void handleReactivate()}
-                    disabled={reactivateLoading}
-                  >
-                    {reactivateLoading ? 'Reactivating...' : 'Reactivate'}
-                  </BBButton>
+                  {!billedByApple && !cancelledPlanEnded && (
+                    <BBButton
+                      size="sm"
+                      variant="amber"
+                      onClick={() => void handleReactivate()}
+                      disabled={reactivateLoading}
+                    >
+                      {reactivateLoading ? 'Reactivating...' : 'Reactivate'}
+                    </BBButton>
+                  )}
                 </div>
               </div>
             )}
@@ -312,7 +352,7 @@ export function CurrentPlanCard() {
                       <span className="text-sm font-semibold text-ink">Trial storage cap</span>
                     </div>
                     <p className="text-xs text-ink-2 leading-relaxed" data-testid="trial-cap-explainer">
-                      {trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatStorageSI)}
+                      {trialCapExplainer(meta.label, sub.trial_storage_cap_bytes, formatSize)}
                     </p>
                     {!heldUntil && payNowState.phase === 'pending' && (
                       <p className="text-xs text-amber-deep leading-relaxed" data-testid="pay-now-pending">
@@ -320,12 +360,13 @@ export function CurrentPlanCard() {
                       </p>
                     )}
                     {!heldUntil && payNowState.phase === 'error' && (
-                      <p className="text-xs text-red leading-relaxed" data-testid="pay-now-error">
+                      <p className="text-xs text-red-text leading-relaxed" data-testid="pay-now-error">
                         {payNowState.message}
                       </p>
                     )}
                   </div>
-                  {!heldUntil && (
+                  {/* Paying now is for a trial that still runs. After subscribing the first charge comes by itself. */}
+                  {!heldUntil && sub.status === 'trialing' && (
                     <BBButton
                       size="sm"
                       variant="amber"
@@ -344,48 +385,17 @@ export function CurrentPlanCard() {
               </div>
             )}
 
-            {/* Pending downgrade status */}
-            {sub?.pending_downgrade_plan && sub?.status !== 'cancelling' && (
-              <div className="rounded-lg border border-line-2 bg-paper-2 p-4 space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex-1 space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <Icon name="clock" size={14} className="text-ink-3 shrink-0" />
-                      <span className="text-sm font-semibold text-ink">
-                        Switching to {planMeta[sub.pending_downgrade_plan]?.label ?? sub.pending_downgrade_plan} on {formatDate(sub.current_period_end)}
-                      </span>
-                    </div>
-                    <p className="text-xs text-ink-2">
-                      You keep full {meta.label} access until then.
-                    </p>
-                  </div>
-                  <BBButton
-                    variant="default"
-                    size="sm"
-                    onClick={async () => {
-                      setCancellingDowngrade(true)
-                      try {
-                        await cancelDowngrade()
-                        showToast({ icon: 'check', title: `Staying on ${meta.label}` })
-                        window.dispatchEvent(new Event('beebeeb:plan-changed'))
-                        loadData()
-                      } catch (err) {
-                        showToast({ icon: 'x', title: 'Could not cancel downgrade', description: err instanceof Error ? err.message : '', danger: true })
-                      } finally {
-                        setCancellingDowngrade(false)
-                      }
-                    }}
-                    disabled={cancellingDowngrade}
-                  >
-                    {cancellingDowngrade ? 'Keeping...' : `Keep ${meta.label}`}
-                  </BBButton>
-                </div>
-              </div>
-            )}
+            {/* What waits for the renewal: a lower plan, less storage, or the other billing cycle. */}
+            <div className="mt-3 space-y-3 empty:hidden">
+              <WaitingPlanNotice />
+              <WaitingStorageNotice />
+              <WaitingCycleNotice />
+            </div>
 
-            {/* Actions */}
+            {/* Actions. Every one of them starts a purchase: none while the web may not sell to this
+                account (the line at the top of the page says why). */}
             <div className="mt-4 flex gap-2">
-              {effectivePlan === 'free' ? (
+              {!mayBuy ? null : effectivePlan === 'free' ? (
                 /* Free plan. When the user is eligible (status not already
                    trialing, trial not previously used — task 1517: gated on
                    `hasUsedTrial`, the server-truth `has_used_trial` field, not
@@ -423,13 +433,13 @@ export function CurrentPlanCard() {
                       size="md"
                       onClick={() => openUpgrade('basic')}
                     >
-                      Upgrade to Basic
+                      Subscribe to Basic
                     </BBButton>
                     <BBButton
                       size="md"
                       onClick={() => openUpgrade('pro')}
                     >
-                      Explore Pro
+                      Subscribe to Pro
                     </BBButton>
                   </>
                 )
@@ -479,8 +489,11 @@ export function CurrentPlanCard() {
                     variant="amber"
                     size="md"
                     onClick={() => openUpgrade(nextPlan)}
+                    disabled={upgradeBlocked}
                   >
-                    Upgrade to {nextPlanDetails.label}
+                    {upgradeBlocked && upgradeNextAvailableLabel
+                      ? `Upgrade available ${upgradeNextAvailableLabel}`
+                      : `Upgrade to ${nextPlanDetails.label}`}
                   </BBButton>
                 ) : null
               )}
@@ -489,7 +502,7 @@ export function CurrentPlanCard() {
             {/* Trial offer subtext — honest, no emojis. Only under the Free-plan
                 eligible state (task 0905); gated on `hasUsedTrial` (task 1517)
                 so an account that already used its trial never sees this. */}
-            {effectivePlan === 'free' && sub?.status !== 'trialing' && !hasUsedTrial && (
+            {mayBuy && effectivePlan === 'free' && sub?.status !== 'trialing' && !hasUsedTrial && (
               <p className="mt-2.5 text-[11.5px] text-ink-3">
                 {trialTermsLine(14, { noCardOffered: trialOffer?.kind === 'available' })}
               </p>
@@ -501,7 +514,7 @@ export function CurrentPlanCard() {
                   pause   → "Pause instead?" card with 30/60/90-day options
                   confirm → existing cancel-confirmation panel
             */}
-            {effectivePlan !== 'free' && sub?.status !== 'cancelling' && sub?.status !== 'paused' && sub?.status !== 'trialing' && (
+            {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status !== 'cancelling' && sub?.status !== 'paused' && sub?.status !== 'trialing' && (
               cancelStep === 'pause' && pauseSupported ? (
                 <div className="mt-3 p-3.5 bg-paper-2 border border-line rounded-lg space-y-4">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-ink-3">
@@ -545,35 +558,59 @@ export function CurrentPlanCard() {
                 // (never alarming red); all sizes/dates are mono; amber is reserved
                 // for the Keep primary + the downsell accent only.
                 <div className="mt-3 p-4 bg-paper-2 border border-line rounded-lg space-y-3.5">
+                  <p className="text-[12.5px] text-ink-3 leading-relaxed">
+                    Bought less than 14 days ago?{' '}
+                    <a
+                      href="https://beebeeb.io/withdraw/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-ink-2 hover:text-ink underline transition-colors"
+                    >
+                      Withdraw instead
+                    </a>{' '}
+                    and get everything back.
+                  </p>
                   <div className="text-sm font-semibold text-ink">Before you go</div>
 
-                  {/* WP-B (task 1060): the TRUE wipe model. Cancelling keeps full
-                      access until period-end; AT that date the account closes and
-                      ALL files are permanently deleted — regardless of size (Free is
-                      admin-only, there is no Free landing). Honest + calm, not a
-                      scare; the one genuinely alarming fact (permanent deletion on a
-                      specific date) is stated plainly. */}
+                  {/* Cancelling keeps full access until the end of the paid period. After that the
+                      files stay read-only for 60 days and are then deleted, whatever their size. */}
+                  {outcome === 'trial' ? (
+                    <p className="text-[13px] text-ink-2 leading-relaxed" data-testid="cancel-before-first-charge">
+                      {cardTrialCancelCopy(formatDate(firstChargeAt))}
+                    </p>
+                  ) : outcome !== 'at_period_end' ? (
+                    <p className="text-[13px] text-ink-2 leading-relaxed" data-testid="cancel-ends-now">
+                      Cancelling ends your plan right away.{' '}
+                      <strong className="text-ink">
+                        Your account becomes read-only, and your files are permanently deleted{' '}
+                        {outcome === 'ends_now_unpaid' ? NEVER_PAID_RETENTION_DAYS : 60} days later unless you subscribe
+                        again.
+                      </strong>{' '}
+                      Until then you can still view and download them.
+                      {sub?.status === 'active' &&
+                        ' If a payment that is being processed still comes in, you get the period it pays for or your money back.'}
+                    </p>
+                  ) : (
                   <p className="text-[13px] text-ink-2 leading-relaxed">
                     Cancelling keeps {planMeta[effectivePlan]?.label ?? 'your plan'} until{' '}
                     <span className="font-mono text-ink">{formatDate(sub?.current_period_end ?? null)}</span>.{' '}
                     <strong className="text-ink">
-                      On <span className="font-mono">{formatDate(sub?.current_period_end ?? null)}</span>, your account
-                      closes and all your files are permanently deleted.
-                    </strong>
+                      After that your account becomes read-only. Your files are permanently deleted 60 days later
+                      unless you subscribe again.
+                    </strong>{' '}
+                    Until then you can still view and download them.
                   </p>
+                  )}
 
-                  {/* Download-everything-first — the prominent escape hatch. The
-                      remaining paid period IS the download window. Shown ALWAYS
-                      (not only over-quota): every byte goes, so everyone should
-                      pull their vault before the date. */}
+                  {/* How to take everything along. Always shown: in the end every file goes. */}
                   <div className="bg-paper-2 border border-amber/40 rounded-md p-3.5 space-y-2">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-ink">
                       <Icon name="download" size={14} className="text-amber-deep shrink-0" />
-                      Download everything first
+                      Download your files
                     </div>
                     <p className="text-[12.5px] text-ink-2 leading-relaxed">
                       {usedBytes > 0 && (
-                        <>You&apos;re storing <span className="font-mono text-ink">{formatStorageSI(usedBytes)}</span>. </>
+                        <>You&apos;re storing <span className="font-mono text-ink">{formatSize(usedBytes)}</span>. </>
                       )}
                       The <span className="font-mono">bb</span> CLI or the desktop app can pull your whole vault in one go.{' '}
                       <a
@@ -587,10 +624,11 @@ export function CurrentPlanCard() {
                     </p>
                   </div>
 
-                  {/* Yearly pre-paid — honest reassurance, kept calm (mono amount) */}
-                  {sub?.billing_cycle === 'yearly' && sub.current_period_end && remainingDays(sub.current_period_end) > 0 && (
+                  {/* Yearly pre-paid — honest reassurance. With about a month left it stays away: the row
+                      then looks the same for a month that was paid before a switch to annual. */}
+                  {outcome === 'at_period_end' && sub?.billing_cycle === 'yearly' && remainingDays(sub.current_period_end) > 32 && (
                     <p className="text-[12px] text-ink-3 leading-relaxed">
-                      You&apos;ve pre-paid <span className="font-mono">EUR {currentPriceYearly.toFixed(2)}</span> for the year — full access stays until then.
+                      You&apos;ve paid for the whole year. Full access stays until then.
                     </p>
                   )}
 
@@ -600,10 +638,11 @@ export function CurrentPlanCard() {
                       offered as a retention downsell even though it's latent today
                       (it's the top rank, so it never satisfies "< currentRank" yet). */}
                   {(() => {
+                    if (lowerPlanBlocked) return null
                     const currentRank = planRank[effectivePlan] ?? 0
                     const lowerPlans = orderedPaidPlans
                       .filter((p) => (planRank[p] ?? 0) < currentRank && (planRank[p] ?? 0) > 0 && !planMeta[p]?.comingSoon)
-                      .map((p) => ({ id: p, ...(planMeta[p] ?? planMeta.free) }))
+                      .map((p) => ({ id: p, label: planMeta[p]?.label ?? p, ...planTotals(p) }))
                     if (lowerPlans.length === 0) return null
                     return (
                       <div className="pt-0.5 text-[12.5px] text-ink-3 leading-relaxed space-y-1">
@@ -616,7 +655,7 @@ export function CurrentPlanCard() {
                                 onClick={() => { setCancelConfirm(false); setDowngradeTarget(lp.id); }}
                                 className="font-medium text-amber-deep hover:text-amber transition-colors"
                               >
-                                Switch to {lp.label} — <span className="font-mono">EUR {lp.priceMonthly.toFixed(2)}/mo · {formatStorageSI(lp.storageGB * 1_000_000_000)}</span>
+                                Switch to {lp.label} — <span className="font-mono">{formatMoneyCents(lp.priceCents)} / {billingInterval} · {formatSize(lp.storageBytes)}</span>
                               </button>
                             </span>
                           ))}
@@ -626,12 +665,12 @@ export function CurrentPlanCard() {
                             user to free up data to fit. Honest, consistent with
                             DowngradeDialog's over-quota section. */}
                         {(() => {
-                          const smallest = lowerPlans.reduce((a, b) => (b.storageGB < a.storageGB ? b : a))
-                          const limit = smallest.storageGB * 1_000_000_000
+                          const smallest = lowerPlans.reduce((a, b) => (b.storageBytes < a.storageBytes ? b : a))
+                          const limit = smallest.storageBytes
                           if (usedBytes <= limit) return null
                           return (
                             <p className="text-[12px] text-ink-3">
-                              You&apos;re using <span className="font-mono">{formatStorageSI(usedBytes)}</span> — to fit {smallest.label}&apos;s <span className="font-mono">{formatStorageSI(limit)}</span> you&apos;d first need to free up <span className="font-mono">{formatStorageSI(usedBytes - limit)}</span>.
+                              You&apos;re using <span className="font-mono">{formatSize(usedBytes)}</span> — to fit {smallest.label}&apos;s <span className="font-mono">{formatSize(limit)}</span> you&apos;d first need to free up <span className="font-mono">{formatSize(usedBytes - limit)}</span>.
                             </p>
                           )
                         })()}
@@ -649,7 +688,7 @@ export function CurrentPlanCard() {
                       Keep {planMeta[effectivePlan]?.label ?? 'plan'}
                     </BBButton>
                     <button
-                      className="text-[12px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                      className="text-[12px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                       onClick={() => void handleCancelSubscription()}
                       disabled={cancelLoading}
                     >
@@ -658,15 +697,36 @@ export function CurrentPlanCard() {
                   </div>
                 </div>
               ) : (
-                <div className="mt-3">
+                <div className="mt-3 flex items-center gap-4">
                   <button
-                    className="text-[11.5px] text-ink-4 hover:text-red transition-colors disabled:opacity-50"
+                    className="text-[11.5px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                     onClick={() => void startCancelFlow()}
                   >
 Cancel plan
                   </button>
+                  <a
+                    href="https://beebeeb.io/withdraw/"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[11.5px] text-ink-4 hover:text-ink-2 transition-colors"
+                  >
+                    Withdraw from contract
+                  </a>
                 </div>
               )
+            )}
+            {/* Withdraw from contract stays available while the plan is cancelling. */}
+            {!billedByApple && !givenPlan && effectivePlan !== 'free' && sub?.status === 'cancelling' && (
+              <div className="mt-3">
+                <a
+                  href="https://beebeeb.io/withdraw/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[11.5px] text-ink-4 hover:text-ink-2 transition-colors"
+                >
+                  Withdraw from contract
+                </a>
+              </div>
             )}
           </div>
     </>

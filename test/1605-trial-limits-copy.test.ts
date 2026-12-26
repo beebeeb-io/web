@@ -134,7 +134,7 @@ describe('cancelledCompactLine', () => {
 })
 
 describe('isTrialCapped / trialCapExplainer', () => {
-  test('capped only for a trialing row with a positive trial_storage_cap_bytes', () => {
+  test('capped for a trialing row with a positive trial_storage_cap_bytes', () => {
     expect(isTrialCapped({ status: 'trialing', trial_storage_cap_bytes: 25_000_000_000 })).toBe(true)
   })
 
@@ -142,8 +142,10 @@ describe('isTrialCapped / trialCapExplainer', () => {
     expect(isTrialCapped({ status: 'trialing', trial_storage_cap_bytes: null })).toBe(false)
   })
 
-  test('not capped for a non-trialing status even if the field is somehow set', () => {
-    expect(isTrialCapped({ status: 'active', trial_storage_cap_bytes: 25_000_000_000 })).toBe(false)
+  test('capped after subscribing during the trial, until the first charge; not for a cancelled plan', () => {
+    expect(isTrialCapped({ status: 'active', trial_storage_cap_bytes: 25_000_000_000 })).toBe(true)
+    expect(isTrialCapped({ status: 'active', trial_storage_cap_bytes: null })).toBe(false)
+    expect(isTrialCapped({ status: 'cancelling', trial_storage_cap_bytes: 25_000_000_000 })).toBe(false)
   })
 
   test('trialCapExplainer names the cap and the plan, never silent about why', () => {

@@ -33,12 +33,18 @@ export function BillingPage() {
     upgradePlanDetails,
     upgradePlan,
     upgradeOpen,
+    upgradeCycle,
+    planTotals,
+    billingInterval,
+    storageNowBytes,
+    currentExtraTB,
     setUpgradeOpen,
     sub,
     downgradeTarget,
     setDowngradeTarget,
     effectivePlan,
     usedBytes,
+    purchase,
   } = model
 
   if (loading) {
@@ -62,7 +68,7 @@ export function BillingPage() {
       <SettingsShell activeSection="billing">
         <SettingsHeader title="Plan & billing" />
         <div className="py-16 text-center">
-          <div className="text-sm text-red mb-2">{error}</div>
+          <div className="text-sm text-red-text mb-2">{error}</div>
           <BBButton size="sm" variant="ghost" onClick={() => void loadData()}>Retry</BBButton>
         </div>
       </SettingsShell>
@@ -138,13 +144,15 @@ export function BillingPage() {
             planName={upgradePlanDetails.label}
             pricePerSeat={upgradePlanDetails.priceMonthly}
             priceYearlySeat={upgradePlanDetails.priceYearly}
-            open={upgradeOpen}
+            open={upgradeOpen && purchase === 'open'}
             onClose={() => setUpgradeOpen(false)}
             // Task 1707 — the dialog needs to know when its target plan+cycle IS
             // the user's active subscription (stale plan-intent revisit, racing
             // state) so it can label the CTA "Current plan" instead of starting a
             // checkout the server's same-plan guard refuses.
-            activePlanCycle={sub?.status === 'active' ? { plan: sub.plan, cycle: sub.billing_cycle } : null}
+            activePlanCycle={sub?.status === 'active' || (sub?.status === 'trialing' && sub.trial_auto_converts === true) ? { plan: sub.plan, cycle: sub.billing_cycle } : null}
+            subscription={sub}
+            initialCycle={upgradeCycle}
             onBeforeRedirect={(plan, cycle, paymentId) => setPendingCheckout('plan', plan, cycle, makePreState(sub), paymentId)}
             // Task 1707 review #133-A — the same-plan 409 proves `sub` was stale:
             // reload the billing page's subscription state (and the shared plan
@@ -169,6 +177,11 @@ export function BillingPage() {
             targetPlan={downgradeTarget}
             currentUsageBytes={usedBytes}
             effectiveDate={sub?.current_period_end ?? null}
+            targetPriceCents={planTotals(downgradeTarget).priceCents}
+            targetQuotaBytes={planTotals(downgradeTarget).storageBytes}
+            interval={billingInterval}
+            currentTotalBytes={storageNowBytes}
+            extraStorageTb={currentExtraTB}
             // Task 1057 — downgrades are NEVER gated; no rate-limit props.
             open={!!downgradeTarget}
             onClose={() => setDowngradeTarget(null)}

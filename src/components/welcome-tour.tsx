@@ -36,12 +36,12 @@ const ALL_STEPS: Omit<TourStep, 'done'>[] = [
   },
   {
     id: 'security',
-    title: 'Set up two-factor auth',
+    title: 'Set up two-factor authentication',
     description:
       'Add an extra layer of protection with TOTP or a passkey. Takes 30 seconds.',
     icon: 'shield',
     href: '/security',
-    action: 'Set up 2FA',
+    action: 'Set up two-factor',
   },
   {
     id: 'share',

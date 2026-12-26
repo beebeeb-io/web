@@ -20,7 +20,8 @@ const webauthnSupported = typeof window !== 'undefined' && !!window.PublicKeyCre
 
 interface StepUpAuthProps {
   open: boolean
-  onConfirmed: (token: string) => void
+  /** `method`: how the person proved it. The server asks no second factor after a passkey. */
+  onConfirmed: (token: string, method: 'password' | 'passkey') => void
   onClose: () => void
   onCancel?: () => void
   description?: string
@@ -63,13 +64,13 @@ export function StepUpAuth({
     setError(null)
     try {
       const { confirmation_token } = await confirmAction(password, grant)
-      onConfirmed(confirmation_token)
+      onConfirmed(confirmation_token, 'password')
     } catch (err) {
       if (err instanceof SessionTooOldForConfirmationError) {
         showToast({
           icon: 'shield',
-          title: 'Please log out and back in',
-          description: 'For security, this action requires a fresh login.',
+          title: 'Please sign out and back in',
+          description: 'For security, sign in again before you do this.',
         })
         close()
       } else if (err instanceof IncorrectPasswordError) {
@@ -95,7 +96,7 @@ export function StepUpAuth({
     setError(null)
     try {
       const { confirmation_token } = await confirmPasskey(grant)
-      onConfirmed(confirmation_token)
+      onConfirmed(confirmation_token, 'passkey')
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not confirm your identity')
     } finally {
@@ -121,7 +122,7 @@ export function StepUpAuth({
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={close}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center px-4" onClick={close}>
       <div className="absolute inset-0 bg-ink/20" />
 
       <div
@@ -205,7 +206,7 @@ export function StepUpAuth({
                 </p>
               </div>
               {error && (
-                <p className="text-[12px] text-red mb-md" role="alert">
+                <p className="text-[12px] text-red-text mb-md" role="alert">
                   {error}
                 </p>
               )}

@@ -3,16 +3,17 @@ import { BBButton, Icon } from '@beebeeb/shared'
 import type { StorageUsage, Subscription } from '../../lib/api'
 import { StorageFullBanner } from '../../components/upgrade-nudge-modal'
 import type { UploadState } from '../../lib/upload-resume'
+import type { UploadPlace } from './use-drive-uploads'
 
 export interface DedupWarning {
   /** The file that looks like a duplicate */
   file: File
-  /** Hash used to look it up */
-  hash: string
   /** Name of the previously uploaded file */
   existingName: string
-  /** Remaining files that are not duplicates — queued if the user skips */
-  otherFiles: File[]
+  /** Where it was dropped: it uploads there, whichever folder is open at the answer. */
+  place: UploadPlace
+  /** Name of that folder, for the question. */
+  folderName: string
 }
 
 export type FolderSuggestion = { type: 'images'; count: number } | { type: 'pdfs'; count: number }
@@ -23,9 +24,10 @@ export interface DriveBannersProps {
   onDismissPaused: () => void
   loadError: string | null
   onRetryLoad: () => void
-  dedupWarning: DedupWarning | null
-  onDedupUpload: () => void
-  onDedupSkip: () => void
+  /** How many selected files are still being compared with what is there. */
+  checking: number
+  dedupWarnings: DedupWarning[]
+  onDedupAnswer: (warning: DedupWarning, upload: boolean) => void
   storageUsage: StorageUsage | null
   accountState: string | undefined
   subscription: Subscription | null | undefined
@@ -48,9 +50,9 @@ export function DriveBanners({
   onDismissPaused,
   loadError,
   onRetryLoad,
-  dedupWarning,
-  onDedupUpload,
-  onDedupSkip,
+  checking,
+  dedupWarnings,
+  onDedupAnswer,
   storageUsage,
   accountState,
   subscription,
@@ -103,7 +105,7 @@ export function DriveBanners({
 
         {/* Inline failure + retry — the toast alone left the page empty. */}
         {loadError && (
-          <div className="px-5 py-2 border-b border-red/30 bg-red/5 flex items-center justify-between gap-3 text-[12px] text-red">
+          <div className="px-5 py-2 border-b border-red/30 bg-red/5 flex items-center justify-between gap-3 text-[12px] text-red-text">
             <div className="flex items-center gap-2 min-w-0">
               <Icon name="x" size={13} className="shrink-0" />
               <span className="truncate">Couldn't load files. {loadError}</span>
@@ -114,36 +116,47 @@ export function DriveBanners({
           </div>
         )}
 
-        {/* Duplicate file warning banner */}
-        {dedupWarning && (
-          <div className="px-5 py-2.5 border-b border-amber/40 bg-amber-bg/50 flex items-start gap-3 text-sm">
-            <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
-            <span className="flex-1 text-ink">
-              <span className="font-medium">
-                &apos;{dedupWarning.file.name}&apos;
-              </span>{' '}
-              looks like a file you already uploaded
-              {dedupWarning.existingName !== dedupWarning.file.name && (
-                <> (as &apos;{dedupWarning.existingName}&apos;)</>
-              )}
-              . Upload anyway?
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <BBButton
-                size="sm"
-                variant="amber"
-                onClick={onDedupUpload}
-              >
-                Upload
-              </BBButton>
-              <BBButton
-                size="sm"
-                variant="ghost"
-                onClick={onDedupSkip}
-              >
-                Skip
-              </BBButton>
-            </div>
+        {checking > 0 && (
+          <div role="status" className="px-5 py-2 border-b border-line bg-paper-2 text-[12px] text-ink-3">
+            {checking === 1 ? 'Checking 1 file before it uploads…' : `Checking ${checking} files before they upload…`}
+          </div>
+        )}
+
+        {/* Duplicate file questions, in every folder: each names the folder it uploads to */}
+        {dedupWarnings.length > 0 && (
+          <div className="max-h-[40vh] overflow-y-auto shrink-0">
+            {dedupWarnings.map((warning, i) => (
+              <div key={i} className="px-5 py-2.5 border-b border-amber/40 bg-amber-bg/50 flex items-start gap-3 text-sm">
+                <Icon name="shield" size={14} className="text-amber-deep shrink-0 mt-0.5" />
+                <span className="flex-1 text-ink">
+                  <span className="font-medium">
+                    &apos;{warning.file.name}&apos;
+                  </span>{' '}
+                  looks like a file you already uploaded
+                  {warning.existingName !== warning.file.name && (
+                    <> (as &apos;{warning.existingName}&apos;)</>
+                  )}
+                  . Upload it to &apos;{warning.folderName}&apos; anyway?
+                </span>
+                {/* After an answer the next question moves under the pointer: the second click of a double-click is not for it. */}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <BBButton
+                    size="sm"
+                    variant="amber"
+                    onClick={(e) => { if (e.detail < 2) onDedupAnswer(warning, true) }}
+                  >
+                    Upload
+                  </BBButton>
+                  <BBButton
+                    size="sm"
+                    variant="ghost"
+                    onClick={(e) => { if (e.detail < 2) onDedupAnswer(warning, false) }}
+                  >
+                    Skip
+                  </BBButton>
+                </div>
+              </div>
+            ))}
           </div>
         )}
 
@@ -232,8 +245,8 @@ export function DriveBanners({
             <Icon name="folder" size={14} className="text-amber-deep shrink-0" />
             <span className="flex-1 text-ink">
               {folderSuggestion.type === 'images'
-                ? `You have ${folderSuggestion.count} images in your root folder. Create a Photos folder and move them there?`
-                : `You have ${folderSuggestion.count} PDFs in your root folder. Create a Documents folder and move them there?`}
+                ? `You have ${folderSuggestion.count} images in All files. Create a Photos folder and move them there?`
+                : `You have ${folderSuggestion.count} PDFs in All files. Create a Documents folder and move them there?`}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <BBButton

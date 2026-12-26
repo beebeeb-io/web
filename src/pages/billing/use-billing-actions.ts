@@ -12,6 +12,7 @@
  */
 
 import {
+  cancelDowngrade,
   updatePaymentMethod,
   switchBillingCycle,
   cancelSubscription,
@@ -24,11 +25,19 @@ import {
   createCheckoutSession,
   ApiError,
 } from '../../lib/api'
+import { purchaseGateLine } from '../../lib/can-buy'
+import {
+  isPaymentOverdueError,
+  isReactivateFirstError,
+  paymentOverdueMessage,
+  reactivateFirstMessage,
+} from '../../lib/checkout-same-plan'
+import { mustReactivateFirst } from '../../lib/pricing-action'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
 import {
-  isTrialing,
+  switchesDuringTrial,
   trialCancelledSwitchNote,
   trialCycleSwitchToastFor,
 } from '../../lib/cycle-switch-copy'
@@ -38,7 +47,9 @@ import {
   setPendingCheckout,
   clearPendingCheckout,
   resolveResumeAction,
+  isReactivation,
 } from '../../lib/pending-checkout'
+import { cancelOutcome } from '../../lib/first-charge'
 import { isTrialEligible } from '../../lib/trial-eligibility'
 import { choosePlanPath } from '../../lib/trial-checkout'
 import {
@@ -59,6 +70,7 @@ export function useBillingActions(data: BillingData) {
     sub,
     setUpgradeOpen,
     setUpgradePlan,
+    setUpgradeCycle,
     setPortalLoading,
     setCancelStep,
     setCancelConfirm,
@@ -72,6 +84,8 @@ export function useBillingActions(data: BillingData) {
     setConvertLoading,
     setPendingCheckoutState,
     setDowngradeTarget,
+    setCancellingDowngrade,
+    meta,
     invoiceSendEmail,
     invoiceEmail,
     setSavingInvoicePrefs,
@@ -81,6 +95,9 @@ export function useBillingActions(data: BillingData) {
     hasUsedTrial,
     targetCycleTotalLabel,
     trialDateLabel,
+    billedByApple,
+    purchase,
+    cycleSwitch,
   } = data
 
   const {
@@ -94,8 +111,33 @@ export function useBillingActions(data: BillingData) {
     handlePayNow,
   } = usePayNowFlow(data)
 
-function openUpgrade(plan: string) {
+  /** False, with the plain line, when the web may not sell to this account right now. */
+  function mayBuy(): boolean {
+    const line = purchaseGateLine(purchase)
+    if (line === null) return true
+    showToast({ icon: 'info', title: 'Not possible right now', description: line })
+    return false
+  }
+
+  /**
+   * An unfinished checkout that goes on as a reactivation: the cancelled plan is bought again, or it
+   * still has paid time and the server sells the other cycle or a lower plan only once it is back.
+   */
+  function resumeReactivates(pending: PendingCheckout): boolean {
+    if (sub?.status !== 'cancelling' || pending.kind !== 'plan') return false
+    return isReactivation(pending) || mustReactivateFirst(sub, pending.plan, pending.cycle)
+  }
+
+  /** Whether "Continue" on an unfinished checkout can work: a reactivation is no first purchase. */
+  function canResumeCheckout(pending: PendingCheckout): boolean {
+    return resumeReactivates(pending) ? !billedByApple : purchase === 'open'
+  }
+
+  /** `cycle`: the one the person already picked; the dialog starts on yearly without it. */
+  function openUpgrade(plan: string, cycle: 'monthly' | 'yearly' | null = null) {
+    if (!mayBuy()) return
     setUpgradePlan(plan)
+    setUpgradeCycle(cycle)
     setUpgradeOpen(true)
   }
 
@@ -104,6 +146,34 @@ function openUpgrade(plan: string) {
   // is a real plan change (the /cancel path to free is reached elsewhere).
   function openDowngrade(plan: string) {
     setDowngradeTarget(plan)
+  }
+
+  /** A payment is being processed or its page is still open, so this has to wait: the server's sentence, and nothing went wrong. */
+  function showedPaymentPending(err: unknown): boolean {
+    if (!(err instanceof ApiError) || err.code !== 'payment_pending') return false
+    showToast({ icon: 'clock', title: 'A payment is not finished yet', description: err.message })
+    return true
+  }
+
+  /** Take a waiting lower plan back; nothing is charged. */
+  async function handleKeepPlan() {
+    setCancellingDowngrade(true)
+    try {
+      await cancelDowngrade()
+      showToast({ icon: 'check', title: `Staying on ${meta.label}` })
+      window.dispatchEvent(new Event('beebeeb:plan-changed'))
+      await loadData()
+    } catch (err) {
+      if (showedPaymentPending(err)) return
+      showToast({
+        icon: 'x',
+        title: 'Could not keep your plan',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        danger: true,
+      })
+    } finally {
+      setCancellingDowngrade(false)
+    }
   }
 
   // Comparison-table "Upgrade" entry point for a Free-plan user (task 1064,
@@ -133,19 +203,28 @@ function openUpgrade(plan: string) {
   }
 
   async function handleCancelSubscription() {
+    // What was cancelled, before the reload below changes it.
+    const outcome = cancelOutcome(sub)
+    const wasTrial = outcome === 'trial'
+    const paidUntil = sub?.current_period_end ?? null
     setCancelLoading(true)
     setCancelConfirm(false)
     try {
       await cancelSubscription()
       showToast({
         icon: 'check',
-        title: 'Plan cancelled',
-        description: 'Your plan remains active until the end of the billing period.',
+        title: wasTrial ? 'Trial cancelled' : 'Plan cancelled',
+        description: wasTrial
+          ? 'Nothing will be charged. Uploads and new shares are paused; you can still view and download.'
+          : outcome !== 'at_period_end'
+            ? 'Your plan has ended. You can still view and download your files.'
+            : `Your plan stays active until ${paidUntil ? formatDate(paidUntil) : 'the end of the period you paid for'}.`,
       })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
       await loadData()
     } catch (err) {
+      if (showedPaymentPending(err)) return
       showToast({
         icon: 'x',
         // Task 1757: a trial without a card has no subscription (409 no_subscription_to_cancel):
@@ -217,27 +296,42 @@ function openUpgrade(plan: string) {
     setReactivateLoading(true)
     try {
       const result = await reactivateSubscription()
-      if (result.action === 'checkout' && result.url) {
+      if (result.requires_payment) {
         // task 0957 (spec §3.3 item 1, "on EVERY path"): reactivate's fresh-
         // payment fallback redirected to a hosted checkout with NO persisted
         // intent at all — the ONE plan/cycle-affecting checkout redirect in
         // this file that skipped it. Same pattern as every other checkout
         // call site: snapshot pre-state + target before leaving the page.
-        setPendingCheckout('plan', effectivePlan, sub?.billing_cycle ?? 'monthly', makePreState(sub), result.payment_id)
+        // The row's plan, not `effectivePlan`: that reads 'free' once the paid period has elapsed.
+        setPendingCheckout(
+          'plan',
+          sub?.plan ?? effectivePlan,
+          sub?.billing_cycle ?? 'monthly',
+          makePreState(sub),
+          result.payment_id,
+        )
         window.location.href = result.url
         return
       }
+      // A retry from the watchdog banner can leave an earlier checkout intent behind.
+      clearPendingCheckout()
+      setPendingCheckoutState(null)
       showToast({ icon: 'check', title: 'Plan reactivated' })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       refreshPlanDetails()
       await loadData()
     } catch (err) {
+      // 404: no cancelled plan is running any more, because it ended or was reactivated elsewhere.
+      const changed = err instanceof ApiError && err.status === 404
       showToast({
         icon: 'x',
         title: 'Could not reactivate plan',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: changed
+          ? 'Your plan has changed since this page was loaded. The page now shows its current state.'
+          : err instanceof Error ? err.message : 'Please try again.',
         danger: true,
       })
+      if (changed) await loadData()
     } finally {
       setReactivateLoading(false)
     }
@@ -285,6 +379,8 @@ function openUpgrade(plan: string) {
   const {
     handlePreviewStorageAddon,
     handleConfirmStorageAddon,
+    handleKeepStorage,
+    keepingStorage,
     handleStorageAddonInstantPay,
   } = useStorageAddons(data)
 
@@ -319,6 +415,8 @@ function openUpgrade(plan: string) {
 
   async function handleSwitchBillingCycle(cycle: 'monthly' | 'yearly') {
     setCycleSwitchLoading(true)
+    // Going back to the cycle that still runs takes the planned switch away.
+    const takesBack = cycleSwitch !== null && cycleSwitch.to !== cycle
     try {
       const result = await switchBillingCycle(cycle)
       setCycleSwitchConfirm(null)
@@ -331,11 +429,17 @@ function openUpgrade(plan: string) {
       const newPriceLabel = targetCycleTotalLabel(cycle)
       showToast({
         icon: 'check',
-        title: cycle === 'yearly' ? 'Switched to annual billing' : 'Switched to monthly billing',
-        description: isTrialing(sub?.status)
+        title: takesBack
+          ? `You keep ${cycle === 'yearly' ? 'annual' : 'monthly'} billing`
+          : cycle === 'yearly' ? 'Switched to annual billing' : 'Switched to monthly billing',
+        description: takesBack
+          ? 'The planned switch is cancelled. Nothing is charged for this.'
+          : switchesDuringTrial(sub)
           ? trialCycleSwitchToastFor(sub, cycle, trialDateLabel(trialEnd), newPriceLabel)
           : result.annual_billing_start
-            ? `Your annual billing starts on ${formatDate(result.annual_billing_start)}.`
+            ? cycle === 'yearly'
+              ? `Your annual billing starts on ${formatDate(result.annual_billing_start)}.`
+              : `Your monthly billing starts on ${formatDate(result.annual_billing_start)}. Your paid year stays active until then.`
             : 'The change takes effect at the start of your next billing period.',
       })
       refreshPlanDetails()
@@ -353,6 +457,7 @@ function openUpgrade(plan: string) {
         showToast({ icon: 'info', title: 'Subscription reset', description: resetMessage })
         return
       }
+      if (showedPaymentPending(e)) return
       // Task 1604 — a trial cancelled before its first charge (server #128)
       // answers 409 `trial_cancelled`, never the bare "not found" it used to.
       // Same copy as the pre-emptive UI gate (case c), in case of a race
@@ -380,10 +485,20 @@ function openUpgrade(plan: string) {
    *   and re-persist the intent exactly like `startPlanCheckout` does, so
    *   the reconcile-on-load still has a `pre` baseline after the new
    *   redirect.
-   * - the saved plan MATCHES the current plan → this genuinely is an
+   *   Also for the same plan when it was not active then (a trial): that was a purchase.
+   * - the saved plan MATCHES the current, active plan → this genuinely is an
    *   in-place cycle switch; `handleSwitchBillingCycle` is correct as-is.
    */
   async function handleResumeCheckout(pending: PendingCheckout) {
+    if (!canResumeCheckout(pending) && !mayBuy()) return
+    // An unpaid reactivation resumes as a reactivation, not as a switch to the cycle it already has.
+    // Once the cancelled plan has ended it is bought again below.
+    if (resumeReactivates(pending)) {
+      setResumeCheckoutLoading(true)
+      await handleReactivate()
+      setResumeCheckoutLoading(false)
+      return
+    }
     const action = resolveResumeAction(pending, effectivePlan)
     if (action.kind === 'trial') {
       // Task 1037 — an abandoned trial-mandate checkout resumes on the chooser.
@@ -446,6 +561,24 @@ function openUpgrade(plan: string) {
         setResumeCheckoutLoading(false)
         return
       }
+      // Cancelled since this page was loaded: after the reload it shows Reactivate.
+      if (isReactivateFirstError(err)) {
+        clearPendingCheckout()
+        setPendingCheckoutState(null)
+        showToast({ icon: 'info', title: 'Reactivate your plan first', description: reactivateFirstMessage(err) })
+        await loadData()
+        setResumeCheckoutLoading(false)
+        return
+      }
+      // The open amount comes first, and this page is where it is paid: nothing left to resume.
+      if (isPaymentOverdueError(err)) {
+        clearPendingCheckout()
+        setPendingCheckoutState(null)
+        showToast({ icon: 'info', title: 'A payment is still open', description: paymentOverdueMessage(err) })
+        await loadData()
+        setResumeCheckoutLoading(false)
+        return
+      }
       showToast({
         icon: 'x',
         title: 'Could not resume checkout',
@@ -467,6 +600,7 @@ function openUpgrade(plan: string) {
    * `setTrialUsed` stays for the chooser's `trial_already_used` bounce.
    */
   function handleStartTrial(plan: string, billingCycle: 'monthly' | 'yearly' = 'monthly') {
+    if (!mayBuy()) return
     navigate(choosePlanPath({ plan, cycle: billingCycle }, { fromBilling: true }))
   }
 
@@ -478,6 +612,7 @@ function openUpgrade(plan: string) {
    * already-converted trial → billing management (this page, refreshed).
    */
   async function handleConvertTrial() {
+    if (!mayBuy()) return
     setConvertLoading(true)
     try {
       const res = await convertTrial()
@@ -521,6 +656,7 @@ function openUpgrade(plan: string) {
           title: 'Your trial has ended',
           description: 'Choose a plan to keep your extra storage.',
         })
+        setView('change')
         await loadData()
         setConvertLoading(false)
         return
@@ -551,6 +687,7 @@ function openUpgrade(plan: string) {
   return {
     openUpgrade,
     openDowngrade,
+    handleKeepPlan,
     handleUpgradeOrTrial,
     handleCancelSubscription,
     pauseSupported,
@@ -575,11 +712,15 @@ function openUpgrade(plan: string) {
     setConfirmOverdueIntent,
     handlePreviewStorageAddon,
     handleConfirmStorageAddon,
+    handleKeepStorage,
+    keepingStorage,
     handleStorageAddonInstantPay,
     handleExportTransactions,
     handleSaveInvoicePrefs,
     handleSwitchBillingCycle,
     handleResumeCheckout,
+    canResumeCheckout,
+    resumeReactivates,
     handleStartTrial,
     handleConvertTrial,
     payNowState,

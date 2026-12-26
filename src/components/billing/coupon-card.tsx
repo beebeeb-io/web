@@ -38,7 +38,7 @@ export function CouponCard() {
     const copy = claimedCopy(claimed)
     return (
       <div data-testid="coupon-card-claimed" className="border border-line rounded-xl bg-paper px-5 py-4 flex items-start gap-3">
-        <Icon name="check" size={16} className="text-green shrink-0 mt-[2px]" />
+        <Icon name="check" size={16} className="text-green-text shrink-0 mt-[2px]" />
         <div>
           <div className="text-[13.5px] font-semibold text-ink">{copy.title}</div>
           <p className="text-[12.5px] text-ink-2 leading-relaxed mt-0.5">{copy.body}</p>
@@ -81,7 +81,7 @@ export function CouponCard() {
         </div>
         {refusal && (
           <div data-testid="coupon-card-refusal" className="mt-3 text-[12.5px]">
-            <div className="font-semibold text-red">{refusal.title}</div>
+            <div className="font-semibold text-red-text">{refusal.title}</div>
             <p className="text-ink-2 leading-relaxed mt-0.5">{refusal.body}</p>
           </div>
         )}

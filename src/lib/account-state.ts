@@ -26,6 +26,11 @@ export const CHOOSE_PLAN_PATH = '/choose-plan'
 /** Where the lapsed CTA goes: normal paid checkout (the trial is used up). */
 export const PAID_CHECKOUT_PATH = '/billing?view=change'
 
+/** The same page with the plan that was already chosen, to pay for it now instead of trying it. */
+export function payNowPath(plan: string, cycle: 'monthly' | 'yearly'): string {
+  return `${PAID_CHECKOUT_PATH}&plan=${encodeURIComponent(plan)}&cycle=${cycle}&pay=1`
+}
+
 /**
  * The account state for a (possibly missing) subscription. A field absent on
  * an older server, a subscription that failed to load, or an unknown value all
@@ -177,11 +182,12 @@ export function formatDeletionDate(iso: string | null | undefined): string | nul
 }
 
 /** What ended, for a `lapsed` account (task 1814). Absent means a trial: the only lapse older servers had. */
-export type LapseKind = 'gift' | 'trial' | null | undefined
+export type LapseKind = 'gift' | 'trial' | 'plan' | null | undefined
 
-/** The headline of a lapsed account: a free coupon period was never a trial. */
+/** The headline of a lapsed account: a free coupon period or a paid plan was never a trial. */
 export function lapsedHeading(kind: LapseKind): string {
-  return kind === 'gift' ? 'Your free period has ended' : 'Your trial has ended'
+  if (kind === 'gift') return 'Your free period has ended'
+  return kind === 'plan' ? 'Your plan has ended' : 'Your trial has ended'
 }
 
 /** The non-dismissable banner copy for a `lapsed` account. */
@@ -255,7 +261,13 @@ export function accountStateFromError(err: unknown): Exclude<AccountState, 'ok'>
  */
 export function uploadRefusalNotice(
   err: unknown,
-  opts: { noCardTrial?: boolean } = {},
+  opts: {
+    noCardTrial?: boolean
+    /** Subscribed during the trial: the first charge comes by itself, so "pay now" is never said. */
+    subscribed?: boolean
+    /** The day of that first charge, ready to show. */
+    firstChargeLabel?: string | null
+  } = {},
 ): UploadBlockedNotice | null {
   if (!err || typeof err !== 'object') return null
   const code = (err as { code?: unknown }).code
@@ -276,12 +288,18 @@ export function uploadRefusalNotice(
       const limit = typeof details.limit_bytes === 'number' ? details.limit_bytes : null
       const noCard = opts.noCardTrial === true || details.no_card_trial === true
       const rawMessage = (err as { message?: unknown }).message
-      const description =
-        typeof rawMessage === 'string' && rawMessage.length > 0 && rawMessage.length <= 200
-          ? rawMessage
-          : noCard
-            ? "You've reached your trial storage cap. Subscribe to unlock your full plan storage."
-            : "You've reached the 25 GB trial storage cap. Pay now to unlock your full plan storage."
+      const sentence = typeof rawMessage === 'string' && rawMessage.length > 0 && rawMessage.length <= 200 ? rawMessage : null
+      // An older server says "Pay now" to somebody who already subscribed too: that one sentence is replaced.
+      const fits = sentence !== null && !(opts.subscribed && /pay now/i.test(sentence))
+      const description = fits
+        ? sentence
+        : opts.subscribed
+        ? `Your trial holds up to ${formatSize(limit ?? 25_000_000_000)}. Your full storage starts with your first payment${
+            opts.firstChargeLabel ? ` on ${opts.firstChargeLabel}` : ''
+          }.`
+        : noCard
+          ? "You've reached your trial storage cap. Subscribe to unlock your full plan storage."
+          : "You've reached the 25 GB trial storage cap. Pay now to unlock your full plan storage."
       return {
         title: limit !== null ? `${formatSize(limit)} trial cap reached` : 'Trial cap reached',
         description,
@@ -305,7 +323,7 @@ export function trialEndedUploadNotice(status: TrialEndedStatus | null): UploadB
       ? `${status.trimGuidance} Uploads resume once you are within your ${
           status.allowanceBytes !== null ? formatSize(status.allowanceBytes) : 'allowance'
         } or subscribe.`
-      : 'Uploads are paused until you free up space (the trash counts) or subscribe. Your files are still here to download.',
+      : 'Uploads are paused until you free up space (Trash counts) or subscribe. Your files are still here to download.',
     href: PAID_CHECKOUT_PATH,
   }
 }

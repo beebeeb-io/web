@@ -18,6 +18,10 @@ import type { CryptoWorker } from '../../workers/crypto.worker'
 const MEMORY_THRESHOLD_BYTES = 256 * 1024 * 1024
 /** Check memory every N completed ops (cheap: a single Comlink round-trip). */
 const MEM_CHECK_INTERVAL = 16
+/** How long a new worker may take to load; long enough for a slow connection. */
+const WORKER_START_LIMIT_MS = 60_000
+/** How long a password step waits for its own worker before it uses the shared one. */
+const OWN_WORKER_START_MS = 10_000
 
 let currentWorker: Worker | null = null
 let workerProxy: Comlink.Remote<CryptoWorker> | null = null
@@ -32,13 +36,37 @@ let restartPromise: Promise<void> | null = null
 let opsSinceMemCheck = 0
 let idleNotifier: (() => void) | null = null
 
-function spawnWorker(): { worker: Worker; proxy: Comlink.Remote<CryptoWorker> } {
+/**
+ * A worker with WASM ready. Fails when its script or the WASM does not load:
+ * a script that never ran answers nothing, so only the worker's own error event
+ * or the time limit tells. The next call then starts a new one.
+ */
+async function startWorker(limitMs = WORKER_START_LIMIT_MS): Promise<{ worker: Worker; proxy: Comlink.Remote<CryptoWorker> }> {
   const worker = new Worker(
     new URL('../../workers/crypto.worker.ts', import.meta.url),
     { type: 'module' },
   )
-  const proxy = Comlink.wrap<CryptoWorker>(worker)
-  return { worker, proxy }
+  let limit: ReturnType<typeof setTimeout> | undefined
+  try {
+    const proxy = Comlink.wrap<CryptoWorker>(worker)
+    await Promise.race([
+      proxy.init(),
+      new Promise<never>((_, reject) => {
+        const fail = () => reject(new Error('Encryption could not be loaded. Check your connection and reload the page.'))
+        worker.onerror = fail
+        worker.onmessageerror = fail
+        limit = setTimeout(fail, limitMs)
+      }),
+    ])
+    return { worker, proxy }
+  } catch (err) {
+    worker.terminate()
+    throw err
+  } finally {
+    clearTimeout(limit)
+    worker.onerror = null
+    worker.onmessageerror = null
+  }
 }
 
 /** Spawn the crypto worker and initialize WASM inside it (singleton). */
@@ -47,8 +75,7 @@ export async function initCrypto(): Promise<void> {
   if (initPromise) return initPromise
 
   initPromise = (async () => {
-    const { worker, proxy } = spawnWorker()
-    await proxy.init()
+    const { worker, proxy } = await startWorker()
     currentWorker = worker
     workerProxy = proxy
   })()
@@ -117,6 +144,33 @@ export async function withProxy<T>(
       // Fire and forget — restart runs in its own async context.
       void maybeRestart()
     }
+  }
+}
+
+/**
+ * Run an op that stretches a password or the 12 words (Argon2id) in a worker of
+ * its own, which stops right after. The stretch needs 256 MiB for a moment and WASM memory
+ * never shrinks: in the shared worker it stayed for the life of the page (the
+ * search index lives there, so that worker cannot be recycled), and a phone
+ * closes the page that holds the most. Only for ops that carry their whole
+ * state in their arguments and result.
+ *
+ * If a second worker cannot start, the op runs in the shared one, as before.
+ */
+export async function withPasswordStep<T>(
+  fn: (proxy: Comlink.Remote<CryptoWorker>) => Promise<T>,
+): Promise<T> {
+  let own: Awaited<ReturnType<typeof startWorker>>
+  try {
+    own = await startWorker(OWN_WORKER_START_MS)
+  } catch (err) {
+    console.warn('[crypto] no separate worker for the password step', err)
+    return withProxy(fn)
+  }
+  try {
+    return await fn(own.proxy)
+  } finally {
+    own.worker.terminate()
   }
 }
 
@@ -199,8 +253,7 @@ async function maybeRestart(): Promise<void> {
       } catch (err) {
         console.warn('[crypto] worker.terminate() failed', err)
       }
-      const { worker, proxy } = spawnWorker()
-      await proxy.init()
+      const { worker, proxy } = await startWorker()
       currentWorker = worker
       workerProxy = proxy
       // Best-effort observability — useful when watching the manual test.

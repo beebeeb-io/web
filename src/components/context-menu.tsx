@@ -20,12 +20,12 @@ const MENU_ITEMS: ContextMenuItem[] = [
   { id: 'open', label: 'Open', icon: 'file', shortcut: 'Enter' },
   { id: 'share', label: 'Share', icon: 'share', shortcut: 'S' },
   { id: 'manage-shares', label: 'Manage shares', icon: 'link' },
-  { id: 'move', label: 'Move to...', icon: 'folder', shortcut: 'M', dividerAfter: true },
+  { id: 'move', label: 'Move…', icon: 'folder', shortcut: 'M', dividerAfter: true },
   { id: 'star', label: 'Star', icon: 'star', shortcut: 'F' },
   { id: 'rename', label: 'Rename', icon: 'file', shortcut: 'F2' },
   { id: 'download', label: 'Download', icon: 'download', shortcut: 'D', dividerAfter: true },
-  { id: 'versions', label: 'See versions', icon: 'clock', shortcut: 'H' },
-  { id: 'trash', label: 'Move to trash', icon: 'trash', danger: true, shortcut: 'Del' },
+  { id: 'versions', label: 'Version history', icon: 'clock', shortcut: 'H' },
+  { id: 'trash', label: 'Move to Trash', icon: 'trash', danger: true, shortcut: 'Del' },
 ]
 
 interface ContextMenuProps {
@@ -42,7 +42,7 @@ interface ContextMenuProps {
   isPinned?: boolean
   /** Show "Version history" — only true for non-folder files with version_number > 1 */
   hasVersions?: boolean
-  /** LD-0113: the server-flagged Backups root — no Move, Rename, Move to trash or sharing. */
+  /** LD-0113: the server-flagged Backups root — no Move, Rename, Move to Trash or sharing. */
   isProtected?: boolean
   /** LD-0113: an item under the Backups root — read-only: no Move or Rename, and a folder can't be shared. */
   inBackups?: boolean
@@ -208,7 +208,7 @@ export function ContextMenu({
                 disabled
                   ? 'text-ink-4 cursor-not-allowed'
                   : item.danger
-                    ? 'text-red hover:bg-red/5 focus-visible:bg-red/5'
+                    ? 'text-red-text hover:bg-red/5 focus-visible:bg-red/5'
                     : 'text-ink hover:bg-paper-2'
               }`}
               onClick={() => {
@@ -220,7 +220,7 @@ export function ContextMenu({
               <Icon
                 name={item.icon}
                 size={13}
-                className={disabled ? 'text-ink-4' : item.danger ? 'text-red' : 'text-ink-3'}
+                className={disabled ? 'text-ink-4' : item.danger ? 'text-red-text' : 'text-ink-3'}
               />
               <span className="flex-1">{item.label}</span>
               {item.shortcut && (
@@ -248,7 +248,7 @@ export function ContextMenu({
             }}
           >
             <Icon name="pin" size={13} className={isPinned ? 'text-amber-deep' : 'text-ink-3'} />
-            <span className="flex-1">{isPinned ? 'Unpin from Quick access' : 'Pin to Quick access'}</span>
+            <span className="flex-1">{isPinned ? 'Unpin from sidebar' : 'Pin to sidebar'}</span>
             <kbd className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-ink-4 bg-paper-2 border border-line rounded">
               P
             </kbd>

@@ -17,6 +17,7 @@ import type { ReactNode } from 'react'
 import { SyncClient, type ConnectionStatus } from './sync-client'
 import type { SyncNode } from './api'
 import { useAuth } from './auth-context'
+import { useKeys } from './key-context'
 
 interface SyncContextValue {
   /** Connection state — `connected` once SSE handshake succeeds. */
@@ -60,6 +61,11 @@ const SyncContext = createContext<SyncContextValue | null>(null)
 
 export function SyncProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
+  const { isUnlocked } = useKeys()
+  // The list is the whole account, and nothing can read it without the key: it
+  // loads for an open vault only, never behind the sign-in or the 12 words. By
+  // account id, not by the user object: that one is new after every refresh.
+  const openVaultOf = isUnlocked ? (user?.user_id ?? null) : null
   const clientRef = useRef<SyncClient | null>(null)
   const [treeVersion, setTreeVersion] = useState(0)
   const [status, setStatus] = useState<ConnectionStatus>('idle')
@@ -69,8 +75,8 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<Error | null>(null)
 
   useEffect(() => {
-    if (!user) {
-      // Logged out — tear down any active client.
+    if (!openVaultOf) {
+      // Signed out or locked — tear down any active client.
       clientRef.current?.stop()
       clientRef.current = null
       setStatus('idle')
@@ -124,7 +130,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       client.stop()
       clientRef.current = null
     }
-  }, [user])
+  }, [openVaultOf])
 
   const children_ = useCallback(
     (parentId: string | null | undefined): SyncNode[] => {

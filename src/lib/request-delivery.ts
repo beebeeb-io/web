@@ -2,10 +2,11 @@
  * Sends a list of files to a file request, one by one, and counts what happened
  * to each of them in the loop itself.
  *
- * The upload route makes a new file on every call, so sending a file again after
- * its answer got lost can leave the recipient with two copies. The public
- * counters of the request settle that: they are read after a lost answer and
- * compared with what they were before that file was sent.
+ * Every file carries an id of its own, the same on every try. When its answer
+ * gets lost, the public counters of the request say whether it can have arrived;
+ * only the server's answer about that id says that it did. A server that does
+ * not know these ids never confirms one, so the file is then not called
+ * delivered, and not sent again by itself either: it could be a second copy.
  */
 import { ApiError } from './api'
 import { secondsFrom } from './server-busy-retry'
@@ -21,25 +22,33 @@ export interface RequestLimits {
   max_total_bytes: number | null
 }
 
+/** An attempt whose answer never came. */
+export interface OpenAttempt {
+  /** What the counters were when it had not arrived yet. */
+  before: RequestCounts
+  /** The upload's metadata without its chunks: asks whether the file with this id arrived. */
+  question: FormData
+}
+
 export interface DeliveryTask {
+  /** A UUIDv4 made once for this file; it becomes the file's id on the server. */
   id: string
   file: File
-  /** The counters before an earlier attempt whose answer never came. */
-  before?: RequestCounts
+  open?: OpenAttempt
 }
 
 export type DeliveryState =
-  | { status: 'encrypting' | 'uploading'; progress: number }
+  | { status: 'encrypting' | 'uploading'; progress: number; /** For the rate limit to pass. */ waiting?: boolean }
   | { status: 'done' }
-  /** `before` is set while the file can still turn out to have arrived. */
-  | { status: 'error'; error: string; before?: RequestCounts }
-  /** Cannot be told from the counters; never sent again by itself. */
+  /** `open` is set while the file can still turn out to have arrived. */
+  | { status: 'error'; error: string; open?: OpenAttempt }
+  /** It may have arrived and the server does not confirm it; never sent again by itself. */
   | { status: 'unsure'; error: string }
 
 export interface DeliveryPorts {
-  /** Encrypt and seal one file; `onProgress` runs from 0 to 1. */
-  prepare: (file: File, onProgress: (fraction: number) => void) => Promise<FormData>
-  send: (form: FormData) => Promise<RequestCounts>
+  /** Encrypt and seal one file under its id, `metadata` first; `onProgress` runs from 0 to 1. */
+  prepare: (id: string, file: File, onProgress: (fraction: number) => void) => Promise<FormData>
+  send: (form: FormData) => Promise<RequestCounts & { file_id?: string }>
   counts: () => Promise<RequestCounts>
   wait: (ms: number) => Promise<void>
 }
@@ -90,18 +99,14 @@ const RATE_WAITS_MAX = 5
 /** Waits between a lost answer and each look at the counters. */
 export const SETTLE_WAITS_MS: readonly number[] = [1000, 3000]
 
-/** Whether a file of `size` bytes is part of what the request received since `before`. */
-export function arrivedSince(
-  before: RequestCounts,
-  after: RequestCounts,
-  size: number,
-): 'arrived' | 'missing' | 'unsure' {
+/** Whether a file of `size` bytes can be part of what the request received since `before`. */
+export function canHaveArrived(before: RequestCounts, after: RequestCounts, size: number): boolean {
   const files = after.files_received - before.files_received
   const bytes = after.total_bytes_received - before.total_bytes_received
-  if (files <= 0) return 'missing'
-  if (files === 1) return bytes === size ? 'arrived' : 'missing'
+  if (files <= 0) return false
+  if (files === 1) return bytes === size
   // Somebody else sent files too. The others hold at least one byte each.
-  return bytes - size >= files - 1 ? 'unsure' : 'missing'
+  return bytes - size >= files - 1
 }
 
 function limitReason(counts: RequestCounts, limits: RequestLimits, size: number): string | null {
@@ -156,7 +161,6 @@ export async function deliverFiles(args: {
   onState: (id: string, state: DeliveryState) => void
 }): Promise<DeliveryOutcome> {
   const { limits, ports } = args
-  const readCounts = () => patiently(ports.counts, ports.wait)
 
   /** How each file ended; the last word counts. */
   const settled = new Map<string, DeliveryState>()
@@ -165,39 +169,76 @@ export async function deliverFiles(args: {
     args.onState(id, state)
   }
 
+  /** The file being worked on, so that a wait for the rate limit shows on it. */
+  let current = { id: args.tasks[0]?.id, progress: 0 }
+  const waitOut = async (ms: number) => {
+    const { id, progress } = current
+    const show = id !== undefined && !settled.has(id)
+    if (show) args.onState(id, { status: 'uploading', progress, waiting: true })
+    await ports.wait(ms)
+    if (show) args.onState(id, { status: 'uploading', progress })
+  }
+  const readCounts = () => patiently(ports.counts, waitOut)
+
   /** Files whose answer never came. One can still land after it was judged missing, so it stays open. */
-  const open = new Map<string, { size: number; before: RequestCounts }>()
-  for (const { id, file, before } of args.tasks) if (before) open.set(id, { size: file.size, before })
+  const open = new Map<string, OpenAttempt & { size: number }>()
+  for (const { id, file, open: attempt } of args.tasks) if (attempt) open.set(id, { ...attempt, size: file.size })
 
   let known: RequestCounts | null = null
+  /** Set once the server has shown that it keeps the ids: its "no" then means that nothing arrived. */
+  let keepsIds = false
   /** Set once nothing more can get through; the rest is not tried. */
   let halted: string | null = null
 
-  /** Take in new counters, and see which open files they show. */
-  const look = (now: RequestCounts) => {
-    known = now
-    const seen = [...open].map(([id, q]) => ({ id, size: q.size, verdict: arrivedSince(q.before, now, q.size) }))
-    for (const { id, size, verdict } of seen) {
-      if (verdict === 'missing') {
-        // What came in so far is not this file; only what comes next can be.
-        open.set(id, { size, before: now })
-        continue
-      }
-      // Two open files of one size cannot be told apart.
-      const alone = !seen.some((o) => o.id !== id && o.size === size && o.verdict !== 'missing')
-      open.delete(id)
-      settle(id, verdict === 'arrived' && alone
-        ? { status: 'done' }
-        : { status: 'unsure', error: DELIVERY_TEXT.unsure })
+  /** Whether the file with this id arrived; `error` when the server gave no answer to that. */
+  const ask = async (question: FormData): Promise<{ arrived: boolean; error?: unknown }> => {
+    try {
+      await patiently(() => ports.send(question), waitOut)
+      keepsIds = true
+      return { arrived: true }
+    } catch (error) {
+      return isRefusal(error) && error.status !== 429 ? { arrived: false } : { arrived: false, error }
     }
   }
 
-  const finish = (): DeliveryOutcome => {
-    for (const [id, { before }] of open) {
+  /** Take in new counters, and ask about the open files they can hold. Returns why one got no answer. */
+  const look = async (now: RequestCounts): Promise<unknown> => {
+    known = now
+    const answers: { id: string; attempt: OpenAttempt & { size: number }; arrived: boolean; error?: unknown }[] = []
+    for (const [id, attempt] of [...open]) {
+      if (canHaveArrived(attempt.before, now, attempt.size)) answers.push({ id, attempt, ...(await ask(attempt.question)) })
+      // What came in so far is not this file; only what comes next can be.
+      else open.set(id, { ...attempt, before: now })
+    }
+    let unanswered: unknown = null
+    for (const { id, attempt, arrived, error } of answers) {
+      if (error !== undefined) {
+        unanswered ??= error
+        settle(id, { status: 'error', error: DELIVERY_TEXT.unconfirmed })
+      } else if (arrived) {
+        open.delete(id)
+        settle(id, { status: 'done' })
+      } else if (keepsIds) {
+        open.set(id, { ...attempt, before: now })
+      } else {
+        open.delete(id)
+        settle(id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
+      }
+    }
+    return unanswered
+  }
+
+  const finish = async (): Promise<DeliveryOutcome> => {
+    for (const [id, { before, question }] of [...open]) {
       const state = settled.get(id)
-      // A closed request never shows its counters again, so the question cannot be answered later.
-      if (halted === DELIVERY_TEXT.closed) settle(id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
-      else if (state?.status === 'error') settle(id, { ...state, before })
+      if (halted === DELIVERY_TEXT.closed) {
+        // A closed request shows no counters any more; it can still answer for this file.
+        const { arrived, error } = await ask(question)
+        if (arrived) settle(id, { status: 'done' })
+        else if (error !== undefined) settle(id, { status: 'error', error: DELIVERY_TEXT.unconfirmed, open: { before, question } })
+        else if (keepsIds) settle(id, { status: 'error', error: DELIVERY_TEXT.closed })
+        else settle(id, { status: 'unsure', error: DELIVERY_TEXT.unsure })
+      } else if (state?.status === 'error') settle(id, { ...state, open: { before, question } })
     }
     const outcome: DeliveryOutcome = { delivered: 0, failed: 0, retryable: 0, unsure: 0, counts: known }
     for (const state of settled.values()) {
@@ -213,7 +254,7 @@ export async function deliverFiles(args: {
 
   // Open questions of an earlier run come first: sending anything else moves the counters.
   try {
-    look(await readCounts())
+    await look(await readCounts())
   } catch (err) {
     halted = unreachableReason(err)
     for (const { id } of args.tasks) {
@@ -225,7 +266,7 @@ export async function deliverFiles(args: {
   // One at a time: bounds memory, respects the public rate limit, and keeps the
   // counters readable after a lost answer.
   for (const { id, file } of args.tasks) {
-    // Answered by a look at the counters.
+    // Answered, or left open, by a look at the counters.
     if (settled.has(id)) continue
     if (halted) {
       settle(id, { status: 'error', error: halted })
@@ -239,10 +280,11 @@ export async function deliverFiles(args: {
       continue
     }
 
+    current = { id, progress: 0 }
     args.onState(id, { status: 'encrypting', progress: 0 })
     let form: FormData
     try {
-      form = await ports.prepare(file, (fraction) =>
+      form = await ports.prepare(id, file, (fraction) =>
         args.onState(id, { status: 'encrypting', progress: Math.round(fraction * 60) }),
       )
     } catch (err) {
@@ -250,22 +292,24 @@ export async function deliverFiles(args: {
       continue
     }
 
+    current = { id, progress: 75 }
     args.onState(id, { status: 'uploading', progress: 75 })
     try {
-      const now = await patiently(() => ports.send(form), ports.wait)
+      const now = await patiently(() => ports.send(form), waitOut)
+      if (now.file_id === id) keepsIds = true
       open.delete(id)
       settle(id, { status: 'done' })
       // This file is in the new counters; what else is new may be an open one.
       for (const [other, q] of open) {
         open.set(other, {
-          size: q.size,
+          ...q,
           before: {
             files_received: q.before.files_received + 1,
             total_bytes_received: q.before.total_bytes_received + file.size,
           },
         })
       }
-      look(now)
+      await look(now)
       continue
     } catch (err) {
       if (isRefusal(err)) {
@@ -273,7 +317,7 @@ export async function deliverFiles(args: {
         let error = refusalReason(err.status)
         if (err.status === 400) {
           try {
-            look(await readCounts())
+            await look(await readCounts())
             error = limitReason(known!, limits, file.size) ?? error
           } catch (e) {
             if (e instanceof ApiError && e.status === 404) halted = error = DELIVERY_TEXT.closed
@@ -288,13 +332,14 @@ export async function deliverFiles(args: {
       }
 
       // No clear answer: the file may have arrived all the same.
-      open.set(id, { size: file.size, before: known! })
+      const question = new FormData()
+      question.append('metadata', form.get('metadata') ?? '')
+      open.set(id, { size: file.size, before: known!, question })
       let readError: unknown = null
       for (const ms of SETTLE_WAITS_MS) {
         await ports.wait(ms)
         try {
-          look(await readCounts())
-          readError = null
+          readError = await look(await readCounts())
           if (!open.has(id)) break
         } catch (e) {
           readError = e

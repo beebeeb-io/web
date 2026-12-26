@@ -50,28 +50,39 @@ export function isAccountSuspendedError(err: unknown): boolean {
 
 // ── page-load store ─────────────────────────────────────────────────────────
 
-let signedOutInactive = false
+/** Why this page load signed the login out: the account is not active, or another device ended it (`support_ended`: a support view). */
+export type SignedOutReason = 'inactive' | 'device_revoked' | 'support_ended'
+
+let signedOut: SignedOutReason | null = null
 const listeners = new Set<() => void>()
 
 function emit(): void {
   for (const l of listeners) l()
 }
 
-export function markSignedOutInactive(): void {
-  if (signedOutInactive) return
-  signedOutInactive = true
+export function markSignedOut(reason: SignedOutReason): void {
+  if (signedOut === reason) return
+  signedOut = reason
   emit()
+}
+
+export function markSignedOutInactive(): void {
+  markSignedOut('inactive')
 }
 
 /** The person acknowledged it (Sign out on the signed-in screen) or signed in again. */
 export function clearSignedOutInactive(): void {
-  if (!signedOutInactive) return
-  signedOutInactive = false
+  if (!signedOut) return
+  signedOut = null
   emit()
 }
 
 export function isSignedOutInactive(): boolean {
-  return signedOutInactive
+  return signedOut === 'inactive'
+}
+
+export function signedOutReason(): SignedOutReason | null {
+  return signedOut
 }
 
 export function subscribeSignedOutInactive(listener: () => void): () => void {
@@ -83,6 +94,10 @@ export function subscribeSignedOutInactive(listener: () => void): () => void {
 
 export function useSignedOutInactive(): boolean {
   return useSyncExternalStore(subscribeSignedOutInactive, isSignedOutInactive, isSignedOutInactive)
+}
+
+export function useSignedOutReason(): SignedOutReason | null {
+  return useSyncExternalStore(subscribeSignedOutInactive, signedOutReason, signedOutReason)
 }
 
 // ── the local sign-out ──────────────────────────────────────────────────────
@@ -108,6 +123,11 @@ export interface SignOutInactiveDeps {
  */
 export async function signOutInactiveLocally(deps: SignOutInactiveDeps): Promise<void> {
   markSignedOutInactive()
+  await signOutLocally(deps)
+}
+
+/** The cleanup itself, without a reason. The caller marks one first. */
+export async function signOutLocally(deps: SignOutInactiveDeps): Promise<void> {
   deps.clearToken()
   deps.clearSessionConfirmed()
   deps.clearAccountLocalState()

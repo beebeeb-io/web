@@ -8,29 +8,32 @@
 import { useNavigate } from 'react-router-dom'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShellFrame } from './auth-shell-frame'
+import { DEVICE_REVOKED_NOTICE, SUPPORT_ENDED_NOTICE } from '../lib/device-revoked'
 import {
   ACCOUNT_INACTIVE_NOTICE,
   ACCOUNT_INACTIVE_SUPPORT_EMAIL,
   clearSignedOutInactive,
-  useSignedOutInactive,
+  useSignedOutReason,
 } from '../lib/account-inactive'
 
 /**
  * Public pages (sign-up, sign-in, onboarding): one calm line at the top of the
  * card, after which the page works as normal. `AuthShell` draws it, so every
- * page in that card gets it without its own wiring.
+ * page in that card gets it without its own wiring. The same line says it when another device
+ * ended this login.
  */
-export function SignedOutInactiveNotice() {
-  const inactive = useSignedOutInactive()
-  if (!inactive) return null
+export function SignedOutInactiveNotice({ deviceRevokedCopy = DEVICE_REVOKED_NOTICE }: { deviceRevokedCopy?: string }) {
+  const reason = useSignedOutReason()
+  if (!reason) return null
+  const copy = { inactive: ACCOUNT_INACTIVE_NOTICE, device_revoked: deviceRevokedCopy, support_ended: SUPPORT_ENDED_NOTICE }[reason]
   return (
     <div
       role="status"
       className="mb-4 rounded-md border border-line bg-paper-2 px-3.5 py-3 flex items-start gap-2.5"
-      data-testid="account-inactive-notice"
+      data-testid={reason === 'inactive' ? 'account-inactive-notice' : 'device-revoked-notice'}
     >
       <Icon name="info" size={14} className="text-ink-3 shrink-0 mt-[2px]" />
-      <p className="text-[12.5px] text-ink-2 leading-relaxed">{ACCOUNT_INACTIVE_NOTICE}</p>
+      <p className="text-[12.5px] text-ink-2 leading-relaxed">{copy}</p>
     </div>
   )
 }

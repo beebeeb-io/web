@@ -188,7 +188,7 @@ export function shouldClearPayNowMarker(decision: PayNowReturnDecision): boolean
   return decision === 'paid' || decision === 'failed'
 }
 
-export type PayNowReturnViewKind = 'checking' | 'paid' | 'failed' | 'waiting' | 'canceled'
+export type PayNowReturnViewKind = 'checking' | 'paid' | 'refunded' | 'failed' | 'waiting' | 'canceled'
 
 export interface PayNowReturnView {
   kind: PayNowReturnViewKind
@@ -203,6 +203,8 @@ export function payNowReturnView(kind: PayNowReturnViewKind): PayNowReturnView {
   switch (kind) {
     case 'paid':
       return { kind, message: 'Payment received — your plan is active.', retry: false, refresh: false }
+    case 'refunded':
+      return { kind, message: 'This payment could not be used for a plan. It will be refunded.', retry: false, refresh: false }
     case 'failed':
       return { kind, message: "Your bank didn't confirm the payment. Nothing was charged.", retry: true, refresh: false }
     case 'waiting':

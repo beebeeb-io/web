@@ -29,6 +29,8 @@ import { useSync } from '../lib/sync-context'
 interface PinnedFolder {
   id: string
   name: string
+  /** Set for a folder somebody else shared: it opens on its own page. */
+  inviteId?: string
 }
 
 function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
@@ -46,6 +48,8 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
   // event streams don't collide.
   function handleDragOver(e: React.DragEvent) {
     if (!e.dataTransfer.types.includes('text/plain')) return
+    // Own files do not move into somebody else's folder.
+    if (folder.inviteId) return
     // A folder drag (application/beebeeb-folder) means the user wants to PIN
     // to Quick Access — let it bubble to the outer drop zone, don't treat it
     // as "move files into this folder".
@@ -66,6 +70,7 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
     if (e.dataTransfer.types.includes('application/beebeeb-folder')) return
     e.preventDefault()
     setDragOver(false)
+    if (folder.inviteId) return
     let fileIds: string[]
     try {
       fileIds = JSON.parse(e.dataTransfer.getData('text/plain')) as string[]
@@ -92,7 +97,7 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
       onDrop={handleDrop}
     >
       <Link
-        to={`/?folder=${folder.id}`}
+        to={folder.inviteId ? `/shared-folder/${folder.id}?invite=${folder.inviteId}` : `/?folder=${folder.id}`}
         {...listeners}
         className={`w-full flex items-center gap-2.5 px-2 py-[7px] rounded-md text-[13px] transition-colors ${
           isActive ? 'bg-paper-3 font-semibold text-ink' : 'text-ink-2 hover:bg-paper-3/50'
@@ -117,7 +122,7 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => { e.preventDefault(); e.stopPropagation(); onUnpin(folder.id) }}
         className="absolute right-2 top-1/2 -translate-y-1/2 opacity-0 group-hover:opacity-100 transition-opacity text-amber-deep hover:text-ink z-10"
-        title="Unpin from Quick access"
+        title="Unpin from sidebar"
       >
         <Icon name="pin" size={10} />
       </button>
@@ -125,7 +130,10 @@ function SortablePinnedFolder({ folder, isActive, onUnpin, colorDot }: {
   )
 }
 
-export function QuickAccess() {
+export function QuickAccess({ sharedFolders }: {
+  /** The folders somebody else shared with this person, with their opened names. */
+  sharedFolders: { id: string; file_id: string; decryptedName?: string }[]
+}) {
   const { pinnedFolderIds: contextPinnedIds, unpinFolders } = useDriveData()
   // Local copy for optimistic drag-to-reorder; synced from context on change.
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => contextPinnedIds.slice(0, 10))
@@ -168,6 +176,11 @@ export function QuickAccess() {
       const MAX_ATTEMPTS = 4
       const RETRY_DELAY_MS = 300
       for (const id of pinnedIds) {
+        const shared = sharedFolders.find((f) => f.file_id === id)
+        if (shared) {
+          results.push({ id, name: shared.decryptedName ?? 'Shared folder', inviteId: shared.id })
+          continue
+        }
         // Fast path: the sync tree already knows this folder was trashed (covers
         // a parent-folder cascade delete, where the pinned child is gone but its
         // id lingers in pinned_folders). No network needed.
@@ -225,7 +238,7 @@ export function QuickAccess() {
     }
     loadNames()
     return () => { cancelled = true }
-  }, [pinnedIds, isUnlocked, getFileKeyForFile, getNode, syncReady, treeVersion, unpinFolders])
+  }, [pinnedIds, isUnlocked, getFileKeyForFile, getNode, syncReady, treeVersion, unpinFolders, sharedFolders])
 
   // Load color dots whenever the folder list changes
   useEffect(() => {
@@ -272,12 +285,12 @@ export function QuickAccess() {
         <div className="flex items-center gap-1.5 mb-1">
           <Icon name="pin" size={10} className="text-amber-deep shrink-0" />
           <div className="text-[10px] font-medium uppercase tracking-wider text-ink-3">
-            Quick access
+            Pinned
           </div>
         </div>
       </div>
       {folders.length === 0 ? (
-        <div className="px-4 pb-2 text-[11px] text-ink-4 leading-relaxed">
+        <div className="px-4 pb-2 text-[11px] text-ink-3 leading-relaxed">
           Drag a folder here to pin it
         </div>
       ) : (
@@ -288,7 +301,7 @@ export function QuickAccess() {
                 <SortablePinnedFolder
                   key={folder.id}
                   folder={folder}
-                  isActive={currentFolder === folder.id}
+                  isActive={folder.inviteId ? location.pathname === `/shared-folder/${folder.id}` : currentFolder === folder.id}
                   onUnpin={handleUnpin}
                   colorDot={folderColorDots[folder.id]}
                 />
