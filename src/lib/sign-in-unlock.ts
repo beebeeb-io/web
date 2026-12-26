@@ -43,3 +43,7 @@ export function resolveSignInUnlock(outcome: SignInUnlockOutcome): SignInUnlockS
 export const STALE_VAULT_NOTICE =
   'This device still held your vault sealed under your previous password, so it was removed. ' +
   'Enter your master key to unlock it and seal it under your new password.'
+
+/** Shown on the phrase screen after a new password was set through the emailed link. */
+export const RESET_DONE_NOTICE =
+  'Your new password is set. Enter your master key to unlock your vault on this device and seal it under the new password.'

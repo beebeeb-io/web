@@ -1,15 +1,61 @@
 // Retries a network call with backoff only for transport errors.
 import { ApiError } from './api'
+import { secondsFrom, sleepAbortable } from './server-busy-retry'
 
-const NETWORK_RETRY_MAX_ATTEMPTS = 3
-const NETWORK_RETRY_BASE_DELAY_MS = 1000
-const NETWORK_RETRY_JITTER = 0.2
+/** Seconds between the tries. */
+const SHORT_WAITS = [1, 2, 4]
+/** For what has something to lose: about two minutes. */
+const PATIENT_WAITS = [1, 2, 4, 8, 15, 30, 30, 30]
+const JITTER = 0.2
+/** The longest pause before a next try while the browser says it is offline. The server keeps an upload open for an hour. */
+const OFFLINE_WAIT_MS = 5 * 60_000
+/** The longest pause a busy server is given; one that asks for more has refused. */
+const BUSY_WAIT_SECONDS = 60
+/** The server, or what stands before it, could not take the request now. */
+const BUSY = new Set([408, 429, 502, 503, 504])
+
+/** No line, or a busy server: the same request can work a moment later. */
+export const mayPass = (err: unknown): boolean => err instanceof ApiError && (err.status === 0 || BUSY.has(err.status))
+
+export interface NetworkRetryOptions {
+  /**
+   * An upload that goes on after a dropped line: more tries, and while the
+   * browser says it is offline the next one waits until the line is back.
+   */
+  patient?: boolean
+  /** Also wait for a busy server. Only for a request that is harmless to send twice. */
+  busy?: boolean
+}
+
+const isOffline = () => typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine === false
+
+/** Waits until the browser is online again, at most `OFFLINE_WAIT_MS`. */
+async function untilOnline(signal?: AbortSignal): Promise<void> {
+  const wait = new AbortController()
+  const stop = () => wait.abort()
+  window.addEventListener('online', stop)
+  signal?.addEventListener('abort', stop)
+  try {
+    if (!signal?.aborted) await sleepAbortable(OFFLINE_WAIT_MS, wait.signal).catch(() => {})
+  } finally {
+    window.removeEventListener('online', stop)
+    signal?.removeEventListener('abort', stop)
+  }
+  if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+}
+
+/** Seconds a busy server asks for (0 when it does not say), or null when `err` is another answer. */
+function busySeconds(err: unknown): number | null {
+  if (!(err instanceof ApiError) || !BUSY.has(err.status)) return null
+  const asked = secondsFrom(err.details?.retry_after) ?? 0
+  return asked <= BUSY_WAIT_SECONDS ? asked : null
+}
 
 /**
  * Wrap a network call so a network-class failure (`ApiError(_, status === 0)`,
  * i.e. `fetch` itself threw before getting any response) is retried with
  * exponential backoff. HTTP errors (4xx/5xx) bubble immediately — those are
- * deterministic, not transient.
+ * deterministic, not transient — except a busy server's with `busy`.
  *
  * Honours an optional AbortSignal: if the caller cancels during a delay window
  * we throw an AbortError instead of retrying.
@@ -19,24 +65,21 @@ const NETWORK_RETRY_JITTER = 0.2
 export async function withNetworkRetry<T>(
   fn: () => Promise<T>,
   signal?: AbortSignal,
+  { patient = false, busy = false }: NetworkRetryOptions = {},
 ): Promise<T> {
-  let lastErr: unknown
-  for (let attempt = 0; attempt <= NETWORK_RETRY_MAX_ATTEMPTS; attempt++) {
+  const waits = patient ? PATIENT_WAITS : SHORT_WAITS
+  for (let attempt = 0; ; attempt++) {
     try {
       return await fn()
     } catch (err) {
-      lastErr = err
-      const isNetwork = err instanceof ApiError && err.status === 0
-      const hasAttemptsLeft = attempt < NETWORK_RETRY_MAX_ATTEMPTS
-      if (!isNetwork || signal?.aborted || !hasAttemptsLeft) throw err
-      // Exponential backoff: 1s, 2s, 4s base, with ±20% jitter.
-      const base = NETWORK_RETRY_BASE_DELAY_MS * Math.pow(2, attempt)
-      const jitterFactor = 1 + (Math.random() * 2 - 1) * NETWORK_RETRY_JITTER
-      const delay = Math.round(base * jitterFactor)
-      await new Promise<void>((resolve) => setTimeout(resolve, delay))
-      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError')
+      const asked = err instanceof ApiError && err.status === 0 ? 0 : busy ? busySeconds(err) : null
+      if (asked === null || signal?.aborted || attempt >= waits.length) throw err
+      if (patient && isOffline()) {
+        await untilOnline(signal)
+        continue
+      }
+      const seconds = Math.max(asked, waits[attempt] * (1 + (Math.random() * 2 - 1) * JITTER))
+      await sleepAbortable(Math.round(seconds * 1000), signal)
     }
   }
-  // Unreachable — loop either returns or throws. Satisfies TS control-flow analysis.
-  throw lastErr
 }

@@ -88,6 +88,20 @@ export function handleRowInteractionCapture(ref: PendingSelectTimerRef): void {
   clearPendingSelectTimer(ref)
 }
 
+/** The row the last first click landed on. */
+let firstClickedRow: string | null = null
+
+/**
+ * True for the rest of a double-click that began somewhere else. A folder opens at the first click and its
+ * rows are there at once, so the second click lands on whatever row is under the mouse by then: that one was
+ * never meant. `clicks` is the `detail` of the click or dblclick event.
+ */
+export function endsAnotherDoubleClick(rowId: string, clicks: number): boolean {
+  if (clicks > 1) return firstClickedRow !== rowId
+  firstClickedRow = rowId
+  return false
+}
+
 export interface RowClickInput {
   /** Shift+click extending the last selection range. */
   isShiftRange: boolean

@@ -104,6 +104,7 @@ const api = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => {
       sentInviteReads += 1
       return sentInvites
     },
+    listFolderLinks: async () => [],
     publishSharedFolderKeys: async (_root: string, entries: { file_id: string }[]) => {
       for (const e of entries) published.push(e.file_id)
       return { written: entries.length, skipped: 0 }
@@ -337,6 +338,18 @@ describe("R1: getFileKeyForFile's foreign-row branch is flag-gated (foreignRowKe
     expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
   })
 
+  test('flag on, a row added while the folder inside was the shared one: its key comes from the list of that folder', async () => {
+    custody = 'record'
+    sentInvites = [{ id: 'inv', is_folder_share: true, file_id: ROOT, status: 'approved', created_at: '2026-10-01T00:00:00Z' }]
+    const row = await share.sealChildKey(CUSTODY_KEY, { rootId: SUB, itemId: FILE_ID, isFolder: false }, CHILD_KEY)
+    const fn = wasm.encrypt_metadata(CHILD_KEY, JSON.stringify({ name: 'a.txt', mime_type: null })) as { nonce: Uint8Array; ciphertext: Uint8Array }
+    const file = { ...memberRow, name_encrypted: encodeEnvelope(wasm, fn.nonce, fn.ciphertext) }
+    expect(await adoption.sharedRootFor(SUB, FILE_ID)).toBe(ROOT)
+    const key = await adoption.foreignRowKey({ masterKey: MASTER, file, viewerId: 'acct-owner',
+      keyIndexFor: async (rootId) => (rootId === SUB ? new Map([[FILE_ID, row]]) : new Map<string, string>()) })
+    expect(Array.from(key ?? [])).toEqual(Array.from(CHILD_KEY))
+  })
+
   test('flag on, a row of the sync tree (it names no uploader): the id decides', async () => {
     custody = 'record'
     const row = await share.sealChildKey(CUSTODY_KEY, { rootId: ROOT, itemId: FILE_ID, isFolder: false }, CHILD_KEY)
@@ -447,6 +460,35 @@ describe('L7d: legacy is refused when ANY ancestor is in the set, not only the r
   })
 })
 
+describe("the member's custody read does not depend on the member's own flag", () => {
+  test('flag off and a record: the record is the answer, so the format is l7', async () => {
+    flagOn = false
+    custody = 'record'
+    const answer = await share.memberFolderCustody(ROOT)
+    expect(answer.shared?.folder_id).toBe(ROOT)
+    expect(answer.flagOn).toBe(false)
+    expect(custodyCalls).toBe(1)
+  })
+
+  test('flag off and no record (404): the legacy answer', async () => {
+    flagOn = false
+    expect(await share.memberFolderCustody(ROOT)).toEqual({ shared: null, flagOn: false })
+    expect(custodyCalls).toBe(1)
+  })
+
+  test('flag off and no record, under a folder seen with custody: refuses', async () => {
+    flagOn = false
+    markCustodySeen(ROOT)
+    await expect(share.memberFolderCustody(SUB)).rejects.toThrow("This folder's keys are unavailable")
+  })
+
+  test('flag off and a failed read: throws, the format is never guessed', async () => {
+    flagOn = false
+    custody = 503
+    await expect(share.memberFolderCustody(ROOT)).rejects.toThrow('status 503')
+  })
+})
+
 describe('rv-web198e P3: on a write, a failed flag read aborts; it is never "off"', () => {
   // Two failed reads (the invite's custody-first check, then buildFolderInvite's
   // custody read) used to turn a flag-on custody-folder invite into a legacy one.
@@ -489,10 +531,10 @@ describe('rv-web198e P3: on a write, a failed flag read aborts; it is never "off
     expect(custodyCalls).toBe(0)
   })
 
-  test("the invite form asks the write read before it decides custody-first (share-dialog)", async () => {
+  test("the invite form asks the write read before it decides custody-first (share-invite-form)", async () => {
     const { readFileSync } = await import('node:fs')
     const { join } = await import('node:path')
-    const text = readFileSync(join(import.meta.dir, '..', 'src/components/share-dialog.tsx'), 'utf8')
+    const text = readFileSync(join(import.meta.dir, '..', 'src/components/share-invite-form.tsx'), 'utf8')
     const body = text.slice(text.indexOf('const handleInvite'), text.indexOf('ensureOwnerFolderKey(fileId'))
     expect(body).toContain('await sharedFoldersEnabledForWrite()')
     expect(body).not.toContain('await sharedFoldersEnabled()')

@@ -96,9 +96,11 @@ export function setFlagRequestTimeoutForTests(ms: number): void {
 
 /**
  * Library code (not a hook): is `shared_folders_v1` on for this session?
- * Fails closed. Every shared-folder request outside the flag-gated panels
- * (custody reads, key publishes, the activity feed) asks this first, so a
- * flag-off session behaves exactly like the app before shared folders.
+ * A failed read counts as off. The owner's side (custody reads, key publishes,
+ * conversions) and the activity feed ask this first and make no request when it
+ * is off. A member's read of how a folder is kept (`memberFolderCustody`) does
+ * not depend on it: the owner's flag decides that, and the member's own flag
+ * only decides what the page offers.
  */
 export async function sharedFoldersEnabled(): Promise<boolean> {
   return (await loadFeatureFlagsOnce())[SHARED_FOLDERS_FLAG] === true

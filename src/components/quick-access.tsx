@@ -17,11 +17,11 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import { Link, useLocation } from 'react-router-dom'
 import { Icon } from './icons'
+import { useToast } from './toast'
 import { ApiError } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
-import { isRequestContentSource } from '../lib/request-row'
-import { setPreference, getFile } from '../lib/api'
-import { decryptFileMetadata } from '../lib/crypto'
+import { getFile, type DriveFile, type SyncNode } from '../lib/api'
+import { readNames } from '../lib/read-names'
 import { getFolderColorDot } from '../lib/folder-colors'
 import { useDriveData } from '../lib/drive-data-context'
 import { useSync } from '../lib/sync-context'
@@ -134,7 +134,8 @@ export function QuickAccess({ sharedFolders }: {
   /** The folders somebody else shared with this person, with their opened names. */
   sharedFolders: { id: string; file_id: string; decryptedName?: string }[]
 }) {
-  const { pinnedFolderIds: contextPinnedIds, unpinFolders } = useDriveData()
+  const { pinnedFolderIds: contextPinnedIds, unpinFolders, changePins } = useDriveData()
+  const { showToast } = useToast()
   // Local copy for optimistic drag-to-reorder; synced from context on change.
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => contextPinnedIds.slice(0, 10))
   const [folders, setFolders] = useState<PinnedFolder[]>([])
@@ -175,63 +176,48 @@ export function QuickAccess({ sharedFolders }: {
       // iOS-uploaded backup folders). Mirrors the retry pattern in file-list.tsx.
       const MAX_ATTEMPTS = 4
       const RETRY_DELAY_MS = 300
-      for (const id of pinnedIds) {
+      // Every pin on its own: one that cannot be read now does not hold back the others.
+      async function loadOne(id: string): Promise<PinnedFolder | null> {
         const shared = sharedFolders.find((f) => f.file_id === id)
-        if (shared) {
-          results.push({ id, name: shared.decryptedName ?? 'Shared folder', inviteId: shared.id })
-          continue
-        }
+        if (shared) return { id, name: shared.decryptedName ?? 'Shared folder', inviteId: shared.id }
+        const node = syncReady ? getNode(id) : undefined
         // Fast path: the sync tree already knows this folder was trashed (covers
         // a parent-folder cascade delete, where the pinned child is gone but its
         // id lingers in pinned_folders). No network needed.
-        if (syncReady && getNode(id)?.is_trashed) {
+        if (node?.is_trashed) {
           deadIds.push(id)
-          continue
+          return null
         }
-        let resolved: string | null = null
-        let gone = false
         for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-          if (cancelled) return
+          if (attempt > 0) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt))
+          if (cancelled) return null
           try {
-            const file = await getFile(id)
-            const fileKey = await getFileKeyForFile(file)
-            const { name } = isRequestContentSource(fileKey)
-              ? { name: fileKey.name ?? 'Encrypted file' }
-              : await decryptFileMetadata(fileKey, file.name_encrypted)
-            if (name !== 'Encrypted file') {
-              resolved = name
-              break
-            }
-            // decryptFileMetadata returned placeholder — treat as failure and retry
-            if (attempt < MAX_ATTEMPTS - 1) {
-              await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)))
-              continue
-            }
+            // The tree has the row of an own folder; only another one is asked for.
+            const file = node ?? await getFile(id)
+            const name = (await readNames<DriveFile | SyncNode>([file], (row) => getFileKeyForFile(row))).get(id)?.name
+            // No name, or core's placeholder: treat as failure and retry
+            if (name && name !== 'Encrypted file') return { id, name }
           } catch (err) {
+            // A folder that is not in our own tree and answers 404 is almost
+            // certainly one shared TO us (GET /files/{id} returns 404 for those,
+            // server-side); keep the pin with a placeholder name instead of
+            // dropping a valid shared pin (0846). One that came into the tree
+            // meanwhile and still answers 404 was permanently deleted.
             if (err instanceof ApiError && err.status === 404) {
-              // A 404 is only definitive when the id is in our OWN vault tree —
-              // then it really was permanently deleted. If it's NOT in the tree,
-              // it's almost certainly a folder shared TO us (GET /files/{id}
-              // returns 404 for those, server-side); keep the pin with a
-              // placeholder name instead of dropping a valid shared pin (0846).
               if (syncReady && getNode(id)) {
-                gone = true
+                deadIds.push(id)
+                return null
               }
               break
             }
-            if (attempt < MAX_ATTEMPTS - 1) {
-              await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)))
-            }
           }
         }
-        if (gone) {
-          deadIds.push(id)
-          continue
-        }
-        results.push({ id, name: resolved ?? 'Folder' })
+        return { id, name: 'Folder' }
       }
+      for (const folder of await Promise.all(pinnedIds.map(loadOne))) if (folder) results.push(folder)
       if (cancelled) return
-      setFolders(results)
+      // The tree changes often and the pins hardly ever: the same pins are not drawn again.
+      setFolders((prev) => (JSON.stringify(prev) === JSON.stringify(results) ? prev : results))
       // Persist the prune once, after rendering the survivors. unpinFolders
       // updates the context list, which syncs back into pinnedIds.
       if (deadIds.length > 0) unpinFolders(deadIds)
@@ -259,6 +245,12 @@ export function QuickAccess({ sharedFolders }: {
     return () => window.removeEventListener('beebeeb:folder-color-changed', onColorChanged)
   }, [])
 
+  const savePins = useCallback(async (change: (ids: string[]) => string[]) => {
+    if (await changePins(change)) return
+    setPinnedIds(contextPinnedIds.slice(0, 10))
+    showToast({ icon: 'x', title: 'Could not change the pinned folders', description: 'Check your connection and try again.', danger: true })
+  }, [changePins, contextPinnedIds, showToast])
+
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     const { active, over } = event
     if (!over || active.id === over.id) return
@@ -266,15 +258,14 @@ export function QuickAccess({ sharedFolders }: {
     const newIndex = pinnedIds.indexOf(over.id as string)
     const newOrder = arrayMove(pinnedIds, oldIndex, newIndex)
     setPinnedIds(newOrder)
-    setPreference('pinned_folders', { folder_ids: newOrder }).catch(() => {})
-  }, [pinnedIds])
+    void savePins((ids) => [...newOrder, ...ids.filter((id) => !newOrder.includes(id))])
+  }, [pinnedIds, savePins])
 
   const handleUnpin = useCallback((folderId: string) => {
     const newIds = pinnedIds.filter(id => id !== folderId)
     setPinnedIds(newIds)
-    setPreference('pinned_folders', { folder_ids: newIds }).catch(() => {})
-    window.dispatchEvent(new Event('beebeeb:pins-changed'))
-  }, [pinnedIds])
+    void savePins((ids) => ids.filter((id) => id !== folderId))
+  }, [pinnedIds, savePins])
 
   const currentFolder = new URLSearchParams(location.search).get('folder')
 

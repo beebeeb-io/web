@@ -1,6 +1,7 @@
 // Generates, encrypts, uploads, and decrypts file thumbnails.
-import { provenanceHeaders } from '@beebeeb/shared'
+import { decrypt_thumbnail, encrypt_thumbnail } from 'beebeeb-wasm'
 import { getToken, getApiUrl, uploadThumbnail, uploadThumbnailLarge } from './api'
+import { forgetVisits } from './last-visit'
 import { getOfflineCacheScope, isCurrentOfflineCacheScope } from './offline-cache'
 import {
   ensureThumbnailWasm,
@@ -18,65 +19,139 @@ import {
 const THUMB_FORMAT = 'image/webp'
 const CACHE_NAME = 'beebeeb-thumbnails-encrypted-v3'
 const LEGACY_CACHE_NAME = 'beebeeb-thumbnails-v2'
+/** With a stored picture: the length the list gave for it, when its own is another. */
+const LISTED_BYTES = 'X-Listed-Bytes'
 let thumbnailEpoch = 0
 const MAX_CACHE_ENTRIES = 10000
-const MAX_MEMORY_THUMBS = 200
+const MAX_MEMORY_THUMBS = 300
+const MAX_MEMORY_LARGE = 12
+/** A large picture that nobody waits for goes on this long: the preview that opens next may want it. */
+const LARGE_LINGER_MS = 300
 
-/**
- * Minimal LRU keyed by fileId → object-URL string. Capped at MAX_MEMORY_THUMBS;
- * on eviction the underlying blob's object URL is revoked so it can be garbage
- * collected. The Cache API persistence layer remains the source of truth for
- * re-hydration on the next unlocked session (ciphertext only).
- *
- * Implementation: Map preserves insertion order, so we re-insert on read to
- * move the entry to "most recently used", and pop the oldest key when over cap.
- */
-class ThumbnailLRU {
-  private readonly map = new Map<string, string>()
-  constructor(private readonly limit: number) {}
+/** The last `limit` that were used, by key; `drop` gets each one that goes. */
+class LRU<T> {
+  private readonly map = new Map<string, T>()
+  constructor(private readonly limit: number, private readonly drop: (value: T) => void = () => {}) {}
 
-  get(key: string): string | undefined {
-    const value = this.map.get(key)
-    if (value === undefined) return undefined
-    // Refresh recency: delete + re-insert moves to tail.
-    this.map.delete(key)
-    this.map.set(key, value)
+  get(key: string): T | undefined {
+    const value = this.take(key)
+    // Back at the end: the map keeps the order of use.
+    if (value !== undefined) this.map.set(key, value)
     return value
   }
 
-  clear(): void {
-    for (const url of this.map.values()) {
-      try { URL.revokeObjectURL(url) } catch { /* noop */ }
-    }
-    this.map.clear()
+  /** Out of here, and not dropped. */
+  take(key: string): T | undefined {
+    const value = this.map.get(key)
+    this.map.delete(key)
+    return value
   }
 
-  has(key: string): boolean {
-    return this.map.has(key)
-  }
-
-  set(key: string, value: string): void {
-    // If the key already has a different URL, revoke the old one before overwriting.
-    const prev = this.map.get(key)
-    if (prev !== undefined && prev !== value) {
-      this.map.delete(key)
-      try { URL.revokeObjectURL(prev) } catch { /* noop */ }
-    }
+  set(key: string, value: T): void {
+    this.map.delete(key)
     this.map.set(key, value)
-    while (this.map.size > this.limit) {
-      const oldestKey = this.map.keys().next().value
-      if (oldestKey === undefined) break
-      const oldestValue = this.map.get(oldestKey)
-      this.map.delete(oldestKey)
-      if (oldestValue !== undefined) {
-        try { URL.revokeObjectURL(oldestValue) } catch { /* noop */ }
-      }
+    for (const [oldest, dropped] of this.map) {
+      if (this.map.size <= this.limit) break
+      this.map.delete(oldest)
+      this.drop(dropped)
     }
+  }
+
+  clear(): void {
+    for (const value of this.map.values()) this.drop(value)
+    this.map.clear()
   }
 }
 
-const thumbnailCache = new ThumbnailLRU(MAX_MEMORY_THUMBS)
-const largeThumbnailUrls = new ThumbnailLRU(MAX_MEMORY_THUMBS)
+/** A sealed picture: `length` is its own, `listed` the one the list gave when it was fetched. */
+interface Size {
+  length: number
+  listed?: number
+}
+
+/** The list says how long the picture of a file is: another length is another picture. */
+const isListed = (size: Size, listed: number | undefined): boolean =>
+  listed === undefined || size.length === listed || size.listed === listed
+
+function revoke(url: string): void {
+  try { URL.revokeObjectURL(url) } catch { /* noop */ }
+}
+
+/** Open small pictures, as object URLs. One that goes is revoked, so that its bytes go too. */
+const thumbnailCache = new LRU<Size & { url: string }>(MAX_MEMORY_THUMBS, ({ url }) => revoke(url))
+/** Those that a newer picture took the place of: a page may still show them, so they stay until the lock. */
+const replacedUrls: string[] = []
+const largeCache = new LRU<Blob>(MAX_MEMORY_LARGE)
+
+type Scope = ReturnType<typeof getOfflineCacheScope>
+type LargePictureOf = { id: string; size_bytes: number }
+
+const memoryKeyOf = (scope: Scope, fileId: string): string => `${scope.stamp.userId}:${fileId}`
+/** Another size is another version of the file, with another picture. */
+const largeKeyOf = (scope: Scope, file: LargePictureOf): string => `${memoryKeyOf(scope, file.id)}:${file.size_bytes}`
+
+function replaceOpen(key: string): void {
+  const before = thumbnailCache.take(key)
+  if (before) replacedUrls.push(before.url)
+}
+
+interface Load<T> {
+  waiting: number
+  end: AbortController
+  result: Promise<T | null>
+}
+
+/** One request per picture, however many wait for it. It ends when the last one stopped waiting. */
+class SharedLoads<T> {
+  private readonly loads = new Map<string, Load<T>>()
+  constructor(private readonly lingerMs: number) {}
+
+  join(key: string, start: (ended: AbortSignal) => Promise<T | null>, signal?: AbortSignal): Promise<T | null> {
+    if (signal?.aborted) return Promise.resolve(null)
+    const load = this.loads.get(key) ?? this.begin(key, start)
+    load.waiting++
+    if (!signal) return load.result
+    return new Promise((resolve) => {
+      const leave = () => {
+        load.waiting--
+        resolve(null)
+        if (this.lingerMs === 0) this.endUnwanted(key, load)
+        else setTimeout(() => this.endUnwanted(key, load), this.lingerMs)
+      }
+      signal.addEventListener('abort', leave, { once: true })
+      void load.result.then((value) => {
+        signal.removeEventListener('abort', leave)
+        resolve(value)
+      })
+    })
+  }
+
+  clear(): void {
+    for (const { end } of this.loads.values()) end.abort()
+    this.loads.clear()
+  }
+
+  private begin(key: string, start: (ended: AbortSignal) => Promise<T | null>): Load<T> {
+    const end = new AbortController()
+    const load: Load<T> = { waiting: 0, end, result: start(end.signal).catch(() => null) }
+    this.loads.set(key, load)
+    void load.result.then(() => this.forget(key, load))
+    return load
+  }
+
+  private endUnwanted(key: string, load: Load<T>): void {
+    if (load.waiting > 0) return
+    this.forget(key, load)
+    load.end.abort()
+  }
+
+  private forget(key: string, load: Load<T>): void {
+    if (this.loads.get(key) === load) this.loads.delete(key)
+  }
+}
+
+const smallLoads = new SharedLoads<string>(0)
+const largeLoads = new SharedLoads<Blob>(LARGE_LINGER_MS)
 
 const IMAGE_TYPES = new Set([
   'image/jpeg',
@@ -133,65 +208,33 @@ export async function generateThumbnail(file: File): Promise<Blob | null> {
 }
 
 /**
- * Encrypt already-encoded thumbnail bytes with AES-256-GCM. Wire format:
- * nonce(12) || ciphertext (includes the 16-byte GCM tag) — no AAD, raw
- * 32-byte `fileKey` (no KDF). Exported (K3) so a KAT test can exercise the
+ * Seal already-encoded thumbnail bytes with core, under the thumbnail subkey of
+ * the 32-byte `fileKey`. Wire format: nonce(12) || ciphertext (includes the
+ * 16-byte GCM tag), no AAD. Exported (K3) so a KAT test can exercise the
  * real production encrypt path directly instead of reimplementing it.
  */
 export async function encryptThumbnailBlob(
   thumbnailBlob: Blob,
   fileKey: Uint8Array,
 ): Promise<Uint8Array> {
-  const plainBytes = new Uint8Array(await thumbnailBlob.arrayBuffer())
-
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    fileKey.buffer as ArrayBuffer,
-    'AES-GCM',
-    false,
-    ['encrypt'],
-  )
-  const nonce = crypto.getRandomValues(new Uint8Array(12))
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: nonce },
-    cryptoKey,
-    plainBytes.buffer as ArrayBuffer,
-  )
-
-  const encrypted = new Uint8Array(12 + ciphertext.byteLength)
-  encrypted.set(nonce, 0)
-  encrypted.set(new Uint8Array(ciphertext), 12)
-  return encrypted
+  await ensureThumbnailWasm()
+  return encrypt_thumbnail(fileKey, new Uint8Array(await thumbnailBlob.arrayBuffer()))
 }
 
 /**
  * Decrypt a thumbnail blob previously produced by `encryptThumbnailBlob`.
- * `encrypted` is the wire format above: nonce(12) || ciphertext. Extracted
- * (K3) from the near-identical logic that used to be duplicated inline in
- * `fetchAndDecryptThumbnail` and `fetchAndDecryptLargeThumbnail` — both now
- * call this so the two sizes can never drift, and a KAT test can exercise
- * the real production decrypt path directly.
+ * `encrypted` is the wire format above: nonce(12) || ciphertext. Core tries the
+ * thumbnail subkey first and then the raw file key of older thumbnails. Both
+ * sizes and the folder link page call this, so they can never drift, and a KAT
+ * test can exercise the real production decrypt path directly.
  */
 export async function decryptThumbnailBlob(
   encrypted: Uint8Array,
   fileKey: Uint8Array,
 ): Promise<ArrayBuffer> {
-  const nonce = encrypted.slice(0, 12)
-  const ciphertext = encrypted.slice(12)
-
-  const cryptoKey = await crypto.subtle.importKey(
-    'raw',
-    fileKey.buffer as ArrayBuffer,
-    'AES-GCM',
-    false,
-    ['decrypt'],
-  )
-
-  return crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: nonce.buffer as ArrayBuffer },
-    cryptoKey,
-    ciphertext.buffer as ArrayBuffer,
-  )
+  await ensureThumbnailWasm()
+  const plain = decrypt_thumbnail(fileKey, encrypted)
+  return plain.buffer.slice(plain.byteOffset, plain.byteOffset + plain.byteLength) as ArrayBuffer
 }
 
 export async function encryptAndUploadThumbnail(
@@ -199,8 +242,13 @@ export async function encryptAndUploadThumbnail(
   thumbnailBlob: Blob,
   fileKey: Uint8Array,
 ): Promise<void> {
+  const scope = getOfflineCacheScope()
   const encrypted = await encryptThumbnailBlob(thumbnailBlob, fileKey)
   await uploadThumbnail(fileId, new Blob([encrypted.buffer as ArrayBuffer]))
+  // It takes the place of the picture that this browser has of the file.
+  if (!isCurrentOfflineCacheScope(scope)) return
+  replaceOpen(memoryKeyOf(scope, fileId))
+  void putStored(fileId, encrypted, undefined, scope)
 }
 
 export async function generateLargeThumbnail(file: File): Promise<Blob | null> {
@@ -216,116 +264,158 @@ export async function encryptAndUploadLargeThumbnail(
   await uploadThumbnailLarge(fileId, new Blob([encrypted.buffer as ArrayBuffer]))
 }
 
+/** How long the sealed small picture of a list row is, when the list says it. */
+export function listedPictureBytes(file: object): number | undefined {
+  return (file as { thumbnail_bytes?: number | null }).thumbnail_bytes || undefined
+}
+
+async function downloadPicture(path: string, signal: AbortSignal, cache: RequestCache): Promise<Uint8Array | null> {
+  // No header of our own: with one, the browser asks the server for leave first, for every picture again.
+  const token = getToken()
+  const res = await fetch(`${getApiUrl()}/api/v1/files/${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    credentials: 'include',
+    signal,
+    cache,
+  })
+  if (!res.ok) return null
+  const encrypted = new Uint8Array(await res.arrayBuffer())
+  return encrypted.length < 13 ? null : encrypted
+}
+
+/** The opened picture; null when the vault was locked or another account signed in since `scope` and `epoch`. */
+async function openPicture(encrypted: Uint8Array, fileKey: Uint8Array, scope: Scope, epoch: number): Promise<Blob | null> {
+  const plainBytes = await decryptThumbnailBlob(encrypted, fileKey)
+  const blob =
+    epoch === thumbnailEpoch && isCurrentOfflineCacheScope(scope) ? new Blob([plainBytes], { type: THUMB_FORMAT }) : null
+  new Uint8Array(plainBytes).fill(0)
+  return blob
+}
+
+/** The large picture of a file when this tab still has it open. */
+export function openLargePicture(file: LargePictureOf): Blob | undefined {
+  const scope = getOfflineCacheScope()
+  return isCurrentOfflineCacheScope(scope) ? largeCache.get(largeKeyOf(scope, file)) : undefined
+}
+
 export async function fetchAndDecryptLargeThumbnail(
-  fileId: string,
+  file: LargePictureOf,
   fileKey: Uint8Array,
-): Promise<string | null> {
+  signal?: AbortSignal,
+): Promise<Blob | null> {
   const epoch = thumbnailEpoch
   const scope = getOfflineCacheScope()
-  if (!isCurrentOfflineCacheScope(scope)) return null
-  try {
-    const token = getToken()
-    const headers: Record<string, string> = { ...provenanceHeaders() }
-    if (token) headers['Authorization'] = `Bearer ${token}`
-
-    const res = await fetch(`${getApiUrl()}/api/v1/files/${fileId}/thumbnail/large`, {
-      headers,
-      credentials: 'include',
-    })
-    if (!res.ok) return null
-
-    const encrypted = new Uint8Array(await res.arrayBuffer())
-    if (encrypted.length < 13) return null
-
-    const plainBytes = await decryptThumbnailBlob(encrypted, fileKey)
-
-    if (epoch !== thumbnailEpoch || !isCurrentOfflineCacheScope(scope)) {
-      new Uint8Array(plainBytes).fill(0)
-      return null
-    }
-    const blob = new Blob([plainBytes], { type: THUMB_FORMAT })
-    new Uint8Array(plainBytes).fill(0)
-    const url = URL.createObjectURL(blob)
-    largeThumbnailUrls.set(url, url)
-    return url
-  } catch {
-    return null
-  }
+  const open = openLargePicture(file)
+  if (open || !isCurrentOfflineCacheScope(scope)) return open ?? null
+  const key = largeKeyOf(scope, file)
+  return largeLoads.join(key, async (ended) => {
+    // The browser keeps the answer for an hour and a new version has the same address: always ask whether it still holds.
+    const encrypted = await downloadPicture(`${file.id}/thumbnail/large`, ended, 'no-cache')
+    const blob = encrypted && (await openPicture(encrypted, fileKey, scope, epoch))
+    if (blob) largeCache.set(key, blob)
+    return blob
+  }, signal)
 }
 
-async function getCachedCiphertext(fileId: string): Promise<Uint8Array | null> {
+async function getStored(fileId: string): Promise<(Size & { data: Uint8Array }) | null> {
   try {
-    const cache = await caches.open(CACHE_NAME)
-    const resp = await cache.match(`/thumb/${fileId}`)
+    const resp = await (await caches.open(CACHE_NAME)).match(`/thumb/${fileId}`)
     if (!resp) return null
-    return new Uint8Array(await resp.arrayBuffer())
+    const data = new Uint8Array(await resp.arrayBuffer())
+    return { data, length: data.length, listed: Number(resp.headers.get(LISTED_BYTES)) || undefined }
   } catch {
     return null
   }
 }
 
-async function putCachedCiphertext(fileId: string, data: Uint8Array): Promise<void> {
+/** Counted once per tab: listing 10,000 entries takes longer than fetching a picture. */
+let storedCount: Promise<number> | null = null
+
+async function putStored(fileId: string, data: Uint8Array, listed: number | undefined, scope: Scope): Promise<void> {
   try {
     const cache = await caches.open(CACHE_NAME)
-    const keys = await cache.keys()
-    if (keys.length >= MAX_CACHE_ENTRIES) {
-      const toDelete = keys.slice(0, keys.length - MAX_CACHE_ENTRIES + 100)
-      await Promise.all(toDelete.map((k) => cache.delete(k)))
+    storedCount ??= cache.keys().then((keys) => keys.length)
+    if ((await storedCount) >= MAX_CACHE_ENTRIES) {
+      const keys = await cache.keys()
+      storedCount = Promise.resolve(Math.min(keys.length, MAX_CACHE_ENTRIES - 100))
+      await Promise.all(keys.slice(0, Math.max(0, keys.length - MAX_CACHE_ENTRIES + 100)).map((k) => cache.delete(k)))
     }
-    await cache.put(
-      `/thumb/${fileId}`,
-      new Response(data.buffer as ArrayBuffer, { headers: { 'Content-Type': 'application/octet-stream' } }),
-    )
+    if (!isCurrentOfflineCacheScope(scope)) return
+    const headers: Record<string, string> = { 'Content-Type': 'application/octet-stream' }
+    if (listed !== undefined && listed !== data.length) headers[LISTED_BYTES] = String(listed)
+    await cache.put(`/thumb/${fileId}`, new Response(data as Uint8Array<ArrayBuffer>, { headers }))
+    storedCount = storedCount.then((count) => count + 1)
   } catch {
     // Cache write is best-effort
+    storedCount = null
   }
 }
 
+/** The small picture of a file when this tab still has it open, for the first frame. */
+export function openThumbnail(fileId: string, listed?: number): string | undefined {
+  const scope = getOfflineCacheScope()
+  if (!isCurrentOfflineCacheScope(scope)) return undefined
+  const open = thumbnailCache.get(memoryKeyOf(scope, fileId))
+  return open && isListed(open, listed) ? open.url : undefined
+}
+
+/**
+ * The address of the small picture. `listed` is the length the list gives for it (`listedPictureBytes`): a picture
+ * kept from before a new version is then not used. After `signal` nobody waits for this one any more.
+ */
 export async function fetchAndDecryptThumbnail(
   fileId: string,
   fileKey: Uint8Array,
+  { listed, signal }: { listed?: number; signal?: AbortSignal } = {},
 ): Promise<string | null> {
   const epoch = thumbnailEpoch
   const scope = getOfflineCacheScope()
   if (!isCurrentOfflineCacheScope(scope)) return null
-  const memoryKey = `${scope.stamp.userId}:${fileId}`
-  if (thumbnailCache.has(memoryKey)) return thumbnailCache.get(memoryKey)!
+  const open = openThumbnail(fileId, listed)
+  if (open) return open
 
-  try {
-    // Migration is best-effort, but never READ from the old plaintext cache.
-    try { await caches.delete(LEGACY_CACHE_NAME) } catch { /* Storage unavailable. */ }
-    let encrypted = await getCachedCiphertext(fileId)
-    if (!encrypted) {
-      const token = getToken()
-      const headers: Record<string, string> = { ...provenanceHeaders() }
-      if (token) headers['Authorization'] = `Bearer ${token}`
-      const res = await fetch(`${getApiUrl()}/api/v1/files/${fileId}/thumbnail`, {
-        headers, credentials: 'include',
-      })
-      if (!res.ok) return null
-      encrypted = new Uint8Array(await res.arrayBuffer())
+  const key = memoryKeyOf(scope, fileId)
+  return smallLoads.join(`${key}:${listed}`, async (ended) => {
+    const stored = await getStored(fileId)
+    let data = stored && isListed(stored, listed) ? stored.data : null
+    let size: Size | null = stored
+    if (!data) {
+      const fresh = await downloadPicture(`${fileId}/thumbnail`, ended, stored ? 'no-cache' : 'default').catch(() => null)
+      if (ended.aborted) return null
+      if (fresh) size = { length: fresh.length, listed }
+      // Without a connection an older picture is better than none.
+      data = fresh ?? stored?.data ?? null
     }
-    if (encrypted.length < 13) return null
-    const plainBytes = await decryptThumbnailBlob(encrypted, fileKey)
-    // Only ciphertext crosses the persistent-storage boundary.
-    await putCachedCiphertext(fileId, encrypted)
-    if (epoch !== thumbnailEpoch || !isCurrentOfflineCacheScope(scope)) {
-      new Uint8Array(plainBytes).fill(0)
-      return null
-    }
-    const blob = new Blob([plainBytes], { type: THUMB_FORMAT })
-    new Uint8Array(plainBytes).fill(0)
+    if (!data || !size) return null
+    const blob = await openPicture(data, fileKey, scope, epoch)
+    if (!blob) return null
+    // Only ciphertext goes to the browser's store, and the picture doesn't wait for it.
+    if (data !== stored?.data) void putStored(fileId, data, listed, scope)
+    // Asked for with another length meanwhile, and it is the same one.
+    const same = openThumbnail(fileId, size.length)
+    if (same) return same
+    replaceOpen(key)
     const url = URL.createObjectURL(blob)
-    thumbnailCache.set(memoryKey, url)
+    thumbnailCache.set(key, { url, length: size.length, listed: size.listed })
     return url
-  } catch {
-    return null
-  }
+  }, signal)
 }
 
+/** Signing out: the sealed pictures leave the browser's store too. */
+export async function removeStoredThumbnails(): Promise<void> {
+  await clearThumbnailCache()
+  storedCount = null
+  try { await caches.delete(CACHE_NAME) } catch { /* Storage unavailable. */ }
+}
+
+/** At a lock and at signing out: no open picture stays, and nothing of what a page showed. */
 export async function clearThumbnailCache(): Promise<void> {
   thumbnailEpoch++
+  forgetVisits()
+  smallLoads.clear()
+  largeLoads.clear()
   thumbnailCache.clear()
-  largeThumbnailUrls.clear()
+  replacedUrls.splice(0).forEach(revoke)
+  largeCache.clear()
   try { await caches.delete(LEGACY_CACHE_NAME) } catch { /* Storage unavailable. */ }
 }

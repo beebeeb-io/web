@@ -2,8 +2,9 @@
  * Task 2237b — the owner's folder Share panel.
  *
  * One list per folder: the people who can open it, then the live links. When
- * the `shared_folders_v1` flag is off (or still loading) the untouched 2238
- * snapshot-bundle dialog renders instead, through `bundleFallback`.
+ * the `shared_folders_v1` flag is off the untouched 2238 snapshot-bundle
+ * dialog renders instead, through `bundleFallback`. Until the flag answers
+ * only the dimmed page shows: neither window starts reading the folder.
  *
  * Copying an existing link needs its `#key=` fragment, and that secret is
  * never stored server-side. Links minted in this browser session keep their
@@ -11,22 +12,32 @@
  * shared, so its Copy button stays disabled rather than handing out a link
  * that cannot be opened.
  */
-import { useCallback, useEffect, useState, type ReactElement, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Icon } from '@beebeeb/shared'
 import {
   getFolderMembers,
+  getSentInvites,
   getSharedFolder,
   listFolderLinks,
   revokeFolderLink,
   updateFolderLink,
 } from '../../lib/api'
+import { forgetFolderMembersMiss } from '../../lib/api-folder-access'
+import type { SharedFolderInfo } from '../../lib/api-folder-links'
+import { activeFolderInvites } from '../../lib/folder-share-crypto'
 import { withOwnerFolderKey } from '../../lib/folder-share-key-scope'
+import { FOLDER_NEEDS_UPGRADE } from '../../lib/folder-upgrade'
 import { decryptLinkLabel } from '../../lib/link-label'
 import { rebuildFolderLinkUrl } from '../../lib/shared-folder-link-crypto'
 import { SHARED_FOLDERS_FLAG } from '../../lib/flags'
 import type { FolderLink } from '../../lib/folder-link-types'
 import { useKeys } from '../../lib/key-context'
+import { makeSharedFolderReady } from '../../lib/shared-folder-ready'
 import { useFeatureFlag } from '../../lib/use-feature-flag'
+import { userFriendlyError } from '../../lib/user-friendly-error'
+import { useFocusTrap } from '../../hooks/use-focus-trap'
+import { FeedbackDialog } from '../feedback-dialog'
+import { InviteForm, InviteSuccess } from '../share-invite-form'
 import { createDisabledReason, CreateLinkForm } from './create-link-form'
 import { FolderActivityTab } from './folder-activity-tab'
 import { FolderLinkRow } from './folder-link-row'
@@ -64,6 +75,8 @@ export interface FolderSharePanelBodyProps {
   urls: Record<string, string>
   copiedId: string | null
   confirmingRevokeId: string | null
+  /** Invite a person, between the member list and the links. */
+  inviteSlot?: ReactNode
   createSlot?: ReactNode
   /** L15: "Share N items with this folder", for the owner. */
   shareSlot?: ReactNode
@@ -80,7 +93,9 @@ export function memberRows(
   members: { user_id: string; email: string; is_owner?: boolean }[],
   ownerId?: string,
 ): ShareMemberRow[] {
-  const rows = members.map((m) => ({
+  // A person can be in the list more than once: one row each.
+  const once = members.filter((m, n) => members.findIndex((o) => o.user_id === m.user_id) === n)
+  const rows = once.map((m) => ({
     user_id: m.user_id,
     email: m.email,
     isOwner: m.is_owner === true || m.user_id === ownerId,
@@ -108,6 +123,44 @@ export function missingMembersFallback(
   return status === 404 ? { members: [], owner_id: '' } : null
 }
 
+/**
+ * The folder's member rows; a folder without members yet reads as an empty list.
+ * Always asked of the server: a remembered "no members" is from before an invite.
+ */
+async function readMemberRows(folderId: string): Promise<ShareMemberRow[]> {
+  forgetFolderMembersMiss(folderId)
+  const response = await getFolderMembers(folderId).catch((err) => {
+    const empty = missingMembersFallback(err)
+    if (empty) return empty
+    throw err
+  })
+  return memberRows(response.members, response.owner_id)
+}
+
+/**
+ * The folder's record for the owner. `none`: the folder has no record yet;
+ * null: it could not be read.
+ */
+async function readCustody(folderId: string): Promise<SharedFolderInfo | 'none' | null> {
+  try {
+    return await getSharedFolder(folderId)
+  } catch (err) {
+    return (err as { status?: unknown } | null | undefined)?.status === 404 ? 'none' : null
+  }
+}
+
+/**
+ * A folder that is shared by invitation and has no record yet gets one, and the
+ * record is read again. Without an active invite nothing is made: null.
+ */
+async function custodyFromInvite(folderId: string, masterKey: Uint8Array): Promise<SharedFolderInfo | null> {
+  if (activeFolderInvites(await getSentInvites(), folderId).length === 0) return null
+  if ((await makeSharedFolderReady(folderId, folderId, masterKey)) === 'cannot_convert') {
+    throw new Error(FOLDER_NEEDS_UPGRADE)
+  }
+  return getSharedFolder(folderId)
+}
+
 export function FolderSharePanelBody({
   folderName,
   members,
@@ -116,6 +169,7 @@ export function FolderSharePanelBody({
   urls,
   copiedId,
   confirmingRevokeId,
+  inviteSlot,
   createSlot,
   shareSlot,
   loading,
@@ -133,7 +187,7 @@ export function FolderSharePanelBody({
       </div>
 
       {error && (
-        <p role="alert" className="mt-2 text-xs text-red-text">
+        <p role="alert" className={`mt-2 text-xs ${error === FOLDER_NEEDS_UPGRADE ? 'text-ink-2' : 'text-red-text'}`}>
           {error}
         </p>
       )}
@@ -154,6 +208,8 @@ export function FolderSharePanelBody({
           </li>
         ))}
       </ul>
+
+      {inviteSlot}
 
       <div className="mt-4 flex items-center gap-2 px-1">
         <span className="text-sm font-semibold text-ink">Links</span>
@@ -201,7 +257,7 @@ const clipboardPort = {
 
 function errorText(err: unknown): string {
   const message = (err as { message?: unknown } | null | undefined)?.message
-  return typeof message === 'string' && message ? message : 'Something went wrong. Try again.'
+  return message === FOLDER_NEEDS_UPGRADE ? message : userFriendlyError(err)
 }
 
 /** The live panel: flag on, data loaded. */
@@ -224,25 +280,48 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
   const [shareLoading, setShareLoading] = useState(false)
   const [sharing, setSharing] = useState(false)
   const [shareMessage, setShareMessage] = useState<string | null>(null)
+  const [invitedEmail, setInvitedEmail] = useState<string | null>(null)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const dialogRef = useFocusTrap<HTMLDivElement>(!feedbackOpen, onClose)
+
+  /** Ends with the panel: what still runs then stops, and drops the keys it holds. */
+  const session = useRef<AbortController | null>(null)
+  /** What can still be shared, with its keys; they are dropped when the panel goes. */
+  const held = useRef<ShareCandidate[]>([])
+  /** A publish is using those keys: it drops them itself when it is done. */
+  const publishing = useRef(false)
+
+  const dropHeldKeys = useCallback(() => {
+    disposeShareCandidates(held.current)
+    held.current = []
+  }, [])
+
+  const showCandidates = useCallback((result: ShareCandidatesResult | null, signal: AbortSignal) => {
+    if (!result) return
+    if (signal.aborted) {
+      disposeShareCandidates(result.candidates)
+      return
+    }
+    held.current = result.candidates
+    setShare(result)
+  }, [])
 
   useEffect(() => {
     if (!open) return
-    let live = true
+    const ending = new AbortController()
+    const { signal } = ending
+    session.current = ending
     setLoading(true)
     setError(null)
     void (async () => {
       try {
-        const [memberResponse, linkRows, custody] = await Promise.all([
-          getFolderMembers(folderId).catch((err) => {
-            const empty = missingMembersFallback(err)
-            if (empty) return empty
-            throw err
-          }),
+        const [memberList, linkRows, record] = await Promise.all([
+          readMemberRows(folderId),
           listFolderLinks(folderId),
-          getSharedFolder(folderId).catch(() => null),
+          readCustody(folderId),
         ])
-        if (!live) return
-        setMembers(memberRows(memberResponse.members, memberResponse.owner_id))
+        if (signal.aborted) return
+        setMembers(memberList)
         setLinks(linkRows)
 
         const key = getMasterKey()
@@ -250,57 +329,55 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
 
         // L2: every link the owner made, on any device, can be copied again:
         // its URL is rebuilt from the owner's wrapped token and K_c.
-        const origin = typeof window !== 'undefined' ? window.location.origin : ''
-        const rebuilt = await Promise.all(
-          linkRows.map(async (link) => [link.id, await rebuildFolderLinkUrl(link, key, origin)] as const),
-        )
-        if (live) {
-          setUrls((current) => {
-            const next = { ...current }
-            for (const [id, url] of rebuilt) if (url && !next[id]) next[id] = url
-            return next
-          })
-        }
-
         // L16: labels open under the OWNER's master key, bound to the share
         // id, so they need no folder key.
-        const entries = await Promise.all(
-          linkRows.map(
-            async (link) =>
-              [link.id, await decryptLinkLabel(key, link.id, link.label_encrypted)] as const,
+        const origin = typeof window !== 'undefined' ? window.location.origin : ''
+        const [rebuilt, names] = await Promise.all([
+          Promise.all(linkRows.map(async (link) => [link.id, await rebuildFolderLinkUrl(link, key, origin)] as const)),
+          Promise.all(
+            linkRows.map(async (link) => [link.id, await decryptLinkLabel(key, link.id, link.label_encrypted)] as const),
           ),
-        )
-        if (live) setLabels(Object.fromEntries(entries))
+        ])
+        if (signal.aborted) return
+        setUrls((current) => {
+          const next = { ...current }
+          for (const [id, url] of rebuilt) if (url && !next[id]) next[id] = url
+          return next
+        })
+        setLabels((current) => ({ ...Object.fromEntries(names), ...current }))
+        // The links are complete; what is not shared yet is looked up below them.
+        setLoading(false)
+
+        const custody = record === 'none' ? await custodyFromInvite(folderId, key) : record
 
         // L15: only the owner publishes; the list is the client's proof of
         // what has no L14-passing wrap, shown by name before confirming.
         // P3 (review F10): the custody key is opened for this one read and
         // zeroized when it returns; a confirm opens its own the same way.
-        if (custody?.role === 'owner') {
-          if (live) {
-            setIsOwner(true)
-            setFolderKeyReady(true)
-            setShareLoading(true)
-          }
+        if (custody?.role === 'owner' && !signal.aborted) {
+          setIsOwner(true)
+          setFolderKeyReady(true)
+          setShareLoading(true)
           try {
             const result = await withOwnerFolderKey({ folderId, masterKey: key, custody }, (folderKey) =>
-              collectShareCandidates({ rootId: folderId, masterKey: key, folderKey }),
+              collectShareCandidates({ rootId: folderId, masterKey: key, folderKey, signal }),
             )
-            if (live && result) setShare(result)
+            showCandidates(result, signal)
           } catch (e) {
-            if (live) setError(errorText(e))
+            if (!signal.aborted) setError(errorText(e))
           } finally {
-            if (live) setShareLoading(false)
+            if (!signal.aborted) setShareLoading(false)
           }
         }
       } catch (e) {
-        if (live) setError(errorText(e))
+        if (!signal.aborted) setError(errorText(e))
       } finally {
-        if (live) setLoading(false)
+        if (!signal.aborted) setLoading(false)
       }
     })()
     return () => {
-      live = false
+      ending.abort()
+      if (!publishing.current) dropHeldKeys()
     }
     // getMasterKey is a stable key-context accessor; the panel loads on open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -349,28 +426,36 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
   // L15: publish exactly the tuples the owner confirmed, then re-read the list.
   const confirmShare = useCallback(
     async (confirmed: ShareCandidate[]) => {
-      if (!folderKeyReady) return
+      const signal = session.current?.signal
+      if (!folderKeyReady || !signal || publishing.current) return
       const key = masterKey ?? new Uint8Array()
       setSharing(true)
       setShareMessage(null)
       setShareLoading(true)
+      publishing.current = true
       try {
         const result = await withOwnerFolderKey({ folderId, masterKey: key }, async (folderKey) => {
           const { written } = await publishShareCandidates({ rootId: folderId, folderKey, confirmed })
-          setShareMessage(`Shared ${written} item${written === 1 ? '' : 's'}. Everyone with access can open them now.`)
-          disposeShareCandidates(share?.candidates ?? [])
+          setShareMessage(
+            written > 0 ? `Shared ${written} item${written === 1 ? '' : 's'}. Everyone with access can open them now.` : null,
+          )
+          dropHeldKeys()
+          publishing.current = false
           setShare(null)
-          return collectShareCandidates({ rootId: folderId, masterKey: key, folderKey })
+          return collectShareCandidates({ rootId: folderId, masterKey: key, folderKey, signal })
         })
-        if (result) setShare(result)
+        showCandidates(result, signal)
       } catch (e) {
         setError(errorText(e))
       } finally {
+        publishing.current = false
+        // The panel closed while this ran: its keys go now.
+        if (signal.aborted) dropHeldKeys()
         setShareLoading(false)
         setSharing(false)
       }
     },
-    [folderId, folderKeyReady, masterKey, share],
+    [folderId, folderKeyReady, masterKey, dropHeldKeys, showCandidates],
   )
 
   const shareSlot =
@@ -391,28 +476,55 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
       </div>
     ) : null
 
+  // Done after an invite: the form again, and the members as they are now.
+  const finishInvite = useCallback(async () => {
+    setInvitedEmail(null)
+    try {
+      setMembers(await readMemberRows(folderId))
+    } catch (e) {
+      setError(errorText(e))
+    }
+  }, [folderId])
+
+  const inviteSlot = (
+    <div className="mt-4 px-1">
+      {invitedEmail ? (
+        <InviteSuccess email={invitedEmail} onDone={() => void finishInvite()} />
+      ) : (
+        <InviteForm
+          fileId={folderId}
+          isFolder
+          chooseAccess
+          autoFocus={false}
+          onSuccess={setInvitedEmail}
+          onRateLimitFeedback={() => setFeedbackOpen(true)}
+        />
+      )}
+    </div>
+  )
+
   const createSlot = masterKey ? (
     <div className="mt-4">
       <CreateLinkForm
         folderId={folderId}
         masterKey={masterKey}
         linkCount={links.length}
-        onCreated={(created) => {
+        onCreated={(created, chosen) => {
           setUrls((m) => ({ ...m, [created.id]: created.url }))
+          setLabels((m) => ({ ...m, [created.id]: chosen.label }))
           setLinks((rows) => [
             {
               id: created.id,
               folder_id: folderId,
               access_level: created.level,
-              // The label is encrypted with the folder key by the create call;
-              // the row reads it back from the next list response.
+              // Sealed by the create call; the label itself is set above.
               label_encrypted: null,
-              expires_at: null,
+              expires_at: chosen.expiresAt,
               max_opens: null,
               open_count: 0,
               download_count: 0,
               paused: false,
-              cap_bytes: null,
+              cap_bytes: chosen.capBytes,
               cap_used_bytes: 0,
               passphrase_protected: created.passphraseProtected,
               created_at: new Date().toISOString(),
@@ -434,54 +546,76 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
   ) : null
 
   return (
-    <div role="dialog" aria-modal="true" aria-label="Share folder" className="flex flex-col">
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-sm font-semibold text-ink">Share “{folderName}”</span>
-        <button type="button" onClick={onClose} aria-label="Close" className="text-ink-3">
-          <Icon name="x" size={14} />
-        </button>
-      </div>
-      <div role="tablist" aria-label="Share panel sections" className="mb-3 flex gap-1 rounded-md bg-paper-2 p-1">
-        {(['people', 'activity'] as const).map((key) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-            className={`flex-1 rounded px-2 py-1 text-xs ${tab === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-3'}`}
-          >
-            {key === 'people' ? 'People & links' : 'Activity'}
+    <>
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Share folder" className="flex flex-col">
+        <div className="mb-2 flex items-center justify-between">
+          <span className="text-sm font-semibold text-ink">Share “{folderName}”</span>
+          <button type="button" onClick={onClose} aria-label="Close" className="text-ink-3">
+            <Icon name="x" size={14} />
           </button>
-        ))}
+        </div>
+        <div role="tablist" aria-label="Share panel sections" className="mb-3 flex gap-1 rounded-md bg-paper-2 p-1">
+          {(['people', 'activity'] as const).map((key) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={tab === key}
+              onClick={() => setTab(key)}
+              className={`flex-1 rounded px-2 py-1 text-xs ${tab === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-3'}`}
+            >
+              {key === 'people' ? 'People & links' : 'Activity'}
+            </button>
+          ))}
+        </div>
+        {tab === 'activity' ? (
+          <FolderActivityTab folderId={folderId} />
+        ) : (
+        <FolderSharePanelBody
+          folderName={folderName}
+          members={members}
+          links={links}
+          labels={labels}
+          urls={urls}
+          copiedId={copiedId}
+          confirmingRevokeId={confirmingRevokeId}
+          inviteSlot={inviteSlot}
+          createSlot={createSlot}
+          shareSlot={shareSlot}
+          loading={loading}
+          error={error}
+          onTogglePause={togglePause}
+          onCopy={copy}
+          onRevoke={(link) => void revoke(link)}
+        />
+        )}
       </div>
-      {tab === 'activity' ? (
-        <FolderActivityTab folderId={folderId} />
-      ) : (
-      <FolderSharePanelBody
-        folderName={folderName}
-        members={members}
-        links={links}
-        labels={labels}
-        urls={urls}
-        copiedId={copiedId}
-        confirmingRevokeId={confirmingRevokeId}
-        createSlot={createSlot}
-        shareSlot={shareSlot}
-        loading={loading}
-        error={error}
-        onTogglePause={togglePause}
-        onCopy={copy}
-        onRevoke={(link) => void revoke(link)}
+      {/* Beside the panel, not in it: a dialog of its own. */}
+      <FeedbackDialog
+        open={feedbackOpen}
+        onClose={() => setFeedbackOpen(false)}
+        defaultCategory="Sharing limits"
       />
-      )}
-    </div>
+    </>
   )
 }
 
 export function FolderSharePanel(props: FolderSharePanelProps) {
   const flag = useFeatureFlag(SHARED_FOLDERS_FLAG)
   if (!props.open) return null
-  if (!flag.enabled) return props.bundleFallback()
-  return <FolderSharePanelLive {...props} />
+  if (!flag.enabled && !flag.loading) return props.bundleFallback()
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={props.onClose}>
+      <div className="absolute inset-0 bg-ink/20" />
+      {flag.enabled && (
+        // The panel names itself as the dialog; this box is only its frame.
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="relative w-full max-w-[500px] max-h-[90vh] overflow-y-auto bg-paper border border-line-2 rounded-xl shadow-3 p-[22px]"
+        >
+          <FolderSharePanelLive {...props} />
+        </div>
+      )}
+    </div>
+  )
 }

@@ -17,6 +17,7 @@ import { decodeEnvelope, encodeEnvelope, type EnvelopeBytes } from '../lib/metad
 import { ownedItemWorkerOps } from './crypto-owned-item'
 import { requestRowWorkerOps } from './crypto-request-row'
 import { l16WorkerOps } from './crypto-l16'
+import { clientNameWorkerOps } from './crypto-client-names'
 
 // Import the .wasm binary URL via Vite's ?url suffix so it resolves
 // correctly inside a bundled worker (import.meta.url in the wasm-pack
@@ -128,65 +129,74 @@ interface ChunkEncryptorSummary {
   chunk_size_bytes: number
 }
 
-/** Manifest written by gen-wasm-sri.mjs at build time. */
-interface WasmSriManifest {
-  integrity: string
-  file: string
-  generated: string
+/** SHA-384 of the wasm in this build, written into this file by the build (vite.config.ts). */
+declare const __CORE_WASM_INTEGRITY__: string | undefined
+
+/** What gen-wasm-sri.mjs writes next to the build. */
+async function fetchSriManifest(): Promise<unknown> {
+  try {
+    const resp = await fetch('/wasm-sri.json')
+    if (!resp.ok) {
+      throw new Error(`WASM integrity verification failed: SRI manifest returned HTTP ${resp.status}`)
+    }
+    return await resp.json()
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith('WASM integrity verification failed')) {
+      throw e
+    }
+    throw new Error(`WASM integrity verification failed: could not load SRI manifest (${e})`)
+  }
+}
+
+/** The bytes of the wasm, only when they match the hash of this build. */
+async function fetchVerifiedWasm(): Promise<ArrayBuffer> {
+  const manifest = typeof __CORE_WASM_INTEGRITY__ === 'string'
+    ? { integrity: __CORE_WASM_INTEGRITY__ }
+    : await fetchSriManifest()
+  const integrity = requireWasmIntegrity(manifest)
+
+  // fetch() with integrity= enforces SHA-384 — browser throws on mismatch
+  const wasmResp = await fetch(wasmUrl, {
+    integrity,
+    credentials: 'same-origin',
+  })
+  if (!wasmResp.ok) {
+    throw new Error(`WASM integrity verification failed: binary returned HTTP ${wasmResp.status}`)
+  }
+  return await wasmResp.arrayBuffer()
 }
 
 /**
- * In production, load the WASM with integrity verification:
- *  1. Fetch the SRI manifest written at build time → dist/wasm-sri.json
- *  2. Pass integrity= to fetch() so the browser rejects any tampered binary
- *  3. Hand the verified ArrayBuffer to wasm-bindgen's init()
+ * In production, load the WASM with integrity verification: integrity= on the
+ * fetch() makes the browser reject any tampered binary, and wasm-bindgen's
+ * init() gets the verified ArrayBuffer. The binary and its glue code are asked
+ * for together.
  *
- * In development, skip the manifest (no wasm-sri.json generated) and load
- * via URL directly — Vite HMR and source-map support remain unaffected.
+ * In development, load via URL directly — Vite HMR and source-map support
+ * remain unaffected.
  */
-async function ensureWasm(): Promise<typeof WasmTypes> {
-  if (wasmModule) return wasmModule
-  const mod = await import('beebeeb-wasm')
+async function startWasm(): Promise<typeof WasmTypes> {
+  const [mod, verified] = await Promise.all([
+    import('beebeeb-wasm'),
+    import.meta.env.PROD ? fetchVerifiedWasm() : null,
+  ])
 
   if (typeof mod.default === 'function') {
-    if (import.meta.env.PROD) {
-      // Fetch the build-time SRI manifest
-      let manifest: WasmSriManifest
-      try {
-        const resp = await fetch('/wasm-sri.json')
-        if (!resp.ok) {
-          throw new Error(`WASM integrity verification failed: SRI manifest returned HTTP ${resp.status}`)
-        }
-        manifest = await resp.json() as WasmSriManifest
-      } catch (e) {
-        if (e instanceof Error && e.message.startsWith('WASM integrity verification failed')) {
-          throw e
-        }
-        throw new Error(`WASM integrity verification failed: could not load SRI manifest (${e})`)
-      }
-
-      const integrity = requireWasmIntegrity(manifest)
-
-      // fetch() with integrity= enforces SHA-384 — browser throws on mismatch
-      const wasmResp = await fetch(wasmUrl, {
-        integrity,
-        credentials: 'same-origin',
-      })
-      if (!wasmResp.ok) {
-        throw new Error(`WASM integrity verification failed: binary returned HTTP ${wasmResp.status}`)
-      }
-      const wasmBuffer = await wasmResp.arrayBuffer()
-      const init = await mod.default(wasmBuffer)
-      wasmMemory = init.memory
-    } else {
-      // Development: pass URL directly (no manifest generated)
-      const init = await mod.default(wasmUrl)
-      wasmMemory = init.memory
-    }
+    const init = await mod.default(verified ?? wasmUrl)
+    wasmMemory = init.memory
   }
 
   wasmModule = mod
   return wasmModule
+}
+
+let wasmStarting: Promise<typeof WasmTypes> | null = null
+
+/** The module, started once: calls that come while it starts share that start. */
+async function ensureWasm(): Promise<typeof WasmTypes> {
+  if (wasmModule) return wasmModule
+  wasmStarting ??= startWasm().finally(() => { wasmStarting = null })
+  return wasmStarting
 }
 
 const cryptoWorker = {
@@ -236,6 +246,16 @@ const cryptoWorker = {
   ): Promise<Uint8Array> {
     const wasm = await ensureWasm()
     return wasm.combineFolderLinkKey(linkKey, passphraseStretch) as Uint8Array
+  },
+
+  /** Seals the packed index of Photos for one account, for this browser's store. Core makes the key. */
+  async sealPhotoDays(masterKey: Uint8Array, accountId: string, plaintext: Uint8Array): Promise<Uint8Array> {
+    return (await ensureWasm()).sealPhotoDays(masterKey, accountId, plaintext)
+  },
+
+  /** Opens it again. Throws when it is another account's, or was changed. */
+  async openPhotoDays(masterKey: Uint8Array, accountId: string, sealed: Uint8Array): Promise<Uint8Array> {
+    return (await ensureWasm()).openPhotoDays(masterKey, accountId, sealed)
   },
 
   /** Task 2237b: per-bucket key of a shared folder's search index. */
@@ -314,13 +334,18 @@ const cryptoWorker = {
       fileKey: Uint8Array
       nameEncrypted: string
     }>,
-  ): Promise<Array<{ id: string; name?: string; mimeType?: string; error?: string }>> {
+  ): Promise<Array<{ id: string; name?: string; mimeType?: string; takenMs?: number; error?: string }>> {
     const ops = await content()
-    const results: Array<{ id: string; name?: string; mimeType?: string; error?: string }> = []
+    const results: Array<{ id: string; name?: string; mimeType?: string; takenMs?: number; error?: string }> = []
     for (const item of items) {
       try {
         const meta = ops.readNameMetadata(item.fileKey, item.nameEncrypted)
-        results.push({ id: item.id, name: meta.name.trim() || meta.name, mimeType: meta.mimeType ?? undefined })
+        results.push({
+          id: item.id,
+          name: meta.name.trim() || meta.name,
+          mimeType: meta.mimeType ?? undefined,
+          takenMs: meta.takenMs ?? undefined,
+        })
       } catch (err) {
         results.push({
           id: item.id,
@@ -587,6 +612,7 @@ const cryptoWorker = {
   // L16 actor names and link labels live in crypto-l16.ts (same file-size
   // ratchet); spread in so the Comlink surface is unchanged.
   ...l16WorkerOps(ensureWasm),
+  ...clientNameWorkerOps(ensureWasm),
 
   async wrapLinkOwnerKey(masterKey: Uint8Array, shareId: string, linkKey: Uint8Array): Promise<Uint8Array> {
     const wasm = await ensureWasm()
@@ -832,6 +858,27 @@ const cryptoWorker = {
     return Array.from(idx.remove(fileId) as Uint32Array)
   },
 
+  /**
+   * Many entries in one call; returns the buckets to publish. Core names an
+   * entry's own bucket also when the index held it under this name already:
+   * that alone is no change, so an index as it was loaded is not sent back.
+   */
+  searchIndexApply(handle: number, upserts: Array<{ id: string; name: string }>, removes: string[]): number[] {
+    const idx = liveSearchIndexes.get(handle)
+    if (!idx) throw new Error(`No live search index for handle ${handle}`)
+    const dirty = new Set<number>()
+    for (const { id, name } of upserts) {
+      const filesBefore = idx.fileCount
+      const buckets = idx.upsert(id, name)
+      if (idx.fileCount === filesBefore && buckets.length === 1) continue
+      for (const bucket of buckets) dirty.add(bucket)
+    }
+    for (const id of removes) {
+      for (const bucket of idx.remove(id)) dirty.add(bucket)
+    }
+    return [...dirty]
+  },
+
   /** Query the index; returns matching file_ids (`string[]`). */
   searchIndexQuery(handle: number, term: string): string[] {
     const idx = liveSearchIndexes.get(handle)
@@ -976,7 +1023,12 @@ const cryptoWorker = {
         case 'startRegistration': return c.startRegistration()
         case 'finishRegistration': return c.finishRegistration(a[0] as Uint8Array)
         case 'registrationFailed': c.registrationFailed(); return null
-        case 'accountCreated': return c.accountCreated()
+        case 'accountCreated': {
+          const key = c.accountCreated()
+          // Core: a page that makes no key entry ends the sign-up here.
+          c.abandon()
+          return key
+        }
         case 'step': return c.step()
         case 'abandon': c.abandon(); return null
         default: {

@@ -10,7 +10,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
-import { BBButton } from '@beebeeb/shared'
+import { BBButton, getAuthStamp } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { useKeys } from '../../lib/key-context'
@@ -140,9 +140,11 @@ export function SettingsImport() {
         title: 'Folder not created',
         description: `${folderPath}: ${userFriendlyError(error)} Nothing in it was imported.`,
         danger: true,
+        names: true,
       }),
     })
 
+    const account = getAuthStamp().userId
     for (let i = 0; i < rawQueue.length; i++) {
       while (pausedRef.current) {
         setImportPhase('paused')
@@ -166,6 +168,8 @@ export function SettingsImport() {
       let success = false
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
+          // Somebody else signed in meanwhile: the import stops.
+          if (getAuthStamp().userId !== account) throw new DOMException('Import account changed', 'AbortError')
           await importFileInto({
             folders,
             parentPath: item.parentPath,
@@ -183,7 +187,7 @@ export function SettingsImport() {
           success = true
           break
         } catch (err) {
-          if (ctrl.signal.aborted) {
+          if (ctrl.signal.aborted || getAuthStamp().userId !== account) {
             setImportPhase('idle')
             showToast({ icon: 'x', title: 'Import cancelled' })
             return

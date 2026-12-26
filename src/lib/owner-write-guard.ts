@@ -23,12 +23,13 @@
 // (X7): the version is the server's current object version from a fresh
 // `GET /files/:id`, never the listing row.
 
-import { getFile, listVersions, restoreVersion, type DriveFile, type FileVersion } from './api'
+import { ApiError, getFile, listVersions, restoreVersion, type DriveFile, type FileVersion } from './api'
 import { ownerRepairContentKey, releaseWriteTarget, resolveWriteTarget, sealRestoreName, wrapOwnerFileKey } from './crypto'
 import { parseHeaderInt, requestEncryptedBody } from './encrypted-download'
 import { versionRefusalCopy } from './user-friendly-error'
 import { contentKeyBytes, isRequestUpload, type ContentKey } from './request-row'
 import { ownedItem } from './owned-item'
+import { FileChangedElsewhereError } from './upload-resume'
 import {
   OWNER_REPAIR_READ_ONLY,
   isKnownWritableVersion,
@@ -42,6 +43,10 @@ export const OWNER_WRITE_CHECK_FAILED = "Couldn't check this file before changin
 
 /** Shown when the check needs the vault (its key, or the account it belongs to) and does not have it. */
 export const OWNER_WRITE_NEEDS_UNLOCK = 'Unlock the vault before changing this file.'
+
+/** Shown when the server takes no restore of a file that came in through a file request. */
+export const REQUEST_RESTORE_REFUSED =
+  "This file came in through a file request, so an older version can't be put back here. Download that version and upload it as a new file."
 
 const NONCE_AND_TAG = 28
 /** The older iOS File Provider's chunk size. */
@@ -80,8 +85,11 @@ function isAbort(err: unknown): boolean {
   return err instanceof Error && err.name === 'AbortError'
 }
 
-/** The row as `GET /files/:id` answers it: the listing type plus the server's current version. */
-type FreshRow = DriveFile & { download_version?: { object_version_id?: string | null } | null }
+/** The row as `GET /files/:id` answers it: the listing type plus the server's current version and an open upload. */
+type FreshRow = DriveFile & {
+  download_version?: { object_version_id?: string | null } | null
+  is_uploading?: boolean
+}
 
 /**
  * Round 3 (X7): the session cache key of the row's CURRENT content version,
@@ -315,9 +323,10 @@ async function resolveVersion(
  * Refuse a replace, rename, note or new version of an owner row whose current
  * version is sealed under the read-only uppercase repair convention. Throws
  * the exact copy the person sees: OWNER_REPAIR_READ_ONLY (permanent),
- * OWNER_WRITE_CHECK_FAILED (no verdict; retryable) or OWNER_WRITE_NEEDS_UNLOCK
- * (no master key: a locked vault decides nothing, round 3 X2). A no-op for a
- * folder or a row not sealed under an owner convention.
+ * OWNER_WRITE_CHECK_FAILED (no verdict; retryable), OWNER_WRITE_NEEDS_UNLOCK
+ * (no master key: a locked vault decides nothing, round 3 X2) or a
+ * FileChangedElsewhereError (a new version is uploading; retryable). A no-op
+ * for a folder or a row not sealed under an owner convention.
  */
 export async function assertCurrentVersionWritable(
   file: WriteTarget,
@@ -345,6 +354,8 @@ export async function assertCurrentVersionWritable(
   if (fresh.is_folder || !(await isOwnerContentRow(fresh, opts.viewerId))) return
   const versionKey = freshVersionKey(fresh)
   if (versionKey && isKnownWritableVersion(versionKey)) return
+  // The server serves no content to check while a new version is uploading.
+  if (fresh.is_uploading) throw new FileChangedElsewhereError()
   // The check only reports which owner convention authenticates chunk 0 and
   // refuses on `upper_repair`; it never switches the key a write uses.
   const verdict = await resolveVersion(
@@ -425,12 +436,21 @@ export async function restoreOwnerVersion(args: {
     ownerWrap = await wrapOwnerFileKey(masterKey, file.id, contentKeyBytes(await args.getFileKeyForFile(fresh)))
   } else if (!masterKey || file.is_folder || !(await isOwnerContentRow(file, args.residentUserId))) {
     // A request upload has no write target here: no body.
-    return restoreVersion(file.id, version.id)
+    try {
+      return await restoreVersion(file.id, version.id)
+    } catch (err) {
+      if (isRequestUpload(file) && err instanceof ApiError && err.code === 'version_metadata_required') {
+        throw new Error(REQUEST_RESTORE_REFUSED, { cause: err })
+      }
+      throw err
+    }
   }
   // Core decides the counter and the pin; nothing is posted when it refuses (VersionUnreadableError).
   const list = await listVersions(file.id)
   const restored = list.versions.find((v) => v.id === version.id)
   const listed = list.versions.flatMap((v) => (v.version_metadata_encrypted ? [v.version_metadata_encrypted] : []))
+  // The page can hold an older record than the server has by now.
+  if (!ownerWrap) nameEncrypted = (await getFile(file.id)).name_encrypted
   const target = await resolveWriteTarget({
     masterKey,
     itemId: file.id,
@@ -456,6 +476,7 @@ export async function restoreOwnerVersion(args: {
 /** The message to show for a refused owner write, or null when `err` is some other failure. */
 export function ownerWriteRefusal(err: unknown): string | null {
   if (!(err instanceof Error)) return null
+  if (err instanceof FileChangedElsewhereError || err.message === REQUEST_RESTORE_REFUSED) return err.message
   const version = versionRefusalCopy(err)
   if (version) return version
   return err.message === OWNER_REPAIR_READ_ONLY ||

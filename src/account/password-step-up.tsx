@@ -1,8 +1,9 @@
 // Password-only step-up for account.beebeeb.io. Drive's StepUpAuth also offers a passkey, but
 // passkeys are bound to Drive's origin, so that path cannot work here.
-import { useEffect, useState } from 'react'
-import { BBButton, BBInput, Icon, IncorrectPasswordError, SessionTooOldForConfirmationError } from '@beebeeb/shared'
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, BBButton, BBInput, Icon, IncorrectPasswordError, SessionTooOldForConfirmationError } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
+import { useSignInSwitch } from '../lib/sign-in-switch'
 import { confirmPassword } from './confirm'
 
 interface Props {
@@ -18,34 +19,43 @@ export function PasswordStepUp({ open, onConfirmed, onClose, description, submit
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  /** Goes up when the dialog closes: a check that was still running then ends in nothing. */
+  const opening = useRef(0)
+  const switchOn = useSignInSwitch() === 'on'
 
   useEffect(() => {
     if (!open) return
     setPassword('')
     setError(null)
     setLoading(false)
+    return () => { opening.current++ }
   }, [open])
 
   if (!open) return null
 
   const submit = async () => {
     if (!password || loading) return
+    const mine = opening.current
     setLoading(true)
     setError(null)
     try {
       const { confirmation_token } = await confirmPassword(password)
+      if (mine !== opening.current) return
       setPassword('')
       onConfirmed(confirmation_token)
     } catch (err) {
+      if (mine !== opening.current) return
       if (err instanceof SessionTooOldForConfirmationError) {
         setError('For security, sign out and sign in again first.')
       } else if (err instanceof IncorrectPasswordError) {
         setError('Incorrect password')
+      } else if (switchOn && err instanceof ApiError && err.status === 429) {
+        setError('Too many attempts. Wait a minute and try again.')
       } else {
         setError('Could not confirm your identity. Try again.')
       }
     } finally {
-      setLoading(false)
+      if (mine === opening.current) setLoading(false)
     }
   }
 

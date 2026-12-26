@@ -68,6 +68,8 @@ export interface PinnedMetadata {
   versionId: string | null
   /** The commitment's counter, or null with it. */
   versionCounter: number | null
+  /** When the photo or video was taken, in milliseconds since 1970 (UTC), or null. For showing and sorting only. */
+  takenMs: number | null
 }
 
 /**
@@ -105,6 +107,7 @@ function pinnedFrom(raw: unknown): PinnedMetadata {
     chunk_format?: unknown
     version_id?: unknown
     version_counter?: unknown
+    taken_ms?: unknown
   } | null
   if (!m || typeof m.name !== 'string') throw new Error('metadata reader returned no name')
   return {
@@ -113,6 +116,7 @@ function pinnedFrom(raw: unknown): PinnedMetadata {
     pin: toContentPin(m.chunk_format),
     versionId: typeof m.version_id === 'string' ? m.version_id : null,
     versionCounter: typeof m.version_counter === 'number' ? m.version_counter : null,
+    takenMs: typeof m.taken_ms === 'number' ? m.taken_ms : null,
   }
 }
 

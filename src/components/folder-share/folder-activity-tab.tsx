@@ -134,9 +134,11 @@ export function FolderActivityTab({ folderId }: FolderActivityTabProps) {
     setError(null)
     ;(async () => {
       try {
-        const res = await getSharedFolderActivity(folderId, 50)
         const masterKey = isUnlocked ? getMasterKey() : null
-        const folderKey = isUnlocked ? await folderKeyForRoot(getMasterKey(), folderId) : null
+        const [res, folderKey] = await Promise.all([
+          getSharedFolderActivity(folderId, 50),
+          masterKey ? folderKeyForRoot(masterKey, folderId) : null,
+        ])
         const names = await decryptRowNames(res.activity, masterKey, folderId, folderKey)
         if (cancelled) return
         setRows(res.activity)

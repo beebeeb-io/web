@@ -101,7 +101,7 @@ export function encryptFixture(opts: FixtureOptions = {}): Fixture {
   const pin = opts.pin ?? 0
   const fileKey = wasm.derive_file_key(masterKey, new TextEncoder().encode(fileId)) as Uint8Array
   const frames: Uint8Array[] = []
-  let metadata: PinnedMetadata = { name: 'fixture.bin', mimeType: null, pin, versionId: null, versionCounter: null }
+  let metadata: PinnedMetadata = { name: 'fixture.bin', mimeType: null, pin, versionId: null, versionCounter: null, takenMs: null }
   if (pin === 2) {
     const enc = wasm.WasmChunkEncryptor.withChunkSize(
       masterKey,

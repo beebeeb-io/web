@@ -13,32 +13,16 @@
 // types web renders (camera RAW, HEVC, AIFF/ALAC, OGA, PPT/KEY, ZIP, XLS, TSV)
 // when consolidation replaced web's own list. Core #65 added the columns;
 // `previewableBatchFor(names, platform)` is the additive export that reads them.
-import init, { is_previewable, previewableBatchFor } from 'beebeeb-wasm'
-
-let wasmReady = false
-let wasmInitPromise: Promise<void> | null = null
+import { is_previewable, previewableBatchFor } from 'beebeeb-wasm'
+import { isPageWasmReady, startPageWasm } from './page-wasm'
 
 /**
  * Resolves once the preview predicates can answer. Exported for the vector
  * test and for any caller outside `<WasmGuard>` that must wait explicitly.
  */
 export function ensurePreviewWasm(): Promise<void> {
-  if (wasmReady) return Promise.resolve()
-  if (!wasmInitPromise) {
-    wasmInitPromise = init()
-      .then(() => {
-        wasmReady = true
-      })
-      .catch(() => {
-        wasmInitPromise = null
-      })
-  }
-  return wasmInitPromise
+  return startPageWasm().catch(() => {})
 }
-
-// Start the init on module load; the app renders behind `<WasmGuard>`, which
-// waits for the same bundle.
-void ensurePreviewWasm()
 
 /** Core's name for the client whose preview column this app reads. */
 const WEB_PREVIEW_PLATFORM = 'web'
@@ -65,7 +49,7 @@ function isPreviewableExtensionOnWeb(fileName: string): boolean {
  * local guess — the UI is still behind the guard at that point.
  */
 export function isPreviewable(mimeType: string | null | undefined, fileName?: string | null): boolean {
-  if (!wasmReady) return false
+  if (!isPageWasmReady()) return false
   if (mimeType && is_previewable(mimeType)) return true
   if (fileName) return isPreviewableExtensionOnWeb(fileName)
   return false

@@ -1,23 +1,46 @@
 // Asking to delete an account: password, second factor where there is one, then the email with the
 // link. Used by the settings page and the locked screen. It deletes nothing and nobody is signed out.
+// Until somebody confirms with that link, the request can be stopped here too.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { ApiError, BBButton } from '@beebeeb/shared'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteCodePrompt } from './delete-code-prompt'
 import { StoreRenewalNotice } from './store-renewal'
-import { requestAccountDeletion, resendAccountDeletion } from '../lib/api'
+import { useToast } from './toast'
+import { cancelAccountDeletion, requestAccountDeletion, resendAccountDeletion } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { DELETE_AFTER_CONFIRM, type Store } from '../lib/account-delete-link'
-import { accountDeletion, useScheduledDeletion, type ScheduledDeletion } from '../lib/account-deletion'
+import {
+  accountDeletion,
+  keepRefusal,
+  useRequestedDeletion,
+  useScheduledDeletion,
+  type ScheduledDeletion,
+} from '../lib/account-deletion'
 import { codeStillWorks, confirmationStillWorks, deleteRefusal, storeOfRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
 import { formatDue } from '../lib/erase-request'
 
 const STEP_UP_TEXT = 'Confirm that it is you. We then email you a link to confirm the deletion. Nothing is deleted until you confirm with that link.'
 const STEP_UP_AGAIN_TEXT = 'That took a while, so no email was sent yet. Confirm again that it is you.'
 
+const STOP_TEXT = 'Confirm that it is you. The link we emailed then stops working, and nothing is deleted.'
+const STOP_AGAIN_TEXT = 'That took too long, so nothing changed. Confirm again that it is you.'
+const STOP_UNKNOWN_TEXT =
+  'We did not get a clear answer, so we do not know whether it was stopped. Try again. Nothing is deleted unless somebody opens the link in our email and confirms.'
+const STOP_FAILED_TEXT =
+  'We could not stop it, so the link in our email still works. Nothing is deleted unless somebody opens it and confirms. Try again later.'
+
+/** No answer, or one that settles nothing: the request may be stopped already. */
+function isUnclear(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status >= 500
+}
+
 export interface SentLink {
   linkExpiresAt: string | null
   /** It took the place of a link sent before. */
   again?: boolean
+  /** Sent before this screen opened, here or on another device. */
+  earlier?: true
 }
 
 export interface DeleteRequest {
@@ -26,7 +49,10 @@ export interface DeleteRequest {
   /** Once an email went out: a new link, without the password or a code. */
   askNewLink: () => void
   sending: boolean
-  /** The last email that went out, or null. */
+  /** Asks to confirm, then stops the request: the link in the email does not work any more. */
+  stop: () => void
+  stopping: boolean
+  /** The last email that went out and can still be confirmed, or null. */
   sent: SentLink | null
   error: DeleteRefusal | null
   /** A deletion that is confirmed already: there is nothing to ask for. */
@@ -37,6 +63,9 @@ export interface DeleteRequest {
 
 export function useDeleteRequest(): DeleteRequest {
   const { user } = useAuth()
+  const { showToast } = useToast()
+  const [stopText, setStopText] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
   const [stepUpText, setStepUpText] = useState<string | null>(null)
   const [tokenForCode, setTokenForCode] = useState<string | null>(null)
   /** What was typed when the server said that a plan renews through a store: "go on" sends it again. */
@@ -51,6 +80,7 @@ export function useDeleteRequest(): DeleteRequest {
   const [error, setError] = useState<DeleteRefusal | null>(null)
   const inFlight = useRef(false)
   const scheduled = useScheduledDeletion()
+  const requested = useRequestedDeletion()
 
   // Confirmed since: that link is used, so the page no longer points to it, also not after a keep.
   useEffect(() => {
@@ -60,6 +90,7 @@ export function useDeleteRequest(): DeleteRequest {
     setStepUpText(null)
     setTokenForCode(null)
     setStoreNotice(null)
+    setStopText(null)
   }, [scheduled])
 
   const send = async (token: string, code?: string) => {
@@ -70,6 +101,7 @@ export function useDeleteRequest(): DeleteRequest {
     const typedAt = Date.now()
     try {
       setSent(await requestAccountDeletion(token, code, storeRenewalKnown.current))
+      if (user) void accountDeletion.refresh(user.user_id)
     } catch (err) {
       const refusal = deleteRefusal(err)
       if (refusal.needsCode) setNeedsCode(true)
@@ -91,6 +123,7 @@ export function useDeleteRequest(): DeleteRequest {
     setError(null)
     try {
       setSent({ ...(await resendAccountDeletion()), again: true })
+      if (user) void accountDeletion.refresh(user.user_id)
     } catch (err) {
       const refusal = deleteRefusal(err, true)
       if (!refusal.linkGone) setError(refusal)
@@ -103,6 +136,41 @@ export function useDeleteRequest(): DeleteRequest {
     } finally {
       inFlight.current = false
       setSending(false)
+    }
+  }
+
+  const stop = async (token: string) => {
+    if (!user || inFlight.current) return
+    const userId = user.user_id
+    inFlight.current = true
+    setStopping(true)
+    setError(null)
+    try {
+      let refused: unknown = null
+      try {
+        await cancelAccountDeletion(token)
+      } catch (err) {
+        refused = err
+      }
+      // After a refusal or a lost answer the server says how it stands: it may be stopped already.
+      const now = refused === null ? null : await accountDeletion.refresh(userId)
+      if (refused === null || (now === null && accountDeletion.getRequested(userId) === null)) {
+        accountDeletion.kept(userId)
+        setSent(null)
+        showToast({
+          icon: 'check',
+          title: 'Your account stays',
+          description: 'The link we emailed does not work any more. Nothing was deleted.',
+        })
+        return
+      }
+      if (keepRefusal(refused).askAgain) setStopText(STOP_AGAIN_TEXT)
+      // Confirmed in the meantime: the screen and the notice above the page show that deletion.
+      else if (now) return
+      else setError({ message: now === undefined && isUnclear(refused) ? STOP_UNKNOWN_TEXT : STOP_FAILED_TEXT })
+    } finally {
+      inFlight.current = false
+      setStopping(false)
     }
   }
 
@@ -127,7 +195,13 @@ export function useDeleteRequest(): DeleteRequest {
     },
     askNewLink: () => void askNewLink(),
     sending,
-    sent,
+    stop: () => {
+      if (inFlight.current) return
+      setError(null)
+      setStopText(STOP_TEXT)
+    },
+    stopping,
+    sent: sent ?? (requested && !scheduled ? { linkExpiresAt: requested.linkExpiresAt, earlier: true } : null),
     error,
     scheduled,
     dialogs: (
@@ -144,6 +218,16 @@ export function useDeleteRequest(): DeleteRequest {
             else void send(token)
           }}
           onClose={() => setStepUpText(null)}
+        />
+        <StepUpAuth
+          open={stopText !== null}
+          description={stopText ?? undefined}
+          submitLabel="Keep my account"
+          onConfirmed={(token) => {
+            setStopText(null)
+            void stop(token)
+          }}
+          onClose={() => setStopText(null)}
         />
         <DeleteCodePrompt
           open={tokenForCode !== null}
@@ -163,11 +247,25 @@ export function useDeleteRequest(): DeleteRequest {
   }
 }
 
-/** What the person reads once the email is out. Takes the focus, so it is read aloud. */
-export function DeleteRequestSent({ sent }: { sent: SentLink }) {
+interface DeleteRequestSentProps {
+  sent: SentLink
+  onStop?: () => void
+  stopping?: boolean
+  /** Another call of this screen is out, so the button waits. */
+  disabled?: boolean
+}
+
+/**
+ * What the person reads while the email is out. After an email that went out just now it takes the
+ * focus, so it is read aloud.
+ */
+export function DeleteRequestSent({ sent, onStop, stopping = false, disabled = false }: DeleteRequestSentProps) {
   const { user } = useAuth()
   const ref = useRef<HTMLDivElement>(null)
-  useEffect(() => ref.current?.focus(), [sent])
+  const { linkExpiresAt, again, earlier } = sent
+  useEffect(() => {
+    if (!earlier) ref.current?.focus()
+  }, [sent, earlier])
   return (
     <div
       ref={ref}
@@ -176,15 +274,28 @@ export function DeleteRequestSent({ sent }: { sent: SentLink }) {
       data-testid="delete-request-sent"
     >
       <p className="font-medium text-ink">
-        Check your email. We sent a {sent.again ? 'new link' : 'link'} to <span className="break-all">{user?.email ?? 'your email address'}</span>.
+        {earlier ? 'You asked to delete your account. We sent a link' : `Check your email. We sent a ${again ? 'new link' : 'link'}`} to{' '}
+        <span className="break-all">{user?.email ?? 'your email address'}</span>.
       </p>
       <p>
         Nothing is deleted until you open that link and press Delete my account. You stay signed in.
-        {sent.linkExpiresAt && ` The link works until ${formatDue(sent.linkExpiresAt)}.`}
-        {sent.again && ' The link we sent before does not work any more.'}
+        {linkExpiresAt && ` The link works until ${formatDue(linkExpiresAt)}.`}
+        {again && ' The link we sent before does not work any more.'}
       </p>
       <p>{DELETE_AFTER_CONFIRM}</p>
       <p>No email? Look in your spam folder, or ask for a new link. The new link replaces this one.</p>
+      {onStop && (
+        <BBButton
+          type="button"
+          size="sm"
+          className="self-start"
+          onClick={onStop}
+          disabled={stopping || disabled}
+          data-testid="delete-request-stop"
+        >
+          {stopping ? 'One moment…' : "I don't want to delete my account"}
+        </BBButton>
+      )}
     </div>
   )
 }

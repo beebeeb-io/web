@@ -10,7 +10,8 @@ import '../index.css'
 
 // Runs after every import, so it wins over any module that set the web client's values.
 setApiUrl(API_URL)
-setClientInfo('account', __APP_VERSION__)
+// The server's name for this page (routes/signin/clients.rs).
+setClientInfo('account-web', __APP_VERSION__)
 
 // Same opt-in reporting as Drive: an empty DSN keeps it off. The shared reporter only knows
 // the clients 'web' and 'admin', so this app reports as 'web' with an account@ release.

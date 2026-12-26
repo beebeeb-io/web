@@ -85,18 +85,22 @@ export function useWebSocket({ onEvent, enabled = true }: UseWebSocketOptions) {
     // since `enabled` itself can change mid-flight.
     const generation = generationRef.current
     const isCurrent = () => generation === generationRef.current
+    const retryLater = () => {
+      const delay = backoffRef.current
+      backoffRef.current = Math.min(delay * 2, MAX_BACKOFF_MS)
+      reconnectTimerRef.current = setTimeout(() => {
+        reconnectTimerRef.current = null
+        void connect()
+      }, delay)
+    }
 
     // Exchange session token for a short-lived stream token so the full
     // session token never appears in the WebSocket upgrade URL (and access logs).
     await attemptConnect({
       getStreamToken,
       isCurrent,
-      scheduleRetry: () => {
-        // If token exchange fails, retry after backoff — same as a normal reconnect.
-        const delay = backoffRef.current
-        backoffRef.current = Math.min(backoffRef.current * 2, MAX_BACKOFF_MS)
-        reconnectTimerRef.current = setTimeout(() => { void connect() }, delay)
-      },
+      // If token exchange fails, retry after backoff — same as a normal reconnect.
+      scheduleRetry: retryLater,
       openSocket: (streamToken) => {
         // Clean up any existing connection
         if (wsRef.current) {
@@ -131,9 +135,7 @@ export function useWebSocket({ onEvent, enabled = true }: UseWebSocketOptions) {
           if (!isCurrent()) return
 
           window.dispatchEvent(new CustomEvent('beebeeb:ws-disconnected'))
-          const delay = backoffRef.current
-          backoffRef.current = Math.min(backoffRef.current * 2, MAX_BACKOFF_MS)
-          reconnectTimerRef.current = setTimeout(() => { void connect() }, delay)
+          retryLater()
         }
 
         ws.onerror = () => {
@@ -164,6 +166,25 @@ export function useWebSocket({ onEvent, enabled = true }: UseWebSocketOptions) {
     void connect()
     return disconnect
   }, [enabled, connect, disconnect])
+
+  // Back online, or back at this tab: a connection that is waiting for its next try gets it now.
+  useEffect(() => {
+    if (!enabled) return
+    const retryNow = () => {
+      if (reconnectTimerRef.current === null) return
+      clearTimeout(reconnectTimerRef.current)
+      reconnectTimerRef.current = null
+      backoffRef.current = BASE_BACKOFF_MS
+      void connect()
+    }
+    const onVisible = () => { if (document.visibilityState === 'visible') retryNow() }
+    window.addEventListener('online', retryNow)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('online', retryNow)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [enabled, connect])
 
   return { disconnect }
 }

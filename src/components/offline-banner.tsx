@@ -28,6 +28,7 @@ export function OfflineBanner() {
     }
 
     const handleOnline = () => {
+      clearReconnectedTimer()
       setStatus('reconnected')
       reconnectedTimer = setTimeout(() => {
         setStatus('online')

@@ -1,5 +1,5 @@
 // The /shared route: shares received and sent.
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -34,20 +34,69 @@ import { buildShareLink, canRebuildShareLink } from '../lib/share-link'
 import { userFriendlyError } from '../lib/user-friendly-error'
 import { runEach } from '../lib/bulk-outcome'
 import { bulkToast } from '../lib/bulk-toast'
-import { readNameMetadata, decryptFileMetadata, decryptChunk, fromBase64, x25519SharedSecret, deriveShareKey, deriveX25519Private, zeroize } from '../lib/crypto'
+import { readNameMetadata, decryptManyNames, decryptChunk, fromBase64, x25519SharedSecret, deriveShareKey, deriveX25519Private, zeroize } from '../lib/crypto'
 import { encryptedDownload } from '../lib/encrypted-download'
 import { encryptedUpload } from '../lib/encrypted-upload'
 import { ownedItem } from '../lib/owned-item'
-import { useWsEvent } from '../lib/ws-context'
+import { readSharedFolderName } from '../lib/shared-folder-name'
+import { useCoalescedWsEvent } from '../lib/ws-context'
 import { EmptyShared } from '../components/empty-states/empty-shared'
 import { LoadingSkeleton, SectionHeader } from './shared/sections'
 import { SharedLinkCard } from './shared/share-link-card'
 import { SharedInviteRow } from './shared/shared-invite-row'
 import { sharedItemOf, sharedItemFile } from './shared/shared-item'
+import { useShareNames, type SealedName } from './shared/use-share-names'
 
 // ─── Helpers ───────────────────────────────────────
 
 export { bundleChipLabel } from './shared/format'
+
+interface ReceivedName extends SealedName {
+  invite: ShareInvite
+}
+
+const receivedName = (invite: ShareInvite): ReceivedName => ({
+  rowId: invite.id,
+  fileId: invite.file_id,
+  sealed: invite.file_name_encrypted ?? '',
+  invite,
+})
+
+/** The key of a file somebody shared with this account, sealed between the two of them. */
+async function openInviteFileKey(invite: ShareInvite, myPrivate: Uint8Array): Promise<Uint8Array> {
+  if (!invite.sender_public_key || !invite.encrypted_file_key) {
+    throw new Error('Missing encryption data for this share')
+  }
+  const sharedSecret = await x25519SharedSecret(myPrivate, fromBase64(invite.sender_public_key))
+  try {
+    const shareKey = await deriveShareKey(sharedSecret, new TextEncoder().encode(invite.file_id))
+    try {
+      const sealed = fromBase64(invite.encrypted_file_key)
+      return await decryptChunk(shareKey, sealed.slice(0, 12), sealed.slice(12))
+    } finally {
+      zeroize(shareKey)
+    }
+  } finally {
+    zeroize(sharedSecret)
+  }
+}
+
+function inviteToFile(invite: ShareInvite, subtitle: string): DriveFile {
+  return sharedItemFile(sharedItemOf({
+    id: invite.id,
+    name_encrypted: invite.file_name_encrypted ?? 'Encrypted file',
+    mime_type: subtitle,
+    size_bytes: invite.size_bytes ?? 0,
+    is_folder: invite.is_folder ?? invite.is_folder_share ?? false,
+    is_trashed: false,
+    parent_id: null,
+    chunk_count: invite.chunk_count ?? 1,
+    is_starred: false,
+    has_thumbnail: false,
+    created_at: invite.created_at,
+    updated_at: invite.approved_at ?? invite.created_at,
+  }))
+}
 
 // ─── Tab types ───────────────────────────────────
 
@@ -65,21 +114,22 @@ export function Shared() {
     if (p === 'by-me' || p === 'pending') return p
     return 'with-me'
   })
-  const [loading, setLoading] = useState(true)
+  /** The lists that were read, or could not be: the others still show their skeleton. */
+  const [ready, setReady] = useState({ sent: false, incoming: false, links: false })
+  /** Goes up with every read of the lists; the approvals are read along. */
+  const [reads, setReads] = useState(0)
 
   // Share stats
   const [stats, setStats] = useState<ShareStats | null>(null)
 
   // "With me" state — approved incoming invites
   const [withMeInvites, setWithMeInvites] = useState<ShareInvite[]>([])
-  const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
 
   // "By me" state — approved sent invites
   const [sentApproved, setSentApproved] = useState<ShareInvite[]>([])
 
   // Direct share links (from share-dialog, not invite flow)
   const [myShareLinks, setMyShareLinks] = useState<MyShare[]>([])
-  const [shareLinksDecryptedNames, setShareLinksDecryptedNames] = useState<Record<string, string>>({})
   // Which share link has its insights panel expanded
   const [expandedShareId, setExpandedShareId] = useState<string | null>(null)
   const [revokingShareId, setRevokingShareId] = useState<string | null>(null)
@@ -118,64 +168,113 @@ export function Shared() {
 
   // ─── Fetch all data ────────────────────────────
 
+  // Each list shows as soon as it is here. Read again, a list stays on screen
+  // until its new rows are in, and one that could not be read stays as it was.
+  const lastRead = useRef(0)
   const fetchAll = useCallback(async () => {
-    setLoading(true)
-    try {
-      const [sent, incoming, shareStats, shareLinks] = await Promise.all([
-        getSentInvites().catch(() => []),
-        getIncomingInvites().catch(() => []),
-        getShareStats().catch(() => null),
-        listMyShares().catch(() => []),
-      ])
-      setMyShareLinks(shareLinks.filter((s) => !s.revoked))
-
-      setWithMeInvites(incoming.filter((i) => i.status === 'approved'))
-      setSentApproved(sent.filter((i) => i.status === 'approved'))
-      setSentInvited(sent.filter((i) => i.status === 'invited'))
-      setSentDeclined(sent.filter((i) => i.status === 'declined'))
-      setIncomingInvited(incoming.filter((i) => i.status === 'invited'))
-      setIncomingClaimed(incoming.filter((i) => i.status === 'claimed'))
-      setStats(shareStats)
-    } catch (err) {
-      console.error('[Shared] Failed to load shared items:', err)
+    const mine = ++lastRead.current
+    setReads(mine)
+    const read = async <T,>(list: Promise<T>, put: (rows: T) => void) => {
+      const rows = await list
+      if (mine === lastRead.current) put(rows)
+    }
+    const lists = await Promise.allSettled([
+      read(getSentInvites(), (sent) => {
+        setSentApproved(sent.filter((i) => i.status === 'approved'))
+        setSentInvited(sent.filter((i) => i.status === 'invited'))
+        setSentDeclined(sent.filter((i) => i.status === 'declined'))
+        setReady((before) => ({ ...before, sent: true }))
+      }),
+      read(getIncomingInvites(), (incoming) => {
+        setWithMeInvites(incoming.filter((i) => i.status === 'approved'))
+        setIncomingInvited(incoming.filter((i) => i.status === 'invited'))
+        setIncomingClaimed(incoming.filter((i) => i.status === 'claimed'))
+        setReady((before) => ({ ...before, incoming: true }))
+      }),
+      read(listMyShares(), (links) => {
+        setMyShareLinks(links.filter((s) => !s.revoked))
+        setReady((before) => ({ ...before, links: true }))
+      }),
+      read(getShareStats(), setStats).catch(() => undefined),
+    ])
+    if (mine !== lastRead.current) return
+    setReady({ sent: true, incoming: true, links: true })
+    if (lists.some((list) => list.status === 'rejected')) {
       showToast({ icon: 'x', title: 'Failed to load shared items', danger: true })
-    } finally {
-      setLoading(false)
     }
   }, [showToast])
 
   useEffect(() => {
-    fetchAll()
+    void fetchAll()
+    // A page that is gone takes no more answers.
+    return () => { lastRead.current += 1 }
   }, [fetchAll])
 
-  // Decrypt file names for share links when vault is unlocked
-  useEffect(() => {
-    if (!isUnlocked || myShareLinks.length === 0) return
-    let cancelled = false
-    async function decryptNames() {
-      const names: Record<string, string> = {}
-      for (const share of myShareLinks) {
-        if (cancelled) return
-        try {
-          const fileKey = await getFileKey(share.file_id)
-          const { name } = await decryptFileMetadata(fileKey, share.file.name_encrypted)
-          names[share.id] = name
-        } catch {
-          names[share.id] = 'Encrypted file'
-        }
-      }
-      if (!cancelled) setShareLinksDecryptedNames(names)
-    }
-    decryptNames()
-    return () => { cancelled = true }
-  }, [myShareLinks, isUnlocked, getFileKey])
-
   // Real-time: refresh share list when shares are created or revoked
-  useWsEvent(
-    ['share.created', 'share.revoked'],
-    useCallback(() => {
-      fetchAll()
-    }, [fetchAll]),
+  useCoalescedWsEvent(['share.created', 'share.revoked'], 300, () => void fetchAll())
+
+  // ─── Names ─────────────────────────────────────
+
+  const received = useMemo(() => ({
+    files: withMeInvites.filter((i) => !i.is_folder_share).map(receivedName),
+    folders: withMeInvites.filter((i) => i.is_folder_share).map(receivedName),
+  }), [withMeInvites])
+  const own = useMemo((): SealedName[] => [
+    ...myShareLinks.map((share) => ({ rowId: share.id, fileId: share.file_id, sealed: share.file.name_encrypted })),
+    ...sentApproved.map((i) => ({ rowId: i.id, fileId: i.file_id, sealed: i.file_name_encrypted ?? '' })),
+  ], [myShareLinks, sentApproved])
+
+  const ownNames = useShareNames(own, isUnlocked, async (rows) => {
+    const keys = await Promise.all(rows.map((row) => getFileKey(row.fileId).catch(() => null)))
+    const opened = await decryptManyNames(rows.flatMap((row, i) => {
+      const fileKey = keys[i]
+      return fileKey ? [{ id: row.rowId, fileKey, nameEncrypted: row.sealed }] : []
+    }))
+    const byRow = new Map(opened.map((read) => [read.id, read]))
+    return rows.map(({ rowId }) => {
+      const read = byRow.get(rowId)
+      return read?.name === undefined || read.error !== undefined
+        ? null
+        : { name: read.name, mimeType: read.mimeType ?? null, takenMs: read.takenMs ?? null }
+    })
+  })
+
+  const receivedFileNames = useShareNames(received.files, isUnlocked, async (rows) => {
+    const masterKey = getMasterKey()
+    const myPrivate = await deriveX25519Private(masterKey).finally(() => zeroize(masterKey))
+    try {
+      return await Promise.all(rows.map(async ({ invite, sealed }) => {
+        try {
+          const fileKey = await openInviteFileKey(invite, myPrivate)
+          try {
+            // Core's display reader (task 1943): the name subkey first, then
+            // the legacy raw key, and the NAME out of a {name, mime_type}.
+            const { name, mimeType, takenMs } = await readNameMetadata(fileKey, sealed)
+            return { name, mimeType: mimeType ?? null, takenMs }
+          } finally {
+            zeroize(fileKey)
+          }
+        } catch {
+          return null
+        }
+      }))
+    } finally {
+      zeroize(myPrivate)
+    }
+  })
+
+  const receivedFolderNames = useShareNames(received.folders, isUnlocked, async (rows) => {
+    const masterKey = getMasterKey()
+    try {
+      return await Promise.all(rows.map(({ invite }) => readSharedFolderName(invite, masterKey).catch(() => null)))
+    } finally {
+      zeroize(masterKey)
+    }
+  })
+
+  const withMeNames = useMemo(
+    () => ({ ...receivedFileNames, ...receivedFolderNames }),
+    [receivedFileNames, receivedFolderNames],
   )
 
   // Clear selection on tab change
@@ -184,68 +283,8 @@ export function Shared() {
     lastClickedIdRef.current = null
   }, [tab])
 
-  // ─── Decrypt filenames for "With me" tab ─────
-
-  useEffect(() => {
-    if (!isUnlocked || withMeInvites.length === 0) return
-    let cancelled = false
-    async function decryptAll() {
-      const names: Record<string, string> = {}
-      for (const invite of withMeInvites) {
-        if (cancelled) return
-        if (invite.file_id && invite.sender_public_key && invite.encrypted_file_key && invite.file_name_encrypted) {
-          try {
-            const masterKey = getMasterKey()
-            const myPrivate = await deriveX25519Private(masterKey)
-            const theirPublic = fromBase64(invite.sender_public_key)
-            const sharedSecret = await x25519SharedSecret(myPrivate, theirPublic)
-            const fileIdBytes = new TextEncoder().encode(invite.file_id)
-            const shareKey = await deriveShareKey(sharedSecret, fileIdBytes)
-
-            const efkBytes = fromBase64(invite.encrypted_file_key)
-            const fileKey = await decryptChunk(shareKey, efkBytes.slice(0, 12), efkBytes.slice(12))
-
-            // Core's display reader (task 1943): the name subkey first, then
-            // the legacy raw key, and the NAME out of a {name, mime_type}
-            // plaintext (the raw-key decrypt used to show that JSON verbatim).
-            names[invite.id] = (await readNameMetadata(fileKey, invite.file_name_encrypted)).name
-
-            zeroize(myPrivate)
-            zeroize(sharedSecret)
-            zeroize(shareKey)
-            zeroize(fileKey)
-          } catch {
-            names[invite.id] = 'Encrypted file'
-          }
-        } else {
-          // Legacy/plaintext share path. The server occasionally still
-          // ships ZK-style JSON ciphertext (`{"nonce":"…","ciphertext":"…"}`)
-          // here when a sender's public key is absent — rendering that
-          // verbatim leaks raw ciphertext to the recipient. Detect it and
-          // substitute the standard placeholder.
-          const raw = invite.file_name_encrypted
-          if (raw && raw.trim().startsWith('{')) {
-            try {
-              const probe = JSON.parse(raw)
-              if (probe && typeof probe === 'object' && ('nonce' in probe || 'ciphertext' in probe)) {
-                names[invite.id] = 'Encrypted file'
-                continue
-              }
-            } catch {
-              // Not JSON — fall through to use as-is.
-            }
-          }
-          names[invite.id] = raw ?? 'Encrypted file'
-        }
-      }
-      if (!cancelled) setDecryptedNames(names)
-    }
-    decryptAll()
-    return () => { cancelled = true }
-  }, [withMeInvites, isUnlocked, getMasterKey])
-
   function displayName(invite: ShareInvite): string {
-    return decryptedNames[invite.id] ?? invite.file_name_encrypted ?? 'Encrypted file'
+    return withMeNames[invite.id] ?? 'Encrypted file'
   }
 
   // ─── Workspace suggestion (hidden until spec 009 ships) ─────────────
@@ -305,21 +344,25 @@ export function Shared() {
   // ─── Derive file key from a shared invite ─────
 
   async function deriveSharedFileKey(invite: ShareInvite): Promise<Uint8Array> {
-    if (!invite.sender_public_key || !invite.encrypted_file_key) {
-      throw new Error('Missing encryption data for this share')
-    }
     const masterKey = getMasterKey()
-    const myPrivate = await deriveX25519Private(masterKey)
-    const theirPublic = fromBase64(invite.sender_public_key)
-    const sharedSecret = await x25519SharedSecret(myPrivate, theirPublic)
-    const fileIdBytes = new TextEncoder().encode(invite.file_id)
-    const shareKey = await deriveShareKey(sharedSecret, fileIdBytes)
-    const efkBytes = fromBase64(invite.encrypted_file_key)
-    const fileKey = await decryptChunk(shareKey, efkBytes.slice(0, 12), efkBytes.slice(12))
-    zeroize(myPrivate)
-    zeroize(sharedSecret)
-    zeroize(shareKey)
-    return fileKey
+    const myPrivate = await deriveX25519Private(masterKey).finally(() => zeroize(masterKey))
+    try {
+      return await openInviteFileKey(invite, myPrivate)
+    } finally {
+      zeroize(myPrivate)
+    }
+  }
+
+  /** One request per row at a time: pressing again while it runs does nothing. */
+  const running = useRef(new Set<string>())
+  async function once(id: string, work: () => Promise<void>) {
+    if (running.current.has(id)) return
+    running.current.add(id)
+    try {
+      await work()
+    } finally {
+      running.current.delete(id)
+    }
   }
 
   // ─── Context menu action handler ──────────────
@@ -331,17 +374,20 @@ export function Shared() {
         if (!invite) break
         try {
           const fileKey = await deriveSharedFileKey(invite)
-          await encryptedDownload(
-            invite.file_id,
-            fileKey,
-            invite.file_name_encrypted ?? '',
-            invite.mime_type ?? 'application/octet-stream',
-            invite.chunk_count ?? 1,
-            invite.size_bytes ?? 0,
-          )
-          zeroize(fileKey)
+          try {
+            await encryptedDownload(
+              invite.file_id,
+              fileKey,
+              invite.file_name_encrypted ?? '',
+              invite.mime_type ?? 'application/octet-stream',
+              invite.chunk_count ?? 1,
+              invite.size_bytes ?? 0,
+            )
+          } finally {
+            zeroize(fileKey)
+          }
         } catch (e) {
-          showToast({ icon: 'x', title: 'Download failed', description: e instanceof Error ? e.message : 'Could not decrypt the file.', danger: true })
+          showToast({ icon: 'x', title: 'Download failed', description: userFriendlyError(e), danger: true })
         }
         break
       }
@@ -360,8 +406,7 @@ export function Shared() {
             invite.mime_type ?? 'application/octet-stream',
             invite.chunk_count ?? 1,
             invite.size_bytes ?? 0,
-          )
-          zeroize(sharedFileKey)
+          ).finally(() => zeroize(sharedFileKey))
           // Re-encrypt with own key and upload
           const file = new File([plaintext], filename, { type: invite.mime_type ?? 'application/octet-stream' })
           // F9: the create's id is core's; its tag travels with the upload.
@@ -372,7 +417,7 @@ export function Shared() {
           zeroize(newFileKey)
           showToast({ icon: 'check', title: 'Copy saved', description: `${filename} saved to your vault.` })
         } catch (e) {
-          showToast({ icon: 'x', title: 'Save failed', description: e instanceof Error ? e.message : 'Could not save copy.', danger: true })
+          showToast({ icon: 'x', title: 'Save failed', description: userFriendlyError(e), danger: true })
         }
         break
       }
@@ -389,8 +434,9 @@ export function Shared() {
       case 'remove-shared':
         try {
           await hideInvite(inviteId)
+          setWithMeInvites((prev) => prev.filter((i) => i.id !== inviteId))
           showToast({ icon: 'check', title: 'Removed', description: 'Removed from your shared list.' })
-          fetchAll()
+          void fetchAll()
         } catch (e) {
           showToast({ icon: 'x', title: 'Failed', description: userFriendlyError(e), danger: true })
         }
@@ -431,21 +477,23 @@ export function Shared() {
           showToast({ icon: 'x', title: 'Failed to resend', description: userFriendlyError(e), danger: true })
         }
         break
-      case 'cancel-invite':
-        await handleCancelInvite({ id: inviteId } as ShareInvite)
+      case 'cancel-invite': {
+        const invite = sentInvited.find((i) => i.id === inviteId)
+        if (invite) await handleCancelInvite(invite)
         break
+      }
       case 'withdraw-claim':
         try {
           await withdrawInvite(inviteId)
           setIncomingClaimed((prev) => prev.filter((i) => i.id !== inviteId))
           showToast({ icon: 'check', title: 'Claim withdrawn', description: 'You withdrew your claim.' })
-          fetchAll()
+          void fetchAll()
         } catch (e) {
           showToast({ icon: 'x', title: 'Failed to withdraw', description: userFriendlyError(e), danger: true })
         }
         break
     }
-  }, [withMeInvites, sentApproved, sentInvited, ctxMenu.x, ctxMenu.y, showToast, fetchAll, handleCancelInvite])
+  }, [withMeInvites, withMeNames, sentApproved, sentInvited, ctxMenu.x, ctxMenu.y, showToast, fetchAll, handleCancelInvite])
 
   /** One request per selected row; what failed stays selected, and the lists are read again. */
   async function runOnSelected(
@@ -474,7 +522,7 @@ export function Shared() {
       all: (n) => ({ title: 'Removed', description: `${n} item${n !== 1 ? 's' : ''} removed.` }),
       none: 'Bulk remove failed',
       did: 'removed',
-      nameOf: (id) => decryptedNames[id],
+      nameOf: (id) => withMeNames[id],
     })
   }
 
@@ -487,38 +535,25 @@ export function Shared() {
     })
   }
 
-  // ─── Map invite to DriveFile-like object ──────
-
-  function inviteToFile(invite: ShareInvite, subtitle: string): DriveFile {
-    return {
-      id: invite.id,
-      name_encrypted: invite.file_name_encrypted ?? 'Encrypted file',
-      mime_type: subtitle,
-      size_bytes: invite.size_bytes ?? 0,
-      is_folder: invite.is_folder ?? false,
-      is_trashed: false,
-      parent_id: null,
-      chunk_count: invite.chunk_count ?? 1,
-      is_starred: false,
-      has_thumbnail: false,
-      created_at: invite.created_at,
-      updated_at: invite.approved_at ?? invite.created_at,
-    }
-  }
-
   // ─── Tab content: With me ─────────────────────
 
+  const withMeFiles = useMemo(
+    () => withMeInvites.map((i) => inviteToFile(i, i.sender_email ? `Shared by ${i.sender_email}` : 'Shared file')),
+    [withMeInvites],
+  )
+
   const renderWithMe = () => {
-    const items = withMeInvites.map((i) =>
-      sharedItemOf(inviteToFile(i, i.sender_email ? `Shared by ${i.sender_email}` : 'Shared file')),
-    )
     return (
       <FileList
-        files={items.map(sharedItemFile)}
-        loading={loading}
+        files={withMeFiles}
+        loading={!ready.incoming}
+        onNavigateFolder={(row) => {
+          const folder = withMeInvites.find((i) => i.id === row.id)
+          if (folder) navigate(`/shared-folder/${folder.file_id}?invite=${folder.id}`)
+        }}
         emptyState={<EmptyShared tab="with-me" onGoToDrive={() => navigate('/')} onShareFile={() => navigate('/')} />}
         sortable={false}
-        externalDecryptedNames={decryptedNames}
+        externalDecryptedNames={withMeNames}
         renderActions={(file) => (
           <BBButton
             size="sm"
@@ -551,7 +586,7 @@ export function Shared() {
       setExpandedShareId(null)
       showToast({ icon: 'check', title: 'Share link revoked' })
     } catch (err) {
-      showToast({ icon: 'x', title: 'Failed to revoke', description: err instanceof Error ? err.message : undefined, danger: true })
+      showToast({ icon: 'x', title: 'Failed to revoke', description: userFriendlyError(err), danger: true })
     } finally {
       setRevokingShareId(null)
     }
@@ -573,9 +608,9 @@ export function Shared() {
       all: { title: `All ${count} share link${count !== 1 ? 's' : ''} revoked` },
       none: 'Failed to revoke',
       did: 'revoked',
-      nameOf: (id) => shareLinksDecryptedNames[id],
+      nameOf: (id) => ownNames[id],
     }))
-    if (outcome.failed.length > 0) fetchAll()
+    if (outcome.failed.length > 0) void fetchAll()
     setRevokingAll(false)
   }
 
@@ -599,21 +634,22 @@ export function Shared() {
       ta.style.opacity = '0'
       document.body.appendChild(ta)
       ta.select()
-      document.execCommand('copy')
+      const copied = document.execCommand('copy')
       document.body.removeChild(ta)
+      return copied
     }
-    navigator.clipboard.writeText(link).catch(writeLegacy)
-    showToast({ icon: 'check', title: 'Link copied', description: 'Includes the decryption key.' })
+    const copied = await navigator.clipboard.writeText(link).then(() => true, writeLegacy)
+    showToast(copied
+      ? { icon: 'check', title: 'Link copied', description: 'Includes the decryption key.' }
+      : { icon: 'x', title: 'Could not copy the link', description: 'Try again.', danger: true })
   }
 
+  const byMeFiles = useMemo(
+    () => sentApproved.map((i) => inviteToFile(i, i.recipient_email ? `Shared with ${i.recipient_email}` : 'Shared file')),
+    [sentApproved],
+  )
+
   const renderByMe = () => {
-    const files = sentApproved.map((i) =>
-      sharedItemFile(sharedItemOf(inviteToFile(i, i.recipient_email ? `Shared with ${i.recipient_email}` : 'Shared file'))),
-    )
-    const byMeNames: Record<string, string> = {}
-    for (const i of sentApproved) {
-      byMeNames[i.id] = i.file_name_encrypted ?? 'Encrypted file'
-    }
     return (
       <div className="flex-1 flex flex-col overflow-y-auto min-h-0">
         {/* ── Share links section ─────────────────────────── */}
@@ -643,7 +679,7 @@ export function Shared() {
                 <SharedLinkCard
                   key={share.id}
                   share={share}
-                  name={shareLinksDecryptedNames[share.id] ?? 'Encrypted file'}
+                  name={ownNames[share.id] ?? 'Encrypted file'}
                   isExpanded={expandedShareId === share.id}
                   canCopy={canRebuildShareLink(share, isUnlocked)}
                   isRevoking={revokingShareId === share.id}
@@ -659,11 +695,11 @@ export function Shared() {
         {/* ── Sent invites (FileList) ─────────────────── */}
         <div className="flex-1">
         <FileList
-        files={files}
-        loading={loading}
+        files={byMeFiles}
+        loading={!(ready.sent && ready.links)}
         emptyState={<EmptyShared tab="by-me" onGoToDrive={() => navigate('/')} />}
         sortable={false}
-        externalDecryptedNames={byMeNames}
+        externalDecryptedNames={ownNames}
         renderActions={(file) => (
           <BBButton
             size="sm"
@@ -687,7 +723,7 @@ export function Shared() {
   // ─── Tab content: Pending ─────────────────────
 
   const renderPending = () => {
-    if (loading) return <LoadingSkeleton />
+    if (!(ready.sent && ready.incoming)) return <LoadingSkeleton />
 
     const hasWaiting = sentInvited.length > 0
     const hasDeclined = sentDeclined.length > 0
@@ -700,7 +736,7 @@ export function Shared() {
         <div className="flex-1 overflow-y-auto min-h-0">
           <SectionHeader title="Needs your action" count={0} />
           <div className="px-5 py-4">
-            <ShareApprove onUpdate={fetchAll} />
+            <ShareApprove refresh={reads} onUpdate={fetchAll} />
           </div>
           <EmptyShared tab="pending" onGoToDrive={() => navigate('/')} />
         </div>
@@ -712,7 +748,7 @@ export function Shared() {
         {/* Section: Needs your action (ShareApprove) */}
         <SectionHeader title="Needs your action" count={0} />
         <div className="px-5 py-4">
-          <ShareApprove onUpdate={fetchAll} />
+          <ShareApprove refresh={reads} onUpdate={fetchAll} />
         </div>
 
         {/* Section: Shared with you — claim to access */}
@@ -725,24 +761,27 @@ export function Shared() {
                   key={invite.id}
                   variant="claim"
                   invite={invite}
-                  onDecline={async (row) => {
+                  onDecline={(row) => void once(row.id, async () => {
                     try {
                       await declineInvite(row.id)
+                      setIncomingInvited((prev) => prev.filter((i) => i.id !== row.id))
                       showToast({ icon: 'check', title: 'Declined', description: 'The sender will see that you declined.' })
-                      fetchAll()
+                      void fetchAll()
                     } catch (e) {
                       showToast({ icon: 'x', title: 'Could not decline', description: userFriendlyError(e), danger: true })
                     }
-                  }}
-                  onClaim={async (row) => {
+                  })}
+                  onClaim={(row) => void once(row.id, async () => {
                     try {
                       await claimInvite(row.id)
+                      setIncomingInvited((prev) => prev.filter((i) => i.id !== row.id))
+                      setIncomingClaimed((prev) => [{ ...row, status: 'claimed', claimed_at: new Date().toISOString() }, ...prev])
                       showToast({ icon: 'check', title: 'Claimed', description: 'Waiting for sender to approve access.' })
-                      fetchAll()
+                      void fetchAll()
                     } catch (e) {
                       showToast({ icon: 'x', title: 'Failed to claim', description: userFriendlyError(e), danger: true })
                     }
-                  }}
+                  })}
                 />
               ))}
             </div>
@@ -782,15 +821,16 @@ export function Shared() {
                   key={invite.id}
                   variant="declined"
                   invite={invite}
-                  onDismiss={async (row) => {
+                  onDismiss={(row) => void once(row.id, async () => {
                     try {
                       await cancelInvite(row.id)
+                      setSentDeclined((prev) => prev.filter((i) => i.id !== row.id))
                       showToast({ icon: 'check', title: 'Dismissed', description: `Removed the declined invite to ${row.recipient_email}.` })
-                      fetchAll()
+                      void fetchAll()
                     } catch (e) {
                       showToast({ icon: 'x', title: 'Could not dismiss', description: userFriendlyError(e), danger: true })
                     }
-                  }}
+                  })}
                 />
               ))}
             </div>

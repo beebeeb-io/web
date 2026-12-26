@@ -1,12 +1,13 @@
 // The drive shell: sidebar, header, and the content outlet.
-import { useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { ReactNode, DragEvent } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useFrozen } from '../hooks/use-frozen'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { maySignOut } from '../hooks/use-leave-warning'
 import { BBLogo } from '@beebeeb/shared'
 import { Icon, type IconName } from './icons'
+import { useToast } from './toast'
 import { useAuth } from '../lib/auth-context'
 import { useRegionChoices } from '../lib/use-region-choices'
 import { sidebarRegionLabel } from '../lib/storage-regions'
@@ -14,22 +15,23 @@ import { useKeys } from '../lib/key-context'
 import {
   getIncomingInvites,
   getFolderKeys,
-  setPreference,
   requestAdminHandoff,
   type ShareInvite,
 } from '../lib/api'
 import { useDriveData } from '../lib/drive-data-context'
 import { SidebarStorageFooter } from './sidebar-storage-footer'
-import { openFolderChild } from '../lib/folder-share-crypto'
-import { folderWrapFormat } from '../lib/owner-adoption'
+import { memberFolderCustody, openFolderChild } from '../lib/folder-share-crypto'
 import { markCustodySeen } from '../lib/custody-memory'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
+import { makeSentFoldersReady } from '../lib/shared-folder-ready'
 import { decryptFileMetadata } from '../lib/crypto'
 import { useSync } from '../lib/sync-context'
-import { useSearchIndex, type NodeNameResolver } from '../hooks/use-search-index'
+import { useCoalescedWsEvent } from '../lib/ws-context'
+import { useSearchIndex, type NodeNamesResolver } from '../hooks/use-search-index'
 import { QuotaWarning } from './quota-warning'
 import { QuickAccess } from './quick-access'
-import { readRowName } from '../lib/row-name'
+import { readNames } from '../lib/read-names'
+import { startPhotoDatesMove } from '../lib/photo-dates-move'
 import { EmailVerifyBanner } from './email-verify-banner'
 import { EraseRequestBanner } from './erase-request-banner'
 import { TrialBanner } from './trial-banner'
@@ -116,8 +118,6 @@ const navItems: { path: string; icon: IconName; label: string }[] = [
   { path: '/trash', icon: 'trash', label: 'Trash' },
   { path: '/devices', icon: 'cloud', label: 'Devices' },
 ]
-
-const PINNED_FOLDERS_PREF = 'pinned_folders'
 
 // ─── Vault switcher ──────────────────────────────────────────────────────────
 
@@ -299,16 +299,124 @@ function useRecentUploadBadge(pathname: string) {
   return badgeCount
 }
 
+// ─── What the frame asks the server ──────────────────────────────────────────
+const ASK_AGAIN_MS = 60_000
+
+/**
+ * The frame stays while the pages change. What it shows from the server is asked again on the way to another
+ * page, at most once a minute. This counts those times.
+ */
+function useAskAgain(pathname: string): number {
+  const [round, setRound] = useState(0)
+  const last = useRef({ at: Date.now(), pathname })
+  useEffect(() => {
+    const { at, pathname: from } = last.current
+    if (from === pathname) return
+    // On the pages of shares one gets and leaves folders: the sidebar follows at once.
+    const again = from.startsWith('/shared') || pathname.startsWith('/shared') || Date.now() - at > ASK_AGAIN_MS
+    last.current = { at: again ? Date.now() : at, pathname }
+    if (again) setRound((n) => n + 1)
+  }, [pathname])
+  return round
+}
+
+type SharedFolderEntry = ShareInvite & { decryptedName?: string }
+const NAMELESS = 'Shared folder'
+
+/** The folders somebody else shared with this person, with their opened names. */
+function useSharedFolders(isUnlocked: boolean, getMasterKey: () => Uint8Array, round: number): SharedFolderEntry[] {
+  const [sharedFolders, setSharedFolders] = useState<SharedFolderEntry[]>([])
+  const [changes, setChanges] = useState(0)
+  useCoalescedWsEvent(['share.created', 'share.revoked'], 300, () => setChanges((n) => n + 1))
+  /** The invites the list was made of, when every folder in it has its name: the same invites give the same list. */
+  const madeOf = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!isUnlocked) return
+    let outdated = false
+    getIncomingInvites().then(async (invites) => {
+      const folderInvites = invites
+        .filter((i) => i.is_folder_share && i.status === 'approved')
+        // Newest first: somebody invited again sees the folder once, with the newest invite.
+        .filter((i, n, all) => all.findIndex((o) => o.file_id === i.file_id) === n)
+      const content = JSON.stringify(folderInvites)
+      if (outdated || content === madeOf.current) return
+      const withNames = await Promise.all(folderInvites.map(async (invite) => {
+        try {
+          if (!invite.sender_public_key || !invite.file_name_encrypted) {
+            return { ...invite, decryptedName: NAMELESS }
+          }
+          const keys = await getFolderKeys(invite.id)
+          // L7b: the folder's format comes from its custody record, never a guess.
+          const { shared } = await memberFolderCustody(invite.file_id)
+          const format = shared ? 'l7' : 'legacy_invite'
+          const resolved = await resolveRecipientFolderKey(invite, getMasterKey(), keys, format)
+          if (resolved.status !== 'ok') {
+            return { ...invite, decryptedName: NAMELESS }
+          }
+          const folderKey = resolved.folderKey
+          if (format === 'l7') markCustodySeen(invite.file_id)
+          const folderEntry = keys.find(k => k.file_id === invite.file_id)
+          if (folderEntry) {
+            const fileKey = await openFolderChild(
+              format,
+              folderKey,
+              { rootId: invite.file_id, itemId: invite.file_id, isFolder: true },
+              folderEntry.encrypted_file_key,
+            )
+            const { name } = await decryptFileMetadata(fileKey, invite.file_name_encrypted)
+            return { ...invite, decryptedName: name }
+          }
+          return { ...invite, decryptedName: NAMELESS }
+        } catch {
+          return { ...invite, decryptedName: NAMELESS }
+        }
+      }))
+      if (outdated) return
+      madeOf.current = withNames.some((folder) => folder.decryptedName === NAMELESS) ? null : content
+      setSharedFolders(withNames)
+    }).catch((err) => {
+      console.error('[DriveLayout] Failed to load shared folders:', err)
+    })
+    return () => { outdated = true }
+  }, [isUnlocked, getMasterKey, round, changes])
+
+  return sharedFolders
+}
+
+// ─── The frame ───────────────────────────────────────────────────────────────
+
+/** True for what stands inside `DriveFrame`. */
+const InsideFrame = createContext(false)
+
+/** The frame around a page. Inside `DriveFrame` it is there already, and this is only the page. */
 export function DriveLayout({ children }: { children: ReactNode }) {
+  return useContext(InsideFrame) ? <>{children}</> : <Frame>{children}</Frame>
+}
+
+/** One frame around all pages of the drive: it stays while they change. */
+export function DriveFrame() {
+  return (
+    <Frame>
+      <InsideFrame.Provider value={true}>
+        <Outlet />
+      </InsideFrame.Provider>
+    </Frame>
+  )
+}
+
+function Frame({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { user } = useAuth()
-  const { isUnlocked, getMasterKey, getFileKeyForFile, cryptoReady } = useKeys()
+  const { showToast } = useToast()
+  const { isUnlocked, isUnlockedFor, getMasterKey, getFileKeyForFile, cryptoReady } = useKeys()
   const sync = useSync()
   const { reconcileFromTree } = useSearchIndex()
   const { isFrozen } = useFrozen()
   const adminUrl = import.meta.env.VITE_ADMIN_URL ?? 'https://admin.beebeeb.io'
-  const { usage, planDetails: contextPlanDetails, pinnedFolderIds, isOffline, accountStateLabel } = useDriveData()
-  const [sharedFolders, setSharedFolders] = useState<(ShareInvite & { decryptedName?: string })[]>([])
+  const { usage, planDetails: contextPlanDetails, pinnedFolderIds, changePins, isOffline, accountStateLabel } = useDriveData()
+  const askAgain = useAskAgain(location.pathname)
+  const sharedFolders = useSharedFolders(isUnlocked, getMasterKey, askAgain)
   const regions = useRegionChoices(user?.user_id)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const sidebarTrapRef = useFocusTrap<HTMLElement>(sidebarOpen)
@@ -319,7 +427,10 @@ export function DriveLayout({ children }: { children: ReactNode }) {
   // banner + spurious session-expired logouts.
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin'
   const recentUploadCount = useRecentUploadBadge(location.pathname)
-  const { notifications, unreadCount, markRead, markAllRead } = useNotifications()
+  const { notifications, unreadCount, markRead, markAllRead, refresh: refreshNotifications } = useNotifications()
+  useEffect(() => {
+    if (askAgain > 0) void refreshNotifications()
+  }, [askAgain, refreshNotifications])
 
   // Close sidebar on navigation (mobile)
   useEffect(() => {
@@ -344,12 +455,27 @@ export function DriveLayout({ children }: { children: ReactNode }) {
     if (!isUnlocked || !cryptoReady || !sync.ready) return
     if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current)
     backfillTimerRef.current = setTimeout(() => {
-      const resolveName: NodeNameResolver = (node) => readRowName(node, getFileKeyForFile)
+      const resolveName: NodeNamesResolver = async (nodes) => {
+        const read = await readNames(nodes, getFileKeyForFile)
+        return new Map([...read].map(([id, { name }]) => [id, name]))
+      }
       void reconcileFromTree(sync.allNodes(), resolveName)
     }, 1500)
     return () => { if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isUnlocked, cryptoReady, sync.ready, sync.treeVersion, reconcileFromTree])
+
+  // Files from older apps get their day in their sealed record. What runs lives outside React: a second call for the
+  // same account does nothing.
+  const userId = user?.user_id
+  useEffect(() => {
+    if (!userId || !isUnlocked || !cryptoReady || !sync.treeComplete) return
+    startPhotoDatesMove(userId, {
+      getNode: sync.getNode,
+      keyFor: (row) => getFileKeyForFile(row, { expectedUserId: userId }),
+      stillOpen: () => isUnlockedFor(userId),
+    })
+  }, [userId, isUnlocked, cryptoReady, sync.treeComplete, sync.getNode, getFileKeyForFile, isUnlockedFor])
 
   function handleQuickAccessDragOver(e: DragEvent<HTMLDivElement>) {
     if (e.dataTransfer.types.includes('application/beebeeb-folder')) {
@@ -365,67 +491,33 @@ export function DriveLayout({ children }: { children: ReactNode }) {
     setQuickAccessDragOver(false)
   }
 
+  async function savePins(change: (ids: string[]) => string[]) {
+    if (!(await changePins(change))) {
+      showToast({ icon: 'x', title: 'Could not change the pinned folders', description: 'Check your connection and try again.', danger: true })
+    }
+    window.dispatchEvent(new Event('beebeeb:pins-changed'))
+  }
+
   async function handleQuickAccessDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault()
     setQuickAccessDragOver(false)
     const folderId = e.dataTransfer.getData('application/beebeeb-folder')
     if (!folderId) return
     if (!pinnedFolderIds.includes(folderId)) {
-      await setPreference(PINNED_FOLDERS_PREF, { folder_ids: [...pinnedFolderIds, folderId] }).catch(() => {})
-      window.dispatchEvent(new Event('beebeeb:pins-changed'))
+      await savePins((ids) => (ids.includes(folderId) ? ids : [...ids, folderId]))
     }
   }
 
   async function togglePin(folderId: string) {
-    const newIds = pinnedFolderIds.includes(folderId)
-      ? pinnedFolderIds.filter(id => id !== folderId)
-      : [...pinnedFolderIds, folderId]
-    await setPreference(PINNED_FOLDERS_PREF, { folder_ids: newIds }).catch((err) => console.error('[DriveLayout] Failed to save pinned folders:', err))
-    window.dispatchEvent(new Event('beebeeb:pins-changed'))
+    const pin = !pinnedFolderIds.includes(folderId)
+    await savePins((ids) => (!pin ? ids.filter((id) => id !== folderId) : ids.includes(folderId) ? ids : [...ids, folderId]))
   }
 
+  // Folders this account shared earlier are made ready in the background. A run
+  // that fails is done again the next time the vault opens, so nothing is shown.
   useEffect(() => {
     if (!isUnlocked) return
-    getIncomingInvites().then(async (invites) => {
-      const folderInvites = invites.filter(i => i.is_folder_share && i.status === 'approved')
-      if (folderInvites.length === 0) {
-        setSharedFolders([])
-        return
-      }
-      const withNames = await Promise.all(folderInvites.map(async (invite) => {
-        try {
-          if (!invite.sender_public_key || !invite.file_name_encrypted) {
-            return { ...invite, decryptedName: 'Shared folder' }
-          }
-          const keys = await getFolderKeys(invite.id)
-          // L7b: the folder's format comes from its custody record, never a guess.
-          const format = await folderWrapFormat(invite.file_id)
-          const resolved = await resolveRecipientFolderKey(invite, getMasterKey(), keys, format)
-          if (resolved.status !== 'ok') {
-            return { ...invite, decryptedName: 'Shared folder' }
-          }
-          const folderKey = resolved.folderKey
-          if (format === 'l7') markCustodySeen(invite.file_id)
-          const folderEntry = keys.find(k => k.file_id === invite.file_id)
-          if (folderEntry) {
-            const fileKey = await openFolderChild(
-              format,
-              folderKey,
-              { rootId: invite.file_id, itemId: invite.file_id, isFolder: true },
-              folderEntry.encrypted_file_key,
-            )
-            const { name } = await decryptFileMetadata(fileKey, invite.file_name_encrypted)
-            return { ...invite, decryptedName: name }
-          }
-          return { ...invite, decryptedName: 'Shared folder' }
-        } catch {
-          return { ...invite, decryptedName: 'Shared folder' }
-        }
-      }))
-      setSharedFolders(withNames)
-    }).catch((err) => {
-      console.error('[DriveLayout] Failed to load shared folders:', err)
-    })
+    makeSentFoldersReady(() => getMasterKey()).catch(() => {})
   }, [isUnlocked, getMasterKey])
 
   // Derive storage display values from the context's usage object.
@@ -656,7 +748,8 @@ export function DriveLayout({ children }: { children: ReactNode }) {
           </div>
         )}
         <IosAppBanner />
-        <AnnouncementBanner />
+        {/* Asks for itself when it is made; what it knows it shows at once. */}
+        <AnnouncementBanner key={askAgain} />
         <EmailVerifyBanner />
         {/* Task 1918 round 4: a pending "erase all files" request, with Cancel. */}
         <EraseRequestBanner />

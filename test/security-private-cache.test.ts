@@ -98,8 +98,9 @@ test('lock/logout wiring invokes both cache purges and drive checks its captured
   const logout = keys.slice(keys.indexOf('const fullLogout ='), keys.indexOf('// Full clear on explicit logout'))
   for (const source of [lock, logout]) {
     expect(source).toContain('clearOfflineCaches()')
-    expect(source).toContain('clearThumbnailCache()')
   }
+  expect(lock).toContain('clearThumbnailCache()')
+  expect(logout).toContain('removeStoredThumbnails()')
   expect(keys).toContain('setOfflineCacheAccessCheck(() => masterKeyRef.current !== null')
   const drive = await Bun.file(new URL('../src/pages/drive/use-drive-files.ts', import.meta.url)).text()
   const fetch = drive.slice(drive.indexOf('const fetchFiles ='), drive.indexOf('// Latest-callback refs'))

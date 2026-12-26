@@ -23,6 +23,9 @@ import {
 } from './crypto'
 import { ApiError, listFilesPage, getFile, getFolderKeys, getSentInvites, getSharedFolder, FILE_LIST_HARD_CAP } from './api'
 import { assertNoSeenAncestor, markCustodySeen } from './custody-memory'
+import { ownedItem, PROVEN_ORIGINS } from './owned-item'
+import { isSealedName } from './sealed-name'
+import { fewAtOnce } from './share-few'
 import { sharedFoldersEnabled, sharedFoldersEnabledForWrite } from './use-feature-flag'
 import type { ShareInvite, SharedFolderInfo } from './api'
 
@@ -395,24 +398,25 @@ async function parentOfFile(id: string): Promise<string | null> {
 
 /**
  * The member page's custody read (shared-folder.tsx). Only a definite "no
- * record" (404; 405 without the route; 501 with the flag off) means a legacy
- * invite-only folder; anything else throws, so the format is never guessed
- * (L7b). With the flag off no custody request is made at all (rv-web198c
- * P2-1). Legacy only when neither `folderId` nor any ancestor of the folder
- * being browsed was seen with custody (L7c/L7d).
+ * record" (404; 405 without the route; 501 when the server has the route off)
+ * means a legacy invite-only folder; anything else throws, so the format is
+ * never guessed (L7b). The read does not depend on this account's flag: the
+ * owner's flag decides how the folder is kept. `flagOn` is the member's own
+ * flag, which decides what the page offers. Legacy only when neither `folderId`
+ * nor any ancestor of the folder being browsed was seen with custody (L7c/L7d).
  */
 export async function memberFolderCustody(
   folderId: string,
   fromFolderId: string = folderId,
 ): Promise<{ shared: SharedFolderInfo | null; flagOn: boolean }> {
-  const flagOn = await sharedFoldersEnabled()
-  if (flagOn) {
-    try {
-      return { shared: await getSharedFolder(folderId), flagOn }
-    } catch (e) {
-      if (!noCustodyRecord(e)) throw e
-    }
+  let shared: SharedFolderInfo | null = null
+  try {
+    shared = await getSharedFolder(folderId)
+  } catch (e) {
+    if (!noCustodyRecord(e)) throw e
   }
+  const flagOn = await sharedFoldersEnabled()
+  if (shared) return { shared, flagOn }
   if (fromFolderId !== folderId) await assertNoSeenAncestor(folderId, parentOfFile)
   await assertNoSeenAncestor(fromFolderId, parentOfFile)
   return { shared: null, flagOn }
@@ -616,6 +620,32 @@ export async function openFolderChild(
   throw new Error(`unknown folder wrap format: ${String(format)}`)
 }
 
+/** The item's own key, or null when there is none the others could use. */
+async function childOwnKey(masterKey: Uint8Array, child: ChildItem): Promise<Uint8Array | null> {
+  if (child.isRequest) return null
+  // A name from before names were sealed proves no key; such a row opens under the derived one.
+  if (!child.nameEncrypted || !isSealedName(child.nameEncrypted)) return deriveFileKey(masterKey, child.id)
+  try {
+    const resolved = await ownedItem.resolve({
+      masterKey,
+      itemId: child.id,
+      kind: child.isFolder ? 2 : 1,
+      ownerWrap: child.ownerWrap ? fromBase64(child.ownerWrap) : null,
+      nameEncrypted: child.nameEncrypted,
+    })
+    if (resolved.contentKey) zeroize(resolved.contentKey)
+    if (PROVEN_ORIGINS.has(resolved.origin)) return resolved.key
+    zeroize(resolved.key)
+  } catch {
+    // Nothing proves a key: the Share window names the item.
+  }
+  return null
+}
+
+/** Items whose key is worked on together: the worker always has a next one waiting. */
+const KEYS_AT_ONCE = 32
+
+/** Every descendant's own key, sealed for the folder. An item without a key the others could use gets no entry. */
 export async function encryptAllChildrenKeys(
   masterKey: Uint8Array,
   folderKey: Uint8Array,
@@ -624,22 +654,25 @@ export async function encryptAllChildrenKeys(
   onProgress?: (done: number, total: number) => void,
 ): Promise<{ file_id: string; encrypted_file_key: string }[]> {
   const allChildren = await collectAllChildItems(folderId)
-  const result: { file_id: string; encrypted_file_key: string }[] = []
-
-  for (let i = 0; i < allChildren.length; i++) {
-    const child = allChildren[i]
-    const fileKey = await deriveFileKey(masterKey, child.id)
-    let encrypted: string
-    try {
-      encrypted = await sealFolderChild(format, folderKey, { rootId: folderId, itemId: child.id, isFolder: child.isFolder }, fileKey)
-    } finally {
-      zeroize(fileKey)
+  let done = 0
+  const sealed = await fewAtOnce(allChildren, KEYS_AT_ONCE, async (child) => {
+    const fileKey = await childOwnKey(masterKey, child)
+    let entry: { file_id: string; encrypted_file_key: string } | null = null
+    if (fileKey) {
+      try {
+        entry = {
+          file_id: child.id,
+          encrypted_file_key: await sealFolderChild(format, folderKey, { rootId: folderId, itemId: child.id, isFolder: child.isFolder }, fileKey),
+        }
+      } finally {
+        zeroize(fileKey)
+      }
     }
-    result.push({ file_id: child.id, encrypted_file_key: encrypted })
-    onProgress?.(i + 1, allChildren.length)
-  }
-
-  return result
+    done += 1
+    onProgress?.(done, allChildren.length)
+    return entry
+  })
+  return sealed.filter((entry) => entry !== null)
 }
 
 /**
@@ -659,6 +692,8 @@ export async function encryptAllChildrenKeys(
  * is impractical → refuse rather than build an unbounded per-recipient key set.
  */
 const SHARE_PAGE_LIMIT = 500
+/** Folders whose lists are read together. */
+const FOLDERS_AT_ONCE = 6
 const TOO_LARGE_TO_SHARE =
   'This folder is too large to share in one link right now. Share a smaller subfolder, or contact support.'
 
@@ -674,36 +709,55 @@ export interface ChildItem {
   actedViaShareId?: string | null
   /** The row's sealed name, for the resolver (L14/L15). */
   nameEncrypted?: string
+  /** The owner's copy of the key of an item somebody else added, when there is one. */
+  ownerWrap?: string | null
+  /** Received through a file request. */
+  isRequest?: boolean
 }
 
-/** Every descendant of `folderId`, with whether it is a folder (the L7 kind). */
+/**
+ * Every descendant of `folderId`, with whether it is a folder (the L7 kind),
+ * level by level: the folders of one level are read a few at a time, and the
+ * list keeps the order of reading them one by one.
+ */
 export async function collectAllChildItems(folderId: string): Promise<ChildItem[]> {
   const ids: ChildItem[] = []
-  const queue: string[] = [folderId]
+  let found = 0
+  let level: string[] = [folderId]
 
-  while (queue.length > 0) {
-    const parentId = queue.shift()!
-    let cursor: string | undefined
-    do {
-      const page = await listFilesPage({ parentId, limit: SHARE_PAGE_LIMIT, cursor })
-      // Pre-0739 server with no keyset pagination: a full page and no cursor
-      // means there may be unreachable children → refuse rather than half-share.
-      if (!page.next_cursor && page.files.length >= SHARE_PAGE_LIMIT) {
-        throw new Error(TOO_LARGE_TO_SHARE)
-      }
-      for (const child of page.files) {
-        ids.push({
-          id: child.id,
-          isFolder: !!child.is_folder,
-          uploadedBy: child.uploaded_by ?? null,
-          actedViaShareId: child.acted_via_share_id ?? null,
-          nameEncrypted: child.name_encrypted,
-        })
-        if (child.is_folder) queue.push(child.id)
-        if (ids.length > FILE_LIST_HARD_CAP) throw new Error(TOO_LARGE_TO_SHARE)
-      }
-      cursor = page.next_cursor ?? undefined
-    } while (cursor)
+  while (level.length > 0) {
+    const lists = await fewAtOnce(level, FOLDERS_AT_ONCE, async (parentId) => {
+      const children: ChildItem[] = []
+      let cursor: string | undefined
+      do {
+        const page = await listFilesPage({ parentId, limit: SHARE_PAGE_LIMIT, cursor })
+        // Pre-0739 server with no keyset pagination: a full page and no cursor
+        // means there may be unreachable children → refuse rather than half-share.
+        if (!page.next_cursor && page.files.length >= SHARE_PAGE_LIMIT) {
+          throw new Error(TOO_LARGE_TO_SHARE)
+        }
+        found += page.files.length
+        if (found > FILE_LIST_HARD_CAP) throw new Error(TOO_LARGE_TO_SHARE)
+        for (const child of page.files) {
+          children.push({
+            id: child.id,
+            isFolder: !!child.is_folder,
+            uploadedBy: child.uploaded_by ?? null,
+            actedViaShareId: child.acted_via_share_id ?? null,
+            nameEncrypted: child.name_encrypted,
+            ownerWrap: child.owner_wrapped_file_key ?? null,
+            isRequest: !!child.file_request_id,
+          })
+        }
+        cursor = page.next_cursor ?? undefined
+      } while (cursor)
+      return children
+    })
+    level = []
+    for (const child of lists.flat()) {
+      ids.push(child)
+      if (child.isFolder) level.push(child.id)
+    }
   }
 
   return ids

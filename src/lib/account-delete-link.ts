@@ -46,6 +46,8 @@ export type DeleteConfirmResult =
   | { kind: 'scheduled'; shredAfter: string; cancelUntil: string; storeRenews?: Store[] }
   /** A live subscription refuses it. Nothing changed and the link stays valid. */
   | { kind: 'subscription' }
+  /** We put the account on hold. Nothing changed and the link stays valid. */
+  | { kind: 'on-hold' }
   /** Used, replaced, expired or never valid: the server says one thing for all. */
   | { kind: 'invalid' }
   | { kind: 'problem'; problem: DeleteLinkProblem }
@@ -130,6 +132,7 @@ export async function confirmDeleteByLink(token: string, deps: DeleteLinkDeps = 
     }
   }
   if (status === 409 && body.error === 'delete_subscription_active') return { kind: 'subscription' }
+  if (status === 403 && body.error === 'account_frozen') return { kind: 'on-hold' }
   if (status === 404 && body.error === 'delete_link_invalid') return { kind: 'invalid' }
   return { kind: 'problem', problem: 'no-answer' }
 }

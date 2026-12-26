@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -18,6 +19,7 @@ import {
   zeroize,
   computeRecoveryCheck,
   toBase64,
+  readOwnNamesWorker,
   releaseAllWriteTargets,
   sealRequestRenameWorker,
 } from './crypto'
@@ -27,6 +29,8 @@ import {
   type OwnerRepairConvention,
 } from './owner-repair'
 import { ownedItem } from './owned-item'
+import { clearNameCache } from './name-cache'
+import { setOwnNameReader } from './read-names'
 import { registerLogoutCallback, registerLoginBroadcastCallback } from './auth-context'
 import {
   wrapAndStore,
@@ -56,12 +60,15 @@ import {
   initSessionExpiryWatcher,
 } from './session-persist'
 import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
-import { clearThumbnailCache } from './thumbnail'
+import { clearPhotoDays } from './photo-days-store'
+import { clearThumbnailCache, removeStoredThumbnails } from './thumbnail'
+import { forgetRecentSearches } from './recent-searches'
+import { forgetUploadRecords } from './upload-dedup'
 import { cacheKeyPersistent, cacheKeySessionOnly } from './key-cache'
 import { ApiError, confirmAction, getFolderKeys, getSentInvites, getVaultKeyEscrow, listFolderLinks, listSharedFolderKeys, setRecoveryCheckIfAbsent } from './api'
 import type { DriveFile, SyncNode } from './api'
 import { sharedFoldersEnabled } from './use-feature-flag'
-import { forgetSharedFolderSession, foreignRowKey, folderKeyForRoot, needsOwnership, openOwnerFile } from './owner-adoption'
+import { forgetSharedFolderSession, foreignRowKey, folderKeyForRoot, needsOwnership, openOwnerFile, sharedFolderCustody } from './owner-adoption'
 import { createSharedFolderKeyCache } from './shared-folder-key-cache'
 import { activeFolderInvites } from './folder-share-crypto'
 import { isSealedName } from './sealed-name'
@@ -339,78 +346,89 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   // setVaultChecked(true) are batched into a single re-render (React 18).
   // By the time ProtectedRoute re-renders, the ref holds the key AND both
   // flags are true, eliminating the race window between them.
+  //
+  // The vault check needs WebCrypto and IndexedDB only, so it runs beside the
+  // start of the worker: the unlock screen does not wait for the wasm.
   useEffect(() => {
-    let cancelled = false
-    initCrypto()
-      .then(async () => {
-        if (cancelled) return
-        setCryptoReady(true)
-        setCryptoLoading(false)
-        // Generate the tab's non-extractable session key. Idempotent if dev-auth
-        // already initialised it earlier in the boot sequence.
-        await initSessionVault()
-        if (cancelled) return
-        let exists = await hasVault()
-        if (cancelled) return
-        // Task 1529 remediation: a pre-fix device may carry a password
-        // vault wrapped under an empty-string secret (passkey-login
-        // provisioning bug). Detect + clear it — AND the cached copies of
-        // that same key (Codex P1, web #73 continuation item 2: the
-        // pre-fix setMasterKey call that created the vault also cached the
-        // key via cacheKey, so clearing only the vault entry left
-        // restoreCachedKey below able to unlock from the surviving
-        // session-persist copy) — before anything reads isUnlocked/
-        // vaultExists, and strictly before restoreCachedKey. Best-effort,
-        // never blocks boot. Only the 'master' entry is touched; a
-        // co-existing PRF-wrapped passkey vault survives, so re-check
-        // hasVault() afterward rather than assuming false.
-        //
-        // The expensive PBKDF2 probe this runs is checked-flag-gated
-        // (vault.ts) to at most once per vault entry, so this no longer
-        // costs anything on repeat boots for a legitimate password vault
-        // (item 7).
-        if (exists) {
-          try {
-            const cleared = await remediateEmptyPasswordVault()
-            if (cancelled) return
-            if (cleared) exists = await hasVault()
-          } catch { /* best effort remediation; never block boot */ }
-          if (cancelled) return
-        }
-        setVaultExists(exists)
-        // Restore the session-encrypted key BEFORE setting vaultChecked=true.
-        // ProtectedRoute guards on vaultChecked; if we set it before the
-        // restore completes, there's a window where vaultChecked=true but
-        // isUnlocked=false → ProtectedRoute sends users to /login even though
-        // their cached key is about to be found. Setting vaultChecked last
-        // ensures ProtectedRoute only renders once both states are stable.
-        const cached = await restoreCachedKey()
-        if (cancelled) return
-        if (cached) {
-          // Task 1531/1534 (P0): stamp the account id this cached key claims
-          // to belong to (possibly `null`, for an entry written before this
-          // fix shipped — treated as untrusted below, never auto-matched).
-          // Committed here immediately (matching the ORIGINAL timing this
-          // effect was carefully sequenced for — see the comment above) so
-          // there is no artificial flash to /login for the overwhelmingly
-          // common case where this IS the right account; the verification
-          // effect declared after `lock` below reconciles it against
-          // whichever account auth resolves to, and clears it back out
-          // (isUnlocked → false) the moment a mismatch is detected.
-          masterKeyRef.current = cached.key
-          residentKeyUserIdRef.current = cached.userId
-          setKeyPresent(true)
-        }
-        setVaultChecked(true)
-      })
-      .catch((err) => {
-        if (cancelled) return
-        setCryptoError(
-          err instanceof Error ? err.message : 'Failed to load encryption module',
-        )
-        setCryptoLoading(false)
-      })
-    return () => { cancelled = true }
+    let stopped = false
+    const fail = (err: unknown) => {
+      if (stopped) return
+      stopped = true
+      setCryptoError(
+        err instanceof Error ? err.message : 'Failed to load encryption module',
+      )
+      setCryptoLoading(false)
+      // No key is used without the engine: every route shows the error.
+      setVaultChecked(false)
+    }
+    const checkVault = async () => {
+      // Generate the tab's non-extractable session key. Idempotent if dev-auth
+      // already initialised it earlier in the boot sequence.
+      await initSessionVault()
+      if (stopped) return
+      let exists = await hasVault()
+      if (stopped) return
+      // Task 1529 remediation: a pre-fix device may carry a password
+      // vault wrapped under an empty-string secret (passkey-login
+      // provisioning bug). Detect + clear it — AND the cached copies of
+      // that same key (Codex P1, web #73 continuation item 2: the
+      // pre-fix setMasterKey call that created the vault also cached the
+      // key via cacheKey, so clearing only the vault entry left
+      // restoreCachedKey below able to unlock from the surviving
+      // session-persist copy) — before anything reads isUnlocked/
+      // vaultExists, and strictly before restoreCachedKey. Best-effort,
+      // never blocks boot. Only the 'master' entry is touched; a
+      // co-existing PRF-wrapped passkey vault survives, so re-check
+      // hasVault() afterward rather than assuming false.
+      //
+      // The expensive PBKDF2 probe this runs is checked-flag-gated
+      // (vault.ts) to at most once per vault entry, so this no longer
+      // costs anything on repeat boots for a legitimate password vault
+      // (item 7).
+      if (exists) {
+        try {
+          const cleared = await remediateEmptyPasswordVault()
+          if (stopped) return
+          if (cleared) exists = await hasVault()
+        } catch { /* best effort remediation; never block boot */ }
+        if (stopped) return
+      }
+      setVaultExists(exists)
+      // Restore the session-encrypted key BEFORE setting vaultChecked=true.
+      // ProtectedRoute guards on vaultChecked; if we set it before the
+      // restore completes, there's a window where vaultChecked=true but
+      // isUnlocked=false → ProtectedRoute sends users to /login even though
+      // their cached key is about to be found. Setting vaultChecked last
+      // ensures ProtectedRoute only renders once both states are stable.
+      const cached = await restoreCachedKey()
+      if (stopped) {
+        if (cached) zeroize(cached.key)
+        return
+      }
+      if (cached) {
+        // Task 1531/1534 (P0): stamp the account id this cached key claims
+        // to belong to (possibly `null`, for an entry written before this
+        // fix shipped — treated as untrusted below, never auto-matched).
+        // Committed here immediately (matching the ORIGINAL timing this
+        // effect was carefully sequenced for — see the comment above) so
+        // there is no artificial flash to /login for the overwhelmingly
+        // common case where this IS the right account; the verification
+        // effect declared after `lock` below reconciles it against
+        // whichever account auth resolves to, and clears it back out
+        // (isUnlocked → false) the moment a mismatch is detected.
+        masterKeyRef.current = cached.key
+        residentKeyUserIdRef.current = cached.userId
+        setKeyPresent(true)
+      }
+      setVaultChecked(true)
+    }
+    initCrypto().then(() => {
+      if (stopped) return
+      setCryptoReady(true)
+      setCryptoLoading(false)
+    }).catch(fail)
+    checkVault().catch(fail)
+    return () => { stopped = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []) // intentionally empty — runs once on mount only
 
@@ -670,10 +688,14 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   // instant `isUnlocked` first read true, which could be BEFORE `authLoading`
   // settles; these accessors now close that window regardless of what (if
   // anything) the caller checked first.
+  //
+  // Made anew for another account only: `user` is a new object after every
+  // refresh, and everything below (and what waits for it on the pages) follows.
+  const signedInUserId = user?.user_id ?? null
   const isBoundTo = useCallback((expectedUserId?: string): boolean => {
-    const target = expectedUserId ?? (user?.user_id ?? null)
+    const target = expectedUserId ?? signedInUserId
     return isKeyBoundToUser(masterKeyRef.current !== null, residentKeyUserIdRef.current, target)
-  }, [user])
+  }, [signedInUserId])
 
   const getFileKey = useCallback(async (fileId: string, expectedUserId?: string): Promise<Uint8Array> => {
     if (!isBoundTo(expectedUserId)) {
@@ -685,6 +707,9 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   // Lazily-created resolver for files received through a file request. Caches the
   // request list + unwrapped R_priv per request for the drive session.
   const requestResolverRef = useRef<RequestRowResolver | null>(null)
+
+  /** Folders whose key list came from their invites (the older format): read again once the folder has its record. */
+  const olderIndexesRef = useRef(new Set<string>())
 
   // Successful key indexes are reused; misses refresh once, rejected fetches are evicted.
   const sharedFolderCacheRef = useRef(createSharedFolderKeyCache(async (folderId) => {
@@ -700,6 +725,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       } while (cursor)
     } catch (error) {
       if (!(error instanceof ApiError) || error.status !== 404) throw error
+      olderIndexesRef.current.add(folderId)
       const invites = activeFolderInvites(await getSentInvites(), folderId)
       for (const invite of invites) {
         for (const row of await getFolderKeys(invite.id)) {
@@ -730,6 +756,16 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     return labels
   }))
 
+  const sharedKeyIndex = useCallback(async (folderId: string, fileId: string): Promise<Map<string, string>> => {
+    // `delete` answers true once: of all rows that wait for the record together, one clears the index.
+    if (
+      olderIndexesRef.current.has(folderId)
+      && (await sharedFolderCustody(folderId))
+      && olderIndexesRef.current.delete(folderId)
+    ) sharedFolderCacheRef.current.clear()
+    return sharedFolderCacheRef.current.forFile(folderId, fileId)
+  }, [])
+
   const getFileKeyForFile = useCallback(async (row: DriveFile | SyncNode, options: FileKeyOptions = {}): Promise<ContentKey> => {
     const file = row as DriveFile
     if (!isBoundTo(options.expectedUserId)) {
@@ -756,7 +792,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
           masterKey: key,
           file,
           viewerId: residentKeyUserIdRef.current,
-          keyIndexFor: (root, fileId) => sharedFolderCacheRef.current.forFile(root, fileId),
+          keyIndexFor: sharedKeyIndex,
         })
         if (options.plaintextChunk) {
           return resolveOwnerKeyForRead(key, file, residentKeyUserIdRef.current, shared)
@@ -764,6 +800,20 @@ export function KeyProvider({ children }: { children: ReactNode }) {
         return resolveOwnerKeyForFile(key, file, residentKeyUserIdRef.current, shared)
       },
     })
+  }, [isBoundTo, sharedKeyIndex])
+
+  // The names of the account's own rows are read many at a time (read-names.ts). A row that `getFileKeyForFile`
+  // would open another way is not sent along. Before the effects of the pages, which ask for names.
+  useLayoutEffect(() => {
+    setOwnNameReader(async (rows) => {
+      if (!isBoundTo()) return []
+      const own = rows.filter((row) => !needsOwnership(row as DriveFile, residentKeyUserIdRef.current))
+      return readOwnNamesWorker(
+        masterKeyRef.current as Uint8Array,
+        own.map((row) => ({ id: row.id, kind: row.is_folder ? 2 : 1, nameEncrypted: row.name_encrypted })),
+      )
+    })
+    return () => setOwnNameReader(null)
   }, [isBoundTo])
 
   /**
@@ -797,6 +847,7 @@ export function KeyProvider({ children }: { children: ReactNode }) {
       newName,
       row.mimeType,
       versionId !== undefined && versionCounter !== undefined ? { versionId, versionCounter } : null,
+      row.renameTarget.takenMs ?? null,
     )
     // The cached row's name is now stale: drop it and its decrypt-only reader.
     resolver.clear()
@@ -820,11 +871,13 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     const masterKey = masterKeyRef.current as Uint8Array
     const result = await openOwnerFile({
       masterKey, folderId, file,
-      keyIndexPromise: sharedFolderCacheRef.current.forFile(folderId, file.id),
+      keyIndexPromise: sharedKeyIndex(folderId, file.id),
       labelFor: async () => getSharedFileOrigin(file, folderId),
     })
-    return result.kind === 'ok' ? result.fileKey : null
-  }, [isBoundTo, getSharedFileOrigin])
+    if (result.kind === 'ok') return result.fileKey
+    // Added while another folder above it was the shared one: its key is in that folder's list.
+    return foreignRowKey({ masterKey, file, viewerId: residentKeyUserIdRef.current, keyIndexFor: sharedKeyIndex }).catch(() => null)
+  }, [isBoundTo, getSharedFileOrigin, sharedKeyIndex])
 
   const getMasterKey = useCallback((expectedUserId?: string): Uint8Array => {
     if (!isBoundTo(expectedUserId)) {
@@ -881,8 +934,10 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     forgetSharedFolderSession()
     clearCachedKey()
     clearOwnerRepairReadOnly()
+    clearNameCache()
     // Per-file keys held by the worker must not outlive the master key.
     void releaseAllWriteTargets().catch(() => {})
+    forgetUploadRecords()
     void clearOfflineCaches()
     void clearThumbnailCache()
     setKeyPresent(false)
@@ -906,12 +961,12 @@ export function KeyProvider({ children }: { children: ReactNode }) {
   const forgetRemovedPasskeyVault = useCallback(async (): Promise<void> => {
     try {
       const owner = await passkeyVaultOwner()
-      if (!owner || (owner.userId !== undefined && owner.userId !== user?.user_id)) return
+      if (!owner || (owner.userId !== undefined && owner.userId !== signedInUserId)) return
       if (owner.credentialId && (await getVaultKeyEscrow(owner.credentialId).catch(() => null))) return
       await clearPasskeyVault()
       setVaultExists(await hasVault())
     } catch { /* IndexedDB unavailable: there is no entry to use either */ }
-  }, [user])
+  }, [signedInUserId])
 
   // Task 1531/1534 (P0): cross-account master-key confusion. The cached/
   // persisted key stores (session-vault-cache, session-persist, the
@@ -1010,7 +1065,13 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     // and a server-forced sign-out must not be a way to empty it.
     forgetSharedFolderSession()
     clearCachedKey()
-    await Promise.all([clearOfflineCaches(), clearThumbnailCache(), clearVault()])
+    clearOwnerRepairReadOnly()
+    clearNameCache()
+    // Per-file keys held by the worker must not outlive the master key.
+    void releaseAllWriteTargets().catch(() => {})
+    forgetRecentSearches()
+    forgetUploadRecords()
+    await Promise.all([clearOfflineCaches(), clearPhotoDays(), removeStoredThumbnails(), clearVault()])
     setVaultExists(false)
     setKeyPresent(false)
   }, [clearCachedKey, holdPasskeyProof])

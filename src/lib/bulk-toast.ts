@@ -43,6 +43,7 @@ export function bulkToast<T>(
     title,
     description: [...which, ...reasons, ...(copy.note ? [copy.note] : [])].join(' '),
     danger: true,
+    names: true,
   }
 }
 
@@ -81,6 +82,7 @@ export function moveToast(
     ...toast,
     icon: 'x',
     danger: true,
+    names: true,
     description: outcome.failed.length > 0 ? `${toast.description} ${unpublished}` : unpublished,
   }
 }

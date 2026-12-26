@@ -39,6 +39,23 @@ export function mediaKindFor(mime: string | null | undefined, extension: string)
   return null
 }
 
+const TYPE_OF_EXTENSION: Record<string, string> = {
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', ogv: 'video/ogg',
+  avi: 'video/x-msvideo', mkv: 'video/x-matroska', mpeg: 'video/mpeg', mpg: 'video/mpeg', '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg', oga: 'audio/ogg',
+  opus: 'audio/ogg', flac: 'audio/flac', weba: 'audio/webm',
+}
+
+/**
+ * The type a stream is served with. The response is `nosniff`, so a player
+ * takes nothing without one: the first declared video or audio type wins, and
+ * a file that declares none is named by its extension.
+ */
+export function streamTypeOf(declared: Array<string | null | undefined>, extension: string): string {
+  const found = declared.find((type) => type?.startsWith('video/') || type?.startsWith('audio/'))
+  return found ?? TYPE_OF_EXTENSION[extension] ?? ''
+}
+
 export type PreviewPath =
   | 'streaming'
   | 'whole-file'

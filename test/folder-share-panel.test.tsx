@@ -30,6 +30,19 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
   getEvaluateFlags: async () => ({ flags: {} }),
 }))
 
+let flagOn = false
+await mockModuleScoped('../src/lib/use-feature-flag', import.meta.dir, () => ({
+  useFeatureFlag: () => ({ enabled: flagOn, loading: false }),
+}))
+await mockModuleScoped('../src/lib/key-context', import.meta.dir, (real) => ({
+  ...real,
+  useKeys: () => ({
+    getMasterKey: () => new Uint8Array(32),
+    getFileKey: async () => new Uint8Array(32),
+    getFileKeyForFile: async () => new Uint8Array(32),
+  }),
+}))
+
 const {
   FolderSharePanel,
   FolderSharePanelBody,
@@ -121,6 +134,34 @@ describe('the flag decides the body (2237b)', () => {
     expect(apiCalls).not.toContain('listFolderLinks')
   })
 
+  test('flag on renders the panel with the invite form and its Access choice', () => {
+    flagOn = true
+    try {
+      const html = renderToStaticMarkup(
+        createElement(FolderSharePanel, {
+          open: true,
+          folderId: 'folder-1',
+          folderName: 'Design',
+          onClose: () => undefined,
+          bundleFallback: () => createElement('div', null, 'fallback'),
+        }),
+      )
+      const text = plain(html)
+      expect(text).toContain('Recipient email or handle')
+      expect(text).toContain('Access')
+      expect(html).toContain('for="share-recipient"')
+      expect(html).toContain('for="share-access"')
+      expect(html).toMatch(/<option value="read" selected="">Can view<\/option>/)
+      expect(html).toContain('<option value="add">Can add</option>')
+      expect(html).toContain('<option value="write">Can edit</option>')
+      // Between the people and the links.
+      expect(text.indexOf('Send invite')).toBeLessThan(text.indexOf('Loading links'))
+      expect(text).not.toContain('fallback')
+    } finally {
+      flagOn = false
+    }
+  })
+
   test('a closed panel renders nothing', () => {
     const html = renderToStaticMarkup(
       createElement(FolderSharePanel, {
@@ -154,6 +195,15 @@ describe('the list (2237b)', () => {
     expect(html).toContain('You (owner)')
     expect(html).toContain('b@example.com')
     expect(html.match(/Untitled link/g) ?? []).toHaveLength(2)
+  })
+
+  test('a person who is in the list twice gets one row', () => {
+    const rows = memberRows([
+      { user_id: 'u-b', email: 'b@example.com' },
+      { user_id: 'u-c', email: 'c@example.com' },
+      { user_id: 'u-b', email: 'b@example.com' },
+    ])
+    expect(rows.map((row) => row.user_id)).toEqual(['u-b', 'u-c'])
   })
 
   test('level chips map view/add/edit', () => {

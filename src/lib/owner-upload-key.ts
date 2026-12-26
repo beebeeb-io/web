@@ -10,12 +10,14 @@
  */
 import { getAuthStamp } from '@beebeeb/shared'
 import { ApiError, createFolder, getFile, listSharedFolderKeys, publishSharedFolderKeys, updateFile, type DriveFile } from './api'
+import type { FolderKeyWithCreate } from './api-files'
 import { runEach, type BulkOutcome } from './bulk-outcome'
 import { collectAllChildItems, sealChildKey } from './folder-share-crypto'
-import { adoptForeignTreeBeforeMove, assertNoSeenCustodyAbove, folderKeyForRoot, folderWrapFormat, needsOwnership, sharedRootFor } from './owner-adoption'
+import { adoptForeignTreeBeforeMove, assertNoSeenCustodyAbove, folderKeyForRoot, needsOwnership, sharedRootFor } from './owner-adoption'
 import { fromBase64, zeroize } from './crypto'
 import { isSealedName } from './sealed-name'
-import { ownedItem, type KeyOrigin } from './owned-item'
+import { makeSharedFolderReady } from './shared-folder-ready'
+import { ownedItem, PROVEN_ORIGINS } from './owned-item'
 import { sharedFoldersEnabled, sharedFoldersEnabledForWrite } from './use-feature-flag'
 import { withNetworkRetry } from './net-retry'
 import {
@@ -98,7 +100,13 @@ export async function createOwnerFolder(args: {
   say?: (notice: UnpublishedNotice) => void
   /** The folder is made in somebody else's folder, and its name key goes to the owner (member-write.ts). */
   sharedWrite?: boolean
-}): Promise<DriveFile> {
+  /**
+   * With `sharedWrite`: that key, sent in the same call. The answer has
+   * `key_stored: true` only when it was stored; without it (an older server,
+   * or a folder an earlier attempt made) the caller sends the key itself.
+   */
+  folderKey?: FolderKeyWithCreate
+}): Promise<DriveFile & { key_stored?: boolean }> {
   // F9: a caller that mints through core keeps the tag, so a retried create
   // proves the same id instead of a JS v4 with no provenance. `resume` checks
   // the tag opens this id before anything is sent.
@@ -116,9 +124,9 @@ export async function createOwnerFolder(args: {
   // A dropped connection is retried under the SAME id (SF-0001 round 3): it
   // was minted for this folder, so no other client holds it. The changed-id
   // abort and every HTTP error are not retried.
-  let created: DriveFile
+  let created: DriveFile & { key_stored?: boolean }
   try {
-    created = await withNetworkRetry(() => createFolder(args.nameEncrypted, args.parentId, args.folderId, args.sharedWrite))
+    created = await withNetworkRetry(() => createFolder(args.nameEncrypted, args.parentId, args.folderId, args.sharedWrite, args.folderKey))
   } catch (err) {
     // POST /files/folder is a plain INSERT: a create whose earlier attempt
     // (in this call, or in an earlier call with the same minted id, as the
@@ -190,7 +198,7 @@ export const MOVED_BUT_UNPUBLISHED = "Moved, but it isn't readable in the shared
 export interface MoveOutcome extends BulkOutcome {
   unpublished: boolean
   /** Set when something was moved into a shared folder without its key: a move there publishes only from the move dialog. */
-  notOpenable?: 'not_published' | 'needs_link'
+  notOpenable?: 'not_published' | 'cannot_convert'
 }
 
 /** A moved row: enough to know its kind, who added it, and its sealed name. */
@@ -209,8 +217,8 @@ export type MovableRow = Pick<DriveFile, 'id'> &
  * moved-in item stayed unreadable to the folder's guests and members.
  *
  * Only rows the resolver proves are sealed: an O row's derived key must
- * authenticate its name, and an F row keeps the wrap it already has (the
- * resolver key), never a derived key that is not its key. The one route that
+ * authenticate its name, and an F row is sealed with its own key, from the
+ * owner's copy of it, never with a derived key. The one route that
  * moves a row in the web client: a guard test pins it.
  *
  * L15 (2275): a move is a share-time event only when the move picker answered
@@ -255,6 +263,7 @@ export async function moveOwnerItems(args: {
       rows: args.rows,
       viewerId: args.viewerId ?? null,
       pickerRootId: args.pickerRootId,
+      stayed,
     })
     // What was in this shared folder already keeps the key it has there.
     const notOpenable = outcome !== 'published' && done.some((id) => !stayed.has(id)) ? outcome : null
@@ -313,15 +322,15 @@ async function adoptBeforeLeavingRoot(args: {
  * - `published`: the people in the shared folder can open the item.
  * - `deferred`: not yet; it is tried again (`flushDeferredOwnerPublishes`).
  * - `not_published`: it is in a shared folder, and only the owner can open it.
- * - `needs_link`: the same, in a folder shared by invite only, whose key is not
- *   kept with the account yet. Making a link in Share does that.
+ * - `cannot_convert`: the same, in a folder that was shared in an older way and
+ *   can't be converted (`makeSharedFolderReady`).
  * - `not_shared`: the item is not in a shared folder.
  * - `unchecked`: whether the folder is shared could not be looked up; it is
  *   looked at again with the deferred ones.
  * - `unknown`: the same, and nothing looks again.
  */
 export type OwnerPublishOutcome =
-  | 'published' | 'deferred' | 'not_published' | 'needs_link' | 'not_shared' | 'unchecked' | 'unknown'
+  | 'published' | 'deferred' | 'not_published' | 'cannot_convert' | 'not_shared' | 'unchecked' | 'unknown'
 
 /**
  * L15 (2275) publish-or-defer for an anchored create. The destination must
@@ -352,10 +361,10 @@ export async function publishOrDeferOwnerUpload(args: {
   // owner-only. It is NOT deferred: deferral is only for an anchored create
   // whose destination is still unproven (a pinned folder), and a queued row is
   // published later without the user ever having seen R.
-  if (!anchor.trail.includes(root)) return whyUnpublished(root, parentId).catch(() => 'not_published' as const)
+  if (!anchor.trail.includes(root)) return whyUnpublished(root, parentId, masterKey).catch(() => 'not_published' as const)
   let folderKey: Uint8Array | null = null
   try {
-    if ((await folderWrapFormat(root, parentId)) !== 'l7') return 'needs_link'
+    if ((await makeSharedFolderReady(root, parentId, masterKey)) !== 'l7') return 'cannot_convert'
     // L15 (b)2: the root is the one this client can PROVE it holds — the custody
     // key unwrapped with the master key — never merely the id the server's parent
     // walk named. Without that proof there is nothing to prove the destination
@@ -379,9 +388,18 @@ export async function publishOrDeferOwnerUpload(args: {
   }
 }
 
-/** What the owner has to do before the people in `root` can open an item that was not published. */
-async function whyUnpublished(root: string, parentId: string): Promise<'not_published' | 'needs_link'> {
-  return (await folderWrapFormat(root, parentId)) === 'l7' ? 'not_published' : 'needs_link'
+/**
+ * Why the people in `root` can't open an item that was not published. With the
+ * master key an older folder is converted first, so that sharing the item in
+ * Share works; the item itself is not published here.
+ */
+async function whyUnpublished(
+  root: string,
+  parentId: string,
+  masterKey?: Uint8Array,
+): Promise<'not_published' | 'cannot_convert'> {
+  if (!masterKey) return 'not_published'
+  return (await makeSharedFolderReady(root, parentId, masterKey)) === 'l7' ? 'not_published' : 'cannot_convert'
 }
 
 /** Said when the people in a shared folder can't open what the owner just added. */
@@ -400,11 +418,11 @@ export function unpublishedNotice(outcome: OwnerPublishOutcome): UnpublishedNoti
       return { icon: 'lock', title, description: `${cannotOpen} Beebeeb tries again when you open a folder.` }
     case 'not_published':
       return { icon: 'lock', title, description: `${cannotOpen} Open Share on the shared folder and share it there.` }
-    case 'needs_link':
+    case 'cannot_convert':
       return {
         icon: 'lock',
         title,
-        description: `${cannotOpen} Open Share on the shared folder and create a link. Then open Share again and share it there.`,
+        description: `${cannotOpen} This folder was shared in an older way and can't be updated. Make a new folder, share that one, and move your files into it.`,
       }
     case 'unknown':
       return {
@@ -476,10 +494,11 @@ export async function sayCopyUnpublished(
  *
  * Every row was anchored when it was enqueued (an unanchored create is never
  * queued). At fire time nothing walks the parent chain again: the row's PINNED
- * root is the one that is checked, and L15 (b)2 is re-run against it — still
- * an L7 format, still proven by L14. The anchor is not re-checked. The key is
- * re-resolved through core (the queue stores ids only). A row whose item is
- * gone is dropped; any other failure keeps the deferral for a later site.
+ * root is the one that is checked, and L15 (b)2 is re-run against it — an L7
+ * format (an older folder is converted first), still proven by L14. The anchor
+ * is not re-checked. The key is re-resolved through core (the queue stores ids
+ * only). A row whose item is gone is dropped; any other failure keeps the
+ * deferral for a later site.
  */
 export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promise<number> {
   const store = localStorageQueue()
@@ -502,7 +521,7 @@ export async function flushDeferredOwnerPublishes(masterKey: Uint8Array): Promis
         done.push(row.id)
         continue
       }
-      if ((await folderWrapFormat(root, row.parentId)) !== 'l7') continue
+      if ((await makeSharedFolderReady(root, row.parentId, masterKey)) !== 'l7') continue
       const folderKey = await folderKeyForRoot(masterKey, root)
       if (!folderKey) continue
       try {
@@ -613,10 +632,7 @@ async function destinationProven(
   }
 }
 
-/** Origins whose key the resolver proved against the row's own name. */
-const PROVEN_ORIGINS: ReadonlySet<KeyOrigin> = new Set(['derived', 'derived_binary', 'owner_wrap', 'folder_wrap'])
-
-/** `published` also when there was nothing to publish. */
+/** `published` also when there was nothing to publish; `not_published` when an item somebody else added was left out. */
 async function publishMovedItems(args: {
   masterKey: Uint8Array
   destinationId: string
@@ -624,7 +640,9 @@ async function publishMovedItems(args: {
   rows: ReadonlyMap<string, MovableRow> | MovableRow[] | undefined
   viewerId: string | null
   pickerRootId: string | null | undefined
-}): Promise<'published' | 'not_published' | 'needs_link'> {
+  /** The items that were in this shared folder already: they have an entry there. */
+  stayed: ReadonlySet<string>
+}): Promise<'published' | 'not_published' | 'cannot_convert'> {
   const { masterKey, destinationId, ids, rows, viewerId } = args
   if (!(await sharedFoldersEnabled())) {
     // rv-web198d N2, as for an upload (after the move committed): skip, but
@@ -634,7 +652,7 @@ async function publishMovedItems(args: {
   }
   const root = await sharedRootFor(destinationId, destinationId)
   if (!root) return 'published'
-  if ((await folderWrapFormat(root, destinationId)) !== 'l7') return 'needs_link'
+  if ((await makeSharedFolderReady(root, destinationId, masterKey)) !== 'l7') return 'cannot_convert'
   // L15 (b)3: only a destination the move picker showed inside R. Its answer
   // is the only proof that the user saw R for this destination: a local custody
   // record says no more than that R was seen before, and the root above comes
@@ -646,24 +664,25 @@ async function publishMovedItems(args: {
     : (rows ?? new Map())
 
   // The moved rows, then every descendant of a moved folder.
-  const items: { id: string; isFolder: boolean; foreign: boolean; nameEncrypted?: string }[] = []
+  const items: { id: string; isFolder: boolean; foreign: boolean; stayed: boolean; nameEncrypted?: string; ownerWrap: string | null }[] = []
   for (const id of ids) {
-    const row = byId.get(id)
-    const isFolder = !!row?.is_folder
-    // A row the caller did not list is treated as someone else's: never sealed.
-    items.push({
-      id,
-      isFolder,
-      foreign: !row || needsOwnership(row, viewerId),
-      nameEncrypted: row?.name_encrypted,
-    })
+    const listed = byId.get(id)
+    // A row the caller did not list is treated as someone else's.
+    const foreign = !listed || needsOwnership(listed, viewerId)
+    // Read again: the owner's copy of its key was made just before the move.
+    const row = foreign ? await getFile(id).catch(() => null) : listed
+    const isFolder = !!(row ?? listed)?.is_folder
+    const stayed = args.stayed.has(id)
+    items.push({ id, isFolder, foreign, stayed, nameEncrypted: row?.name_encrypted, ownerWrap: row?.owner_wrapped_file_key ?? null })
     if (isFolder) {
       for (const child of await collectAllChildItems(id)) {
         items.push({
           id: child.id,
           isFolder: child.isFolder,
-          foreign: needsOwnership({ acted_via_share_id: child.actedViaShareId, uploaded_by: child.uploadedBy }, viewerId),
+          foreign: needsOwnership({ id: child.id, acted_via_share_id: child.actedViaShareId, uploaded_by: child.uploadedBy }, viewerId),
+          stayed,
           nameEncrypted: child.nameEncrypted,
+          ownerWrap: child.ownerWrap ?? null,
         })
       }
     }
@@ -673,29 +692,37 @@ async function publishMovedItems(args: {
   if (!folderKey) throw new Error('The shared folder key is not available on this device.')
   try {
     const entries: { file_id: string; encrypted_file_key: string }[] = []
+    let left = false
     for (const item of items) {
-      // A guest or member row keeps its own wrap; it is never re-sealed.
-      if (item.foreign) continue
+      const newHere = item.foreign && !item.stayed
       // A row whose sealed name we do not hold cannot be proven: skip it.
-      if (!item.nameEncrypted) continue
+      if (!item.nameEncrypted) {
+        if (newHere) left = true
+        continue
+      }
       let resolved
       try {
         resolved = await ownedItem.resolve({
           masterKey,
           itemId: item.id,
           kind: item.isFolder ? 2 : 1,
+          ownerWrap: item.ownerWrap ? fromBase64(item.ownerWrap) : null,
           nameEncrypted: item.nameEncrypted,
           sharedFolderId: root,
           folderKey,
         })
       } catch {
         // Not a row this client can resolve: leave it for "Share N items".
+        if (newHere) left = true
         continue
       }
       try {
         // Only a key the resolver proved against the row's own name is published:
         // a plaintext or binary-convention name is never sealed under a guess.
-        if (!PROVEN_ORIGINS.has(resolved.origin)) continue
+        if (!PROVEN_ORIGINS.has(resolved.origin)) {
+          if (newHere) left = true
+          continue
+        }
         entries.push({
           file_id: item.id,
           encrypted_file_key: await sealChildKey(
@@ -712,7 +739,7 @@ async function publishMovedItems(args: {
     for (let start = 0; start < entries.length; start += PUBLISH_BATCH) {
       await publishSharedFolderKeys(root, entries.slice(start, start + PUBLISH_BATCH))
     }
-    return 'published'
+    return left ? 'not_published' : 'published'
   } finally {
     zeroize(folderKey)
   }

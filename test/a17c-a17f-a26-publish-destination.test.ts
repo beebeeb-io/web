@@ -137,6 +137,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
     }
   },
   getSentInvites: async () => [],
+  listFolderLinks: async () => [],
   listSharedFolderKeys: async () => {
     inventoryReads += 1
     const hook = onInventory

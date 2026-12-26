@@ -1,6 +1,6 @@
 // ─── API: Google Drive import proxy ───
 // SECTION_MARKER_END
-import type { DataExportRequest, DataExportStatus, MyActivityResponse, MySignInsResponse, NotificationPreferences, OnboardingState, TrackingPreference, UserRegionResponse } from './api'
+import type { DataExportRequest, DataExportStatus, MyActivityResponse, MySignInsResponse, NotificationPreferences, NotificationType, OnboardingState, TrackingPreference, UserRegionResponse } from './api'
 import { request, getApiUrl } from '@beebeeb/shared'
 
 // ─── Google Drive import proxy ────────────────────────────────────────────────
@@ -56,10 +56,11 @@ export async function getTrackingPreference(): Promise<TrackingPreference> {
   return request<TrackingPreference>('/api/v1/me/tracking')
 }
 
-/** PUT /api/v1/me/tracking — { opted_in: boolean } */
-export async function setTrackingPreference(optedIn: boolean): Promise<TrackingPreference> {
+/** PUT /api/v1/me/tracking — { opted_in: boolean }. Turning it off needs a confirmation token. */
+export async function setTrackingPreference(optedIn: boolean, confirmToken?: string): Promise<TrackingPreference> {
   return request<TrackingPreference>('/api/v1/me/tracking', {
     method: 'PUT',
+    headers: confirmToken ? { 'X-Confirm-Token': confirmToken } : undefined,
     body: JSON.stringify({ opted_in: optedIn }),
   })
 }
@@ -90,9 +91,9 @@ export async function getNotificationPreferences(): Promise<NotificationPreferen
   return res.preferences
 }
 
-/** PUT /api/v1/notifications/preferences */
+/** PUT /api/v1/notifications/preferences — only the events that change: the server leaves the others as they are. */
 export async function setNotificationPreferences(
-  prefs: NotificationPreferences,
+  prefs: Partial<Record<NotificationType, boolean>> | NotificationPreferences,
 ): Promise<NotificationPreferences> {
   const res = await request<{ preferences: NotificationPreferences }>('/api/v1/notifications/preferences', {
     method: 'PUT',
@@ -122,6 +123,12 @@ export async function requestDataExport(confirmToken?: string): Promise<DataExpo
     headers: confirmToken ? { 'X-Confirm-Token': confirmToken } : undefined,
   })
   return normalizeExportUrl(data)
+}
+
+/** GET /api/v1/me/data-export — the exports of this account, the newest first */
+export async function listDataExports(): Promise<(DataExportStatus & { created_at?: string })[]> {
+  const { exports } = await request<{ exports: (DataExportStatus & { created_at?: string })[] }>('/api/v1/me/data-export')
+  return exports.map(normalizeExportUrl)
 }
 
 /** GET /api/v1/me/data-export/:id — poll export status */

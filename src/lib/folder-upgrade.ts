@@ -10,15 +10,15 @@
  * The client treats that answer as exactly one thing: "this folder needs the
  * upgrade". Never a generic error, and never a fallback to a legacy write. The
  * upgrade itself (server #353, client web #199) re-wraps every row in L7 and
- * registers custody in one call; until it is wired in, the owner is told so.
+ * registers custody in one call; when it can't run, the owner is told so.
  */
 
 /**
  * Shown wherever a share is refused for this reason. It says what happened,
- * that nothing was lost, and that there is no action for the owner yet.
+ * what the owner can do instead, and that nobody loses access.
  */
 export const FOLDER_NEEDS_UPGRADE =
-  "This folder was shared with an older version of folder sharing. New links and invites need its keys upgraded first, and this version of Beebeeb can't do that yet. Everyone who already has access keeps it."
+  "This folder was shared in an older way and can't be updated. Make a new folder, share that one, and move your files into it. Everyone who already has access keeps it."
 
 /** The typed form of 409 `upgrade_required`, so no caller has to match a string. */
 export class FolderNeedsUpgradeError extends Error {

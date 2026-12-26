@@ -1,10 +1,21 @@
 // The image preview with zoom and pan controls.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTouchGestures } from '../../hooks/use-touch-gestures'
 import { UnsupportedPreview } from './unsupported-preview'
 
+/** A smaller picture of the same photo, shown until the photo itself is ready. */
+export interface StandIn {
+  url: string
+  /** Pixels of this picture per pixel of the photo that replaces it, so both take the same place. */
+  density: number
+}
+
 interface ImagePreviewProps {
-  blob: Blob
+  /** Null while only the stand-in is here. */
+  blob: Blob | null
+  standIn?: StandIn | null
+  /** The browser can't show `blob`; without it the download card takes its place. */
+  onUndecodable?: () => void
   filename: string
   zoom: number
   rotation: number
@@ -22,6 +33,8 @@ const ZOOM_STEP = 0.15
 
 export function ImagePreview({
   blob,
+  standIn,
+  onUndecodable,
   filename,
   zoom,
   rotation,
@@ -58,18 +71,51 @@ export function ImagePreview({
     triggerIndicator()
   }
 
+  /** Two fingers, or a finger on a page that is zoomed in, move the page: never a swipe. */
+  const pinchingRef = useRef(false)
+  const ownGesture = (act: () => void) => () => {
+    if (!pinchingRef.current && (window.visualViewport?.scale ?? 1) <= 1.01) act()
+  }
+  /** Down also scrolls: it closes only when nothing around the photo is scrolled. */
+  function closeWhenUnscrolled() {
+    for (let el: HTMLElement | null = containerRef.current; el; el = el.parentElement) {
+      if (el.scrollTop > 0) return
+    }
+    onClose?.()
+  }
+
   useTouchGestures(containerRef, {
-    onSwipeLeft: onNext && hasNext ? onNext : undefined,
-    onSwipeRight: onPrev && hasPrev ? onPrev : undefined,
-    onSwipeDown: onClose,
-    onDoubleTap: handleDoubleTap,
+    onSwipeLeft: onNext && hasNext ? ownGesture(onNext) : undefined,
+    onSwipeRight: onPrev && hasPrev ? ownGesture(onPrev) : undefined,
+    onSwipeDown: onClose ? ownGesture(closeWhenUnscrolled) : undefined,
+    onDoubleTap: ownGesture(handleDoubleTap),
   })
 
-  useEffect(() => {
-    const objectUrl = URL.createObjectURL(blob)
-    setUrl(objectUrl)
+  useLayoutEffect(() => {
     setDecodeFailed(false)
-    return () => URL.revokeObjectURL(objectUrl)
+    if (!blob) {
+      setUrl(null)
+      return
+    }
+    let current = true
+    const objectUrl = URL.createObjectURL(blob)
+    const show = () => {
+      if (current) setUrl(objectUrl)
+    }
+    if (standIn) {
+      // Decoded before it takes the stand-in's place, so nothing blinks. One
+      // that does not decode goes to the <img> too: its error decides.
+      const image = new Image()
+      image.src = objectUrl
+      image.decode().then(show, show)
+    } else {
+      show()
+    }
+    return () => {
+      current = false
+      URL.revokeObjectURL(objectUrl)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the stand-in only says whether one is on screen
   }, [blob])
 
   // Show zoom indicator with fade-out
@@ -85,7 +131,7 @@ export function ImagePreview({
     }
   }, [])
 
-  function handleWheel(e: React.WheelEvent) {
+  function handleWheel(e: WheelEvent) {
     e.preventDefault()
     const delta = e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP
     const next = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom + delta))
@@ -94,23 +140,45 @@ export function ImagePreview({
       triggerIndicator()
     }
   }
+  const handleWheelRef = useRef(handleWheel)
+  handleWheelRef.current = handleWheel
 
-  if (!url) return null
+  // Attached by hand: React listens for the wheel passively, and there
+  // preventDefault does not keep the page from scrolling or zooming along.
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => handleWheelRef.current(e)
+    const onTouchStart = (e: TouchEvent) => {
+      pinchingRef.current = e.touches.length > 1
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    el.addEventListener('touchstart', onTouchStart, { passive: true })
+    return () => {
+      el.removeEventListener('wheel', onWheel)
+      el.removeEventListener('touchstart', onTouchStart)
+    }
+  }, [])
 
   // The browser fired 'error' decoding this blob (no native codec for the
   // format, or genuinely corrupt bytes) — show the same honest download card
   // HeicPreview/RawPreview fall back to on their own decode failures, rather
   // than leaving a permanently broken <img> that this matrix's own outcome
   // classifier (and a real user) would see as a spinner that never resolves.
-  if (decodeFailed) {
+  if (decodeFailed && blob) {
     return <UnsupportedPreview blob={blob} filename={filename} />
   }
+
+  const picture = url
+    ? { src: url }
+    : standIn
+      ? { src: standIn.url, srcSet: `${standIn.url} ${standIn.density}x` }
+      : null
 
   return (
     <div
       ref={containerRef}
       className="relative flex h-full w-full items-center justify-center overflow-hidden"
-      onWheel={handleWheel}
     >
       {/* Prev arrow */}
       {onPrev && hasPrev && (
@@ -127,20 +195,26 @@ export function ImagePreview({
       )}
 
       {/* Image */}
-      <img
-        src={url}
-        alt=""
-        onError={() => setDecodeFailed(true)}
-        className="rounded-md object-contain select-none"
-        style={{
-          transform: `scale(${zoom}) rotate(${rotation}deg)`,
-          transition: 'transform 0.15s ease',
-          maxHeight: '100%',
-          maxWidth: '100%',
-          boxShadow: '0 20px 60px -10px rgba(0,0,0,0.3)',
-        }}
-        draggable={false}
-      />
+      {picture && (
+        <img
+          {...picture}
+          alt=""
+          onError={() => {
+            if (!url) return // the stand-in: the photo itself is on its way
+            if (onUndecodable) onUndecodable()
+            else setDecodeFailed(true)
+          }}
+          className="rounded-md object-contain select-none"
+          style={{
+            transform: `scale(${zoom}) rotate(${rotation}deg)`,
+            transition: 'transform 0.15s ease',
+            maxHeight: '100%',
+            maxWidth: '100%',
+            boxShadow: '0 20px 60px -10px rgba(0,0,0,0.3)',
+          }}
+          draggable={false}
+        />
+      )}
 
       {/* Next arrow */}
       {onNext && hasNext && (

@@ -43,6 +43,8 @@ const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) =>
 }))
 
 let sentInvites: unknown[] = []
+let legacyListings = 0
+let upgradesSent = 0
 
 const apiReal = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
   getSharedFolder: async (folderId: string) => {
@@ -62,6 +64,14 @@ const apiReal = await mockModuleScoped('../src/lib/api', import.meta.dir, (r) =>
   },
   getFile: async (id: string) => ({ id, parent_id: id === ROOT ? null : ROOT }),
   getSentInvites: async () => sentInvites,
+  listLegacyFolderKeys: async () => {
+    legacyListings += 1
+    return []
+  },
+  upgradeSharedFolderCustody: async () => {
+    upgradesSent += 1
+    return { created: true, key_version: 1 }
+  },
   publishSharedFolderKeys: async (folderId: string, keys: { file_id: string; encrypted_file_key: string }[]) => {
     published.push({ folderId, keys })
     return { published: keys.length }
@@ -89,6 +99,8 @@ function reset(answer: CustodyAnswer) {
   custodyAnswer = answer
   published.length = 0
   sentInvites = []
+  legacyListings = 0
+  upgradesSent = 0
   adoption.clearSharedFolderLookups()
 }
 
@@ -145,15 +157,18 @@ describe('L7b: a custody folder is strictly L7 on every path', () => {
     await expect(share.legacyInviteChildKey(FOLDER_KEY, wrap)).rejects.toThrow()
   })
 
-  test('owner upload into a folder WITHOUT custody publishes nothing (no legacy write here)', async () => {
+  test('owner upload into a folder whose conversion is refused publishes nothing (no legacy write here)', async () => {
     reset({ kind: 'status', status: 501 })
     // A flag-off invite-only share: the root is found through its invite (the
-    // live path checks the format before it seals; there is no proven root).
+    // live path converts the folder before it seals). The invite carries no
+    // owner copy, so no folder key can be proven and the conversion is refused.
     sentInvites = [{ id: 'inv', is_folder_share: true, file_id: ROOT, status: 'approved', created_at: '2026-10-01T00:00:00Z' }]
     noteFolderClick(ROOT)
     expect(
       await publishOrDeferOwnerUpload({ masterKey: MASTER, parentId: ROOT, fileId: FILE_ID, fileKey: FILE_KEY }),
-    ).toBe('needs_link')
+    ).toBe('cannot_convert')
+    expect(legacyListings).toBe(1)
+    expect(upgradesSent).toBe(0)
     expect(published).toHaveLength(0)
   })
 

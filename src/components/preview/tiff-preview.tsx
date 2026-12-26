@@ -1,11 +1,12 @@
 // The TIFF preview with browser-support fallback.
 import { useEffect, useState } from 'react'
 import { decodeTiffToPng } from '../../lib/tiff-decode-worker-client'
-import { ImagePreview } from './image-preview'
+import { ImagePreview, type StandIn } from './image-preview'
 import { UnsupportedPreview } from './unsupported-preview'
 
 interface TiffPreviewProps {
   blob: Blob
+  standIn?: StandIn | null
   filename: string
   zoom: number
   rotation: number
@@ -27,6 +28,7 @@ interface TiffPreviewProps {
  */
 export function TiffPreview({
   blob,
+  standIn,
   filename,
   zoom,
   rotation,
@@ -62,10 +64,15 @@ export function TiffPreview({
     }
   }, [blob])
 
-  if (pngBlob) {
+  if (failed) {
+    return <UnsupportedPreview blob={blob} filename={filename} />
+  }
+
+  if (pngBlob || standIn) {
     return (
       <ImagePreview
         blob={pngBlob}
+        standIn={standIn}
         filename={filename}
         zoom={zoom}
         rotation={rotation}
@@ -77,10 +84,6 @@ export function TiffPreview({
         hasNext={hasNext}
       />
     )
-  }
-
-  if (failed) {
-    return <UnsupportedPreview blob={blob} filename={filename} />
   }
 
   return (

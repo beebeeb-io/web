@@ -1,5 +1,5 @@
 // The drive's action handlers: rename, move, delete, star, and share.
-import { useEffect, useCallback, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useCallback, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import type { DriveFile } from '../../lib/api'
 import type { BackupsDeleteRequest } from './drive-creation-overlays'
 import { decryptFileMetadata, readFileMetadata } from '../../lib/crypto'
@@ -32,6 +32,8 @@ export interface DriveActionsParams {
   user: ReturnType<typeof useAuth>['user']
   showToast: ReturnType<typeof useToast>['showToast']
   files: DriveFile[]
+  setFiles: Dispatch<SetStateAction<DriveFile[]>>
+  currentParentIdRef: MutableRefObject<string | null>
   moveFileId: string | null
   renameFileId: string | null
   bulkMoveIds: string[]
@@ -67,6 +69,8 @@ export function useDriveActions(params: DriveActionsParams) {
     user,
     showToast,
     files,
+    setFiles,
+    currentParentIdRef,
     moveFileId,
     renameFileId,
     bulkMoveIds,
@@ -92,7 +96,7 @@ export function useDriveActions(params: DriveActionsParams) {
     fetchMyShares,
   } = params
   const { getFileKey, getMasterKey, getFileKeyForFile, sealRequestRename, getResidentUserId, isUnlocked, cryptoReady } = keys
-  const { reindexFields, unindexFile } = search
+  const { reindexFields, unindexFiles } = search
   const { unpinFolders } = driveData
   // ─── Search re-index on rename/move (task 0843) ──────
   // The on-upload `indexFile` path never sees later renames/moves, so without
@@ -131,18 +135,41 @@ export function useDriveActions(params: DriveActionsParams) {
     return file && displayName(file)
   }
 
+  /**
+   * Takes moved rows out of the open folder at once, while the answer is still
+   * to come. The answer puts back the ones that stayed, in the folder they are in.
+   */
+  function takeAway(ids: string[], destinationId: string | null): (stayed: string[]) => void {
+    const folder = currentParentIdRef.current
+    if (destinationId === folder) return () => {}
+    const leaving = new Set(ids)
+    const rows = files.filter((f) => leaving.has(f.id))
+    setFiles((prev) => prev.filter((f) => !leaving.has(f.id)))
+    return (stayed) => {
+      if (stayed.length === 0 || currentParentIdRef.current !== folder) return
+      const back = new Set(stayed)
+      setFiles((prev) => {
+        const listed = new Set(prev.map((f) => f.id))
+        return [...prev, ...rows.filter((f) => back.has(f.id) && !listed.has(f.id))]
+      })
+    }
+  }
+
   // ─── Move handler ─────────────────────────────────
 
   async function handleMoveConfirm(destinationId: string | null, _mode: 'move' | 'copy', pickerRootId: string | null) {
     if (!moveFileId) return
     if (intoBackups(destinationId)) { refuseReadOnly(); setMoveFileId(null); return }
+    const putBack = takeAway([moveFileId], destinationId)
     try {
       // rv-web198c P2-5: a move into a shared folder publishes its wraps.
       const outcome = await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
+      putBack(outcome.failed.map((f) => f.item))
       reindexAfterMove(outcome.done, destinationId)
       showToast(moveToast(outcome, { all: { title: 'File moved', description: 'Moved successfully.' }, nameOf }))
       fetchFiles()
     } catch (err) {
+      putBack([moveFileId])
       showToast({
         icon: 'x',
         title: 'Move failed',
@@ -298,11 +325,13 @@ export function useDriveActions(params: DriveActionsParams) {
     // Use the pre-decrypted name from the event if available (covers pinned
     // folders that may not be in the current `files` list / decryptedNames map).
     const targetName = knownFolderName || displayName(targetFolder) || 'folder'
+    const putBack = takeAway(ids, targetFolder.id)
     try {
       // A drop onto a row shows a destination, not a picker answer for its
       // root: no answer, so no wraps are published (L15 (b)3), and the toast
       // says so. The items stay shareable through "Share N items".
       const outcome = await moveOwnerItems({ ids, destinationId: targetFolder.id, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId: null })
+      putBack(outcome.failed.map((f) => f.item))
       reindexAfterMove(outcome.done, targetFolder.id)
       const movedName = ids.length === 1 ? (nameOf(ids[0]) ?? 'File') : ''
       showToast(moveToast(outcome, {
@@ -314,6 +343,7 @@ export function useDriveActions(params: DriveActionsParams) {
       }))
       fetchFiles()
     } catch (err) {
+      putBack(ids)
       showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move files.', danger: true })
     }
   }
@@ -368,11 +398,12 @@ export function useDriveActions(params: DriveActionsParams) {
           // L15: trashed items lose their deferred publish on this client.
           const queue = localStorageQueue()
           if (queue) dropDeferredForItems(queue, trashed)
-          for (const id of trashed) unindexFile(id)
+          void unindexFiles(trashed)
           // Drop any trashed folders from Quick Access (no-op for unpinned ids).
           unpinFolders(trashed)
           showToast(trashToast(outcome, nameOf))
-          fetchFiles()
+          // The rows stay away until the new list is there without them.
+          await fetchFiles()
         } catch (err) {
           // A backup device or category folder in the batch: confirm the password, then once more.
           if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performBulkTrash(ids, token) })
@@ -389,8 +420,10 @@ export function useDriveActions(params: DriveActionsParams) {
     const ids = bulkMoveIds
     if (intoBackups(destinationId)) { refuseReadOnly(); setBulkMoveOpen(false); setBulkMoveIds([]); return }
     const count = ids.length
+    const putBack = takeAway(ids, destinationId)
     try {
       const outcome = await moveOwnerItems({ ids, destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: user?.user_id ?? null, pickerRootId })
+      putBack(outcome.failed.map((f) => f.item))
       reindexAfterMove(outcome.done, destinationId)
       showToast(moveToast(outcome, {
         all: { title: 'Files moved', description: `${count} file${count !== 1 ? 's' : ''} moved successfully.` },
@@ -398,6 +431,7 @@ export function useDriveActions(params: DriveActionsParams) {
       }))
       fetchFiles()
     } catch (err) {
+      putBack(ids)
       showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move files.', danger: true })
     } finally {
       setBulkMoveOpen(false)
@@ -493,6 +527,8 @@ export function useDriveActions(params: DriveActionsParams) {
         showToast({ icon: 'download', title: 'ZIP downloaded', description: `${total} item${total !== 1 ? 's' : ''} packaged successfully.` })
       }
     } catch (err) {
+      // The person stopped the browser's own save: nothing failed.
+      if (err instanceof DOMException && err.name === 'AbortError') return
       showToast({
         icon: 'download',
         title: 'ZIP failed',

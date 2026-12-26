@@ -1,5 +1,5 @@
 // The router and protected-route shell for every page.
-import React, { useState, useCallback, useRef, useEffect, lazy, Suspense } from 'react'
+import React, { useState, useCallback, useRef, useEffect, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { reportError } from '@beebeeb/shared'
@@ -30,7 +30,7 @@ import { OfflineBanner } from './components/offline-banner'
 import { ImpersonationProvider, isImpersonationSessionActive } from './lib/impersonation-context'
 import { ImpersonationBanner } from './components/impersonation-banner'
 import { DevAuthGate } from './components/dev-auth-gate'
-import { registerAccountDeletedHandler, registerErrorNotifier, registerSessionExpiredHandler } from './lib/api'
+import { getEmail, getToken, registerAccountDeletedHandler, registerErrorNotifier, registerSessionExpiredHandler } from './lib/api'
 import { formatAccountDeletedMessage } from './lib/user-friendly-error'
 import { stashAccountDeletedNotice } from './lib/account-deleted-notice'
 import { signedOutDestination, useSignedOutInactive } from './lib/account-inactive'
@@ -39,20 +39,33 @@ import { CommandPalette } from './components/command-palette'
 import { ShortcutsCheatsheet } from './components/shortcuts-cheatsheet'
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts'
 import { SessionTimeoutWarning } from './components/session-timeout-warning'
-// ── Eager: needed on every first load ────────────────────────────────────────
-import { Signup } from './pages/signup'
-import { Login } from './pages/login'
-import { Onboarding } from './pages/onboarding'
-import { Coupon } from './pages/coupon'
+import { LateSpinner } from './components/late-spinner'
+import { lazyPage, type LazyPage } from './lib/lazy-page'
+import { ensureWasm, isWasmReady } from './lib/format'
+// ── In the first chunk: where everybody who is not signed in lands ───────────
+import { Login, useSignInSwitch } from './pages/login'
+import { signInSwitchState, startSignInSwitchCheck } from './lib/sign-in-switch'
+import { SignInReturn } from './pages/signin-return'
 import { heldCouponRedirect, readHeldCoupon } from './lib/coupon'
 import { isVaultFreePath } from './lib/vault-free-paths'
+import { hasSavedTrip } from './lib/account-signin'
 
-// ── Lazy: split into separate chunks, loaded on demand ───────────────────────
-// Named-export helper: React.lazy requires a default export
-function lazyNamed<T>(factory: () => Promise<{ [K in keyof T]: T[K] }>, name: keyof T) {
-  return lazy(() => factory().then(m => ({ default: m[name] as React.ComponentType })))
+// ── Split into separate chunks, loaded on demand ─────────────────────────────
+type PageModule<T> = () => Promise<{ [K in keyof T]: T[K] }>
+
+/** A page that shows sizes, prices or share links while it renders. Core makes those on the page itself, so its module comes with the page's code. */
+function lazyNamed<T>(factory: PageModule<T>, name: keyof T): LazyPage {
+  return lazyPage(() => Promise.all([factory(), ensureWasm()]).then(([m]) => m[name] as React.ComponentType))
 }
 
+/** A page with none of those: it opens as soon as its own code is here. */
+function lazyPlain<T>(factory: PageModule<T>, name: keyof T): LazyPage {
+  return lazyPage(() => factory().then((m) => m[name] as React.ComponentType))
+}
+
+const Signup         = lazyPlain(() => import('./pages/signup'),         'Signup')
+const Onboarding     = lazyPlain(() => import('./pages/onboarding'),     'Onboarding')
+const Coupon         = lazyPlain(() => import('./pages/coupon'),         'Coupon')
 const Drive          = lazyNamed(() => import('./pages/drive'),          'Drive')
 const Starred        = lazyNamed(() => import('./pages/starred'),        'Starred')
 const Recent         = lazyNamed(() => import('./pages/recent'),         'Recent')
@@ -64,33 +77,33 @@ const Photos         = lazyNamed(() => import('./pages/photos'),         'Photos
 const Pricing        = lazyNamed(() => import('./pages/pricing'),        'Pricing')
 const Billing        = lazyNamed(() => import('./pages/billing'),        'Billing')
 const ChoosePlan     = lazyNamed(() => import('./pages/choose-plan'),    'ChoosePlan')
-const ReturnToApp    = lazyNamed(() => import('./pages/return-to-app'),  'ReturnToApp')
-const SurveyPage     = lazyNamed(() => import('./pages/survey'),         'SurveyPage')
-const EraseRequestCancelPage = lazyNamed(() => import('./pages/erase-request-cancel'), 'EraseRequestCancelPage')
-const EraseRequestVerifyPage = lazyNamed(() => import('./pages/erase-request-verify'), 'EraseRequestVerifyPage')
-const AccountDeleteConfirmPage = lazyNamed(() => import('./pages/account-delete-confirm'), 'AccountDeleteConfirmPage')
+const ReturnToApp    = lazyPlain(() => import('./pages/return-to-app'),  'ReturnToApp')
+const SurveyPage     = lazyPlain(() => import('./pages/survey'),         'SurveyPage')
+const EraseRequestCancelPage = lazyPlain(() => import('./pages/erase-request-cancel'), 'EraseRequestCancelPage')
+const EraseRequestVerifyPage = lazyPlain(() => import('./pages/erase-request-verify'), 'EraseRequestVerifyPage')
+const AccountDeleteConfirmPage = lazyPlain(() => import('./pages/account-delete-confirm'), 'AccountDeleteConfirmPage')
 const ShareViewPage  = lazyNamed(() => import('./pages/share-view'),     'ShareViewPage')
 const FolderLinkPage = lazyNamed(() => import('./pages/folder-link'),    'FolderLinkPage')
-const ForgotPassword = lazyNamed(() => import('./pages/forgot-password'),'ForgotPassword')
-const ResetPassword  = lazyNamed(() => import('./pages/reset-password'), 'ResetPassword')
-const SetPassword    = lazyNamed(() => import('./pages/set-password'),   'SetPassword')
-const RecoverWithPhrase = lazyNamed(() => import('./pages/recover-with-phrase'), 'RecoverWithPhrase')
-const VerifyEmail    = lazyNamed(() => import('./pages/verify-email'),   'VerifyEmail')
+const ForgotPassword = lazyPlain(() => import('./pages/forgot-password'),'ForgotPassword')
+const ResetPassword  = lazyPlain(() => import('./pages/reset-password'), 'ResetPassword')
+const SetPassword    = lazyPlain(() => import('./pages/set-password'),   'SetPassword')
+const RecoverWithPhrase = lazyPlain(() => import('./pages/recover-with-phrase'), 'RecoverWithPhrase')
+const VerifyEmail    = lazyPlain(() => import('./pages/verify-email'),   'VerifyEmail')
 const OfficeEditorPage = lazyNamed(() => import('./pages/office-editor-page'), 'OfficeEditorPage')
-const Unlock         = lazyNamed(() => import('./pages/unlock'),         'Unlock')
+const Unlock         = lazyPlain(() => import('./pages/unlock'),         'Unlock')
 const Migration      = lazyNamed(() => import('./pages/migration'),      'Migration')
 const Team           = lazyNamed(() => import('./pages/team'),           'Team')
 const AcceptInvite   = lazyNamed(() => import('./pages/accept-invite'),  'AcceptInvite')
 const PasskeySetup   = lazyNamed(() => import('./pages/passkey-setup'),  'PasskeySetup')
 const DeleteAccount  = lazyNamed(() => import('./pages/delete-account'), 'DeleteAccount')
 const Receive        = lazyNamed(() => import('./pages/receive'),        'Receive')
-const CliAuth        = lazyNamed(() => import('./pages/cli-auth'),       'CliAuth')
-const Cookies        = lazyNamed(() => import('./pages/cookies'),        'Cookies')
-const ImpersonateRedeem = lazyNamed(
+const CliAuth        = lazyPlain(() => import('./pages/cli-auth'),       'CliAuth')
+const Cookies        = lazyPlain(() => import('./pages/cookies'),        'Cookies')
+const ImpersonateRedeem = lazyPlain(
   () => import('./pages/auth/impersonate'),
   'ImpersonateRedeem',
 )
-const JoinPage       = lazyNamed(() => import('./pages/join'),            'JoinPage')
+const JoinPage       = lazyPlain(() => import('./pages/join'),            'JoinPage')
 // Dev-only harness for the office loading skeleton (task 1567) — never
 // imported, let alone routed to, in a production build (see the
 // `import.meta.env.DEV`-gated Route below). Vite constant-folds that check
@@ -103,7 +116,7 @@ const DevOfficePreview = import.meta.env.DEV
 // to them and `/signup` is the legacy page unchanged. Both fall back to the
 // legacy page on a 404 / network failure / malformed document (spec 5.8 rule 6).
 const SignupFromDocument = FEATURE_ONBOARDING_DOCUMENT
-  ? lazyNamed(() => import('./pages/onboarding-document'), 'SignupFromDocument')
+  ? lazyPlain(() => import('./pages/onboarding-document'), 'SignupFromDocument')
   : null
 const AccountStatusFromDocument = FEATURE_ONBOARDING_DOCUMENT
   ? lazyNamed(() => import('./pages/onboarding-document'), 'AccountStatusFromDocument')
@@ -113,9 +126,9 @@ const AccountStatusFromDocument = FEATURE_ONBOARDING_DOCUMENT
 const DevOnboardingFixtures = import.meta.env.DEV
   ? lazyNamed(() => import('./pages/dev-onboarding-fixtures'), 'DevOnboardingFixtures')
   : null
-const NotFound       = lazyNamed(() => import('./pages/errors/not-found'),   'NotFound')
-const Logout         = lazyNamed(() => import('./pages/logout'),             'Logout')
-const ServerError    = lazyNamed(() => import('./pages/errors/server-error'), 'ServerError')
+const NotFound       = lazyPlain(() => import('./pages/errors/not-found'),   'NotFound')
+const Logout         = lazyPlain(() => import('./pages/logout'),             'Logout')
+const ServerError    = lazyPlain(() => import('./pages/errors/server-error'), 'ServerError')
 const PublicProfilePage = lazyNamed(() => import('./pages/public-profile'), 'PublicProfilePage')
 
 // Settings (grouped — lazy-loaded as a settings bundle)
@@ -138,6 +151,93 @@ const DevicesPage           = lazyNamed(() => import('./pages/devices'),        
 const ScanPage              = lazyNamed(() => import('./pages/scan'),                             'ScanPage')
 const FileRequestPage       = lazyNamed(() => import('./pages/file-request'),                     'FileRequestPage')
 const UploadRequestPage     = lazyNamed(() => import('./pages/upload-request'),                   'UploadRequestPage')
+
+/** Whether somebody was signed in here: the address is kept from signing in to signing out. */
+function wasSignedInHere(): boolean {
+  try {
+    return getEmail() !== null || getToken() !== null
+  } catch {
+    return false // no storage in this browser
+  }
+}
+
+/** What an address inside the frame opens. */
+const FRAME_PAGES: Partial<Record<string, LazyPage>> = {
+  '/': Drive,
+  '/photos': Photos,
+  '/recent': Recent,
+  '/starred': Starred,
+  '/shared': Shared,
+  '/trash': Trash,
+  '/search': Search,
+  '/devices': DevicesPage,
+  '/file-requests': FileRequestPage,
+  '/settings': SettingsProfile,
+  '/settings/profile': SettingsProfile,
+  '/settings/security': SettingsSecurity,
+  '/settings/activity': SettingsActivity,
+  '/settings/data-residency': SettingsDataResidency,
+  '/settings/privacy': SettingsPrivacy,
+  '/settings/notifications': SettingsNotifications,
+  '/settings/billing': Billing,
+  '/settings/appearance': SettingsAppearance,
+  '/settings/developer': SettingsDeveloper,
+  '/settings/referrals': SettingsReferrals,
+  '/settings/support': SettingsSupport,
+  '/settings/import': SettingsImport,
+  '/settings/passkeys': PasskeySetup,
+  '/scan': ScanPage,
+  '/migration': Migration,
+}
+
+/** An address without the slash somebody typed behind it. */
+const plainPath = (pathname: string): string => pathname.replace(/(.)\/+$/, '$1')
+
+function framePageAt(pathname: string): LazyPage | undefined {
+  const path = plainPath(pathname)
+  if (path.startsWith('/shared-folder/')) return SharedFolder
+  if (path.startsWith('/settings/support/')) return SettingsSupportTicket
+  return FRAME_PAGES[path]
+}
+
+const SettingsFrame = lazyNamed(() => import('./components/settings-shell'), 'SettingsFrame')
+
+/** The frame around the pages of the drive. It comes with the page this address opens, so that they show together. */
+const DriveFrame = lazyPage(async () => {
+  const ahead = [SettingsFrame, framePageAt(window.location.pathname)]
+  const [layout] = await Promise.all([
+    import('./components/drive-layout'),
+    ensureWasm(),
+    // What does not come now is asked again as it opens.
+    ...ahead.map((page) => page?.fetchCode().catch(() => {})),
+  ])
+  return layout.DriveFrame
+})
+
+/** The pages behind the menu, the most used first. The frame around them goes ahead. */
+const MENU_PAGES: LazyPage[] = [DriveFrame, Drive, Photos, Shared, Recent, Starred, Search, Trash, SettingsProfile]
+
+/** What an address opens for a guest. */
+const GUEST_PAGES: Partial<Record<string, LazyPage>> = {
+  '/signup': SignupFromDocument ?? Signup,
+  '/onboarding': Onboarding,
+  '/forgot-password': ForgotPassword,
+}
+
+/**
+ * Called as the app starts, beside the question who is signed in: the code of the page this address opens.
+ * Without somebody signed in here the first page is the sign-in page, which is in the first chunk.
+ */
+export function fetchFirstPage(pathname: string): void {
+  const path = plainPath(pathname)
+  const page = framePageAt(path) ? DriveFrame : path === '/choose-plan' ? ChoosePlan : undefined
+  if (path === '/login' || (page && !wasSignedInHere())) {
+    startSignInSwitchCheck()
+    return
+  }
+  // When it does not come, the page asks again as it opens.
+  void (page ?? GUEST_PAGES[path])?.fetchCode().catch(() => {})
+}
 
 // Admin pages live at admin.beebeeb.io now (own repo, own subdomain) —
 // see docs/superpowers/specs/2026-05-07-admin-portal-separation.md.
@@ -165,7 +265,7 @@ import { SearchIndexProvider } from './lib/search-index-context'
 export function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth()
   const signedOutInactive = useSignedOutInactive()
-  const { isUnlocked, vaultExists, vaultChecked, cryptoError } = useKeys()
+  const { isUnlocked, vaultExists, vaultChecked, cryptoLoading, cryptoError } = useKeys()
   const location = useLocation()
   // Task 1704 SLICE 2 — the escape hatch out of the no-key surface: once the
   // user asks for the password form ("I remember my previous password"), this
@@ -182,9 +282,7 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     if (isUnlocked) forgetProvision()
   }, [isUnlocked])
 
-  if (loading) return null
-  // Encryption did not load, so the vault check never ran: say so instead of a blank page.
-  if (!vaultChecked) return cryptoError ? <WasmGuard>{null}</WasmGuard> : null
+  if (loading) return <LateSpinner />
 
   // Preserve the intended destination so the login flow can return here after
   // auth — notably the CLI device-auth round-trip to /cli-auth (the code is
@@ -199,8 +297,13 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     // active. Say so here, with Sign out and the support address, instead of a
     // silent bounce to the sign-in page.
     if (signedOutDestination(signedOutInactive) === 'account_inactive') return <AccountInactiveScreen />
+    // Encryption did not load, and signing in needs it: say so. Nothing else here waits for it.
+    if (cryptoError) return <WasmGuard>{null}</WasmGuard>
     return <Navigate to={loginTo} replace />
   }
+  // Encryption did not load, and no page here works without it: say so instead of a blank page.
+  if (cryptoError) return <WasmGuard>{null}</WasmGuard>
+  if (!vaultChecked) return <LateSpinner />
   if (!isUnlocked) {
     if (!vaultExists) return <Navigate to={loginTo} replace />
     // Task 1693 (Part B, ruling D-2026-10-02 — option A, "net zoals in iOS
@@ -240,6 +343,8 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     }
     return <VaultUnlock />
   }
+  // The key is known before the engine has started: the pages wait for the engine.
+  if (cryptoLoading) return <LateSpinner />
 
   return (
     <PlanGate>
@@ -292,13 +397,7 @@ function PlanGate({ children }: { children: ReactNode }) {
   if (!subscriptionSettled && userId && decidedFor.current === userId) {
     return <>{children}</>
   }
-  if (!subscriptionSettled) {
-    return (
-      <div className="flex items-center justify-center min-h-screen" aria-busy="true">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-amber" />
-      </div>
-    )
-  }
+  if (!subscriptionSettled) return <LateSpinner />
   // Task 1814: an account that arrived through a coupon link and holds no plan claims it
   // before anything else (including the chooser, and including an allowance account, which
   // 1816 counts as `ok`). The hold ends on any final answer (see pages/coupon.tsx).
@@ -352,8 +451,11 @@ function GuestRoute({ children }: { children: ReactNode }) {
   const { isUnlocked } = useKeys()
   const [searchParams] = useSearchParams()
   const location = useLocation()
+  // Nobody was signed in here: the page shows at once, and the session is asked meanwhile.
+  // Read once, so that signing in on this page does not take the page down.
+  const [asksFirst] = useState(wasSignedInHere)
 
-  if (loading) return null
+  if (loading && asksFirst) return <LateSpinner />
   // Only redirect to app if user is fully authenticated AND vault is unlocked.
   // An authenticated user with a locked vault needs to stay on login to
   // unlock or provision their device.
@@ -430,7 +532,11 @@ const PUBLIC_ROUTE_PATTERNS: RegExp[] = [
   /^\/erase-request\/verify(\/|$)/, // erase-request confirmation link (task 1918 round 3)
   /^\/account\/delete\/confirm(\/|$)/, // the link in the account deletion email
 ]
+// Read once per page load: the saved trip is cleared while the page finishes.
+const cameBackToSignIn = typeof window !== 'undefined' && /^\/signin\/?$/.test(window.location.pathname) && hasSavedTrip()
 function isPublicPath(pathname: string): boolean {
+  // The account page's return address is public only while the server's switch is on.
+  if (/^\/signin(\/|$)/.test(pathname)) return cameBackToSignIn || signInSwitchState() === 'on'
   return PUBLIC_ROUTE_PATTERNS.some((re) => re.test(pathname))
 }
 
@@ -503,6 +609,37 @@ function ApiErrorWiring() {
   return null
 }
 
+/** A quiet moment. Safari has no `requestIdleCallback`. */
+function whenQuiet(run: () => void): void {
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(run)
+  else setTimeout(run, 200)
+}
+
+/**
+ * Fetches the code of the pages behind the menu while the app is quiet, one by one, so that a click opens them in
+ * the same frame. On the sign-in page only the drive and its frame, for the moment the password is right. Not on
+ * a line that is slow or counted.
+ */
+function MenuPagesAhead() {
+  const { isUnlocked } = useKeys()
+  const signingIn = useLocation().pathname === '/login'
+  useEffect(() => {
+    if (!isUnlocked && !signingIn) return
+    const line = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
+    if (line?.saveData || line?.effectiveType?.endsWith('2g')) return
+    const pages = isUnlocked ? MENU_PAGES : MENU_PAGES.slice(0, 2)
+    let stopped = false
+    const fetchFrom = (i: number) => {
+      if (stopped || i >= pages.length) return
+      // One that does not come ends it: the page asks again when it opens.
+      whenQuiet(() => { if (!stopped) pages[i].fetchCode().then(() => fetchFrom(i + 1), () => {}) })
+    }
+    const timer = setTimeout(() => fetchFrom(0), 2_000)
+    return () => { stopped = true; clearTimeout(timer) }
+  }, [isUnlocked, signingIn])
+  return null
+}
+
 function GlobalShortcuts() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -545,13 +682,7 @@ function VaultFreePages({ children }: { children: ReactNode }) {
   const { pathname } = useLocation()
   if (!isVaultFreePath(pathname)) return <>{children}</>
   return (
-    <Suspense
-      fallback={
-        <div className="flex items-center justify-center min-h-screen">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-amber" />
-        </div>
-      }
-    >
+    <Suspense fallback={<LateSpinner />}>
       <Routes>
         <Route path="/surveys/:id" element={<SurveyPage />} />
         <Route path="/erase-request/cancel" element={<EraseRequestCancelPage />} />
@@ -560,6 +691,36 @@ function VaultFreePages({ children }: { children: ReactNode }) {
       </Routes>
     </Suspense>
   )
+}
+
+/** The notices about the account. Those about the plan name sizes, which core writes out, so they come once its module is on the page (or did not load). */
+function AccountBanners() {
+  const { user } = useAuth()
+  const { isUnlocked } = useKeys()
+  // The plan is known before the vault opens; the notices about it belong to the open app.
+  const openedFor = useRef<string | null>(null)
+  if (isUnlocked) openedFor.current = user?.user_id ?? null
+  const [ready, setReady] = useState(isWasmReady)
+  useEffect(() => {
+    let here = true
+    void ensureWasm().then(() => { if (here) setReady(true) })
+    return () => { here = false }
+  }, [])
+  const plan = ready && !!user && openedFor.current === user.user_id
+  return (
+    <>
+      {plan && <BillingBanner />}
+      {plan && <AccountNoticeBanner />}
+      <ScheduledDeletionBanner />
+      {plan && <BillingSuspendedOverlay />}
+    </>
+  )
+}
+
+/** The return address exists only while the server's switch is on. Asked here, so that no other page asks for it. */
+function SignInReturnRoute() {
+  const on = useSignInSwitch() === 'on'
+  return on || cameBackToSignIn ? <SignInReturn /> : <NotFound />
 }
 
 export function App() {
@@ -589,17 +750,11 @@ export function App() {
         <IncidentBanner />
         <ImpersonationBanner />
         <OfflineBanner />
-        <BillingBanner />
-        <AccountNoticeBanner />
-        <ScheduledDeletionBanner />
-        <BillingSuspendedOverlay />
+        <AccountBanners />
         <GlobalShortcuts />
+        <MenuPagesAhead />
         <CookieBanner />
-        <Suspense fallback={
-          <div className="flex items-center justify-center min-h-screen">
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-amber" />
-          </div>
-        }>
+        <Suspense fallback={<LateSpinner />}>
         <Routes>
           <Route
             path="/signup"
@@ -617,6 +772,8 @@ export function App() {
               </GuestRoute>
             }
           />
+          {/* The account page sends the browser back here with a one-time code (account-signin 25). */}
+          <Route path="/signin" element={<SignInReturnRoute />} />
           <Route
             path="/forgot-password"
             element={
@@ -707,54 +864,41 @@ export function App() {
               </GuestRoute>
             }
           />
-          <Route
-            path="/"
-            element={
-              <ProtectedRoute>
-                <Drive />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/scan"
-            element={
-              <ProtectedRoute>
-                <ScanPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/starred"
-            element={
-              <ProtectedRoute>
-                <Starred />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/recent"
-            element={
-              <ProtectedRoute>
-                <Recent />
-              </ProtectedRoute>
-            }
-          />
-          {/* Settings — all under /settings/* */}
-          <Route path="/settings" element={<ProtectedRoute><Navigate to="/settings/profile" replace /></ProtectedRoute>} />
-          <Route path="/settings/profile" element={<ProtectedRoute><SettingsProfile /></ProtectedRoute>} />
-          <Route path="/settings/security" element={<ProtectedRoute><SettingsSecurity /></ProtectedRoute>} />
-          <Route path="/settings/activity" element={<ProtectedRoute><SettingsActivity /></ProtectedRoute>} />
-          <Route path="/settings/account" element={<ProtectedRoute><SettingsAccount /></ProtectedRoute>} />
-          <Route path="/settings/data-residency" element={<ProtectedRoute><SettingsDataResidency /></ProtectedRoute>} />
-          <Route path="/settings/privacy" element={<ProtectedRoute><SettingsPrivacy /></ProtectedRoute>} />
-          <Route path="/settings/notifications" element={<ProtectedRoute><SettingsNotifications /></ProtectedRoute>} />
-          <Route path="/settings/billing" element={<ProtectedRoute><Billing /></ProtectedRoute>} />
-          <Route path="/settings/appearance" element={<ProtectedRoute><SettingsAppearance /></ProtectedRoute>} />
-          <Route path="/settings/developer" element={<ProtectedRoute><SettingsDeveloper /></ProtectedRoute>} />
-          <Route path="/settings/referrals" element={<ProtectedRoute><SettingsReferrals /></ProtectedRoute>} />
-          <Route path="/settings/support" element={<ProtectedRoute><SettingsSupport /></ProtectedRoute>} />
-          <Route path="/settings/support/:id" element={<ProtectedRoute><SettingsSupportTicket /></ProtectedRoute>} />
-          <Route path="/settings/import" element={<ProtectedRoute><SettingsImport /></ProtectedRoute>} />
+          {/* The drive and its settings: one frame, which stays while its pages change. */}
+          <Route element={<ProtectedRoute><DriveFrame /></ProtectedRoute>}>
+            <Route path="/" element={<Drive />} />
+            <Route path="/scan" element={<ScanPage />} />
+            <Route path="/starred" element={<Starred />} />
+            <Route path="/recent" element={<Recent />} />
+            <Route path="/photos" element={<Photos />} />
+            <Route path="/trash" element={<Trash />} />
+            <Route path="/devices" element={<DevicesPage />} />
+            <Route path="/search" element={<Search />} />
+            <Route path="/migration" element={<Migration />} />
+            <Route path="/shared" element={<Shared />} />
+            <Route path="/shared-folder/:folderId" element={<SharedFolder />} />
+            {/* E2EE File Requests — creation page (auth required) */}
+            <Route path="/file-requests" element={<FileRequestPage />} />
+            {/* Settings — all under /settings/* */}
+            <Route element={<SettingsFrame />}>
+              <Route path="/settings" element={<Navigate to="/settings/profile" replace />} />
+              <Route path="/settings/profile" element={<SettingsProfile />} />
+              <Route path="/settings/security" element={<SettingsSecurity />} />
+              <Route path="/settings/activity" element={<SettingsActivity />} />
+              <Route path="/settings/account" element={<SettingsAccount />} />
+              <Route path="/settings/data-residency" element={<SettingsDataResidency />} />
+              <Route path="/settings/privacy" element={<SettingsPrivacy />} />
+              <Route path="/settings/notifications" element={<SettingsNotifications />} />
+              <Route path="/settings/billing" element={<Billing />} />
+              <Route path="/settings/appearance" element={<SettingsAppearance />} />
+              <Route path="/settings/developer" element={<SettingsDeveloper />} />
+              <Route path="/settings/referrals" element={<SettingsReferrals />} />
+              <Route path="/settings/support" element={<SettingsSupport />} />
+              <Route path="/settings/support/:id" element={<SettingsSupportTicket />} />
+              <Route path="/settings/import" element={<SettingsImport />} />
+              <Route path="/settings/passkeys" element={<PasskeySetup />} />
+            </Route>
+          </Route>
           <Route path="/settings/import/dropbox/callback" element={<ProtectedRoute><DropboxCallback /></ProtectedRoute>} />
           <Route path="/settings/import/google/callback" element={<ProtectedRoute><GoogleCallback /></ProtectedRoute>} />
 
@@ -764,38 +908,6 @@ export function App() {
           <Route path="/settings/language" element={<Navigate to="/settings/appearance" replace />} />
           <Route path="/settings/2fa" element={<Navigate to="/settings/security" replace />} />
           <Route path="/security" element={<Navigate to="/settings/security" replace />} />
-          <Route
-            path="/photos"
-            element={
-              <ProtectedRoute>
-                <Photos />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/trash"
-            element={
-              <ProtectedRoute>
-                <Trash />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/devices"
-            element={
-              <ProtectedRoute>
-                <DevicesPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/search"
-            element={
-              <ProtectedRoute>
-                <Search />
-              </ProtectedRoute>
-            }
-          />
           {/* Task 1037 — trial with a payment mandate. Every new account lands
               here after onboarding; Mollie returns here (?returned=1). */}
           <Route
@@ -817,14 +929,6 @@ export function App() {
           {/* CLI web auth — `bb login --browser` */}
           <Route path="/cli-auth" element={<ProtectedRoute><CliAuth /></ProtectedRoute>} />
           <Route
-            path="/migration"
-            element={
-              <ProtectedRoute>
-                <Migration />
-              </ProtectedRoute>
-            }
-          />
-          <Route
             path="/team"
             element={
               FEATURE_TEAMS ? (
@@ -837,30 +941,6 @@ export function App() {
             }
           />
           <Route path="/invite/:token" element={<AcceptInvite />} />
-          <Route
-            path="/shared"
-            element={
-              <ProtectedRoute>
-                <Shared />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/shared-folder/:folderId"
-            element={
-              <ProtectedRoute>
-                <SharedFolder />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/settings/passkeys"
-            element={
-              <ProtectedRoute>
-                <PasskeySetup />
-              </ProtectedRoute>
-            }
-          />
           <Route
             path="/settings/delete-account"
             element={
@@ -886,15 +966,6 @@ export function App() {
               the path is fixed server-side (checkout_return::APP_RETURN_PATH). */}
           <Route path="/return-to-app" element={<ReturnToApp />} />
           <Route path="/receive" element={<Receive />} />
-          {/* E2EE File Requests — creation page (auth required) */}
-          <Route
-            path="/file-requests"
-            element={
-              <ProtectedRoute>
-                <FileRequestPage />
-              </ProtectedRoute>
-            }
-          />
           {/* E2EE File Requests — public upload page (no auth) */}
           <Route path="/r/:token" element={<UploadRequestPage />} />
           <Route path="/logout" element={<Logout />} />

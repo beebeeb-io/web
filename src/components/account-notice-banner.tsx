@@ -1,8 +1,10 @@
 // The dismissible account notice shown above the drive for billing/security prompts.
 import { useRef, useState } from 'react'
 import { Icon } from '@beebeeb/shared'
+import { useForgetKnownAtLock } from '../lib/account-known'
 import { useAuth } from '../lib/auth-context'
 import { useDriveData } from '../lib/drive-data-context'
+import { useKeys } from '../lib/key-context'
 import { unsupportedAccountSteps } from '../lib/onboarding/plan'
 import { readDismissed, writeDismissed } from '../lib/onboarding/notice-dismissal'
 import { unsupportedStepNotice } from '../lib/onboarding/terms-copy'
@@ -16,6 +18,9 @@ import { unsupportedStepNotice } from '../lib/onboarding/terms-copy'
 export function AccountNoticeBanner() {
   const { user } = useAuth()
   const { accountDocument } = useDriveData()
+  const { isUnlocked } = useKeys()
+  // This banner stands on every page, so it also lets go of what the account's pages read, at a lock.
+  useForgetKnownAtLock(isUnlocked)
   const uid = user?.user_id ?? null
   // Dismissal belongs to the account (key carries the user id): re-read when the account changes.
   const [dismissed, setDismissed] = useState<{ uid: string | null; value: string }>(() => ({

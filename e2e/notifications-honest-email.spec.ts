@@ -65,10 +65,10 @@ test('email switches reflect what is sent, not an unread preference', async ({ p
 
   // Events with no email sender: never shown as an enabled email.
   for (const label of [
-    'File or folder shared with you',
+    'Shared with you',
     'Share link opened',
     'Share access revoked',
-    'Storage quota warning',
+    'Storage warnings',
     'Storage critical',
     'Storage full',
     'Backup complete',
@@ -78,5 +78,39 @@ test('email switches reflect what is sent, not an unread preference', async ({ p
     const sw = emailSwitch(page, label)
     await expect(sw, `${label} email switch`).toHaveAttribute('aria-checked', 'false')
     await expect(sw, `${label} email switch`).toBeDisabled()
+  }
+})
+
+const inAppSwitch = (page: Page, label: string) =>
+  page.getByRole('switch', { name: new RegExp(`^${label} in-app notifications`) })
+
+test('only the events whose choice the server keeps can be switched in the app', async ({ page }) => {
+  await openNotifications(page)
+
+  for (const label of ['New device sign-in', 'Shared with you', 'Storage warnings', 'Backup complete']) {
+    await expect(inAppSwitch(page, label), `${label} in-app switch`).toBeEnabled()
+  }
+
+  // Always in the app: starting a recovery with the master key.
+  const recovery = inAppSwitch(page, 'Master key used')
+  await expect(recovery).toHaveAttribute('aria-checked', 'true')
+  await expect(recovery).toBeDisabled()
+
+  // The server sends nothing in the app for these.
+  for (const label of [
+    'Password changed',
+    'Two-factor changes',
+    'Share link opened',
+    'Share access revoked',
+    'Storage critical',
+    'Storage full',
+    'Backup failed',
+    'Payment failed',
+    'Plan expiring',
+    'Data export ready',
+  ]) {
+    const sw = inAppSwitch(page, label)
+    await expect(sw, `${label} in-app switch`).toHaveAttribute('aria-checked', 'false')
+    await expect(sw, `${label} in-app switch`).toBeDisabled()
   }
 })

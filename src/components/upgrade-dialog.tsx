@@ -283,7 +283,12 @@ export function UpgradeDialog({
           <h3 className="text-base font-bold">
             {step === 'billing-info' ? 'Billing information' : title}
           </h3>
-          <button onClick={handleClose} aria-label="Close" className="ml-2 text-ink-3 hover:text-ink transition-colors">
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label="Close"
+            className="ml-auto text-ink-3 hover:text-ink transition-colors"
+          >
             <Icon name="x" size={16} />
           </button>
         </div>
@@ -328,7 +333,7 @@ export function UpgradeDialog({
             >
               <div className="flex items-center gap-2 mb-1">
                 <span
-                  className={`w-3.5 h-3.5 rounded-full border-[1.5px] flex items-center justify-center ${
+                  className={`w-3.5 h-3.5 shrink-0 rounded-full border-[1.5px] flex items-center justify-center ${
                     cycle === 'monthly' ? 'border-ink' : 'border-line-2'
                   }`}
                 >
@@ -351,9 +356,9 @@ export function UpgradeDialog({
                   : 'bg-paper border border-line hover:border-line-2'
               }`}
             >
-              <div className="flex items-center gap-2 mb-1">
+              <div className="flex flex-wrap items-center gap-2 mb-1">
                 <span
-                  className={`w-3.5 h-3.5 rounded-full border-[1.5px] flex items-center justify-center ${
+                  className={`w-3.5 h-3.5 shrink-0 rounded-full border-[1.5px] flex items-center justify-center ${
                     cycle === 'yearly' ? 'border-amber-deep bg-amber' : 'border-line-2'
                   }`}
                 >
@@ -364,7 +369,7 @@ export function UpgradeDialog({
                 <span className={`text-[13px] ${cycle === 'yearly' ? 'font-semibold' : 'font-medium'}`}>
                   Yearly
                 </span>
-                <BBChip variant="amber" className="ml-auto">
+                <BBChip variant="amber" className="ml-auto whitespace-nowrap">
                   Save {formatEuros(yearlySavings)}
                 </BBChip>
               </div>

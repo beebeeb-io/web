@@ -174,6 +174,49 @@ export async function withPasswordStep<T>(
   }
 }
 
+/** Runs ops against one fixed worker: the shared one (`withProxy`) or an own one. */
+export type WorkerRun = <T>(fn: (proxy: Comlink.Remote<CryptoWorker>) => Promise<T>) => Promise<T>
+
+export interface OwnWorker {
+  run: WorkerRun
+  /** Ends the worker and gives its memory back. Safe to call more than once. */
+  stop: () => void
+}
+
+/**
+ * A worker of its own for state that lives across several calls, such as a
+ * sign-up: the caller keeps it from begin to end and stops it when it is done.
+ * For a single password op, use `withPasswordStep`.
+ *
+ * If a second worker cannot start, `run` uses the shared one and `stop` does nothing.
+ */
+export async function startOwnWorker(): Promise<OwnWorker> {
+  let own: Awaited<ReturnType<typeof startWorker>>
+  try {
+    own = await startWorker(OWN_WORKER_START_MS)
+  } catch (err) {
+    console.warn('[crypto] no separate worker for the password step', err)
+    return { run: withProxy, stop: () => {} }
+  }
+  // A terminated worker never answers, so every op also waits for this one.
+  let stopped = false
+  let rejectGone: (reason: Error) => void = () => {}
+  const gone = new Promise<never>((_, reject) => {
+    rejectGone = reject
+  })
+  // Stopping while no op runs is normal, not an unhandled rejection.
+  gone.catch(() => {})
+  return {
+    run: (fn) => (stopped ? gone : Promise.race([fn(own.proxy), gone])),
+    stop: () => {
+      if (stopped) return
+      stopped = true
+      own.worker.terminate()
+      rejectGone(new Error('The worker was stopped.'))
+    },
+  }
+}
+
 /**
  * True while the worker owns a stateful instance that a recycle would orphan:
  * each is a pointer into THIS worker's WASM memory, addressed from the main
@@ -201,20 +244,6 @@ async function hasLiveWorkerInstances(proxy: Comlink.Remote<CryptoWorker>): Prom
  */
 async function maybeRestart(): Promise<void> {
   if (restartPromise || !workerProxy) return
-  // LIVE-INSTANCE GUARD (hasLiveWorkerInstances): never recycle the worker
-  // while it owns an encryptor, a content decryptor, the search index or a
-  // signup ceremony. Checked here, before taking the restart lock, and again
-  // under the lock once in-flight ops have drained. The index is name-only
-  // (tiny), so blocking the recycle while one is live costs nothing: the
-  // memory cap is only ever hit by a large upload or download, which the
-  // encryptor and decryptor guards cover.
-  try {
-    if (await hasLiveWorkerInstances(workerProxy)) return
-  } catch (err) {
-    // Worker went away (terminate raced us) — bail; the next op lazily re-inits.
-    console.warn('[crypto] live-instance count failed', err)
-    return
-  }
   let bytes = 0
   try {
     // Direct call (not via withProxy) so the memory probe itself doesn't
@@ -226,9 +255,24 @@ async function maybeRestart(): Promise<void> {
     console.warn('[crypto] getMemoryUsage failed', err)
     return
   }
+  // Nearly always the answer, so it is asked first.
   if (bytes <= MEMORY_THRESHOLD_BYTES) return
+  // LIVE-INSTANCE GUARD (hasLiveWorkerInstances): never recycle the worker
+  // while it owns an encryptor, a content decryptor, the search index or a
+  // signup ceremony. Checked here, before taking the restart lock, and again
+  // under the lock once in-flight ops have drained. The index is name-only
+  // (tiny), so blocking the recycle while one is live costs nothing: the
+  // memory cap is only ever hit by a large upload or download, which the
+  // encryptor and decryptor guards cover.
+  try {
+    if (!workerProxy || (await hasLiveWorkerInstances(workerProxy))) return
+  } catch (err) {
+    // Worker went away (terminate raced us) — bail; the next op lazily re-inits.
+    console.warn('[crypto] live-instance count failed', err)
+    return
+  }
   // Re-check the lock — another driver may have raced us past the entry
-  // guard while we were awaiting getMemoryUsage(). The next assignment must
+  // guard while we were awaiting the worker. The next assignment must
   // be synchronous so a parallel driver sees a non-null restartPromise.
   if (restartPromise) return
 

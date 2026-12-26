@@ -10,11 +10,13 @@ import {
   clearOwnerRepairReadOnly,
   isOwnerRepairReadOnly,
   markOwnerRepairReadOnly,
+  rememberWritableVersion,
 } from '../src/lib/owner-repair'
 
 // transferFrames: a pushed frame is detached, as Comlink.transfer does in the app.
 const mirror = await installWasmCryptoMirror({ transferFrames: true })
-const { assertCurrentVersionWritable, OWNER_WRITE_CHECK_FAILED } = await import('../src/lib/owner-write-guard')
+const { assertCurrentVersionWritable, ownerWriteRefusal, OWNER_WRITE_CHECK_FAILED } = await import('../src/lib/owner-write-guard')
+const { FILE_CHANGED_ELSEWHERE_COPY, FileChangedElsewhereError } = await import('../src/lib/upload-resume')
 
 const vectors = loadVectors()
 const V1 = vectors.upper_repair_v1
@@ -1200,6 +1202,59 @@ describe('X7: a stale listing row never skips the probe', () => {
       await assertCurrentVersionWritable(listed, master, { viewerId: 'me' })
       await assertCurrentVersionWritable(listed, master, { viewerId: 'me' })
       expect(net.downloads()).toHaveLength(2)
+    } finally {
+      net.restore()
+    }
+  })
+})
+
+// ── A new version is uploading on another device ────────────────────────────
+
+describe('a file with an open upload says so', () => {
+  beforeEach(() => clearOwnerRepairReadOnly())
+
+  const uploading = (objectVersionId: string) => ({ ...freshRow(objectVersionId), is_uploading: true }) as unknown as DriveFile
+
+  test('an unchecked version is refused with the existing copy; nothing is downloaded or marked', async () => {
+    const net = installFetch(() => new Response('{}', { status: 409 }), uploading('1b2c3d4e-0000-4000-8000-0000000000b1'))
+    try {
+      const err = await assertCurrentVersionWritable(ordinaryRow(), hexToBytes(V1.master_key_hex), ME).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(FileChangedElsewhereError)
+      expect(ownerWriteRefusal(err)).toBe(FILE_CHANGED_ELSEWHERE_COPY)
+      expect(net.downloads()).toHaveLength(0)
+      expect(isOwnerRepairReadOnly(V1.file_id)).toBe(false)
+    } finally {
+      net.restore()
+    }
+  })
+
+  test('a version already checked this session stays writable', async () => {
+    const ov = '1b2c3d4e-0000-4000-8000-0000000000b2'
+    rememberWritableVersion(`${V1.file_id}|ov:${ov}`)
+    const net = installFetch(() => new Response('{}', { status: 409 }), uploading(ov))
+    try {
+      await assertCurrentVersionWritable(ordinaryRow(), hexToBytes(V1.master_key_hex), ME)
+      expect(net.downloads()).toHaveLength(0)
+    } finally {
+      net.restore()
+    }
+  })
+
+  test('a restore is refused before anything is POSTed', async () => {
+    const net = installFetch(() => new Response('{}', { status: 409 }), uploading('1b2c3d4e-0000-4000-8000-0000000000b3'))
+    try {
+      await expect(
+        restoreOwnerVersion({
+          file: ordinaryRow(),
+          version: { id: VERSION_ID, size_bytes: UPPER_PLAINTEXT_LEN, chunk_count: 1 },
+          masterKey: hexToBytes(V1.master_key_hex),
+          residentUserId: 'me',
+          getFileKeyForFile: async () => {
+            throw new Error('not used')
+          },
+        }),
+      ).rejects.toBeInstanceOf(FileChangedElsewhereError)
+      expect(net.writes()).toHaveLength(0)
     } finally {
       net.restore()
     }

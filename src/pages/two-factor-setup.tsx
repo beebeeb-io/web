@@ -168,9 +168,9 @@ export function TwoFactorSetup() {
 
         {/* Manual entry + recommendations */}
         <div>
-          <label className="block text-xs font-medium text-ink-2 mb-1.5">
+          <div className="block text-xs font-medium text-ink-2 mb-1.5">
             Or enter manually
-          </label>
+          </div>
           <div
             className="font-mono text-xs font-medium px-2.5 py-2 bg-paper-2 border border-line rounded-md mb-3 leading-relaxed select-all"
             style={{ wordBreak: 'break-all' }}
@@ -188,14 +188,20 @@ export function TwoFactorSetup() {
 
       {/* Code input */}
       <form onSubmit={handleSubmit}>
-        <label className="block text-xs font-medium text-ink-2 mb-1.5">
+        <div id="two-factor-code-label" className="block text-xs font-medium text-ink-2 mb-1.5">
           Enter 6-digit code
-        </label>
-        <div className="flex gap-2 mb-3" onPaste={handlePaste}>
+        </div>
+        <div
+          role="group"
+          aria-labelledby="two-factor-code-label"
+          className="flex gap-2 mb-3"
+          onPaste={handlePaste}
+        >
           {digits.map((d, i) => (
             <input
               key={i}
               ref={(el) => { inputRefs.current[i] = el }}
+              aria-label={`Digit ${i + 1} of 6`}
               type="text"
               inputMode="numeric"
               maxLength={1}

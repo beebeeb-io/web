@@ -1,8 +1,10 @@
 /**
  * AnnouncementBanner — admin-broadcast banner shown across the web client.
  *
- * Fetches `GET /api/v1/announcements` once on mount (no auth required) so the
- * banner renders on the login page as well as the authenticated drive shell.
+ * Fetches `GET /api/v1/announcements` (no auth required) so the banner renders
+ * on the login page as well as the authenticated drive shell. Every page mounts
+ * its own banner: the last answer is shown at once, and asked again after five
+ * minutes, so a change of page neither asks nor moves the page down.
  *
  * Severity drives the colour:
  *   • info     → amber on amber-bg (subtle, the same accent used for
@@ -41,6 +43,26 @@ function writeDismissed(id: string): void {
   }
 }
 
+const ASK_AGAIN_MS = 5 * 60_000
+
+/** What the server said last, for the next page; the list is the same for everybody. */
+let known: Announcement[] = []
+let asked: { at: number; answer: Promise<Announcement[]> } | null = null
+
+function askAnnouncements(): Promise<Announcement[]> {
+  if (!asked || Date.now() - asked.at > ASK_AGAIN_MS) {
+    const answer = listAnnouncements().then((res) => (known = res.announcements))
+    asked = { at: Date.now(), answer }
+    answer.catch(() => { asked = null })
+  }
+  return asked.answer
+}
+
+/** The server returns the most recent first: the first one this person has not dismissed in this session. */
+function firstVisible(list: Announcement[]): Announcement | null {
+  return list.find((a) => !readDismissed(a.id)) ?? null
+}
+
 function severityClasses(severity: Announcement['severity']): {
   bg: string
   text: string
@@ -73,18 +95,12 @@ function severityClasses(severity: Announcement['severity']): {
 }
 
 export function AnnouncementBanner() {
-  const [active, setActive] = useState<Announcement | null>(null)
+  const [active, setActive] = useState<Announcement | null>(() => firstVisible(known))
 
   useEffect(() => {
     let cancelled = false
-    listAnnouncements()
-      .then((res) => {
-        if (cancelled) return
-        // Server returns most-recent first; pick the first one the user
-        // hasn't dismissed in this session.
-        const visible = res.announcements.find((a) => !readDismissed(a.id))
-        setActive(visible ?? null)
-      })
+    askAnnouncements()
+      .then((list) => { if (!cancelled) setActive(firstVisible(list)) })
       .catch(() => {
         // Best-effort — a missing endpoint or network blip should never
         // break the rest of the page.

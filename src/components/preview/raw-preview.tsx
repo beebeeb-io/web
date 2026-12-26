@@ -2,11 +2,12 @@
 import { useEffect, useState } from 'react'
 import { extractRawPreview } from '../../lib/raw-preview-worker-client'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
-import { ImagePreview } from './image-preview'
+import { ImagePreview, type StandIn } from './image-preview'
 import { UnsupportedPreview } from './unsupported-preview'
 
 interface RawPreviewProps {
   blob: Blob
+  standIn?: StandIn | null
   filename: string
   zoom?: number
   rotation?: number
@@ -25,6 +26,7 @@ interface RawPreviewProps {
 
 export function RawPreview({
   blob,
+  standIn,
   filename,
   zoom = 1,
   rotation = 0,
@@ -76,7 +78,7 @@ export function RawPreview({
     // file.
   }, [blob])
 
-  if (loading) {
+  if (loading && !standIn) {
     return (
       <div className="flex flex-col items-center gap-3">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-amber" />
@@ -85,7 +87,7 @@ export function RawPreview({
     )
   }
 
-  if (failed || !previewBlob) {
+  if (!loading && !standIn && (failed || !previewBlob)) {
     return <UnsupportedPreview blob={blob} filename={filename} />
   }
 
@@ -100,6 +102,7 @@ export function RawPreview({
     <div className="relative flex h-full w-full items-center justify-center overflow-hidden">
       <ImagePreview
         blob={previewBlob}
+        standIn={standIn}
         filename={filename}
         zoom={zoom}
         rotation={rotation}
@@ -110,9 +113,11 @@ export function RawPreview({
         hasPrev={hasPrev}
         hasNext={hasNext}
       />
-      <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-ink/60 px-3 py-1.5 text-[11px] font-mono text-white">
-        Embedded preview — download for full quality
-      </div>
+      {previewBlob && (
+        <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-ink/60 px-3 py-1.5 text-[11px] font-mono text-white">
+          Embedded preview — download for full quality
+        </div>
+      )}
     </div>
   )
 }

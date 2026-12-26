@@ -5,6 +5,7 @@
 // error card. Held here, not in file-preview.tsx, so that file keeps only the
 // load orchestration and the renderer choice.
 
+import { useEffect, useState } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { formatSize } from '../../lib/format-size'
 import { progressCopy } from '../../lib/transfer-progress-copy'
@@ -22,6 +23,12 @@ export interface SavedProgress {
 
 /** The whole-file loading state: what is arriving, and which part is opening. */
 export function PreviewProgress({ transfer }: { transfer: TransferProgress | null }) {
+  // A file that opens at once shows no spinner first.
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
   // Bar geometry: received is ciphertext progress; decrypted never exceeds it.
   const receivedPct =
     transfer && transfer.totalBytes && transfer.totalBytes > 0
@@ -31,6 +38,7 @@ export function PreviewProgress({ transfer }: { transfer: TransferProgress | nul
     transfer && transfer.totalChunks > 0
       ? Math.min(receivedPct, (transfer.decryptedChunks / transfer.totalChunks) * 100)
       : 0
+  if (!waited) return null
   return (
     <div className="flex flex-col items-center gap-3" data-testid="preview-transfer-progress">
       <div className="h-8 w-8 animate-spin rounded-full border-2 border-line border-t-amber" />

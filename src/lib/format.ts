@@ -2,31 +2,18 @@
 //
 // Every byte string on the web comes from core (`beebeeb_types::format`,
 // W-P3-4): the decimal/SI ladder, the binary/IEC ladder and the
-// explicit-decimals form. This module owns the wasm handle for them and adds
-// only the presentation guard each surface wants (never a second ladder).
-import init, { formatBinary, formatCompact, storage_format_si } from 'beebeeb-wasm'
+// explicit-decimals form. This module adds only the presentation guard each
+// surface wants (never a second ladder).
+import { formatBinary, formatCompact, storage_format_si } from 'beebeeb-wasm'
+import { isPageWasmReady, startPageWasm } from './page-wasm'
 export { formatDocumentDate } from './dates'
-
-let wasmReady = false
-let wasmInitPromise: Promise<void> | null = null
 
 /** Resolves once the WASM module is initialised (idempotent, never rejects). */
 export async function ensureWasm(): Promise<void> {
-  if (wasmReady) return
-  if (!wasmInitPromise) {
-    wasmInitPromise = init().then(() => { wasmReady = true }).catch(() => {
-      wasmInitPromise = null
-    })
-  }
-  await wasmInitPromise
+  await startPageWasm().catch(() => {})
 }
 
-export function isWasmReady(): boolean {
-  return wasmReady
-}
-
-// Start WASM init immediately on module load — don't wait for first call.
-ensureWasm()
+export { isPageWasmReady as isWasmReady }
 
 const toBytes = (bytes: number) => BigInt(Math.round(bytes))
 
@@ -42,7 +29,7 @@ function compactOrNull(bytes: number, decimals: number): string | null {
 /** Decimal storage form (1 KB = 1,000 B), core's canonical `format_si`. */
 export function formatStorageSI(bytes: number): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '—'
-  if (!wasmReady) return `${bytes} B`
+  if (!isPageWasmReady()) return `${bytes} B`
   return storage_format_si(toBytes(bytes))
 }
 
@@ -54,7 +41,7 @@ export function formatBytes(bytes: number): string {
 /** Binary/IEC form (1 KiB = 1,024 B), core's `format_binary`. */
 export function formatBinarySize(bytes: number): string {
   if (bytes == null || !Number.isFinite(bytes)) return '—'
-  if (!wasmReady) return `${bytes} B`
+  if (!isPageWasmReady()) return `${bytes} B`
   return formatBinary(toBytes(bytes))
 }
 
@@ -64,7 +51,7 @@ export function formatBinarySize(bytes: number): string {
  */
 export function formatSize(bytes: number): string {
   if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return '0 B'
-  if (!wasmReady) return `${bytes} B`
+  if (!isPageWasmReady()) return `${bytes} B`
   const text = compactOrNull(bytes, 1)
   return text === null ? `${bytes} B` : text.replace(/\.0 (B|KB|MB|GB|TB)$/, ' $1')
 }
@@ -72,7 +59,7 @@ export function formatSize(bytes: number): string {
 /** Decimal with an explicit decimal count, for dense tables — core's `format_compact`. */
 export function formatCompactBytes(bytes: number, decimals: 0 | 1 | 2): string {
   if (bytes == null || !Number.isFinite(bytes)) return '—'
-  if (!wasmReady) return `${bytes} B`
+  if (!isPageWasmReady()) return `${bytes} B`
   return compactOrNull(bytes, decimals) ?? `${bytes} B`
 }
 

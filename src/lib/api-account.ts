@@ -253,12 +253,13 @@ export async function emailChangeStart(
   })
 }
 
+/** The server holds the change (`email` is still the old address) until `emailChangeVerify` has the code. */
 export async function emailChangeFinish(
   emailChangeToken: string,
   opaqueRegistration: string,
   recoveryCheck: string,
   x25519PublicKey: string,
-): Promise<{ email: string }> {
+): Promise<{ email: string; pending_email?: string; code_expires_in?: number }> {
   return request('/api/v1/me/email/finish', {
     method: 'POST',
     body: JSON.stringify({
@@ -267,5 +268,13 @@ export async function emailChangeFinish(
       recovery_check: recoveryCheck,
       x25519_public_key: x25519PublicKey,
     }),
+  })
+}
+
+/** The 8-digit code sent to the new address: the address changes and the other sessions end. */
+export async function emailChangeVerify(code: string): Promise<{ email: string; email_changed: boolean }> {
+  return request('/api/v1/me/email/verify', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
   })
 }

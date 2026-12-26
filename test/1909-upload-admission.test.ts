@@ -15,20 +15,20 @@ for (const nextOwner of ['user-b', null]) {
     const gate = new Promise<void>(r => { release = r })
     // Hold the first PUTs so the admission queue is observable without a signal.
     echo.chunkGate = gate
-    const jobs = Array.from({ length: 3 }, (_, i) => encryptedUpload(
+    const jobs = Array.from({ length: 5 }, (_, i) => encryptedUpload(
       new File([new Uint8Array([1, 2, 3, 4])], `${i}.txt`), `${i}`,
       new Uint8Array([1]), new Uint8Array([9]), undefined, undefined, undefined, undefined,
     ))
     const done = Promise.allSettled(jobs)
     try {
       await new Promise(r => setTimeout(r, 30))
-      expect(cap.initCalls.length).toBe(2)
+      expect(cap.initCalls.length).toBe(4)
       owner = nextOwner
     } finally { release(); echo.chunkGate = null }
     const results = await done
-    expect(results[2].status).toBe('rejected')
-    if (results[2].status === 'rejected') expect(results[2].reason.name).toBe('AbortError')
-    expect(cap.initCalls.length).toBe(2)
+    expect(results[4].status).toBe('rejected')
+    if (results[4].status === 'rejected') expect(results[4].reason.name).toBe('AbortError')
+    expect(cap.initCalls.length).toBe(4)
   })
 }
 
@@ -40,20 +40,20 @@ test('1909: upload admission is shared and cancels a queued file before init', a
   const gate = new Promise<void>(r => { release = r })
   echo.chunkGate = gate
   const abort = new AbortController()
-  const jobs = Array.from({ length: 5 }, (_, i) => encryptedUpload(
+  const jobs = Array.from({ length: 7 }, (_, i) => encryptedUpload(
     new File([new Uint8Array([1,2,3,4])], `${i}.txt`), `${i}`,
     new Uint8Array([1]), new Uint8Array([9]), undefined, undefined, undefined, undefined,
-    i === 3 ? abort.signal : undefined,
+    i === 5 ? abort.signal : undefined,
   ))
   const done = Promise.allSettled(jobs)
   try {
     await new Promise(r => setTimeout(r, 30))
-    expect(cap.initCalls.length).toBe(2)
+    expect(cap.initCalls.length).toBe(4)
     abort.abort()
     await new Promise(r => setTimeout(r, 0))
   } finally { abort.abort(); release(); echo.chunkGate = null }
   const results = await done
-  expect(results.filter(r => r.status === 'fulfilled').length).toBe(4)
-  expect(results[3].status).toBe('rejected')
-  expect(cap.initCalls.length).toBe(4)
+  expect(results.filter(r => r.status === 'fulfilled').length).toBe(6)
+  expect(results[5].status).toBe('rejected')
+  expect(cap.initCalls.length).toBe(6)
 })

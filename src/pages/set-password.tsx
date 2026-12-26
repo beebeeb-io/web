@@ -35,7 +35,7 @@
  * master key") and so a reload lands on the honest locked-state surface.
  */
 
-import { type FormEvent, useCallback, useState } from 'react'
+import { type FormEvent, useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { AuthShell } from '../components/auth-shell'
 import { BBButton, BBInput, Icon } from '@beebeeb/shared'
@@ -51,6 +51,8 @@ import { isPasswordSetSignInRequired } from '../lib/reset-2fa'
 import { opaqueRegistrationStart, opaqueRegistrationFinish, toBase64 } from '../lib/crypto'
 import { markPasswordResetCompleted } from '../lib/post-reset-lock'
 import { completeResetSession } from '../lib/reset-session'
+import { forgetProvision, provisionKind, rememberProvision } from '../lib/provision-resume'
+import { RESET_DONE_NOTICE } from '../lib/sign-in-unlock'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
 
@@ -87,7 +89,7 @@ export { ApiError } from '../lib/api'
 export function SetPassword() {
   const { token } = useParams<{ token: string }>()
   const navigate = useNavigate()
-  const { refreshUser } = useAuth()
+  const { user, refreshUser } = useAuth()
   const { lock } = useKeys()
 
   const [step, setStep] = useState<Step>('form')
@@ -99,6 +101,20 @@ export function SetPassword() {
   // code step closed (sign-in-required screen detail).
   const [partialToken, setPartialToken] = useState<string | null>(null)
   const [closedDetail, setClosedDetail] = useState<string | undefined>(undefined)
+
+  // The page was loaded again while this account was at the 12 words: the used
+  // link is out of the address by then, so the words come back. GuestRoute mounts
+  // this page only once the session is known, so the first render can tell.
+  const [resumed, setResumed] = useState(() => provisionKind(user?.user_id) === 'reset')
+  const provisioningUserId = step === 'success' ? user?.user_id : undefined
+  useEffect(() => {
+    if (provisioningUserId) rememberProvision(provisioningUserId, 'reset')
+  }, [provisioningUserId])
+
+  const finishProvision = useCallback(() => {
+    forgetProvision()
+    navigate('/', { replace: true })
+  }, [navigate])
 
   // Everything after the server opened a session for this device — shared by
   // the direct path (no 2FA) and the 2FA path (after /auth/2fa/verify).
@@ -125,6 +141,8 @@ export function SetPassword() {
       setStep('sign-in-required')
       return
     }
+    // The link is used up: out of the address, so that a reload brings the 12 words back and a new link always shows its form.
+    window.history.replaceState(window.history.state, '', '/set-password')
     setStep('success')
   }, [refreshUser, lock])
 
@@ -186,6 +204,24 @@ export function SetPassword() {
     [token, newPassword, confirmPassword, finishWithSession],
   )
 
+  if (!token && resumed && user && step === 'form') {
+    return (
+      <LoginProvisionBranch
+        password=""
+        authMethod="opaque"
+        notice={RESET_DONE_NOTICE}
+        onProvisioned={finishProvision}
+        resumed={{
+          onStartOver: () => {
+            forgetProvision()
+            setResumed(false)
+            navigate('/login', { replace: true, state: { startOver: true } })
+          },
+        }}
+      />
+    )
+  }
+
   if (!token) {
     return (
       <AuthShell title="This link is incomplete" hideTrust>
@@ -238,8 +274,8 @@ export function SetPassword() {
       <LoginProvisionBranch
         password={newPassword}
         authMethod="opaque"
-        notice="Your new password is set. Enter your master key to unlock your vault on this device and seal it under the new password."
-        onProvisioned={() => navigate('/', { replace: true })}
+        notice={RESET_DONE_NOTICE}
+        onProvisioned={finishProvision}
       />
     )
   }

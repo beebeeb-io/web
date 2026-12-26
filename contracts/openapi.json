@@ -150,13 +150,6 @@
             "format": "int64",
             "type": "integer"
           },
-          "download_url": {
-            "description": "Download link, only for a `ready` export with an unexpired token.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "expires_at": {
             "type": [
               "string",
@@ -823,7 +816,7 @@
               },
               {
                 "$ref": "#/components/schemas/BTreeMap",
-                "description": "Store product ids of a purchasable plan: `{provider: {app: {monthly, yearly}}}`. Ids are not\nprices, so they stay under a hidden-price row. Absent when the plan has no rows."
+                "description": "Store product ids of a purchasable plan: `{provider: {app: {monthly, yearly}}}`. Ids are not\nprices, so they stay under a hidden-price row. Absent when the plan has no rows.\n`google_play` (apps `drive-android`, `pass-android`) is there only when this server takes\nGoogle Play purchases."
               }
             ]
           },
@@ -1183,6 +1176,42 @@
         ],
         "type": "object"
       },
+      "ClientDateRow": {
+        "description": "One file and the date an app sent with it.",
+        "properties": {
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name_encrypted": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name_encrypted",
+          "created_at"
+        ],
+        "type": "object"
+      },
+      "ClientDatesResponse": {
+        "description": "Files that still carry a date an app sent.",
+        "properties": {
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/ClientDateRow"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
       "CompleteUploadResponse": {
         "description": "A completed legacy upload (`POST /files/{id}/upload/complete`).",
         "properties": {
@@ -1248,6 +1277,13 @@
               "string",
               "null"
             ]
+          },
+          "request_id": {
+            "description": "The sign-in request the `device_approval` token is for (bound at mint, epic account-signin).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -1304,9 +1340,54 @@
         ],
         "type": "object"
       },
+      "CreateFolderKey": {
+        "description": "The key of a folder that a member makes in a shared folder (`POST /files/folder`).",
+        "properties": {
+          "encrypted_file_key": {
+            "description": "Base64 of the new folder's key, sealed under the shared folder's key.",
+            "type": "string"
+          },
+          "format": {
+            "description": "`\"l7\"` when the key is tied to its folder; omit it for the older format, which a converted folder refuses.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "shared_folder_id": {
+            "description": "The shared folder that holds the parent, and in which the caller may add.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "shared_folder_id",
+          "encrypted_file_key"
+        ],
+        "type": "object"
+      },
       "CreateFolderRequest": {
         "description": "Create an encrypted folder.",
         "properties": {
+          "folder_id": {
+            "description": "The id for the new folder, chosen by the client; omit it to let the server choose.",
+            "format": "uuid",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "folder_key": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CreateFolderKey",
+                "description": "Only for a folder made in somebody else's shared folder: its key, stored together with the folder or not at all."
+              }
+            ]
+          },
           "name_encrypted": {
             "description": "AES-256-GCM encrypted folder name (JSON-serialised `EncryptedBlob`).",
             "type": "string"
@@ -1336,6 +1417,10 @@
             "type": "string"
           },
           "is_folder": {
+            "type": "boolean"
+          },
+          "key_stored": {
+            "description": "`true` when the request's `folder_key` was stored with the folder; left out otherwise.",
             "type": "boolean"
           },
           "name_encrypted": {
@@ -1929,8 +2014,17 @@
             ]
           },
           "thumbnail_encrypted": {
+            "description": "Always `null`: the picture is fetched with `GET /files/{id}/thumbnail`, and `thumbnail_bytes` says how large it is.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "thumbnail_version": {
+            "description": "The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).\nLower than the file's own version: the new picture is still to come. Absent when the file has none or when it\nis not known; a file at version 1 only has pictures of version 1.",
+            "format": "int32",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -2605,6 +2699,174 @@
           }
         ]
       },
+      "GoogleAccountTokenResponse": {
+        "description": "The account's mark for a Google Play purchase.",
+        "properties": {
+          "account_token": {
+            "description": "Given to Google as `obfuscatedAccountId` before buying.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account_token"
+        ],
+        "type": "object"
+      },
+      "GooglePurchaseRequest": {
+        "description": "Body of `POST /billing/google/purchases`.",
+        "properties": {
+          "product_id": {
+            "description": "The product the app bought. It only picks the package; what was bought is what Google says.",
+            "type": "string"
+          },
+          "purchase_token": {
+            "description": "Google's purchase token: 1 to 2048 visible ASCII characters.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purchase_token",
+          "product_id"
+        ],
+        "type": "object"
+      },
+      "GooglePurchaseResponse": {
+        "description": "The plan after a Google Play purchase was handed in.",
+        "properties": {
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "period": {
+            "type": "string"
+          },
+          "plan": {
+            "type": "string"
+          },
+          "source": {
+            "description": "`google_play`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "plan",
+          "period",
+          "source"
+        ],
+        "type": "object"
+      },
+      "GooglePushBody": {
+        "description": "A Pub/Sub push body. Unknown fields are ignored.",
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/GooglePushMessage"
+          },
+          "subscription": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "type": "object"
+      },
+      "GooglePushMessage": {
+        "description": "The Pub/Sub message inside a push.",
+        "properties": {
+          "data": {
+            "description": "Base64 of Google's developer notification (JSON).",
+            "type": "string"
+          },
+          "messageId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "publishTime": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "type": "object"
+      },
+      "HandOverClientDate": {
+        "description": "One file whose date is in its record now.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "name_encrypted": {
+            "description": "The name record sealed again, with the date in it. Omit it when the record needs no change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "was": {
+            "description": "SHA-256, in hex, of the `name_encrypted` the app read. A file whose name is another one by now is skipped.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "was"
+        ],
+        "type": "object"
+      },
+      "HandOverClientDatesRequest": {
+        "description": "Dates handed over to the encrypted name record.",
+        "properties": {
+          "rows": {
+            "description": "1 to 200 files, each id once.",
+            "items": {
+              "$ref": "#/components/schemas/HandOverClientDate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "rows"
+        ],
+        "type": "object"
+      },
+      "HandOverClientDatesResponse": {
+        "description": "Result of handing dates over.",
+        "properties": {
+          "done": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "skipped": {
+            "description": "Changed since the app read it, unfinished, a folder, or not the caller's.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "done",
+          "skipped"
+        ],
+        "type": "object"
+      },
       "IncomingInvite": {
         "description": "An invite waiting in the recipient's inbox.",
         "properties": {
@@ -2848,6 +3110,14 @@
           "thumbnail_bytes": {
             "format": "int32",
             "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thumbnail_version": {
+            "description": "The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).\nLower than the file's own version: the new picture is still to come. Absent when the file has none or when it\nis not known; a file at version 1 only has pictures of version 1.",
+            "format": "int32",
             "type": [
               "integer",
               "null"
@@ -3332,8 +3602,17 @@
             ]
           },
           "thumbnail_encrypted": {
+            "description": "Always `null`: the picture is fetched with `GET /files/{id}/thumbnail`, and `thumbnail_bytes` says how large it is.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "thumbnail_version": {
+            "description": "The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).\nLower than the file's own version: the new picture is still to come. Absent when the file has none or when it\nis not known; a file at version 1 only has pictures of version 1.",
+            "format": "int32",
+            "type": [
+              "integer",
               "null"
             ]
           },
@@ -3413,6 +3692,16 @@
           "email",
           "password"
         ],
+        "type": "object"
+      },
+      "LogoutRequest": {
+        "description": "Sign out. No body at all is a sign-out too.",
+        "properties": {
+          "keep_installs": {
+            "description": "Nobody signs out: the app was locked, or goes on with a new session. The installs of this session stay, silent, until the\nsame `install_id` registers again.",
+            "type": "boolean"
+          }
+        },
         "type": "object"
       },
       "MeResponse": {
@@ -3568,6 +3857,14 @@
           "thumbnail_bytes": {
             "format": "int32",
             "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "thumbnail_version": {
+            "description": "The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).\nLower than the file's own version: the new picture is still to come. Absent when the file has none or when it\nis not known; a file at version 1 only has pictures of version 1.",
+            "format": "int32",
             "type": [
               "integer",
               "null"
@@ -5189,6 +5486,13 @@
             "format": "int64",
             "type": "integer"
           },
+          "read_only_at": {
+            "description": "Additive, always present. RFC 3339 time the account becomes read-only, while a payment\non the web is open and everything still works; `null` otherwise.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "status": {
             "type": "string"
           },
@@ -6468,6 +6772,22 @@
     "/api/v1/auth/logout": {
       "post": {
         "operationId": "logout",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LogoutRequest"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {
@@ -7107,6 +7427,16 @@
             },
             "description": "Not authenticated"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "An impersonated session, or a Personal Access Token for a session that holds an app install"
+          },
           "404": {
             "content": {
               "application/json": {
@@ -7430,6 +7760,235 @@
           }
         ],
         "summary": "GET /api/v1/billing/credit-notes — list the caller's credit notes (task 0917).\nReads the local `credit_notes` table scoped to the authenticated user. Each\nentry references its original invoice and carries the credited amounts (shown\nnegative on the client) + a relative `pdf_url`.",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/v1/billing/google/account-token": {
+      "get": {
+        "operationId": "google_account_token",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleAccountTokenResponse"
+                }
+              }
+            },
+            "description": "The mark"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`store_not_available`: this server takes no Google Play purchases"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too many requests"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "The account's mark, given to Google before buying.",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/v1/billing/google/notifications": {
+      "post": {
+        "operationId": "google_notifications",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GooglePushBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Accepted; also a verified message the server does not use"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Missing or refused OIDC token"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`store_not_available`"
+          },
+          "413": {
+            "description": "Body over 64 KB"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The message could not be stored"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Google's signing keys could not be fetched"
+          }
+        },
+        "summary": "Google's real-time developer notifications, pushed by Pub/Sub. No session: the OIDC token in\n`Authorization` is the proof. Any status outside 2xx makes Pub/Sub send the message again.",
+        "tags": [
+          "Billing"
+        ]
+      }
+    },
+    "/api/v1/billing/google/purchases": {
+      "post": {
+        "operationId": "google_purchases",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GooglePurchaseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GooglePurchaseResponse"
+                }
+              }
+            },
+            "description": "The plan the purchase gives"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`invalid_store_purchase` or `unknown_store_product`"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`store_account_mismatch` or `store_transaction_owned` (with `owner_email_masked` when the owner is known), or `sandbox_purchase_not_allowed`"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`store_not_available`"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`store_purchase_pending` (not paid yet), `store_transaction_conflict` (hand it in again) or `managed_on_web`"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Too many requests"
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Google could not be asked; the server keeps the purchase and tries again"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Hand in a Google Play purchase: the server asks Google, writes the plan and acknowledges it.",
         "tags": [
           "Billing"
         ]
@@ -8350,6 +8909,128 @@
         ]
       }
     },
+    "/api/v1/files/client-dates": {
+      "get": {
+        "operationId": "client_dates",
+        "parameters": [
+          {
+            "description": "The last id of the page before; omit it for the first page",
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClientDatesResponse"
+                }
+              }
+            },
+            "description": "The caller's own files that still carry a date an app sent, by id, at most 200. A page may be shorter than that; only an empty one is the end"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "tags": [
+          "Files"
+        ]
+      },
+      "post": {
+        "description": "The Backups rules (`files::protected`, LD-0113) ask for no proof here: this call changes no name\na person sees, moves nothing and deletes nothing. For the same reason there is no `file_rename`\nop, no audit row, no notice and no mail.",
+        "operationId": "hand_over_client_dates",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandOverClientDatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandOverClientDatesResponse"
+                }
+              }
+            },
+            "description": "`done`: the date of the server is the moment of the upload now, and the new name is stored. `skipped`: nothing changed, because the name is not the one the app read, something else is changing the file at this moment, or the file is not the caller's; read it again"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No row, more than 200, an id twice, or a `name_encrypted` that is not a sealed name; nothing changed"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not authenticated"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The account is frozen"
+          },
+          "426": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`client_upgrade_required`: this app may not store a new name, as for `PATCH /files/{id}`; nothing changed"
+          }
+        },
+        "security": [
+          {
+            "bearer_auth": []
+          }
+        ],
+        "summary": "Works with `BB_PHOTO_DATES_MOVE` off too: an app also uses it to put back a day that an older\napp dropped from the record.",
+        "tags": [
+          "Files"
+        ]
+      }
+    },
     "/api/v1/files/count": {
       "get": {
         "operationId": "file_count",
@@ -8397,7 +9078,7 @@
                 }
               }
             },
-            "description": "Folder created"
+            "description": "Folder created. The same create sent again after a lost answer (same `folder_id`, parent and sealed name, folder not in the trash) gives the folder that was made then; nothing is made twice"
           },
           "400": {
             "content": {
@@ -8407,7 +9088,7 @@
                 }
               }
             },
-            "description": "Invalid request"
+            "description": "Invalid request; also a `folder_key` without `parent_id`, for a folder of the caller's own, or for a shared folder that does not hold the parent"
           },
           "403": {
             "content": {
@@ -8417,7 +9098,27 @@
                 }
               }
             },
-            "description": "`shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed"
+            "description": "`shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed. Also when the caller may not add to the shared folder"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The parent, or the shared folder of `folder_key`, does not exist for the caller"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "`parent_trashed`: the parent is in the trash. `id_taken`: `folder_id` is the id of something else, make a new one. With `folder_key` also `upgrade_required` (the shared folder takes `format: \"l7\"` only) or `share_busy` (try again). No folder was made"
           }
         },
         "security": [
@@ -8741,7 +9442,7 @@
                 }
               }
             },
-            "description": "Quota exceeded"
+            "description": "`quota_exceeded`, with `limit_bytes` and `used_bytes`; in somebody else's folder it is the owner's storage that is full, and the answer has a `message` in place of the two numbers"
           }
         },
         "security": [
@@ -9270,6 +9971,16 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The version of the file this picture was made from. Without it the server only knows for a file that never had another version.",
+            "in": "query",
+            "name": "version_number",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -9410,6 +10121,16 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "The version of the file this picture was made from. Without it the server only knows for a file that never had another version.",
+            "in": "query",
+            "name": "version_number",
+            "required": false,
+            "schema": {
+              "format": "int32",
+              "type": "integer"
             }
           }
         ],
@@ -11526,7 +12247,7 @@
                 }
               }
             },
-            "description": "Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), or a folder link (folder_link)"
+            "description": "Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), a folder link (folder_link), or an ended link that would be one more than the free tier's 50 active links"
           },
           "401": {
             "content": {

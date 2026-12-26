@@ -209,7 +209,7 @@ export function RecoverWithPhrase() {
     const validationError = validatePassword(newPassword, confirmPassword)
     if (validationError) { setPasswordError(validationError); return }
     if (!derivedMasterKey || !recoveryToken) {
-      setPasswordError('Recovery session lost. Please start over.')
+      setPhraseError('Recovery session lost. Please start over.')
       setStep('phrase')
       return
     }
@@ -261,7 +261,7 @@ export function RecoverWithPhrase() {
       } else if (err instanceof ApiError && err.status === 404) {
         setStep('unavailable')
       } else if (err instanceof ApiError && err.status === 400) {
-        setPasswordError('Recovery token expired. Please start the process again.')
+        setPhraseError('Recovery token expired. Please start the process again.')
         setStep('phrase')
       } else {
         setPasswordError(err instanceof Error ? err.message : 'Recovery failed. Please try again.')
@@ -424,10 +424,11 @@ export function RecoverWithPhrase() {
           />
 
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">
+            <label htmlFor="recover-master-key" className="block text-xs font-medium text-ink-2 mb-1.5">
               Master key
             </label>
             <textarea
+              id="recover-master-key"
               required
               autoComplete="off"
               spellCheck={false}

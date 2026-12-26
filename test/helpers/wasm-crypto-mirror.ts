@@ -157,12 +157,12 @@ export async function installWasmCryptoMirror(
 
 /** The metadata of a file with no version commitment: unrecorded (0) is a legacy v1 file; a v2 record without one is refused by core. */
 export function pinMeta(pin: ContentPin, name = 'file.bin'): PinnedMetadata {
-  return { name, mimeType: null, pin, versionId: null, versionCounter: null }
+  return { name, mimeType: null, pin, versionId: null, versionCounter: null, takenMs: null }
 }
 
 /** The metadata of a v2 vector or fixture that carries its upload's version commitment. */
 export function v2Meta(versionIdHex: string, versionCounter = 1, name = 'file.bin'): PinnedMetadata {
-  return { name, mimeType: null, pin: 2, versionId: versionIdHex, versionCounter }
+  return { name, mimeType: null, pin: 2, versionId: versionIdHex, versionCounter, takenMs: null }
 }
 
 export function hexToBytes(hex: string): Uint8Array {

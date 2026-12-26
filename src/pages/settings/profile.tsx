@@ -1,65 +1,64 @@
 // The settings profile page.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { SettingsShell, SettingsHeader, SettingsRow } from '../../components/settings-shell'
 import { BBInput } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { BBToggle } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useAuth } from '../../lib/auth-context'
+import { knownEpoch, readKnown, remember, sameAccount, useKnown } from '../../lib/account-known'
 import { useToast } from '../../components/toast'
 import {
   getPreference, setPreference,
-  emailChangeStart, emailChangeFinish,
   getMyProfile, updatePublicProfile,
 } from '../../lib/api'
-import { ConfirmPasswordModal } from '../../components/confirm-password-modal'
-import {
-  opaqueRegistrationStart, opaqueRegistrationFinish,
-  computeRecoveryCheck, deriveX25519Public, toBase64, fromBase64,
-} from '../../lib/crypto'
-import { useKeys } from '../../lib/key-context'
+import { ChangeEmailDialog } from '../../components/settings/change-email-dialog'
 import { formatDocumentDate } from '../../lib/dates'
+import { accountPageUrl } from '../../lib/account-signin'
+import { useSignInSwitch } from '../login'
+
+const PROFILE_KEY = 'profile'
+
+interface Profile {
+  displayName: string
+  username: string
+  publicProfile: boolean
+  recoveryContact: string
+}
+
+/** Both halves or an error: saving sends the whole profile, so a half that was not read is never saved as empty. */
+async function readProfile(): Promise<Profile> {
+  const [pref, account] = await Promise.all([
+    getPreference<{ display_name?: string; public_profile?: boolean; recovery_contact?: string }>('profile'),
+    getMyProfile(),
+  ])
+  return {
+    displayName: pref?.display_name ?? account.display_name ?? '',
+    username: account.username ?? '',
+    publicProfile: pref?.public_profile === true,
+    recoveryContact: pref?.recovery_contact ?? '',
+  }
+}
 
 export function SettingsProfile() {
-  const { user, refreshUser } = useAuth()
+  const { user } = useAuth()
   const { showToast } = useToast()
-  const { getMasterKey } = useKeys()
+  // The "Sign in a new device" row is shown only while the server's switch is on.
+  const switchOn = useSignInSwitch() === 'on'
 
-  const [displayName, setDisplayName] = useState('')
-  const [username, setUsername] = useState('')
+  const { value: stored } = useKnown(PROFILE_KEY, readProfile)
+  // Only what was changed here: an answer that comes in later fills the rest and leaves this alone.
+  const [draft, setDraft] = useState<Partial<Profile>>({})
+  const displayName = draft.displayName ?? stored?.displayName ?? ''
+  const username = draft.username ?? stored?.username ?? ''
+  const publicProfile = draft.publicProfile ?? stored?.publicProfile ?? false
   const [usernameError, setUsernameError] = useState<string | null>(null)
-  const [publicProfile, setPublicProfile] = useState(false)
-  const [recoveryContact, setRecoveryContact] = useState('')
   const [savingProfile, setSavingProfile] = useState(false)
 
-  const [emailChangePwOpen, setEmailChangePwOpen] = useState(false)
-  const [emailChangeInputOpen, setEmailChangeInputOpen] = useState(false)
-  const [emailChangePendingToken, setEmailChangePendingToken] = useState('')
-  const [emailChangePendingPw, setEmailChangePendingPw] = useState('')
-  const [newEmailForChange, setNewEmailForChange] = useState('')
-  const [emailChangeError, setEmailChangeError] = useState<string | null>(null)
-  const [emailChangeProcessing, setEmailChangeProcessing] = useState(false)
+  const [emailChangeOpen, setEmailChangeOpen] = useState(false)
 
   const email = user?.email ?? ''
   const initials = email ? email.split('@')[0].slice(0, 2).toUpperCase() : '??'
-
-  useEffect(() => {
-    async function load() {
-      try {
-        const [pref, profileData] = await Promise.all([
-          getPreference<{ display_name?: string; public_profile?: boolean; recovery_contact?: string }>('profile').catch(() => null),
-          getMyProfile().catch(() => null),
-        ])
-        if (pref?.display_name) setDisplayName(pref.display_name)
-        if (pref?.public_profile) setPublicProfile(pref.public_profile)
-        if (pref?.recovery_contact) setRecoveryContact(pref.recovery_contact)
-        if (profileData?.username) setUsername(profileData.username)
-      } catch {
-        // defaults are fine
-      }
-    }
-    void load()
-  }, [])
 
   const handleSaveProfile = useCallback(async () => {
     // Validate username before saving
@@ -72,19 +71,27 @@ export function SettingsProfile() {
     }
     setUsernameError(null)
     setSavingProfile(true)
+    const epoch = knownEpoch()
+    const mine = sameAccount()
     try {
+      // Without what is stored nothing is saved: the empty fields would replace it.
+      const next: Profile = { ...(stored ?? (await readKnown(PROFILE_KEY, readProfile))), ...draft }
+      if (!mine()) return
       await Promise.all([
         setPreference('profile', {
-          display_name: displayName,
-          public_profile: publicProfile,
-          recovery_contact: recoveryContact,
+          display_name: next.displayName,
+          public_profile: next.publicProfile,
+          recovery_contact: next.recoveryContact,
         }),
         // Save username + display_name to the users table via the profile endpoint
         updatePublicProfile({
-          username: username || undefined,
-          display_name: displayName || undefined,
+          username: next.username || undefined,
+          display_name: next.displayName || undefined,
         }),
       ])
+      remember(epoch, PROFILE_KEY, next)
+      // What was typed while this was saving stays.
+      setDraft((d) => (d === draft ? {} : d))
       showToast({ icon: 'check', title: 'Profile saved' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to save'
@@ -96,135 +103,46 @@ export function SettingsProfile() {
     } finally {
       setSavingProfile(false)
     }
-  }, [displayName, username, publicProfile, recoveryContact, showToast])
+  }, [stored, draft, username, showToast])
 
-  const handleEmailChangePwConfirmed = useCallback((token: string, password: string) => {
-    setEmailChangePendingToken(token)
-    setEmailChangePendingPw(password)
-    setEmailChangePwOpen(false)
-    setNewEmailForChange('')
-    setEmailChangeError(null)
-    setEmailChangeInputOpen(true)
-  }, [])
-
-  const handleEmailChangeSubmit = useCallback(async () => {
-    if (!newEmailForChange || emailChangeProcessing) return
-    setEmailChangeProcessing(true)
-    setEmailChangeError(null)
-    try {
-      const regStart = await opaqueRegistrationStart(emailChangePendingPw)
-      const startResult = await emailChangeStart(newEmailForChange, toBase64(regStart.message), emailChangePendingToken)
-      const regUpload = await opaqueRegistrationFinish(regStart.state, emailChangePendingPw, fromBase64(startResult.server_message))
-      const masterKey = getMasterKey()
-      const [recoveryCheckBytes, x25519Pub] = await Promise.all([
-        computeRecoveryCheck(masterKey),
-        deriveX25519Public(masterKey),
-      ])
-      await emailChangeFinish(
-        startResult.email_change_token,
-        toBase64(regUpload),
-        toBase64(recoveryCheckBytes),
-        toBase64(x25519Pub),
-      )
-      await refreshUser()
-      setEmailChangeInputOpen(false)
-      setEmailChangePendingToken('')
-      setEmailChangePendingPw('')
-      setNewEmailForChange('')
-      showToast({ icon: 'check', title: `Email changed to ${newEmailForChange}`, description: 'Check your inbox for verification.' })
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to change email'
-      if (msg.toLowerCase().includes('already') || msg.toLowerCase().includes('in use')) {
-        setEmailChangeError('This email is already in use.')
-      } else {
-        setEmailChangeError(msg)
-      }
-    } finally {
-      setEmailChangeProcessing(false)
-    }
-  }, [newEmailForChange, emailChangeProcessing, emailChangePendingPw, emailChangePendingToken, getMasterKey, refreshUser, showToast])
+  const closeEmailChange = useCallback(() => setEmailChangeOpen(false), [])
 
   return (
     <SettingsShell activeSection="profile">
 
-      <ConfirmPasswordModal
-        open={emailChangePwOpen}
-        title="Confirm it's you"
-        description="Re-enter your password to start the email change process."
-        confirmLabel="Continue"
-        onConfirmed={handleEmailChangePwConfirmed}
-        onCancel={() => setEmailChangePwOpen(false)}
-      />
-
-      {emailChangeInputOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/20"
-          onClick={(e) => { if (e.target === e.currentTarget && !emailChangeProcessing) { setEmailChangeInputOpen(false) } }}
-        >
-          <div className="w-full max-w-[440px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden mx-4">
-            <div className="px-5 py-4 border-b border-line flex items-center gap-2.5">
-              <Icon name="lock" size={14} className="text-ink" />
-              <span className="text-sm font-semibold text-ink">Change email address</span>
-              <button
-                className="ml-auto text-ink-3 hover:text-ink transition-colors cursor-pointer disabled:opacity-40"
-                onClick={() => { if (!emailChangeProcessing) setEmailChangeInputOpen(false) }}
-                disabled={emailChangeProcessing}
-                aria-label="Close"
-              >
-                <Icon name="x" size={14} />
-              </button>
-            </div>
-            <div className="px-5 py-4">
-              <p className="text-[12.5px] text-ink-2 leading-relaxed mb-4">
-                Enter your new email address. You will receive a verification link there.
-              </p>
-              <BBInput
-                label="New email address"
-                type="email"
-                value={newEmailForChange}
-                onChange={(e) => { setNewEmailForChange(e.target.value); setEmailChangeError(null) }}
-                placeholder="new@example.com"
-                autoComplete="email"
-                autoFocus
-                error={emailChangeError ?? undefined}
-                className="mb-4"
-                disabled={emailChangeProcessing}
-              />
-              <div className="flex gap-2 justify-end">
-                <BBButton
-                  size="md"
-                  onClick={() => { if (!emailChangeProcessing) setEmailChangeInputOpen(false) }}
-                  disabled={emailChangeProcessing}
-                >
-                  Cancel
-                </BBButton>
-                <BBButton
-                  size="md"
-                  variant="amber"
-                  onClick={handleEmailChangeSubmit}
-                  disabled={!newEmailForChange || emailChangeProcessing}
-                >
-                  {emailChangeProcessing ? 'Updating…' : 'Change email'}
-                </BBButton>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      <ChangeEmailDialog open={emailChangeOpen} onClose={closeEmailChange} />
 
       <SettingsHeader
         title="Account"
         subtitle="Your identity and how you appear to others."
       />
+      {switchOn && (
+
+      <a
+        href={accountPageUrl('/device')}
+        data-testid="new-device-entry"
+        className="flex items-center gap-3.5 rounded-xl border border-line bg-paper shadow-1 px-4 py-3.5 mb-5 max-w-[640px] hover:bg-paper-2 transition-colors"
+      >
+        <span className="w-10 h-10 rounded-lg bg-paper-2 flex items-center justify-center text-ink-2 shrink-0">
+          <Icon name="plus" size={18} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[15px] font-semibold text-ink">Sign in a new device</span>
+          <span className="block text-[13px] text-ink-3">Type the code it shows</span>
+        </span>
+        <Icon name="chevron-right" size={16} className="text-ink-3" />
+      </a>
+      )}
 
       <SettingsRow label="Email" hint="The email you sign in with.">
-        <BBInput value={email} readOnly className="max-w-[340px]" />
+        <BBInput aria-label="Email" value={email} readOnly className="max-w-[340px]" />
       </SettingsRow>
 
       <SettingsRow label="Display name" hint="Shown on shared links if you choose to reveal it.">
         <BBInput
+          aria-label="Display name"
           value={displayName}
-          onChange={(e) => setDisplayName(e.target.value)}
+          onChange={(e) => { const v = e.target.value; setDraft((d) => ({ ...d, displayName: v })) }}
           placeholder="Your name"
           className="max-w-[340px]"
         />
@@ -235,8 +153,9 @@ export function SettingsProfile() {
           <div className="relative">
             <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-[12px] text-ink-3 select-none">@</span>
             <BBInput
+              aria-label="Username"
               value={username}
-              onChange={(e) => { setUsername(e.target.value.toLowerCase()); setUsernameError(null) }}
+              onChange={(e) => { const v = e.target.value.toLowerCase(); setDraft((d) => ({ ...d, username: v })); setUsernameError(null) }}
               placeholder="your-handle"
               className="pl-7 max-w-[340px]"
               error={usernameError ?? undefined}
@@ -261,7 +180,7 @@ export function SettingsProfile() {
 
       <SettingsRow label="Public profile" hint="Let people find you by handle when sharing.">
         <div className="flex items-center gap-2.5">
-          <BBToggle on={publicProfile} onChange={setPublicProfile} />
+          <BBToggle aria-label="Public profile" on={publicProfile} onChange={(on) => setDraft((d) => ({ ...d, publicProfile: on }))} />
           <span className="text-[12.5px] text-ink-3">
             {publicProfile ? 'On' : 'Off'} · you are {publicProfile ? 'visible' : 'invisible'} by handle
           </span>
@@ -289,7 +208,7 @@ export function SettingsProfile() {
 
       <div className="mx-7 mb-6 rounded-lg border border-red/20 bg-red/5 overflow-hidden">
         <SettingsRow label="Change email" hint="Change the email address you sign in with." danger>
-          <BBButton size="sm" variant="ghost" onClick={() => setEmailChangePwOpen(true)}>
+          <BBButton size="sm" variant="ghost" onClick={() => setEmailChangeOpen(true)}>
             Change email
           </BBButton>
         </SettingsRow>

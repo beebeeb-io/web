@@ -92,6 +92,12 @@ async function currentOfficeCacheName() {
 
 self.addEventListener('activate', e => {
   e.waitUntil((async () => {
+    // This worker takes a moment to start on a visit. With navigation preload the
+    // browser asks for the page meanwhile, not after it.
+    if (self.registration && self.registration.navigationPreload) {
+      await self.registration.navigationPreload.enable().catch(() => {})
+    }
+
     const keepOfficeCache = await currentOfficeCacheName()
 
     // Drop old caches — EXCLUDING the office-prefixed ones, which get their
@@ -258,8 +264,13 @@ self.addEventListener('fetch', e => {
 
   // Navigation offline fallback.
   if (e.request.mode === 'navigate') {
-    e.respondWith(
-      fetch(e.request).catch(() => caches.match(OFFLINE_URL))
-    )
+    e.respondWith((async () => {
+      try {
+        // Empty where the browser has no navigation preload.
+        return (await e.preloadResponse) || (await fetch(e.request))
+      } catch {
+        return caches.match(OFFLINE_URL)
+      }
+    })())
   }
 })

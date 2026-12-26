@@ -1,43 +1,75 @@
 // The activity-tracking preference block in settings.
-import { useState, useEffect, useCallback } from 'react'
-import { BBButton, BBToggle, Icon } from '@beebeeb/shared'
+import { useState, useCallback } from 'react'
+import { ApiError, BBButton, BBToggle, Icon } from '@beebeeb/shared'
 import { SettingsRow } from '../settings-shell'
+import { StepUpAuth } from '../step-up-auth'
 import { useToast } from '../toast'
-import { getTrackingPreference, setTrackingPreference } from '../../lib/api'
+import { getTrackingPreference, setTrackingPreference, type TrackingPreference } from '../../lib/api'
+import { forgetKnown, known, knownEpoch, remember, useKnown } from '../../lib/account-known'
+import {
+  EXPLAINED,
+  STATE_OFF,
+  STATE_ON,
+  TURN_OFF_AGAIN,
+  TURN_OFF_BUTTON,
+  TURN_OFF_CONFIRM,
+  TURN_OFF_TEXT,
+  TURN_OFF_TITLE,
+  TURN_OFF_WARNING,
+  TURNED_ON,
+} from '../../lib/activity-words'
+
+const TRACKING_KEY = 'tracking'
+
+/** The switch stands at `on`. The sign-ins and the activity list follow it, so they are read again. */
+function keepTracking(epoch: unknown, on: boolean) {
+  remember(epoch, TRACKING_KEY, {
+    opted_in_at: null,
+    opted_out_at: null,
+    ...known<TrackingPreference>(TRACKING_KEY),
+    tracking_opted_in: on,
+  })
+  forgetKnown('sign-ins')
+  forgetKnown('my-activity')
+}
 
 /** Account-level activity consent lives in Privacy & data. */
 export function ActivityTrackingSettings() {
   const { showToast } = useToast()
-  const [trackingOptedIn, setTrackingOptedIn] = useState(false)
-  const [trackingLoading, setTrackingLoading] = useState(true)
+  const { value, loading: trackingLoading } = useKnown(TRACKING_KEY, getTrackingPreference)
+  const trackingOptedIn = value?.tracking_opted_in ?? false
   const [trackingConfirmOff, setTrackingConfirmOff] = useState(false)
+  const [stepUpText, setStepUpText] = useState<string | null>(null)
   const [trackingExplainerOn, setTrackingExplainerOn] = useState(false)
   const [trackingSaving, setTrackingSaving] = useState(false)
-  const [trackingError, setTrackingError] = useState(false)
-  const [loadAttempt, setLoadAttempt] = useState(0)
+  /** A save failed and the server could not say how it stands. */
+  const [unsure, setUnsure] = useState(false)
+  const trackingError = unsure || (value === undefined && !trackingLoading)
 
-  useEffect(() => {
-    let active = true
-    setTrackingLoading(true)
-    setTrackingError(false)
-    getTrackingPreference()
-      .then((preference) => { if (active) setTrackingOptedIn(preference.tracking_opted_in) })
-      .catch(() => { if (active) setTrackingError(true) })
-      .finally(() => { if (active) setTrackingLoading(false) })
-    return () => { active = false }
-  }, [loadAttempt])
+  /** Only an answer ends the error: a request that fails again leaves it. */
+  const tryAgain = useCallback(async () => {
+    const epoch = knownEpoch()
+    const now = await getTrackingPreference().catch(() => null)
+    if (!now) return
+    remember(epoch, TRACKING_KEY, now)
+    setUnsure(false)
+  }, [])
 
   const handleTrackingToggle = useCallback((newValue: boolean) => {
     if (!newValue) {
       setTrackingConfirmOff(true)
     } else {
+      const epoch = knownEpoch()
       setTrackingExplainerOn(true)
-      setTrackingOptedIn(true)
+      keepTracking(epoch, true)
       setTrackingSaving(true)
       setTrackingPreference(true)
-        .then(() => { /* saved */ })
-        .catch(() => {
-          setTrackingOptedIn(false)
+        .catch(async () => {
+          // The answer can be lost after it was saved, so the server says how it stands.
+          const now = await getTrackingPreference().catch(() => null)
+          if (now?.tracking_opted_in) return
+          keepTracking(epoch, false)
+          if (!now) return setUnsure(true)
           showToast({ icon: 'x', title: 'Failed to save tracking preference', danger: true })
         })
         .finally(() => setTrackingSaving(false))
@@ -46,14 +78,30 @@ export function ActivityTrackingSettings() {
 
   const handleTrackingConfirmOff = useCallback(() => {
     setTrackingConfirmOff(false)
-    setTrackingOptedIn(false)
+    setStepUpText(TURN_OFF_CONFIRM)
+  }, [])
+
+  const turnOff = useCallback(async (token: string) => {
+    const epoch = knownEpoch()
+    setStepUpText(null)
+    keepTracking(epoch, false)
     setTrackingSaving(true)
-    setTrackingPreference(false)
-      .catch(() => {
-        setTrackingOptedIn(true)
+    try {
+      await setTrackingPreference(false, token)
+    } catch (err) {
+      // A call can be repeated after a lost answer, so the server says how it stands: it may be off already.
+      const now = await getTrackingPreference().catch(() => null)
+      if (now?.tracking_opted_in === false) return
+      keepTracking(epoch, true)
+      if (!now) setUnsure(true)
+      else if (err instanceof ApiError && err.code === 'confirmation_required') {
+        setStepUpText(TURN_OFF_AGAIN)
+      } else {
         showToast({ icon: 'x', title: 'Failed to save tracking preference', danger: true })
-      })
-      .finally(() => setTrackingSaving(false))
+      }
+    } finally {
+      setTrackingSaving(false)
+    }
   }, [showToast])
 
   return (
@@ -65,16 +113,16 @@ export function ActivityTrackingSettings() {
         >
           <div className="w-full max-w-[440px] bg-paper border border-line-2 rounded-xl shadow-3 overflow-hidden mx-4">
             <div className="px-5 py-4 border-b border-line">
-              <h3 className="text-[15px] font-semibold text-ink">Disable activity tracking?</h3>
+              <h3 className="text-[15px] font-semibold text-ink">{TURN_OFF_TITLE}</h3>
             </div>
             <div className="px-5 py-4">
               <p className="text-[13px] text-ink-2 leading-relaxed mb-4">
-                We will stop collecting sign-in and activity data immediately. All data already collected will be deleted within 30 days.
+                {TURN_OFF_TEXT}
               </p>
               <div className="flex items-center gap-2 p-3 rounded-md bg-paper-2 border border-line mb-5">
                 <Icon name="shield" size={13} className="text-ink-3 shrink-0" />
                 <p className="text-[11.5px] text-ink-3 leading-relaxed">
-                  Deletion is irreversible. This is your right under GDPR Article 17.
+                  {TURN_OFF_WARNING}
                 </p>
               </div>
               <div className="flex gap-2">
@@ -84,7 +132,7 @@ export function ActivityTrackingSettings() {
                   onClick={handleTrackingConfirmOff}
                   className="flex-1 justify-center"
                 >
-                  Disable and delete data
+                  {TURN_OFF_BUTTON}
                 </BBButton>
                 <BBButton
                   variant="ghost"
@@ -107,7 +155,7 @@ export function ActivityTrackingSettings() {
           {trackingError ? (
             <div role="alert" className="flex flex-col items-start gap-2">
               <p className="text-[13px] text-ink-2">Could not load activity tracking.</p>
-              <BBButton variant="ghost" size="sm" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Try again</BBButton>
+              <BBButton variant="ghost" size="sm" onClick={() => void tryAgain()}>Try again</BBButton>
             </div>
           ) : trackingLoading ? (
             <div className="h-8 flex items-center">
@@ -118,16 +166,16 @@ export function ActivityTrackingSettings() {
               <div className="flex items-center gap-2.5">
                 <BBToggle aria-label="Activity tracking" on={trackingOptedIn} onChange={handleTrackingToggle} disabled={trackingSaving} />
                 <span className="text-[12.5px] text-ink-3">
-                  {trackingOptedIn ? 'Enabled — sign-ins and activity are being logged' : 'Disabled — no activity data is collected'}
+                  {trackingOptedIn ? STATE_ON : STATE_OFF}
                 </span>
               </div>
 
-              {trackingExplainerOn && (
+              {trackingOptedIn && trackingExplainerOn && (
                 <div className="flex items-start gap-2.5 p-3 rounded-md bg-amber-bg border border-amber/20">
                   <Icon name="shield" size={13} className="text-amber-deep shrink-0 mt-0.5" />
                   <div className="min-w-0">
                     <p className="text-[12px] text-ink-2 leading-relaxed">
-                      We will log sign-ins (anonymized IP, device, country) and file activity (uploads, shares, deletes). You can disable this at any time.
+                      {TURNED_ON}
                     </p>
                     <button
                       className="text-[11px] text-amber-deep hover:underline mt-1"
@@ -140,15 +188,20 @@ export function ActivityTrackingSettings() {
               )}
 
               <p className="text-[11px] text-ink-3 leading-relaxed">
-                When enabled: we log which devices signed in, and high-level file actions (not file contents — we cannot read them).
-                Disabling deletes all collected data within 30 days.
-
+                {EXPLAINED}
               </p>
             </>
           )}
         </div>
       </SettingsRow>
 
+      <StepUpAuth
+        open={stepUpText !== null}
+        description={stepUpText ?? undefined}
+        submitLabel="Turn off"
+        onConfirmed={(token) => void turnOff(token)}
+        onClose={() => setStepUpText(null)}
+      />
     </>
   )
 }

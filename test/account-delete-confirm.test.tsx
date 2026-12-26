@@ -105,6 +105,8 @@ describe('the calls of the link', () => {
     expect(await answer(200, { ...SCHEDULED, store_subscription_active: true })).toMatchObject({ kind: 'scheduled', storeRenews: ['apple'] })
     expect(await answer(200, { ...SCHEDULED, store_subscription_active: true, store_subscriptions: ['google_play'] })).toMatchObject({ kind: 'scheduled', storeRenews: ['google_play'] })
     expect(await answer(409, { error: 'delete_subscription_active' })).toEqual({ kind: 'subscription' })
+    expect(await answer(403, { error: 'account_frozen' })).toEqual({ kind: 'on-hold' })
+    expect(await answer(403, {})).toEqual({ kind: 'problem', problem: 'no-answer' })
     expect(await answer(409, { error: 'managed_by_apple' })).toEqual({ kind: 'problem', problem: 'no-answer' })
     expect(await answer(404, { error: 'delete_link_invalid' })).toEqual({ kind: 'invalid' })
     expect(await answer(429, {})).toEqual({ kind: 'problem', problem: 'rate-limited' })
@@ -242,6 +244,17 @@ describe('every state says what is true', () => {
     expect(html).toContain('The same link keeps working')
     expect(html).toContain('href="/settings/billing"')
     expect(buttons(html)).toBe(0)
+  })
+
+  test('on hold: nothing changed, where to ask, and the same link later', () => {
+    const view = viewAfterConfirm({ kind: 'on-hold' }, false)
+    expect(view).toEqual({ kind: 'on-hold' })
+    const html = render(view)
+    expect(html).toContain('Your account is on hold')
+    expect(html).toContain('Questions? Write to support@beebeeb.io.')
+    expect(html).toContain('The link keeps working until the time in our email.')
+    expect(buttons(html)).toBe(0)
+    expect(deleteConfirmAnnouncement(view)).toBe('Nothing changed. Your account is on hold.')
   })
 
   test('a plan that renews through Apple is said above the Delete button, before and after a press', () => {

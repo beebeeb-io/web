@@ -277,7 +277,7 @@ test.describe('task 1734: a device-approval link carries nothing to approve', ()
     }
   })
 
-  test('"This isn\'t me" abandons the request without sending anything', async ({ page }) => {
+  test('"This isn\'t me" tells the device no and sends nothing else', async ({ page }) => {
     const attacker = new AttackerDevice()
     await attacker.start()
     try {
@@ -288,10 +288,13 @@ test.describe('task 1734: a device-approval link carries nothing to approve', ()
       await page.getByRole('button', { name: 'Continue' }).click()
       await expect(page.getByTestId('cli-warning')).toBeVisible()
       await page.getByRole('button', { name: "This isn't me" }).click()
+      await expect(page.getByText('Nothing was approved', { exact: true })).toBeVisible()
+      await page.getByRole('button', { name: 'Done' }).click()
       await expect(page.getByLabel('Code from your device')).toHaveValue('')
       await page.waitForTimeout(1000)
+      expect(seen.cliCalls.filter((c) => c === 'POST /api/v1/auth/cli-deny')).toHaveLength(1)
       expect(seen.cliCalls.filter((c) => /cli-(session|authorize)/.test(c))).toEqual([])
-      expect(attacker.relayed).toEqual([])
+      expect(attacker.relayed).toEqual([{ error: 'denied' }])
     } finally {
       attacker.close()
     }

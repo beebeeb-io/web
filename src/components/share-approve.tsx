@@ -1,5 +1,5 @@
 // The pending-share approval prompt for a recipient.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
@@ -16,6 +16,8 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface ShareApproveProps {
   onUpdate?: () => void
+  /** A new value reads the requests again. */
+  refresh?: number
 }
 
 function timeAgo(dateStr: string): string {
@@ -32,18 +34,28 @@ function timeAgo(dateStr: string): string {
   return `${weeks}w ago`
 }
 
-export function ShareApprove({ onUpdate }: ShareApproveProps) {
+export function ShareApprove({ onUpdate, refresh }: ShareApproveProps) {
   const { getFileKey, getMasterKey, isUnlocked } = useKeys()
   const { showToast } = useToast()
 
   const [invites, setInvites] = useState<ShareInvite[]>([])
   const [loading, setLoading] = useState(true)
-  const [actionInProgress, setActionInProgress] = useState<string | null>(null)
+  /** The requests that are being answered; each stays busy until its own answer. */
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set())
+  const setBusy = (id: string, busy: boolean) =>
+    setAnswering((current) => {
+      const next = new Set(current)
+      if (busy) next.add(id)
+      else next.delete(id)
+      return next
+    })
 
+  const lastRead = useRef(0)
   const fetchInvites = useCallback(async () => {
+    const mine = ++lastRead.current
     try {
       const pending = await getPendingApprovals()
-      setInvites(pending)
+      if (mine === lastRead.current) setInvites(pending)
     } catch (err) {
       console.error('[ShareApprove] Failed to load pending approvals:', err)
     } finally {
@@ -52,8 +64,8 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
   }, [])
 
   useEffect(() => {
-    fetchInvites()
-  }, [fetchInvites])
+    void fetchInvites()
+  }, [fetchInvites, refresh])
 
   const handleApprove = useCallback(
     async (invite: ShareInvite) => {
@@ -77,7 +89,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
         return
       }
 
-      setActionInProgress(invite.id)
+      setBusy(invite.id, true)
 
       try {
         const masterKey = getMasterKey()
@@ -114,7 +126,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
           danger: true,
         })
       } finally {
-        setActionInProgress(null)
+        setBusy(invite.id, false)
       }
     },
     [isUnlocked, getMasterKey, getFileKey, showToast, onUpdate],
@@ -122,7 +134,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
 
   const handleDeny = useCallback(
     async (invite: ShareInvite) => {
-      setActionInProgress(invite.id)
+      setBusy(invite.id, true)
 
       try {
         await denyInvite(invite.id)
@@ -145,7 +157,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
           danger: true,
         })
       } finally {
-        setActionInProgress(null)
+        setBusy(invite.id, false)
       }
     },
     [showToast, onUpdate],
@@ -157,7 +169,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
   return (
     <div className="flex flex-col gap-2">
       {invites.map((invite) => {
-        const isProcessing = actionInProgress === invite.id
+        const isProcessing = answering.has(invite.id)
 
         return (
           <div
@@ -196,7 +208,7 @@ export function ShareApprove({ onUpdate }: ShareApproveProps) {
                 className="gap-1"
               >
                 <Icon name="check" size={11} />
-                {isProcessing && actionInProgress === invite.id ? 'Encrypting...' : 'Approve'}
+                {isProcessing ? 'Encrypting...' : 'Approve'}
               </BBButton>
               <BBButton
                 variant="ghost"

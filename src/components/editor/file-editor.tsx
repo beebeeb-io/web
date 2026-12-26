@@ -25,7 +25,8 @@ import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import { Icon, BBButton } from '@beebeeb/shared'
 import type { DriveFile } from '../../lib/api'
-import { abandonUpload, getFile, listVersions } from '../../lib/api'
+import { getFile, listVersions } from '../../lib/api'
+import { endSentUpload, type SentUpload } from '../../lib/sent-upload'
 import { discardInFlightUpload } from '../../lib/upload-discard'
 import { decryptToBlob } from '../../lib/encrypted-download'
 import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-repair'
@@ -169,6 +170,13 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
   // (before the same first `await`), cleared together in the same
   // `finally` blocks.
   const inFlightFileIdRef = useRef<string | null>(null)
+  // The session that save opened. The server's abandon covers the whole file, so a discard only
+  // ends the upload while this session is the open one, never another device's.
+  const inFlightSessionRef = useRef<Pick<SentUpload, 'sessionId' | 'versionId'>>({})
+  const endInFlightUpload = useCallback(
+    (fileId: string) => endSentUpload({ fileId, isNew: false, ...inFlightSessionRef.current }),
+    [],
+  )
   // The Promise for whichever save (handleSave's write-ahead check +
   // performUpload, or handleConflictAction's performUpload) is CURRENTLY
   // running, set together with the two refs above before that async work's
@@ -188,9 +196,9 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       inFlightUploadRef.current,
       inFlightFileIdRef.current,
       inFlightUploadPromiseRef.current,
-      abandonUpload,
+      endInFlightUpload,
     )
-  }, [])
+  }, [endInFlightUpload])
 
   useImperativeHandle(ref, () => ({ abortSave: abortInFlightSave }), [abortInFlightSave])
 
@@ -246,6 +254,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     const effectiveType = mimeType ?? (isMarkdown ? 'text/markdown' : 'text/plain')
     const uploadFile = new File([doc], name, { type: effectiveType })
     const masterKey = getMasterKey()
+    inFlightSessionRef.current = {}
     return encryptedUpload(
       uploadFile,
       uploadFileId,
@@ -264,6 +273,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
         replaceOf: target.replaceOf,
         baseVersionNumber,
         newItemId: target.newItemId,
+        onSession: (session) => { inFlightSessionRef.current = session },
       },
     )
   }

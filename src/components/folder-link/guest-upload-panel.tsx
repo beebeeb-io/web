@@ -5,7 +5,7 @@
  * so a rejection is never silent. The name prompt is asked once per browser per
  * folder; skipping is remembered for the session.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '../icons'
 import { useBrowseFiles, useBrowseFolders, type FolderFile } from '../upload-zone'
@@ -76,6 +76,34 @@ export interface GuestBatch {
   parentId: string | null
   tasks: GuestUploadTask[]
 }
+
+const QUEUED: GuestUploadState = { name: 'queued' }
+
+/** One file of the batch; the others stay as they are while it goes on. */
+const UploadLine = memo(function UploadLine({ task, state }: { task: GuestUploadTask; state: GuestUploadState }) {
+  const rejected = state.name === 'rejected'
+  return (
+    <li
+      className="relative flex items-center justify-between gap-3 px-3 py-2 text-[13px] [content-visibility:auto] [contain-intrinsic-size:auto_36px] md:px-4"
+      data-state={state.name}
+    >
+      <span className="flex min-w-0 items-center gap-2">
+        <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green-text' : 'shrink-0 text-ink-3'} />
+        <span className="min-w-0 truncate">{task.relativePath ?? task.file.name}</span>
+      </span>
+      <span className={rejected ? 'shrink-0 text-ink-2' : 'shrink-0 font-mono text-[11px] tabular-nums text-ink-3'}>
+        {rowLabel(state)}
+      </span>
+      {state.name === 'uploading' ? (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-0 left-0 h-[2px] bg-amber transition-[width] duration-200"
+          style={{ width: `${state.percent}%` }}
+        />
+      ) : null}
+    </li>
+  )
+})
 
 export function GuestUploadPanel(props: {
   token: string
@@ -311,32 +339,7 @@ export function GuestUploadPanel(props: {
 
       {queue.length > 0 ? (
         <ul className="divide-y divide-line overflow-hidden rounded-lg border border-line bg-paper" aria-label="Uploads">
-          {queue.map((task, index) => {
-            const state = rows.get(task) ?? { name: 'queued' as const }
-            const rejected = state.name === 'rejected'
-            return (
-              <li
-                key={index}
-                className="relative flex items-center justify-between gap-3 px-3 py-2 text-[13px] md:px-4"
-                data-state={state.name}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <Icon name={state.name === 'added' ? 'check' : 'file'} size={13} className={state.name === 'added' ? 'shrink-0 text-green-text' : 'shrink-0 text-ink-3'} />
-                  <span className="min-w-0 truncate">{task.relativePath ?? task.file.name}</span>
-                </span>
-                <span className={rejected ? 'shrink-0 text-ink-2' : 'shrink-0 font-mono text-[11px] tabular-nums text-ink-3'}>
-                  {rowLabel(state)}
-                </span>
-                {state.name === 'uploading' ? (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0 left-0 h-[2px] bg-amber transition-[width] duration-200"
-                    style={{ width: `${state.percent}%` }}
-                  />
-                ) : null}
-              </li>
-            )
-          })}
+          {queue.map((task, index) => <UploadLine key={index} task={task} state={rows.get(task) ?? QUEUED} />)}
         </ul>
       ) : null}
     </div>

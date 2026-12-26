@@ -1,6 +1,6 @@
 // The settings page shell: nav, header, and row primitives.
-import { Fragment, type ReactNode, useEffect, useRef } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Fragment, type ReactNode, createContext, useContext, useEffect, useLayoutEffect, useRef } from 'react'
+import { Link, Outlet, useLocation } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { DriveLayout } from './drive-layout'
@@ -26,14 +26,48 @@ const navItems: NavItem[] = [
   { group: 'Help', id: 'support', label: 'Help & about', icon: 'mail', href: '/settings/support' },
 ]
 
+/** Where the tab bar stood, for the next time the settings open. */
+let tabBarLeft = 0
+
 interface SettingsShellProps {
   activeSection: string
   children: ReactNode
 }
 
+/** True for what stands inside `SettingsFrame`. */
+const InsideFrame = createContext(false)
+
+/** The shell around a settings page. Inside `SettingsFrame` it is there already, and this is only the page. */
 export function SettingsShell({ activeSection, children }: SettingsShellProps) {
+  return useContext(InsideFrame) ? <>{children}</> : <Shell activeSection={activeSection}>{children}</Shell>
+}
+
+/** One shell around all settings pages: it stays while they change. */
+export function SettingsFrame() {
+  const { pathname } = useLocation()
+  const active = navItems.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
+  return (
+    <Shell activeSection={active?.id ?? ''}>
+      <InsideFrame.Provider value={true}>
+        <Outlet />
+      </InsideFrame.Provider>
+    </Shell>
+  )
+}
+
+function Shell({ activeSection, children }: SettingsShellProps) {
   const location = useLocation()
   const mobileNavRef = useRef<HTMLElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+
+  // Another page starts at its top.
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = 0
+  }, [location.pathname])
+
+  useLayoutEffect(() => {
+    if (mobileNavRef.current) mobileNavRef.current.scrollLeft = tabBarLeft
+  }, [])
 
   // When the active tab changes, scroll it into view without resetting the bar position
   useEffect(() => {
@@ -86,6 +120,7 @@ export function SettingsShell({ activeSection, children }: SettingsShellProps) {
         {/* Settings sub-nav — mobile horizontal tab bar */}
         <nav
           ref={mobileNavRef}
+          onScroll={(e) => { tabBarLeft = e.currentTarget.scrollLeft }}
           aria-label="Settings"
           className="md:hidden flex overflow-x-auto gap-1 border-b border-line bg-paper-2 px-2 py-2 shrink-0 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
@@ -115,7 +150,7 @@ export function SettingsShell({ activeSection, children }: SettingsShellProps) {
         </nav>
 
         {/* Content */}
-        <div className="flex-1 min-w-0 w-full overflow-y-auto">{children}</div>
+        <div ref={contentRef} className="flex-1 min-w-0 w-full overflow-y-auto">{children}</div>
       </div>
     </DriveLayout>
   )

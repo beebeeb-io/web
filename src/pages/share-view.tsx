@@ -1,6 +1,6 @@
 // The share-link route that resolves and renders a share.
-import { useState, useEffect, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useMemo } from 'react'
+import { useLocation, useParams } from 'react-router-dom'
 import { BBLogo } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -23,9 +23,11 @@ import {
 import { useAuth, isAuthenticated } from '../lib/auth-context'
 import { shareContentRef, V2_NEEDS_FILE_ID_COPY } from './share-view/share-content-ref'
 import { fromBase64, toBase64url, unwrapKeyFromShare, initCrypto, readFileMetadata, readNameMetadata, type PinnedMetadata } from '../lib/crypto'
-import { decryptEncryptedBytes, inferChunkCountFromEncryptedSize, UNVERIFIED_FILE_COPY } from '../lib/encrypted-download'
+import { UNVERIFIED_FILE_COPY } from '../lib/encrypted-download'
+import { isDroppedLine, readShareContent, saveBlob } from '../lib/share-content'
 import { withNetworkRetry } from '../lib/net-retry'
-import { formatBytes } from '../lib/format'
+import { ensureWasm, formatBytes, isWasmReady } from '../lib/format'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { parseShareKey, extractShareKeyToken, decodeShareKeyToken } from '../lib/share-key'
 // Task 2238 — the honest page for a folder link minted before this task.
 import {
@@ -38,6 +40,8 @@ import {
 
 export function ShareViewPage() {
   const { token } = useParams<{ token: string }>()
+  // Changes when the whole link is opened again in the same tab with another key.
+  const { hash } = useLocation()
   // Task 1471 — the acquisition CTA below used to gate on `!getToken()` (the
   // legacy `bb_session` localStorage slot), which reads a real signed-in
   // Beebeeb user viewing their own shared link as logged out (same bug as
@@ -67,6 +71,10 @@ export function ShareViewPage() {
   // first paint when a key IS present in the URL (it used to start `false`
   // unconditionally and only flip true once the effect below ran).
   const [keyAvailable, setKeyAvailable] = useState(() => !!getKeyFromFragment())
+  // Core reads the key in the link and writes out the sizes. Its module can
+  // still be on its way when this page opens: the question about the link, a
+  // password and a refusal do not wait for it, only the files do.
+  const [core, setCore] = useState<'coming' | 'here' | 'failed'>(() => (isWasmReady() ? 'here' : 'coming'))
   // Precise key-resolution failure (null = no hard error). Surfaced instead of
   // the generic locked UI so the recipient knows what's actually wrong (0709).
   const [keyError, setKeyError] = useState<KeyErrorKind | null>(null)
@@ -166,11 +174,34 @@ export function ShareViewPage() {
     }
   }
 
-  // Re-evaluate the key fragment whenever the token changes (navigating between
-  // share links in the same tab should not carry over a previous share's key).
+  useEffect(() => {
+    if (core !== 'coming') return
+    let live = true
+    void ensureWasm().then(() => {
+      if (!live) return
+      // Together, so that the form for a key never shows for a link that has one.
+      setKeyAvailable(!!getKeyFromFragment())
+      setCore(isWasmReady() ? 'here' : 'failed')
+    })
+    return () => { live = false }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [core])
+
+  // Re-evaluate the key fragment whenever the token or the fragment changes
+  // (navigating between share links in the same tab should not carry over a
+  // previous share's key).
   useEffect(() => {
     setKeyAvailable(!!getKeyFromFragment())
-  }, [token])
+  }, [token, hash])
+
+  // K_c is a bundle's single fragment key; a truncated/absent fragment → no key
+  // (the view prompts the recipient to re-copy the whole link). One key per
+  // link: the bundle view opens its list again whenever this changes.
+  const bundleKey = useMemo(() => {
+    const fragment = getKeyFromFragment()
+    return fragment && fragment.length === KEY_BYTES ? fragment : null
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, hash, core])
 
   useEffect(() => {
     if (!token) return
@@ -197,7 +228,8 @@ export function ShareViewPage() {
     setLoading(true)
     const ac = new AbortController()
     // 429s are retried by the fetch wrapper (rate-limit-backoff), the one owner.
-    getShare(token)
+    // A line that drops for a moment is ridden out here.
+    withNetworkRetry(() => getShare(token), ac.signal)
       .then((data) => {
         if (ac.signal.aborted) return
         setShareData(data)
@@ -222,8 +254,8 @@ export function ShareViewPage() {
           setErrorTitle('Share not found')
           setError('This link could not be found. Check that you copied the whole link.')
         } else {
-          setErrorTitle('Share not found')
-          setError(e instanceof Error ? e.message : 'Failed to load share')
+          setErrorTitle('This link could not be opened')
+          setError(userFriendlyError(e))
         }
         setLoading(false)
       })
@@ -264,7 +296,7 @@ export function ShareViewPage() {
     decrypt()
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shareData, keyAvailable])
+  }, [shareData, keyAvailable, hash])
 
   // Surface a precise key-resolution error as soon as the share metadata is
   // known and a #key= fragment is present — so a damaged / wrong / truncated
@@ -281,7 +313,7 @@ export function ShareViewPage() {
     })
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shareData, keyAvailable])
+  }, [shareData, keyAvailable, hash])
 
   /**
    * Handle manual key entry to unlock the file. Accepts everything
@@ -320,7 +352,20 @@ export function ShareViewPage() {
       const data = await verifySharePassphrase(token, passphrase)
       setShareData(data)
     } catch (e) {
-      setVerifyError(e instanceof Error ? e.message : 'Incorrect password — try again')
+      if (!(e instanceof ApiError)) {
+        setVerifyError('Something went wrong. Try again.')
+      } else if (e.status === 401) {
+        setVerifyError('Incorrect password — try again')
+      } else if (e.status === 429) {
+        // The server's own sentence: too many attempts, try again later.
+        setVerifyError(e.message)
+      } else if (e.status === 410 || e.message === 'share_expired') {
+        setVerifyError('This link has expired')
+      } else if (e.status === 403 || e.message === 'share_revoked') {
+        setVerifyError('This link was revoked')
+      } else {
+        setVerifyError(userFriendlyError(e))
+      }
       setShaking(true)
       setTimeout(() => setShaking(false), 450)
     } finally {
@@ -373,48 +418,18 @@ export function ShareViewPage() {
         return
       }
 
-      const {
-        blob,
-        chunkCount: headerChunkCount,
-        chunkSize: headerChunkSize,
-        originalSize: headerOriginalSize,
-      } =
-        // Ride out transient network blips (fetch-throws → ApiError status 0);
-        // HTTP errors (expired/revoked/passphrase) bubble immediately, not retried.
-        await withNetworkRetry(() => downloadSharedFile(token, passphrase || undefined))
-      const encrypted = new Uint8Array(await blob.arrayBuffer())
-
-      // Prefer the server-provided original size (X-Original-Size header) over
-      // the share metadata, which can occasionally be stale or missing.
-      const originalSize = headerOriginalSize ?? shareData.size_bytes
-      if (originalSize == null) {
-        throw new Error('Missing file size metadata')
-      }
-
-      // Use the server-provided chunk count from the X-Chunk-Count header
-      // when available — it's authoritative. Fall back to share metadata,
-      // then to size-based inference as a last resort.
-      const chunkCount = headerChunkCount
-        ?? shareData.chunk_count
-        ?? inferChunkCountFromEncryptedSize(encrypted.length, originalSize)
-      const plaintext = await decryptEncryptedBytes(
+      // Ride out transient network blips (fetch-throws → ApiError status 0);
+      // HTTP errors (expired/revoked/passphrase) bubble immediately, not retried.
+      const download = await withNetworkRetry(() => downloadSharedFile(token, passphrase || undefined))
+      const file = await readShareContent({
+        download,
         fileKey,
-        contentRef,
-        encrypted,
-        chunkCount,
-        originalSize,
-        headerChunkSize ?? undefined,
-      )
-
-      const decryptedBlob = new Blob([plaintext as BlobPart], { type: shareData.mime_type || 'application/octet-stream' })
-      const url = URL.createObjectURL(decryptedBlob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = decryptedName ?? 'download'
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+        content: contentRef,
+        mimeType: shareData.mime_type || 'application/octet-stream',
+        size: shareData.size_bytes,
+        chunkCount: shareData.chunk_count,
+      })
+      saveBlob(file, decryptedName ?? metadata.name)
     } catch (err) {
       // Task 2238: a folder link from before folder links existed. The server
       // refuses the download itself ("cannot download a folder") — show the
@@ -428,10 +443,12 @@ export function ShareViewPage() {
       // calculation errors, or anything else hiding behind the generic
       // user-facing message below.
       if (import.meta.env.DEV) console.error('[share-view] download failed:', err)
-      // Distinguish server errors (ApiError with a real message) from local
-      // decryption failures, so users see actionable text instead of a
-      // misleading "incorrect key" hint when the server rejected the request.
-      if (err instanceof ApiError && err.message) {
+      // Distinguish a dropped line and server errors (ApiError with a real
+      // message) from local decryption failures, so users see actionable text
+      // instead of a misleading "incorrect key" hint.
+      if (isDroppedLine(err)) {
+        setDownloadError(userFriendlyError(new ApiError('Network error', 0)))
+      } else if (err instanceof ApiError && err.message) {
         setDownloadError(err.message)
       } else {
         setDownloadError('Decryption failed. The share link may have an incorrect key.')
@@ -453,16 +470,16 @@ export function ShareViewPage() {
     />
   )
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-paper">
-        <svg className="animate-spin h-6 w-6 text-amber" viewBox="0 0 24 24" fill="none">
-          <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
-          <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-        </svg>
-      </div>
-    )
-  }
+  const waiting = (
+    <div className="min-h-screen flex items-center justify-center bg-paper">
+      <svg className="animate-spin h-6 w-6 text-amber" viewBox="0 0 24 24" fill="none">
+        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="3" />
+        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
+      </svg>
+    </div>
+  )
+
+  if (loading) return waiting
 
   // Expired or max opens reached
   if (shareData?.error) {
@@ -520,25 +537,25 @@ export function ShareViewPage() {
   }
 
   // General error
-  if (error) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-paper relative overflow-hidden">
-        {honeycombBg}
-        <div className="relative w-full max-w-[28rem] mx-4">
-          <div className="text-center">
-            <BBLogo size={16} />
-            <div className="mt-8 bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
-              <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
-                <Icon name="x" size={24} className="text-red-text" />
-              </div>
-              <h2 className="text-lg font-semibold text-ink mb-2">{errorTitle ?? 'Share not found'}</h2>
-              <p className="text-sm text-ink-3">{error}</p>
+  const failure = (title: string, body: string) => (
+    <div className="min-h-screen flex items-center justify-center bg-paper relative overflow-hidden">
+      {honeycombBg}
+      <div className="relative w-full max-w-[28rem] mx-4">
+        <div className="text-center">
+          <BBLogo size={16} />
+          <div className="mt-8 bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
+            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
+              <Icon name="x" size={24} className="text-red-text" />
             </div>
+            <h2 className="text-lg font-semibold text-ink mb-2">{title}</h2>
+            <p className="text-sm text-ink-3">{body}</p>
           </div>
         </div>
       </div>
-    )
-  }
+    </div>
+  )
+
+  if (error) return failure(errorTitle ?? 'Share not found', error)
 
   // Passphrase required — explicit boolean check so open shares (where the
   // server omits this field entirely) never accidentally trigger the form.
@@ -576,7 +593,7 @@ export function ShareViewPage() {
               </div>
               {verifyError && (
                 <p className="text-xs text-red-text mb-3 flex items-center gap-1">
-                  <span>Incorrect password — try again</span>
+                  <span>{verifyError}</span>
                 </p>
               )}
               <BBButton
@@ -610,13 +627,16 @@ export function ShareViewPage() {
     return <UnknownShareTypeCard shareType={shareData.share_type} />
   }
 
+  // From here on the page shows what core reads and writes out.
+  if (core === 'coming') return waiting
+  if (core === 'failed') {
+    const { title, body } = keyErrorMessage('crypto-unavailable')
+    return failure(title, body)
+  }
+
   // ── Bundle branch (task 0417): ordered multi-file manifest ──────────────────
   if (shareData?.share_type === 'bundle' && token) {
-    // K_c is the bundle's single fragment key; a truncated/absent fragment → no
-    // key (the view prompts the recipient to re-copy the whole link).
-    const fragment = getKeyFromFragment()
-    const bundleKey = fragment && fragment.length === KEY_BYTES ? fragment : null
-    return <BundleShareView token={token} data={shareData} clientKey={bundleKey} />
+    return <BundleShareView token={token} data={shareData} clientKey={bundleKey} passphrase={passphrase || undefined} />
   }
 
   // ── Legacy folder link (task 2238) — a `file` share whose target is a folder.
@@ -841,6 +861,7 @@ export function ShareViewPage() {
                   passphrase={passphrase || undefined}
                   decryptedName={decryptedName}
                   nameEncrypted={shareData?.name_encrypted}
+                  limitedOpens={shareData?.max_opens != null}
                 />
               </>
             )}

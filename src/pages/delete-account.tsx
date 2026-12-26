@@ -19,7 +19,7 @@ export function DeleteAccount() {
   const navigate = useNavigate()
   const [confirmation, setConfirmation] = useState('')
   const [understood, setUnderstood] = useState(false)
-  const { ask, askNewLink, sending, sent, error, scheduled, dialogs } = useDeleteRequest()
+  const { ask, askNewLink, sending, stop, stopping, sent, error, scheduled, dialogs } = useDeleteRequest()
 
   const canAsk = confirmation === 'DELETE' && understood && !sending
 
@@ -46,7 +46,7 @@ export function DeleteAccount() {
             <p className="mb-lg text-[13px] text-ink-2 leading-relaxed">{alreadyScheduledText(scheduled)}</p>
           ) : sent ? (
             <div className="mb-lg">
-              <DeleteRequestSent sent={sent} />
+              <DeleteRequestSent sent={sent} onStop={stop} stopping={stopping} disabled={sending} />
             </div>
           ) : (
             <>
@@ -82,10 +82,11 @@ export function DeleteAccount() {
 
               {/* Type DELETE */}
               <div className="mb-md">
-                <label className="block text-xs font-medium text-ink-2 mb-1.5">
+                <label htmlFor="delete-account-confirmation" className="block text-xs font-medium text-ink-2 mb-1.5">
                   Type DELETE to confirm
                 </label>
                 <BBInput
+                  id="delete-account-confirmation"
                   value={confirmation}
                   onChange={(e) => setConfirmation(e.target.value)}
                   placeholder="DELETE"
@@ -125,7 +126,7 @@ export function DeleteAccount() {
               {sent || scheduled ? 'Back' : 'Cancel'}
             </BBButton>
             {scheduled ? null : sent ? (
-              <BBButton size="lg" className="flex-1 justify-center" onClick={askNewLink} disabled={sending}>
+              <BBButton size="lg" className="flex-1 justify-center" onClick={askNewLink} disabled={sending || stopping}>
                 {sending ? 'Sending...' : 'Ask for a new link'}
               </BBButton>
             ) : (

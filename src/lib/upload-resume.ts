@@ -345,7 +345,8 @@ export async function saveUploadState(state: UploadState): Promise<void> {
       db.close()
       resolve()
     }
-    tx.onerror = () => {
+    // A full disk ends the transaction without an error event.
+    tx.onerror = tx.onabort = () => {
       db.close()
       reject(tx.error)
     }
@@ -368,9 +369,9 @@ export async function getActiveUploads(userId: string | null | undefined): Promi
       db.close()
       resolve(req.result as UploadState[])
     }
-    req.onerror = () => {
+    req.onerror = tx.onabort = () => {
       db.close()
-      reject(req.error)
+      reject(req.error ?? tx.error)
     }
   })
   const cutoff = Date.now() - KEPT_MS
@@ -388,7 +389,8 @@ export async function removeUploadState(fileId: string): Promise<void> {
       db.close()
       resolve()
     }
-    tx.onerror = () => {
+    // A full disk ends the transaction without an error event.
+    tx.onerror = tx.onabort = () => {
       db.close()
       reject(tx.error)
     }

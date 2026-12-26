@@ -1,7 +1,8 @@
 // Admin impersonation state: session detection, lock reconciliation, and useImpersonation.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { clearToken, getMe } from './api'
+import { clearSessionConfirmed, getApiUrl, provenanceHeaders } from '@beebeeb/shared'
+import { clearToken, getMe, getToken } from './api'
 
 const IMPERSONATING_EMAIL_KEY = 'bb_impersonating_email'
 const IMPERSONATING_ADMIN_ID_KEY = 'bb_impersonating_admin_id'
@@ -39,6 +40,27 @@ export function clearSupportView(): void {
     window.dispatchEvent(new Event(SUPPORT_VIEW_ENDED))
   } catch {
     /* no storage or no window: there was no marker */
+  }
+}
+
+/**
+ * Ends the support view's session on the server, which also clears its cookie. The view is another account than the key
+ * in this browser, and `request()` names the key's account on every POST, which the server refuses for any other
+ * session. So this goes out without that name. It goes on when the tab closes.
+ */
+export async function endSupportSession(): Promise<void> {
+  const token = getToken()
+  try {
+    await fetch(`${getApiUrl()}/api/v1/auth/logout`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...provenanceHeaders(), ...(token && { Authorization: `Bearer ${token}` }) },
+      credentials: 'include',
+      keepalive: true,
+      signal: AbortSignal.timeout(5000),
+    })
+  } finally {
+    clearToken()
+    clearSessionConfirmed()
   }
 }
 
@@ -106,7 +128,7 @@ interface ImpersonationState {
   /** The email of the user currently being impersonated, or null. */
   impersonatingEmail: string | null
   /** Stop impersonating: signs the impersonated session out and closes the tab. */
-  stopImpersonation: () => void
+  stopImpersonation: () => void | Promise<void>
 }
 
 const ImpersonationContext = createContext<ImpersonationState | null>(null)
@@ -153,7 +175,13 @@ export function ImpersonationProvider({ children }: { children: ReactNode }) {
     }
   }, [impersonatingEmail])
 
-  const stopImpersonation = useCallback(() => {
+  const stopImpersonation = useCallback(async () => {
+    // The server first, then the marker: once that goes, the banner asks the server who is signed in. Only for a
+    // support session, not for a colleague who signed in as themselves meanwhile. The mark of the support session
+    // stays: other tabs read it, and the next sign-in sets it.
+    if (isSupportSession()) {
+      try { await endSupportSession() } catch { /* no connection: the exit goes on in this browser */ }
+    }
     // Always clear impersonation markers regardless of which flow we used.
     sessionStorage.removeItem(IMPERSONATING_EMAIL_KEY)
     sessionStorage.removeItem(IMPERSONATING_ADMIN_ID_KEY)

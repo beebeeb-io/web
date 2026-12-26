@@ -1,5 +1,5 @@
 // The /passkey-setup route: add a passkey after signup.
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../components/settings-shell'
 import { StepUpAuth } from '../components/step-up-auth'
@@ -8,10 +8,12 @@ import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import {
+  ApiError,
   listPasskeys,
   deletePasskey,
   type PasskeyInfo,
 } from '../lib/api'
+import { known, knownEpoch, remember, useKnown } from '../lib/account-known'
 import { useKeys } from '../lib/key-context'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
 import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../lib/passkey-errors'
@@ -73,22 +75,11 @@ export function PasskeySetup() {
   const navigate = useNavigate()
   const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
   const [device] = useState(detectDevice)
-  const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
+  const { value, reload } = useKnown('passkeys', listPasskeys)
+  const passkeys = value ?? []
+  const [removing, setRemoving] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
-
-  useEffect(() => {
-    loadPasskeys()
-  }, [])
-
-  async function loadPasskeys() {
-    try {
-      const keys = await listPasskeys()
-      setPasskeys(keys)
-    } catch (err) {
-      console.error('[Passkeys] Failed to load passkeys:', err)
-    }
-  }
 
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
@@ -101,7 +92,7 @@ export function PasskeySetup() {
     onAdded: (_info, opensFiles) => {
       setError('')
       setSuccess(passkeyAddedMessage(opensFiles))
-      loadPasskeys()
+      void reload()
     },
     onError: (message) => {
       setSuccess('')
@@ -116,12 +107,20 @@ export function PasskeySetup() {
   }
 
   async function handleDelete(id: string) {
+    if (removing) return
+    setRemoving(true)
+    const epoch = knownEpoch()
     try {
-      await deletePasskey(id)
+      await deletePasskey(id).catch((err) => {
+        // Already gone: the answer to an earlier try was lost.
+        if (!(err instanceof ApiError && err.status === 404)) throw err
+      })
       void forgetRemovedPasskeyVault()
-      setPasskeys((prev) => prev.filter((p) => p.id !== id))
+      remember(epoch, 'passkeys', (known<PasskeyInfo[]>('passkeys') ?? []).filter((p) => p.id !== id))
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to remove passkey')
+    } finally {
+      setRemoving(false)
     }
   }
 

@@ -1,21 +1,23 @@
 /**
  * upload-dedup.ts
  *
- * Client-side duplicate detection for uploads. Hashes each file with
- * SHA-256 before encryption and warns users if they upload the same
- * content twice in the same session.
+ * Client-side duplicate detection for uploads. Warns users if they upload
+ * the same content twice in the same session.
  *
- * The check is intentionally cheap: it runs BEFORE encryption so it
- * never becomes a bottleneck on large files. The map is module-level
- * (singleton per tab) and also persisted to sessionStorage so it
- * survives soft navigations within the same tab session.
+ * The check is intentionally cheap: a selected file is only read and hashed
+ * (SHA-256) when a file of the same size was uploaded before; all others go
+ * straight on. The map is module-level (singleton per tab) and also persisted
+ * to sessionStorage so it survives soft navigations within the same tab session.
  */
+import { WorkQueue } from './work-queue'
 
 const SESSION_KEY = 'beebeeb.upload-dedup'
 
 export interface UploadRecord {
   name: string
   uploadedAt: number
+  /** Absent on a record from before it was kept: that one can be of any size. */
+  size?: number
 }
 
 // Module-level map — singleton per browser tab
@@ -92,7 +94,54 @@ export function checkDuplicate(hash: string): UploadRecord | null {
  * Record a successful upload so future duplicate checks can find it.
  * Persists to sessionStorage so the record survives in-tab navigations.
  */
-export function recordUpload(hash: string, name: string): void {
-  uploadedFileHashes.set(hash, { name, uploadedAt: Date.now() })
+export function recordUpload(hash: string, name: string, size?: number): void {
+  uploadedFileHashes.set(hash, { name, uploadedAt: Date.now(), size })
   persistToSession()
+}
+
+/** Uploaded files are read again one at a time, so many at once never pile up in memory. */
+const hashing = new WorkQueue(1)
+/** What is uploaded and still waits for its hash. */
+const waiting = new Set<{ account: string; size: number; done: Promise<void> }>()
+/** Goes up at a lock and at sign-out: a hash that is ready after that is not kept. */
+let session = 0
+
+/** Records an uploaded file for `account`, so the name is only shown to the one who uploaded it. */
+export function rememberUpload(account: string, file: File): void {
+  if (file.size > DEDUP_HASH_MAX_BYTES) return
+  const mine = session
+  const entry = { account, size: file.size, done: Promise.resolve() }
+  waiting.add(entry)
+  entry.done = hashing
+    .run(async () => {
+      if (mine !== session) return
+      const hash = await hashFile(file)
+      if (hash !== null && mine === session) recordUpload(`${account}:${hash}`, file.name, file.size)
+    })
+    .catch(() => {})
+    .finally(() => { waiting.delete(entry) })
+}
+
+/** True when `account` uploaded a file of this size before; any other file can't be the same one. */
+export function sameSizeUploaded(account: string, size: number): boolean {
+  if (size > DEDUP_HASH_MAX_BYTES) return false
+  for (const entry of waiting) if (entry.account === account && entry.size === size) return true
+  for (const [key, record] of uploadedFileHashes) {
+    if (key.startsWith(`${account}:`) && (record.size === undefined || record.size === size)) return true
+  }
+  return false
+}
+
+/** The earlier upload with the same content, or null. */
+export async function findUploaded(account: string, file: File): Promise<UploadRecord | null> {
+  await Promise.all([...waiting].filter((e) => e.account === account && e.size === file.size).map((e) => e.done))
+  const hash = await hashFile(file)
+  return hash === null ? null : checkDuplicate(`${account}:${hash}`)
+}
+
+/** At a lock and at sign-out: the names of what was uploaded leave this tab. */
+export function forgetUploadRecords(): void {
+  session++
+  uploadedFileHashes.clear()
+  try { sessionStorage.removeItem(SESSION_KEY) } catch { /* no storage in this browser */ }
 }

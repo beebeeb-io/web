@@ -343,7 +343,10 @@ export async function requestAdminHandoff(): Promise<AdminHandoffResponse> {
 
 export interface ClientDevice {
   id: string
+  /** Empty: the name comes sealed in `hostname_encrypted`, bound to `client_key` (`lib/client-names.ts` opens it). */
   hostname: string
+  client_key?: string | null
+  hostname_encrypted?: string | null
   platform: string
   bb_version: string | null
   last_seen: string
@@ -355,12 +358,19 @@ export interface ClientDevice {
 
 export interface ClientSession {
   id: string
+  /** Empty, like the device's: sealed in `name_encrypted`, bound to `client_key` and `device_client_key`. */
   name: string
+  client_key?: string | null
+  name_encrypted?: string | null
   session_type: string
   local_path: string | null
+  /** Empty as well: sealed in `remote_path_encrypted`. */
   remote_path: string
+  remote_path_encrypted?: string | null
   status: string
   device_hostname: string
+  device_client_key?: string | null
+  device_hostname_encrypted?: string | null
   device_platform: string
   device_id: string
   heartbeat_interval_secs: number

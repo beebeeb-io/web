@@ -6,7 +6,10 @@ import { Icon } from '../components/icons'
 import { BBToggle } from '../components/bb-toggle'
 import { useToast } from '../components/toast'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
+import { amendKnown, forgetKnown, useKnown } from '../lib/account-known'
+import { useClientNames } from '../lib/client-names'
 import {
+  ApiError,
   listClientDevices,
   listClientSessions,
   deleteClientSession,
@@ -155,13 +158,14 @@ export async function attemptSessionSSEConnect(deps: {
   openSource(buildSessionSSEUrl(streamToken))
 }
 
+/** The server sends the whole list, first as `snapshot` and then every few seconds as `update`. */
 function useSessionSSE(
-  onEvent: (data: ClientSession) => void,
+  onSessions: (sessions: ClientSession[]) => void,
 ) {
   const { user } = useAuth()
   const authed = isAuthenticated(user)
-  const callbackRef = useRef(onEvent)
-  callbackRef.current = onEvent
+  const callbackRef = useRef(onSessions)
+  callbackRef.current = onSessions
   const userRef = useRef(user)
   userRef.current = user
 
@@ -179,10 +183,14 @@ function useSessionSSE(
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let backoff = SSE_BASE_BACKOFF_MS
 
+    let last = ''
     const handleEvt = (e: Event) => {
+      const data = (e as MessageEvent<string>).data
+      if (data === last) return
+      last = data
       try {
-        const data = JSON.parse((e as MessageEvent).data) as ClientSession
-        callbackRef.current(data)
+        const { sessions } = JSON.parse(data) as { sessions?: ClientSession[] }
+        if (Array.isArray(sessions)) callbackRef.current(sessions)
       } catch {
         // ignore malformed events
       }
@@ -209,9 +217,8 @@ function useSessionSSE(
           const opened = new EventSource(url)
           es = opened
 
-          opened.addEventListener('heartbeat', handleEvt)
-          opened.addEventListener('session_created', handleEvt)
-          opened.addEventListener('session_stopped', handleEvt)
+          opened.addEventListener('snapshot', handleEvt)
+          opened.addEventListener('update', handleEvt)
 
           opened.onopen = () => {
             backoff = SSE_BASE_BACKOFF_MS
@@ -252,52 +259,64 @@ function useSessionSSE(
 
 // ─── Component ──────────────────────────────────
 
+interface DeviceLists {
+  devices: ClientDevice[]
+  sessions: ClientSession[]
+}
+
+const DEVICES_KEY = 'client-devices'
+
+async function readDevices(): Promise<DeviceLists> {
+  const [devRes, sessRes] = await Promise.all([
+    listClientDevices(),
+    listClientSessions(),
+  ])
+  return { devices: devRes.devices, sessions: sessRes.sessions }
+}
+
+const amendDevices = (change: (lists: DeviceLists) => DeviceLists) => amendKnown(DEVICES_KEY, change)
+
+/** Nothing to forget any more: removed on another device, or by the request whose answer got lost. */
+const alreadyGone = (err: unknown) => err instanceof ApiError && err.status === 404
+
+const NO_DEVICES: DeviceLists = { devices: [], sessions: [] }
+
 export function DevicesPage() {
   const { showToast } = useToast()
-  const [devices, setDevices] = useState<ClientDevice[]>([])
-  const [sessions, setSessions] = useState<ClientSession[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const { value: lists, loading, error: loadError } = useKnown(DEVICES_KEY, readDevices)
+  const { devices, sessions } = lists ?? NO_DEVICES
+  const error = lists || !loadError ? null : loadError instanceof Error ? loadError.message : 'Failed to load devices'
   const [showStopped, setShowStopped] = useState(false)
   const [forgettingId, setForgettingId] = useState<string | null>(null)
   const [forgettingDeviceId, setForgettingDeviceId] = useState<string | null>(null)
   const [togglingNotificationsDeviceId, setTogglingNotificationsDeviceId] = useState<string | null>(null)
 
-  const loadData = useCallback(async () => {
-    try {
-      const [devRes, sessRes] = await Promise.all([
-        listClientDevices(),
-        listClientSessions(),
-      ])
-      setDevices(devRes.devices)
-      setSessions(sessRes.sessions)
-      setError(null)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load devices')
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
   const handleForget = useCallback(
-    async (session: ClientSession) => {
+    async (session: ClientSession, name: string) => {
       if (
         !confirm(
-          `Forget "${session.name}"? The session and its sync history will be permanently removed.`,
+          `Forget ${name ? `"${name}"` : 'this session'}? The session and its sync history will be permanently removed.`,
         )
       )
         return
       setForgettingId(session.id)
       try {
-        await deleteClientSession(session.id)
-        setSessions((prev) => prev.filter((s) => s.id !== session.id))
+        await deleteClientSession(session.id).catch((err) => {
+          if (!alreadyGone(err)) throw err
+        })
+        amendDevices((l) => ({ ...l, sessions: l.sessions.filter((s) => s.id !== session.id) }))
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to forget session')
+        showToast({
+          icon: 'x',
+          title: 'Failed to forget session',
+          description: err instanceof Error ? err.message : 'Please try again.',
+          danger: true,
+        })
       } finally {
         setForgettingId(null)
       }
     },
-    [],
+    [showToast],
   )
 
   const handleForgetDevice = useCallback(
@@ -310,32 +329,44 @@ export function DevicesPage() {
         return
       setForgettingDeviceId(device.id)
       try {
-        await deleteClientDevice(device.id)
-        setDevices((prev) => prev.filter((d) => d.id !== device.id))
-        setSessions((prev) => prev.filter((s) => s.device_id !== device.id))
+        await deleteClientDevice(device.id).catch((err) => {
+          if (!alreadyGone(err)) throw err
+        })
+        amendDevices((l) => ({
+          devices: l.devices.filter((d) => d.id !== device.id),
+          sessions: l.sessions.filter((s) => s.device_id !== device.id),
+        }))
+        // The device is signed out with it: the list on the security page is read again.
+        forgetKnown('account-sessions')
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to forget device')
+        showToast({
+          icon: 'x',
+          title: 'Failed to forget device',
+          description: err instanceof Error ? err.message : 'Please try again.',
+          danger: true,
+        })
       } finally {
         setForgettingDeviceId(null)
       }
     },
-    [],
+    [showToast],
   )
 
   const handleToggleNotifications = useCallback(
     async (device: ClientDevice, enabled: boolean) => {
+      const set = (on: boolean) =>
+        amendDevices((l) => ({
+          ...l,
+          devices: l.devices.map((d) => d.id === device.id ? { ...d, notifications_enabled: on } : d),
+        }))
       // Optimistic update
-      setDevices((prev) =>
-        prev.map((d) => d.id === device.id ? { ...d, notifications_enabled: enabled } : d),
-      )
+      set(enabled)
       setTogglingNotificationsDeviceId(device.id)
       try {
         await setDeviceNotifications(device.id, enabled)
       } catch (err) {
         // Revert on error
-        setDevices((prev) =>
-          prev.map((d) => d.id === device.id ? { ...d, notifications_enabled: !enabled } : d),
-        )
+        set(!enabled)
         showToast({
           icon: 'x',
           title: 'Failed to update notifications',
@@ -349,22 +380,8 @@ export function DevicesPage() {
     [showToast],
   )
 
-  useEffect(() => {
-    void loadData()
-  }, [loadData])
-
   // Real-time updates via SSE
-  useSessionSSE((updatedSession) => {
-    setSessions((prev) => {
-      const idx = prev.findIndex((s) => s.id === updatedSession.id)
-      if (idx >= 0) {
-        const next = [...prev]
-        next[idx] = updatedSession
-        return next
-      }
-      return [...prev, updatedSession]
-    })
-  })
+  useSessionSSE((live) => amendDevices((l) => ({ ...l, sessions: live })))
 
   // Update relative timestamps every 30s
   const [, setTick] = useState(0)
@@ -388,6 +405,8 @@ export function DevicesPage() {
         device: {
           id: session.device_id,
           hostname: session.device_hostname,
+          client_key: session.device_client_key,
+          hostname_encrypted: session.device_hostname_encrypted,
           platform: session.device_platform,
           bb_version: null,
           last_seen: session.last_heartbeat ?? session.created_at,
@@ -398,6 +417,8 @@ export function DevicesPage() {
       })
     }
   }
+
+  const names = useClientNames(Array.from(deviceMap.values(), (entry) => entry.device), sessions)
 
   // Stopped sessions are hidden by default; active/paused always show.
   const stoppedCount = sessions.filter((s) => s.status === 'stopped').length
@@ -488,7 +509,7 @@ export function DevicesPage() {
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-2">
                           <span className="font-medium text-[14px] text-ink truncate">
-                            {device.hostname}
+                            {names.device(device)}
                           </span>
                           <span className="text-[11px] text-ink-3 font-mono shrink-0">
                             {platformLabel(device.platform)}
@@ -513,7 +534,7 @@ export function DevicesPage() {
                               on={device.notifications_enabled}
                               onChange={(val) => void handleToggleNotifications(device, val)}
                               disabled={togglingNotificationsDeviceId === device.id}
-                              aria-label={`Push notifications for ${device.hostname}`}
+                              aria-label={`Push notifications for ${names.device(device) || 'this device'}`}
                             />
                           </div>
                         )}
@@ -550,7 +571,7 @@ export function DevicesPage() {
                               <div className="flex items-center gap-2">
                                 {statusDot(hbStatus)}
                                 <span className="font-medium text-[13px] text-ink truncate">
-                                  {session.name}
+                                  {names.session(session)}
                                 </span>
                                 <span className="text-[11px] text-ink-4 font-mono shrink-0">
                                   {sessionTypeLabel(session.session_type)}
@@ -561,7 +582,7 @@ export function DevicesPage() {
                                 {session.session_type === 'sync' && (
                                   <button
                                     type="button"
-                                    onClick={() => void handleForget(session)}
+                                    onClick={() => void handleForget(session, names.session(session))}
                                     disabled={forgettingId === session.id}
                                     className="shrink-0 inline-flex items-center gap-1 text-[11px] text-ink-4 hover:text-red-text transition-colors disabled:opacity-50"
                                     title="Forget this session — permanently removes the row and its history"
@@ -573,7 +594,7 @@ export function DevicesPage() {
                               </div>
 
                               <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-4 font-mono">
-                                <span className="truncate">{session.remote_path}</span>
+                                <span className="truncate">{names.folder(session)}</span>
                               </div>
 
                               {/* Progress bar for active syncs */}

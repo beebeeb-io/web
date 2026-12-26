@@ -64,6 +64,7 @@ export function VersionHistory({
   const [countsTowardQuota, setCountsTowardQuota] = useState(false)
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
   const { showToast } = useToast()
   const { getFileKeyForFile, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
@@ -79,6 +80,7 @@ export function VersionHistory({
   const fetchVersions = useCallback(async () => {
     if (!fileId) return
     setLoading(true)
+    setFailed(false)
     try {
       const data = await listVersions(fileId)
       setVersions(data.versions)
@@ -87,6 +89,7 @@ export function VersionHistory({
     } catch (err) {
       console.error('[VersionHistory] Failed to load versions:', err)
       setVersions([])
+      setFailed(true)
     } finally {
       setLoading(false)
     }
@@ -180,7 +183,7 @@ export function VersionHistory({
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-ink">Version history</div>
             <div className="text-[11px] text-ink-3 mt-0.5 truncate">
-              {fileName} — current v{currentVersion}
+              {fileName}{!failed && ` — current v${currentVersion}`}
             </div>
           </div>
           <button
@@ -206,6 +209,12 @@ export function VersionHistory({
           )}
           {loading ? (
             <div className="px-xl py-12 text-center text-sm text-ink-3">Loading versions...</div>
+          ) : failed ? (
+            <div className="px-xl py-12 flex flex-col items-center text-center" role="alert">
+              <div className="text-[15px] font-semibold text-ink mb-1">The versions could not be loaded</div>
+              <div className="text-[13px] text-ink-3 mb-3">Check your connection and try again.</div>
+              <BBButton size="sm" onClick={() => void fetchVersions()}>Try again</BBButton>
+            </div>
           ) : versions.length === 0 ? (
             <div className="px-xl py-12 text-center">
               <div className="text-sm text-ink-3">No previous versions</div>

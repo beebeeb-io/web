@@ -27,12 +27,16 @@ const DEST = '77777777-7777-4777-8777-777777777777'
 const MOVED_FILE = '22222222-2222-4222-8222-222222222222'
 const MOVED_FOLDER = '33333333-3333-4333-8333-333333333333'
 const CHILD_OWN = '44444444-4444-4444-8444-444444444444'
-const CHILD_MEMBER = '55555555-5555-4555-8555-555555555555'
+// What a member added carries an id of its own class and a key of its own.
+const CHILD_MEMBER = '55555555-5555-8555-8555-555555555555'
+const MEMBER_KEY = new Uint8Array(32).fill(0x31)
 const FOLDER_KEY = new Uint8Array(32).fill(0x5a)
 const VIEWER = 'owner-user'
 
 let flagOn = true
 let publishFails = false
+/** The owner's copy of the key of CHILD_MEMBER. */
+let memberWrap: string | null = null
 const moveFailsFor = new Set<string>()
 const answerLostFor = new Set<string>()
 const moved: Array<{ id: string; parent: string | null }> = []
@@ -79,7 +83,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
       return {
         files: [
           { id: CHILD_OWN, is_folder: false, uploaded_by: null, acted_via_share_id: null, name_encrypted: nameOf(CHILD_OWN) },
-          { id: CHILD_MEMBER, is_folder: false, uploaded_by: 'member-user', acted_via_share_id: null, name_encrypted: nameOf(CHILD_MEMBER) },
+          { id: CHILD_MEMBER, is_folder: false, uploaded_by: 'member-user', acted_via_share_id: null, name_encrypted: nameOf(CHILD_MEMBER, MEMBER_KEY), owner_wrapped_file_key: memberWrap },
         ],
         next_cursor: null,
       }
@@ -106,6 +110,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
       masterKey: Uint8Array
       itemId: string
       kind: number
+      ownerWrap?: Uint8Array | null
       nameEncrypted: string
       sharedFolderId?: string | null
       folderKey?: Uint8Array | null
@@ -114,7 +119,7 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (r) => ({
         args.masterKey,
         args.itemId,
         args.kind,
-        null,
+        args.ownerWrap ?? null,
         args.nameEncrypted,
         args.sharedFolderId ?? null,
         args.folderKey ?? null,
@@ -136,12 +141,13 @@ const { moveOwnerItems } = await import('../src/lib/owner-upload-key')
 const { renameKeyFor, RENAME_KEY_UNAVAILABLE } = await import('../src/lib/owner-rename')
 const { saveTargetFor } = await import('../src/lib/owner-save-target')
 const { createOwnedItemOps } = await import('../src/lib/owned-item')
-const { clearSharedFolderLookups } = await import('../src/lib/owner-adoption')
+const { clearSharedFolderLookups, wrapFileKeyToMaster } = await import('../src/lib/owner-adoption')
 const { resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
 
 beforeEach(() => {
   flagOn = true
   publishFails = false
+  memberWrap = null
   moveFailsFor.clear()
   answerLostFor.clear()
   moved.length = 0
@@ -153,8 +159,7 @@ beforeEach(() => {
 
 // L15 (T5.4): the resolver proves an O row's key against its sealed name, so
 // these rows carry the names they really have.
-const nameOf = (id: string): string => {
-  const key = wasm.derive_file_key(MASTER, encoder.encode(id)) as Uint8Array
+const nameOf = (id: string, key = wasm.derive_file_key(MASTER, encoder.encode(id)) as Uint8Array): string => {
   const meta = wasm.encrypt_metadata(key, JSON.stringify({ name: `${id}.bin`, mime_type: null })) as {
     nonce: Uint8Array
     ciphertext: Uint8Array
@@ -167,22 +172,32 @@ const rows = [
 ]
 
 describe('P2-5: a move into a custody folder publishes its wraps', () => {
-  test('the moved file, the moved folder and its own child get L7 wraps; a member-added child is never re-sealed', async () => {
+  test('the moved file, the moved folder and its own child get L7 wraps, and a member-added child one with its own key', async () => {
     // L15 (T5.4): the move picker showed R is what makes the move a share-time
     // event; the picker's own answer travels with the move (review F1).
-    await moveOwnerItems({ ids: [MOVED_FILE, MOVED_FOLDER], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT })
+    memberWrap = await wrapFileKeyToMaster(MASTER, CHILD_MEMBER, MEMBER_KEY)
+    const outcome = await moveOwnerItems({ ids: [MOVED_FILE, MOVED_FOLDER], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT })
+    expect(outcome.notOpenable).toBeUndefined()
     expect(moved.map((m) => m.parent)).toEqual([DEST, DEST])
     const keys = published.flatMap((p) => p.keys)
     expect(published.every((p) => p.root === ROOT)).toBe(true)
-    expect(keys.map((k) => k.file_id).sort()).toEqual([CHILD_OWN, MOVED_FILE, MOVED_FOLDER].sort())
+    expect(keys.map((k) => k.file_id).sort()).toEqual([CHILD_OWN, CHILD_MEMBER, MOVED_FILE, MOVED_FOLDER].sort())
     for (const { file_id, encrypted_file_key } of keys) {
       const kind = file_id === MOVED_FOLDER ? 2 : 1
       const opened = wasm.unwrapFolderChild(FOLDER_KEY, ROOT, file_id, kind, real.fromBase64(encrypted_file_key) as Uint8Array) as Uint8Array
-      expect(Array.from(opened)).toEqual(Array.from(wasm.derive_file_key(MASTER, encoder.encode(file_id)) as Uint8Array))
+      const own = file_id === CHILD_MEMBER ? MEMBER_KEY : (wasm.derive_file_key(MASTER, encoder.encode(file_id)) as Uint8Array)
+      expect(Array.from(opened)).toEqual(Array.from(own))
     }
   })
 
-  test('an id the caller did not list is treated as someone else\'s: moved, never sealed', async () => {
+  test('a member-added child the owner has no copy of a key for is left out, and the move says so', async () => {
+    const outcome = await moveOwnerItems({ ids: [MOVED_FOLDER], destinationId: DEST, rows, masterKey: MASTER, viewerId: VIEWER, pickerRootId: ROOT })
+    expect(outcome.done).toEqual([MOVED_FOLDER])
+    expect(outcome.notOpenable).toBe('not_published')
+    expect(published.flatMap((p) => p.keys).map((k) => k.file_id).sort()).toEqual([CHILD_OWN, MOVED_FOLDER].sort())
+  })
+
+  test('an id the caller did not list is treated as someone else\'s: moved, and nothing is sealed without the picker\'s answer', async () => {
     await moveOwnerItems({ ids: [MOVED_FILE], destinationId: DEST, rows: [], masterKey: MASTER, viewerId: VIEWER })
     expect(moved).toHaveLength(1)
     expect(published.flatMap((p) => p.keys)).toHaveLength(0)

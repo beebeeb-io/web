@@ -50,13 +50,15 @@ function json(route: Route, body: unknown, status = 200) {
 }
 
 
-const SESSION = '00000000-0000-0000-0000-0000000020a2'
-const FILE_ID = '00000000-0000-0000-0000-0000000020f1'
+const VERSION = '00000000-0000-0000-0000-0000000020a2'
+const POOL = '00000000-0000-0000-0000-0000000020f1'
 
 async function install(page: Page, location: unknown) {
   let release!: () => void
   const gate = new Promise<void>((r) => { release = r })
   const seen = { init: 0, chunk: 0 }
+  /** The file of each session; the app chooses both ids, and the answers name them as the server does. */
+  const fileOf = new Map<string, string>()
 
   await page.route('**/*', async (route) => {
     const url = route.request().url()
@@ -83,10 +85,12 @@ async function install(page: Page, location: unknown) {
 
     if (url.endsWith('/api/v1/uploads/init')) {
       seen.init += 1
+      const { file_id, upload_session_id } = route.request().postDataJSON() as { file_id: string; upload_session_id: string }
+      fileOf.set(upload_session_id, file_id)
       const body: Record<string, unknown> = {
-        file_id: FILE_ID, tenant_id: AUTH_USER.user_id, object_version_id: SESSION,
-        upload_session_id: SESSION, chunk_size_bytes: 4_194_304, chunk_count: 1,
-        storage_format_version: 2, storage_pool_id: SESSION, region: 'europe',
+        file_id, tenant_id: AUTH_USER.user_id, object_version_id: VERSION,
+        upload_session_id, chunk_size_bytes: 4_194_304, chunk_count: 1,
+        storage_format_version: 2, storage_pool_id: POOL, region: 'europe',
         lease_seconds: 3600, heartbeat_interval_secs: 1200,
       }
       if (location !== undefined) body.storage_location = location
@@ -98,8 +102,9 @@ async function install(page: Page, location: unknown) {
       return json(route, { index: 0, size: 1 })
     }
     if (url.includes('/uploads/') && url.endsWith('/heartbeat')) return json(route, { lease_seconds: 3600, heartbeat_interval_secs: 1200 })
-    if (url.includes('/uploads/') && url.endsWith('/complete')) {
-      return json(route, { id: FILE_ID, name_encrypted: 'x', size_bytes: 1, chunk_count: 1, is_uploading: false, version_number: 1, storage_location: { region: 'europe', country: 'Finland', country_code: 'FI' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), uploaded_at: new Date().toISOString() })
+    const completed = url.match(/\/uploads\/([^/]+)\/complete$/)
+    if (completed) {
+      return json(route, { id: fileOf.get(completed[1]), name_encrypted: 'x', size_bytes: 1, chunk_count: 1, is_uploading: false, version_number: 1, storage_location: { region: 'europe', country: 'Finland', country_code: 'FI' }, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), uploaded_at: new Date().toISOString() })
     }
     if (url.includes('/preferences/')) return json(route, {}, 404)
     if (url.includes('/files/usage')) return json(route, { used_bytes: 0, plan_limit_bytes: 5_000_000_000, plan_name: 'free' })

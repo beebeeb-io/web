@@ -57,14 +57,21 @@ export async function getFolderMembers(folderId: string): Promise<FolderMembers>
   }
 }
 
+/**
+ * One page of a shared folder, or of a folder in it. `next_cursor` is what the
+ * next page is asked with, exactly as it came; null on the last one.
+ */
 export async function listSharedFolderFiles(
   sharedFolderId: string,
   parentId?: string,
-): Promise<DriveFile[]> {
-  let url = `/api/v1/files?shared_folder_id=${sharedFolderId}`
-  if (parentId) url += `&parent_id=${parentId}`
-  const data = await request<{ files: DriveFile[] }>(url)
-  return data.files
+  cursor?: string,
+): Promise<{ files: DriveFile[]; next_cursor: string | null }> {
+  // The most the server gives in one answer.
+  const params = new URLSearchParams({ shared_folder_id: sharedFolderId, limit: '500' })
+  if (parentId) params.set('parent_id', parentId)
+  if (cursor) params.set('cursor', cursor)
+  const data = await request<{ files: DriveFile[]; next_cursor?: string | null }>(`/api/v1/files?${params}`)
+  return { files: data.files, next_cursor: data.next_cursor ?? null }
 }
 
 // ─── User preferences ────────────────────────────

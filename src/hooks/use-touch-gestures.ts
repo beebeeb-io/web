@@ -16,6 +16,7 @@ interface TouchGesturesOptions {
  * - Swipe left/right: horizontal delta >= threshold AND vertical delta < 80px
  * - Swipe down: vertical delta >= 100px AND touch started in the top 30% of the viewport
  * - Double-tap: two taps within 300 ms at roughly the same location (±30px)
+ * - Two fingers: a pinch, so nothing until all fingers are up again
  *
  * No-ops on non-touch devices (guards with `'ontouchstart' in window`).
  */
@@ -35,6 +36,7 @@ export function useTouchGestures(
 
     let startX = 0
     let startY = 0
+    let pinched = false
     let lastTapTime = 0
     let lastTapX = 0
     let lastTapY = 0
@@ -42,13 +44,18 @@ export function useTouchGestures(
     function onTouchStart(e: TouchEvent) {
       const t = e.touches[0]
       if (!t) return
+      pinched = e.touches.length > 1
+      if (pinched) {
+        lastTapTime = 0
+        return
+      }
       startX = t.clientX
       startY = t.clientY
     }
 
     function onTouchEnd(e: TouchEvent) {
       const t = e.changedTouches[0]
-      if (!t) return
+      if (!t || pinched) return
 
       const dx = t.clientX - startX
       const dy = t.clientY - startY

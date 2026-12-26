@@ -22,6 +22,8 @@ import {
 import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
 import { buildShareLink, canRebuildShareLink } from '../lib/share-link'
+import { emptyClipboardLater } from '../lib/share-clipboard'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface ShareInfoModalProps {
   fileId: string
@@ -73,6 +75,7 @@ export function ShareInfoModal({
     (myShares ?? []).filter((s) => s.file_id === fileId && isShareActive(s)),
   )
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
 
   // Re-copy: rebuild the working /s/<token>#key=<K_c> link from the owner-wrapped
@@ -91,7 +94,7 @@ export function ShareInfoModal({
     try {
       await navigator.clipboard.writeText(link)
       // Auto-clear after 60s — the link contains the decryption key.
-      setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60_000)
+      emptyClipboardLater()
       showToast({ icon: 'check', title: 'Share link copied', description: 'Includes the decryption key.' })
     } catch {
       showToast({ icon: 'x', title: 'Failed to copy link', danger: true })
@@ -103,9 +106,11 @@ export function ShareInfoModal({
     if (!isOpen) return
     let cancelled = false
     setLoading(true)
+    setLoadError(null)
     getSharesForFile(fileId)
       .then((s) => { if (!cancelled) setShares(s.filter(isShareActive)) })
-      .catch(() => { /* keep seeded list */ })
+      // The seeded list stays; without one the reason is shown.
+      .catch((e) => { if (!cancelled) setLoadError(userFriendlyError(e)) })
       .finally(() => { if (!cancelled) setLoading(false) })
     return () => { cancelled = true }
   }, [isOpen, fileId])
@@ -179,6 +184,8 @@ export function ShareInfoModal({
         <div className="max-h-[60vh] overflow-y-auto">
           {loading && shares.length === 0 ? (
             <div className="py-10 text-center text-[12px] text-ink-3">Loading…</div>
+          ) : shares.length === 0 && loadError ? (
+            <div role="alert" className="py-10 px-5 text-center text-[12px] text-red-text">{loadError}</div>
           ) : shares.length === 0 ? (
             <div className="py-10 px-5 text-center">
               <div className="text-[13px] text-ink-2 mb-1">No active share links</div>

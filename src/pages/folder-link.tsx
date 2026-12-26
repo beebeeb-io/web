@@ -3,10 +3,10 @@
  *
  * All async decisions live in `resolveGuestState` / `openWithPassphrase`, which
  * are pure enough to test without a DOM. The page component is a thin wrapper:
- * resolve on mount, submit a passphrase, render one of five states.
+ * resolve on mount, submit a passphrase, render the state that gives.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useParams } from 'react-router-dom'
+import { useLocation, useParams } from 'react-router-dom'
 import { GuestShell } from '../components/folder-link/guest-shell'
 import { Unavailable } from '../components/folder-link/unavailable'
 import { GuestBrowser } from '../components/folder-link/guest-browser'
@@ -17,18 +17,23 @@ import {
   FolderNotAvailableError,
   FOLDER_PROOF_REQUIRED_EVENT,
   clearProof,
+  peekFolderItems,
   readProof,
   resolveFolderLink,
   storeProof,
   verifyFolderLinkPassphrase,
 } from '../lib/folder-link-public'
-import type { FolderAccessLevel, Proof, PublicFolderRoot } from '../lib/folder-link-types'
+import type { FolderAccessLevel, Proof, PublicFolderPage, PublicFolderRoot } from '../lib/folder-link-types'
+import { ensureWasm } from '../lib/format'
+import { withNetworkRetry } from '../lib/net-retry'
 import {
   EmptyLinkPassphraseError,
   deriveLinkPassphraseKey,
+  readLinkKeyFragment,
   resolveGuestFolderKey,
 } from '../lib/shared-folder-link-crypto'
 import { ApiError } from '../lib/api'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { BBButton, Icon } from '@beebeeb/shared'
 
 export type GuestState =
@@ -36,34 +41,49 @@ export type GuestState =
   | { name: 'passphrase_required' }
   | { name: 'not_available' }
   | { name: 'update_required' }
+  /** No answer, or not one about this link: it can be fine. */
+  | { name: 'failed'; message: string }
   | {
       name: 'listed'
       root: PublicFolderRoot
       folderKey: Uint8Array
       level: FolderAccessLevel
       proof: Proof | null
+      /** The folder's first page, asked for together with the link itself. */
+      firstPage?: Promise<PublicFolderPage | null> | null
     }
 
 export const WRONG_PASSPHRASE = "That passphrase isn't right."
 
+/** What a failed look-up says about the link; only a 404 is an answer about it. */
+function failedState(err: unknown): GuestState {
+  if (err instanceof FolderNotAvailableError || !(err instanceof ApiError)) return { name: 'not_available' }
+  return err.status === 0 || err.status === 429 || err.status >= 500
+    ? { name: 'failed', message: userFriendlyError(err) }
+    : { name: 'not_available' }
+}
+
 /**
  * Resolve a token into a page state. `passphraseStretch` is only needed when
  * the caller just verified a passphrase: the server hands back the same wrap,
- * so this derived value is what makes it openable.
+ * so this derived value is what makes it openable. The first page of the folder
+ * is asked for at the same time when the link carries its key.
  */
 export async function resolveGuestState(args: {
   token: string
   proof: Proof | null
   passphraseStretch?: Uint8Array | null
 }): Promise<GuestState> {
+  const linkKey = readLinkKeyFragment(globalThis.location?.hash ?? '')
+  const firstPage = linkKey ? peekFolderItems(args.token, args.proof) : null
   try {
-    const resolved = await resolveFolderLink(args.token, args.proof)
+    const resolved = await withNetworkRetry(() => resolveFolderLink(args.token, args.proof))
     if (resolved.kind === 'passphrase_required') return { name: 'passphrase_required' }
-    const key = await resolveGuestFolderKey(
-      args.token,
-      args.proof,
-      args.passphraseStretch ?? null,
-    )
+    const [key] = await Promise.all([
+      resolveGuestFolderKey(args.token, args.proof, args.passphraseStretch ?? null, resolved.root),
+      // Core writes out the sizes in the list; the form for a passphrase and a refusal do not wait for it.
+      ensureWasm(),
+    ])
     switch (key.kind) {
       case 'unlocked':
         return {
@@ -72,6 +92,7 @@ export async function resolveGuestState(args: {
           folderKey: key.value.folderKey,
           level: key.value.level,
           proof: args.proof,
+          firstPage,
         }
       case 'passphrase_required':
         return { name: 'passphrase_required' }
@@ -85,8 +106,7 @@ export async function resolveGuestState(args: {
       clearProof(args.token)
       return { name: 'passphrase_required' }
     }
-    if (err instanceof FolderNotAvailableError) return { name: 'not_available' }
-    return { name: 'not_available' }
+    return failedState(err)
   }
 }
 
@@ -95,15 +115,20 @@ export async function openWithPassphrase(args: {
   token: string
   passphrase: string
 }): Promise<{ state: GuestState; error: string | null }> {
+  // The stretch takes a moment, so it runs while the server looks at the passphrase.
+  const stretching = deriveLinkPassphraseKey(args.passphrase, args.token)
+  void stretching.catch(() => undefined)
+  let used = false
   try {
-    const verified = await verifyFolderLinkPassphrase(args.token, args.passphrase)
+    const verified = await withNetworkRetry(() => verifyFolderLinkPassphrase(args.token, args.passphrase))
     // Forward compatibility: a server that predates the proof gate answers
     // without `proof`. The link is not openable here — ask for an update.
     if (typeof verified.proof !== 'string' || verified.proof.length === 0) {
       return { state: { name: 'update_required' }, error: null }
     }
     const proof = storeProof(args.token, verified.proof, verified.proof_expires_at)
-    const stretch = await deriveLinkPassphraseKey(args.passphrase, args.token)
+    const stretch = await stretching
+    used = true
     let state: Awaited<ReturnType<typeof resolveGuestState>>
     try {
       state = await resolveGuestState({
@@ -123,10 +148,13 @@ export async function openWithPassphrase(args: {
     if (err instanceof ApiError && err.status === 403) {
       return { state: { name: 'passphrase_required' }, error: WRONG_PASSPHRASE }
     }
-    if (err instanceof FolderNotAvailableError) {
-      return { state: { name: 'not_available' }, error: null }
-    }
-    return { state: { name: 'not_available' }, error: null }
+    // The form stays when this is not about the link: the guest can try again.
+    const state = failedState(err)
+    return state.name === 'failed'
+      ? { state: { name: 'passphrase_required' }, error: state.message }
+      : { state, error: null }
+  } finally {
+    if (!used) stretching.then((stretch) => stretch.fill(0), () => undefined)
   }
 }
 
@@ -160,6 +188,8 @@ export function FolderLinkView(props: {
   if (state.name === 'not_available' || state.name === 'update_required') {
     return <Unavailable reason={state.name} />
   }
+
+  if (state.name === 'failed') return <Unavailable reason="failed" message={state.message} />
 
   if (state.name === 'passphrase_required') {
     return (
@@ -205,14 +235,17 @@ export function FolderLinkView(props: {
     )
   }
 
-  const { root, folderKey, level, proof } = state
+  const { root, folderKey, level, proof, firstPage } = state
   return (
     <FolderLinkBody
+      // Another link starts at its own root.
+      key={props.token}
       token={props.token}
       root={root}
       folderKey={folderKey}
       level={level}
       proof={proof}
+      firstPage={firstPage ?? null}
     />
   )
 }
@@ -227,12 +260,15 @@ export function accessLine(level: FolderAccessLevel): string {
 
 }
 
+const nothing = () => undefined
+
 function FolderLinkBody(props: {
   token: string
   root: PublicFolderRoot
   folderKey: Uint8Array
   level: FolderAccessLevel
   proof: Proof | null
+  firstPage: Promise<PublicFolderPage | null> | null
 }) {
   const canUpload = props.level === 'add' || props.level === 'edit'
   const [queue, setQueue] = useState<GuestUploadTask[]>([])
@@ -263,9 +299,10 @@ function FolderLinkBody(props: {
       rootName={props.root.root_name_encrypted}
       rootId={props.root.folder_id}
       rootWrappedKey={props.root.root_wrapped_key ?? null}
+      firstPage={props.firstPage}
       onNames={rememberNames}
-      onOpenFile={() => undefined}
-      onPreview={() => undefined}
+      onOpenFile={nothing}
+      onPreview={nothing}
       onRootName={setTitle}
       onLocationChange={setLocation}
       refreshKey={refresh}
@@ -306,20 +343,33 @@ function FolderLinkBody(props: {
 
 export function FolderLinkPage() {
   const { token = '' } = useParams<{ token: string }>()
+  // The complete link pasted over an incomplete one only changes the part after the #.
+  const { hash } = useLocation()
   const [state, setState] = useState<GuestState>({ name: 'loading' })
+  const [attempt, setAttempt] = useState(0)
   const [passphrase, setPassphrase] = useState('')
   const [passphraseError, setPassphraseError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let live = true
+    setState({ name: 'loading' })
     void resolveGuestState({ token, proof: readProof(token) }).then((next) => {
       if (live) setState(next)
     })
     return () => {
       live = false
     }
-  }, [token])
+  }, [token, hash, attempt])
+
+  // A link that could not be reached is tried again as soon as there is a line.
+  const failed = state.name === 'failed'
+  useEffect(() => {
+    if (!failed) return
+    const again = () => setAttempt((n) => n + 1)
+    window.addEventListener('online', again)
+    return () => window.removeEventListener('online', again)
+  }, [failed])
 
   useEffect(() => {
     const expired = (event: Event) => {

@@ -95,7 +95,9 @@ export async function incomingInviteAbove(
     throw new SharedParentCheckFailedError(err)
   }
   if (invites.length === 0) return null
-  const byRoot = new Map(invites.map((i) => [i.file_id, i]))
+  // Newest first: somebody invited again has the access of the newest invite, on the server too.
+  const byRoot = new Map<string, ShareInvite>()
+  for (const i of invites) if (!byRoot.has(i.file_id)) byRoot.set(i.file_id, i)
 
   // Walk up from the parent to the first folder shared with this user. An
   // own folder's chain ends at its root (parent null) without a match. A

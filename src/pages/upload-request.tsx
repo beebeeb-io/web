@@ -36,12 +36,14 @@ import {
   planChunks,
   encryptChunk,
   encryptFilename,
+  addNameDay,
   serializeEncryptedBlob,
   sealToRequest,
   toBase64,
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
 import { deliverFiles, type DeliveryState, type OpenAttempt } from '../lib/request-delivery'
+import { takenDayOf } from '../lib/taken-day'
 import { useLeaveWarning } from '../hooks/use-leave-warning'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -237,7 +239,11 @@ export function UploadRequestPage() {
         // 2. Encrypt the filename + MIME as canonical metadata under C.
         const metadataPlain = JSON.stringify({ name: file.name, mime_type: file.type || null })
         const encName = await encryptFilename(contentKey, metadataPlain)
-        const nameEncrypted = await serializeEncryptedBlob(encName.nonce, encName.ciphertext)
+        const nameEncrypted = await addNameDay(
+          contentKey,
+          await serializeEncryptedBlob(encName.nonce, encName.ciphertext),
+          await takenDayOf(file),
+        )
 
         // 3. Plan + encrypt chunks under C (nonce ‖ ciphertext per chunk).
         let plan: { chunk_size_bytes: number; chunk_count: number }
@@ -254,10 +260,7 @@ export function UploadRequestPage() {
           const end = Math.min(start + plan.chunk_size_bytes, file.size)
           const plaintext = new Uint8Array(await file.slice(start, end).arrayBuffer())
           const enc = await encryptChunk(contentKey, plaintext)
-          const blob = new Uint8Array(enc.nonce.length + enc.ciphertext.length)
-          blob.set(enc.nonce, 0)
-          blob.set(enc.ciphertext, enc.nonce.length)
-          chunks.push(new Blob([blob as BlobPart], { type: 'application/octet-stream' }))
+          chunks.push(new Blob([enc.nonce as BlobPart, enc.ciphertext as BlobPart], { type: 'application/octet-stream' }))
           onProgress((i + 1) / plan.chunk_count)
         }
 

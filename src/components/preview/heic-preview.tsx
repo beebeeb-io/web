@@ -1,6 +1,6 @@
 // The HEIC image preview with browser-support fallback.
 import { useEffect, useState } from 'react'
-import { ImagePreview } from './image-preview'
+import { ImagePreview, type StandIn } from './image-preview'
 import { UnsupportedPreview } from './unsupported-preview'
 
 type HeicDecodeModule = typeof import('@discourse/heic/decode')
@@ -22,6 +22,7 @@ async function loadHeicDecodeModule(): Promise<HeicDecodeModule> {
 
 interface HeicPreviewProps {
   blob: Blob
+  standIn?: StandIn | null
   filename: string
   zoom: number
   rotation: number
@@ -35,6 +36,7 @@ interface HeicPreviewProps {
 
 export function HeicPreview({
   blob,
+  standIn,
   filename,
   zoom,
   rotation,
@@ -86,10 +88,15 @@ export function HeicPreview({
     }
   }, [blob])
 
-  if (convertedBlob) {
+  if (failed) {
+    return <UnsupportedPreview blob={blob} filename={filename} />
+  }
+
+  if (convertedBlob || standIn) {
     return (
       <ImagePreview
         blob={convertedBlob}
+        standIn={standIn}
         filename={filename}
         zoom={zoom}
         rotation={rotation}
@@ -101,10 +108,6 @@ export function HeicPreview({
         hasNext={hasNext}
       />
     )
-  }
-
-  if (failed) {
-    return <UnsupportedPreview blob={blob} filename={filename} />
   }
 
   return (

@@ -1,5 +1,5 @@
 // The drive's file-list view wired to the drive data and actions.
-import type { ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { FileList } from '../../components/file-list'
 import { UploadZone } from '../../components/upload-zone'
@@ -50,7 +50,19 @@ export interface DriveFileListProps {
   onRetryUpload: ComponentProps<typeof UploadCards>['onRetry']
   unlocked: boolean
   hasCryptoError: boolean
-  syncedAgo: number
+  /** When the open folder was last listed (epoch milliseconds). */
+  syncedAt: number
+}
+
+/** Counts by itself, so the page and its list are not drawn again every second. */
+function SyncedAgo({ at }: { at: number }) {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    setNow(Date.now())
+    const interval = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(interval)
+  }, [at])
+  return <>Synced {Math.max(0, Math.floor((now - at) / 1000))}s ago</>
 }
 
 export function DriveFileList(props: DriveFileListProps) {
@@ -90,7 +102,7 @@ export function DriveFileList(props: DriveFileListProps) {
     onRetryUpload,
     unlocked,
     hasCryptoError,
-    syncedAgo,
+    syncedAt,
   } = props
   return (
     <>
@@ -193,7 +205,7 @@ export function DriveFileList(props: DriveFileListProps) {
           <EncryptionStatus unlocked={unlocked} error={hasCryptoError} />
           <span className="ml-auto flex items-center gap-1.5">
             <Icon name="cloud" size={12} />
-            Synced {syncedAgo}s ago
+            <SyncedAgo at={syncedAt} />
           </span>
         </div>
     </>

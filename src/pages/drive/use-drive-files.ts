@@ -1,5 +1,5 @@
 // The drive's file state: listing, selection, sorting, and refresh.
-import {useCallback, useEffect, useRef, useState} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 
 import {listAllFiles, getFile, listMyShares, getFolderMembers, type DriveFile, type MyShare, type SyncNode} from '../../lib/api'
 import {applyKnownLargeThumbFlags, recordLargeThumbFlags} from '../../lib/sync-thumb-flags'
@@ -21,7 +21,7 @@ type DriveFilesParams = {
   setLoading: (loading: boolean) => void
   setLoadError: (error: string | null) => void
   setDriveOffline: (offline: boolean) => void
-  setSyncedAgo: (seconds: number) => void
+  setSyncedAt: (at: number) => void
   setExternalDecryptedNames: (update: (prev: Record<string, string | null>) => Record<string, string | null>) => void
   externalDecryptedNamesRef: React.MutableRefObject<Record<string, string | null>>
   userId: string | null
@@ -37,7 +37,7 @@ type DriveFilesParams = {
  */
 export function useDriveFiles({
   isUnlocked, sync, pathname, currentParentId, files, setFiles, setLoading,
-  setLoadError, setDriveOffline, setSyncedAgo, setExternalDecryptedNames,
+  setLoadError, setDriveOffline, setSyncedAt, setExternalDecryptedNames,
   externalDecryptedNamesRef, userId, myShares, setMyShares, setFolderViewerCounts,
 }: DriveFilesParams) {
 // Ref-tracked sync.ready so fetchFiles/refreshFromSync can read the current
@@ -100,6 +100,9 @@ const poolLocationsRef = useRef(new Map<string, unknown>())
 // without a reload; a row the API never described is looked up, bounded
 // (see lib/row-attribution.ts).
 const rowAttributionRef = useRef(new Map<string, RowAttribution>())
+// The same for the number of shares: only GET /files carries it, and the Shared
+// column must not empty when a row is derived from the tree again.
+const shareCountsRef = useRef(new Map<string, number>())
 const listingInFlightRef = useRef(false)
 const [attributionRefresher] = useState(() => createAttributionRefresher({
   known: rowAttributionRef.current,
@@ -135,9 +138,18 @@ const syncNodeToDriveFile = useCallback((n: SyncNode): DriveFile => {
     version_number: n.version_number,
     created_at: n.created_at,
     updated_at: n.updated_at,
+    ...(shareCountsRef.current.has(n.id) ? { share_count: shareCountsRef.current.get(n.id) } : {}),
     ...(location === undefined ? {} : { storage_location: location }),
   }, rowAttributionRef.current)
 }, [])
+
+/** The rows of a folder as the tree knows them in this render; null when it knows nothing of it yet. */
+function rowsFromTree(parentId: string | undefined): DriveFile[] | null {
+  if (!isUnlocked || !sync.ready || pathname === '/trash') return null
+  const nodes = sync.children(parentId ?? null).filter((n) => !n.is_trashed)
+  if (nodes.length === 0 && !sync.treeComplete) return null
+  return withKnownLargeThumbs(nodes.map(syncNodeToDriveFile))
+}
 
 // refreshFromSync — reads sync.children() without an API call.
 // Used by the treeVersion effect so SSE-pushed updates don't hit the server
@@ -177,10 +189,13 @@ const refreshFromSync = useCallback(() => {
     return
   }
   emptyConfirmTimer.cancel()
+  // What the tree knows shows now; the listing behind it does not hold it back.
+  if (nodes.length > 0 || coverageComplete) setLoading(false)
   if (!decision.apply) return
 
   setFiles(nodes)
   setDriveOffline(false)
+  setLoadError(null)
   if (!trashed && coverageComplete && nodes.length > 0) {
     // Persist current decryptedNames map alongside so a cold offline reload
     // can display names without re-running the crypto bootstrap. Only a
@@ -194,11 +209,11 @@ const refreshFromSync = useCallback(() => {
 // eslint-disable-next-line react-hooks/exhaustive-deps
 }, [currentParentId, pathname, isUnlocked, syncNodeToDriveFile, withKnownLargeThumbs, setDriveOffline])
 
-// fetchFiles — triggered on folder navigation (currentParentId change).
-// When the sync engine is ready and the view is not trash, show the
-// sync snapshot immediately (no spinner) then fall through to a background
-// API call so the list is always fresh after back-navigation. This prevents
-// stale data when SSE may have missed events for the revisited folder.
+// fetchFiles — triggered on folder navigation (currentParentId change). The
+// rows the tree knows are on screen by then (drive.tsx puts them there with the
+// folder, refreshFromSync when the tree changes); this call refreshes them from
+// the API, so the list is right even when the stream missed an event. It never
+// puts tree rows back over newer API rows.
 const fetchFiles = useCallback(async () => {
   if (!isUnlocked) return
   const cacheScope = getOfflineCacheScope()
@@ -210,29 +225,15 @@ const fetchFiles = useCallback(async () => {
   if (!onScreen()) return
   const trashed = pathname === '/trash'
 
-  if (syncReadyRef.current && !trashed) {
-    // Show sync snapshot immediately — drop the spinner right away.
-    const syncNodes = sync
-      .children(currentParentId ?? null)
-      .filter((n) => !n.is_trashed)
-      .map(syncNodeToDriveFile)
-    const nodes = withKnownLargeThumbs(syncNodes)
-    setFiles(nodes)
-    setDriveOffline(false)
-    setLoading(false)
-    if (syncTreeCompleteRef.current && nodes.length > 0) {
-      // Never cache a list derived from an incomplete tree (task 1700).
-      void cacheFileList(currentParentId ?? null, nodes)
-    }
-    // Fall through to the API refresh — do NOT return here.
-  } else {
-    setLoading(true)
-  }
+  // Only a folder without a row on screen shows that it is loading.
+  const emptyForSure = syncReadyRef.current && syncTreeCompleteRef.current && !trashed
+  if (filesRef.current.length === 0 && !emptyForSure) setLoading(true)
 
   listingInFlightRef.current = true
   try {
     const data = withKnownLargeThumbs(await listAllFiles(currentParentId ?? undefined, { trashed }))
     learnAttribution(rowAttributionRef.current, data)
+    for (const row of data) if (row.share_count !== undefined) shareCountsRef.current.set(row.id, row.share_count)
     if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
     if (syncReadyRef.current) {
       learnPoolLocations(poolLocationsRef.current, sync.children(currentParentId ?? null), data)
@@ -257,7 +258,7 @@ const fetchFiles = useCallback(async () => {
         void cacheFileList(currentParentId ?? null, data, names)
       }
     }
-    setSyncedAgo(0)
+    setSyncedAt(Date.now())
   } catch (err) {
     if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
     console.error('[Drive] Failed to load files:', err)
@@ -272,6 +273,12 @@ const fetchFiles = useCallback(async () => {
       apiStatus === 0 ||
       apiStatus === undefined ||
       (typeof apiStatus === 'number' && apiStatus >= 500)
+    // The rows the tree gave stay: only the refresh behind them did not come.
+    if (isNetworkOrServerError && filesRef.current.length > 0) {
+      setDriveOffline(true)
+      setLoadError(null)
+      return
+    }
     const cached = isNetworkOrServerError
       ? await getCachedFileList(currentParentId ?? null)
       : null
@@ -316,6 +323,13 @@ useEffect(() => {
   fetchFiles()
 }, [fetchFiles])
 
+// A shared folder was made ready: its rows can now carry keys they had not.
+useEffect(() => {
+  const onSharedFoldersReady = () => { void fetchFilesRef.current() }
+  window.addEventListener('beebeeb:shared-folders-ready', onSharedFoldersReady)
+  return () => window.removeEventListener('beebeeb:shared-folders-ready', onSharedFoldersReady)
+}, [])
+
 // When sync becomes ready, show the live snapshot without an extra API call.
 // fetchFiles already ran the API call on mount; this just swaps in fresh
 // in-memory data once the sync engine has its first snapshot.
@@ -347,35 +361,27 @@ useEffect(() => {
 // For each shared folder visible in the current view, fetch how many
 // collaborators have access. We batch-resolve after `files` settles.
 // Throttled to avoid hammering the API on large directories.
+// Only the folders that the current user has shared (myShares gives us the
+// subset without needing to probe every folder row). A key of their ids: the
+// members are asked again when that set changes, not at every change of a row.
+const sharedFolderKey = useMemo(() => {
+  const shared = new Set(myShares.map((s) => s.file_id))
+  return files.filter((f) => f.is_folder && shared.has(f.id)).map((f) => f.id).sort().join(',')
+}, [files, myShares])
 useEffect(() => {
-  if (!isUnlocked || files.length === 0) {
+  if (!isUnlocked || !sharedFolderKey) {
     setFolderViewerCounts({})
     return
   }
   let cancelled = false
 
-  // Only look at folders that the current user has shared (myShares gives us
-  // the subset without needing to probe every folder row).
-  const sharedFolderIds = files
-    .filter((f) => f.is_folder)
-    .map((f) => f.id)
-    .filter((id) => myShares.some((s) => s.file_id === id))
-
-  if (sharedFolderIds.length === 0) {
-    setFolderViewerCounts({})
-    return
-  }
-
   async function resolveViewerCounts() {
     const counts: Record<string, { count: number; emails: string[] }> = {}
-    const currentUserId = userId
-
-    for (const folderId of sharedFolderIds) {
-      if (cancelled) return
+    await Promise.all(sharedFolderKey.split(',').map(async (folderId) => {
       try {
         const { members } = await getFolderMembers(folderId)
         // Exclude current user from the count
-        const others = members.filter((m) => m.user_id !== currentUserId)
+        const others = members.filter((m) => m.user_id !== userId)
         if (others.length > 0) {
           counts[folderId] = {
             count: others.length,
@@ -385,21 +391,18 @@ useEffect(() => {
       } catch {
         // Non-fatal — skip this folder
       }
-    }
-    if (!cancelled) {
-      setFolderViewerCounts(counts)
-    }
+    }))
+    if (!cancelled) setFolderViewerCounts(counts)
   }
 
   void resolveViewerCounts()
   return () => { cancelled = true }
-// Depend on files + myShares; re-run when files list or share list changes.
 // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [files, myShares, isUnlocked])
+}, [sharedFolderKey, myShares, isUnlocked])
 
   return {
     syncReadyRef, syncTreeCompleteRef, filesRef, currentParentIdRef, wsRefetchTimer,
-    withKnownLargeThumbs, syncNodeToDriveFile, refreshFromSync, fetchFiles,
+    withKnownLargeThumbs, syncNodeToDriveFile, rowsFromTree, refreshFromSync, fetchFiles,
     refreshFromSyncRef, fetchFilesRef, fetchMyShares,
   }
 }

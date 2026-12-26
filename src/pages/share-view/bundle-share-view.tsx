@@ -5,14 +5,16 @@ import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { fetchRemainingPages } from '../../lib/bundle-pages'
-import { getShare, downloadBundleItem, ApiError, type ShareView as ShareViewData, type ShareItem } from '../../lib/api'
+import { getShare, verifySharePassphrase, downloadBundleItem, ApiError, type ShareView as ShareViewData, type ShareItem } from '../../lib/api'
 import { unwrapBundleItemKey, initCrypto, readFileMetadata, type PinnedMetadata } from '../../lib/crypto'
-import { decryptEncryptedBytes, inferChunkCountFromEncryptedSize, UNVERIFIED_FILE_COPY } from '../../lib/encrypted-download'
+import { UNVERIFIED_FILE_COPY } from '../../lib/encrypted-download'
+import { readShareContent, saveBlob } from '../../lib/share-content'
 import { withNetworkRetry } from '../../lib/net-retry'
 import { formatBytes } from '../../lib/format'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 
 import { formatExpiry } from './share-meta'
-import { KEY_BYTES } from './share-key-outcome'
+import { KEY_BYTES, keyErrorMessage } from './share-key-outcome'
 import { UrlAnnotation, ZeroBanner } from './glassbox'
 // ─── Bundle share recipient view (task 0417) ────────────────────────────────────
 
@@ -80,13 +82,17 @@ export function BundleShareView({
   token,
   data,
   clientKey,
+  passphrase,
 }: {
   token: string
   data: ShareViewData
   clientKey: Uint8Array | null
+  /** What opened a share with a password: its files and next pages ask for it too. */
+  passphrase?: string
 }) {
   const [rows, setRows] = useState<BundleRow[]>([])
   const [decrypting, setDecrypting] = useState(true)
+  const [listFailed, setListFailed] = useState(false)
   const [nextCursor, setNextCursor] = useState<number | null>(data.next_cursor ?? null)
   const [loadingMore, setLoadingMore] = useState(false)
   // file_id currently downloading, or '__all__' for the Download-all action.
@@ -100,11 +106,22 @@ export function BundleShareView({
     let cancelled = false
     async function run() {
       setDecrypting(true)
+      setListFailed(false)
+      setDownloadError(null)
       if (!clientKey || !data.items) {
         if (!cancelled) { setRows([]); setDecrypting(false) }
         return
       }
-      await initCrypto()
+      try {
+        await initCrypto()
+      } catch {
+        if (!cancelled) {
+          setListFailed(true)
+          setDownloadError(keyErrorMessage('crypto-unavailable').body)
+          setDecrypting(false)
+        }
+        return
+      }
       const decoded = await Promise.all(data.items.map((it) => decryptBundleItem(clientKey, it)))
       if (!cancelled) {
         setRows(decoded.sort((a, b) => a.position - b.position))
@@ -116,12 +133,20 @@ export function BundleShareView({
     return () => { cancelled = true }
   }, [clientKey, data.items, data.next_cursor])
 
+  const fetchPage = useCallback(
+    (cursor: number) => withNetworkRetry(() =>
+      passphrase ? verifySharePassphrase(token, passphrase, { cursor }) : getShare(token, { cursor }),
+    ),
+    [token, passphrase],
+  )
+
   // Fetch + decrypt the next manifest page (keyset pagination by position).
   const loadMore = useCallback(async () => {
     if (nextCursor == null || !clientKey || loadingMore) return
     setLoadingMore(true)
+    setDownloadError(null)
     try {
-      const page = await getShare(token, { cursor: nextCursor })
+      const page = await fetchPage(nextCursor)
       await initCrypto()
       const more = await Promise.all((page.items ?? []).map((it) => decryptBundleItem(clientKey, it)))
       setRows((prev) => {
@@ -130,12 +155,13 @@ export function BundleShareView({
         return merged.sort((a, b) => a.position - b.position)
       })
       setNextCursor(page.next_cursor ?? null)
-    } catch {
-      /* leave the list as-is; the user can retry */
+    } catch (err) {
+      // The list stays as it is; the button is still there to try again.
+      setDownloadError(userFriendlyError(err))
     } finally {
       setLoadingMore(false)
     }
-  }, [nextCursor, clientKey, loadingMore, token])
+  }, [nextCursor, clientKey, loadingMore, fetchPage])
 
   /** Decrypt one bundle item's content and trigger a browser download. */
   const downloadRow = useCallback(async (row: BundleRow): Promise<boolean> => {
@@ -149,33 +175,25 @@ export function BundleShareView({
     }
     try {
       await initCrypto()
-      const { blob, chunkCount: hdrCount, chunkSize: hdrSize, originalSize: hdrOriginal } =
-        await withNetworkRetry(() => downloadBundleItem(token, row.file_id))
-      const encrypted = new Uint8Array(await blob.arrayBuffer())
-      const originalSize = hdrOriginal ?? row.size
-      const chunkCount = hdrCount
-        ?? row.chunk_count
-        ?? inferChunkCountFromEncryptedSize(encrypted.length, originalSize)
-      const plaintext = await decryptEncryptedBytes(
-        row.fileKey, { fileId: row.file_id, metadata: row.metadata }, encrypted, chunkCount, originalSize, hdrSize ?? undefined,
-      )
-      const url = URL.createObjectURL(new Blob([plaintext as BlobPart]))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = row.name ?? 'download'
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      const download = await withNetworkRetry(() => downloadBundleItem(token, row.file_id, passphrase))
+      const file = await readShareContent({
+        download,
+        fileKey: row.fileKey,
+        content: { fileId: row.file_id, metadata: row.metadata },
+        mimeType: 'application/octet-stream',
+        size: row.size,
+        chunkCount: row.chunk_count,
+      })
+      saveBlob(file, row.name ?? 'download')
       return true
     } catch (err) {
       if (import.meta.env.DEV) console.error('[share-view] bundle item download failed:', err)
-      setDownloadError(err instanceof ApiError && err.message
+      setDownloadError(err instanceof ApiError && err.status !== 0 && err.message
         ? err.message
         : `Couldn’t download “${row.name ?? 'this file'}”. Try again.`)
       return false
     }
-  }, [token])
+  }, [token, passphrase])
 
   const handleDownloadOne = useCallback(async (row: BundleRow) => {
     setDownloadError(null)
@@ -191,7 +209,11 @@ export function BundleShareView({
       // item sequentially (browsers throttle parallel programmatic downloads).
       let all = rows
       if (nextCursor != null && clientKey) {
-        const rest = await fetchRemainingPages(nextCursor, (cursor) => getShare(token, { cursor }))
+        const rest = await fetchRemainingPages(nextCursor, fetchPage)
+        if (rest.next != null) {
+          setDownloadError('Couldn’t load every file in this share. Check your connection and try again.')
+          return
+        }
         await initCrypto()
         const more = await Promise.all(rest.items.map((it) => decryptBundleItem(clientKey, it)))
         const seen = new Set(rows.map((r) => r.file_id))
@@ -204,10 +226,12 @@ export function BundleShareView({
         // eslint-disable-next-line no-await-in-loop
         await downloadRow(row)
       }
+    } catch (err) {
+      setDownloadError(userFriendlyError(err))
     } finally {
       setDownloadingId(null)
     }
-  }, [rows, nextCursor, clientKey, token, downloadRow])
+  }, [rows, nextCursor, clientKey, fetchPage, downloadRow])
 
   const anyDownloading = downloadingId !== null
   const downloadableCount = rows.filter((r) => r.fileKey).length
@@ -273,7 +297,7 @@ export function BundleShareView({
                     </svg>
                     Decrypting file list…
                   </div>
-                ) : rows.length === 0 ? (
+                ) : listFailed ? null : rows.length === 0 ? (
                   <p className="text-[12px] text-ink-3 py-4 text-center">
                     This share has no available files. They may have been moved or deleted.
                   </p>

@@ -163,10 +163,11 @@ export function ReportDialog({ open, onClose, shareToken }: ReportDialogProps) {
               </div>
 
               {/* Reason textarea */}
-              <label className="block text-xs font-medium text-ink-2 mb-1.5">
+              <label htmlFor="report-details" className="block text-xs font-medium text-ink-2 mb-1.5">
                 Details
               </label>
               <textarea
+                id="report-details"
                 ref={textareaRef}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}

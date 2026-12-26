@@ -39,7 +39,7 @@ import {
   signOutLocally,
 } from './account-inactive'
 import { registerDeviceRevokedHandler } from './device-revoked'
-import { clearSupportView, isSupportSession, noteSupportSession } from './impersonation-context'
+import { clearSupportView, endSupportSession, isSupportSession, noteSupportSession } from './impersonation-context'
 import { clearHeldCoupon } from './coupon'
 import { clearAllDismissed } from './onboarding/notice-dismissal'
 import { resetRegionStore } from './use-region-choices'
@@ -49,7 +49,8 @@ import { resetRegionStore } from './use-region-choices'
 const AUTH_CHANNEL_NAME = 'beebeeb-auth'
 
 type AuthBroadcastMessage =
-  | { type: 'logout' }
+  /** `support`: the login that ended is a support view, so the keys and the vault here stay. */
+  | { type: 'logout'; support?: boolean }
   /** Task 1948 (1c): this tab's login of account `userId` turned out to belong to
    *  an account that is no longer active. A tab whose CURRENT login is that same
    *  account signs it out locally too, WITHOUT the server logout a plain 'logout'
@@ -71,6 +72,36 @@ export function registerLogoutCallback(cb: () => void | Promise<void>): void {
   onLogoutCallback = cb
 }
 
+/** Clears this browser at a sign-out. After a support view the keys and the vault here are the colleague's own: only the view's markers go. */
+function clearThisBrowser(support = isSupportSession()): void | Promise<void> {
+  return support ? clearSupportView() : onLogoutCallback?.()
+}
+
+/** Whether the account this tab shows is a support view. Null until this tab knows an account. */
+let tabShowsSupportView: boolean | null = null
+
+/**
+ * Whether signing out here leaves a support view. The mark is shared by every tab and stays after a view was closed, so
+ * a tab that shows the colleague's own account goes by that: its sign-out clears the keys and the vault, in every tab.
+ * A tab that does not know its account yet (a direct hit on /logout) asks the server; without an answer everything goes.
+ */
+async function signsOutOfSupportView(): Promise<boolean> {
+  if (!isSupportSession()) return false
+  if (tabShowsSupportView !== null) return tabShowsSupportView
+  return (await getMe().catch(() => null))?.is_impersonation === true
+}
+
+/** The support banner asks the server who is signed in once its marker goes, and can hear the view that is just ending. So the marker goes again after the server's sign-out. */
+function clearSupportViewAfterServer(): void {
+  if (isSupportSession()) clearSupportView()
+}
+
+/** Ends the session on the server; a support view has its own way (see endSupportSession). */
+async function endServerSession(): Promise<void> {
+  if (!isSupportSession()) return apiLogout()
+  return endSupportSession()
+}
+
 /** Callback registered by KeyProvider, fired on a same-origin 'login'
  *  broadcast from another tab (task 1531/1534 P0 continuation). */
 let onLoginBroadcastCallback: ((userId: string) => void) | null = null
@@ -83,7 +114,8 @@ interface AuthState {
   user: AuthUser | null
   loading: boolean
   login: (email: string, password: string) => Promise<LoginResult>
-  refreshUser: () => Promise<void>
+  /** `announce`: tell other tabs who is signed in, also when this page load knew it already. */
+  refreshUser: (opts?: { announce?: boolean }) => Promise<void>
   verify2fa: (partialToken: string, code: string) => Promise<LoginResult>
   logout: () => Promise<void>
 }
@@ -101,6 +133,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const before = getAuthStamp()
     setAuthIdentity(u?.user_id ?? null)
     if (u) noteSupportSession(u.is_impersonation === true)
+    if (u) tabShowsSupportView = u.is_impersonation === true
+    // The colleague's own account in a tab that was a support view: its banner and markers go.
+    if (u && !u.is_impersonation) clearSupportView()
     if (getAuthStamp().generation !== before.generation) resetDirectSession()
     setUserState(u)
     // Whichever way the account signed in (password, passkey, two-factor code), its address is kept here.
@@ -133,8 +168,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearAllDismissed()
         resetRegionStore()
       },
-      // A support view that ended: the keys and the vault in this browser are the colleague's own.
-      logoutCleanup: () => (isSupportSession() ? clearSupportView() : onLogoutCallback?.()),
+      logoutCleanup: () => clearThisBrowser(),
       clearUser: () => setUser(null),
     }),
     [setUser],
@@ -288,14 +322,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (event.data?.type !== 'logout') return
       // Local cleanup only — no re-broadcast. fullLogout (registered by
       // KeyProvider) zeroes the master key + clears the IndexedDB vault.
+      const { support } = event.data
       void (async () => {
         try {
-          await onLogoutCallback?.()
+          await clearThisBrowser(support)
         } finally {
           // Best-effort server-side logout in case the API token is still
           // present in this tab. We swallow errors — the local clear is
           // what matters for privacy and the redirect happens regardless.
-          try { await apiLogout() } catch { /* ignore */ }
+          try { await endServerSession() } catch { /* ignore */ }
+          clearSupportViewAfterServer()
           setUser(null)
           // Hard navigation forces a fresh app boot in the receiving tab,
           // guaranteeing no stale in-memory state survives the logout.
@@ -351,7 +387,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return result
   }, [broadcastLogin, setUser])
 
-  const refreshUser = useCallback(async () => {
+  const refreshUser = useCallback(async (opts?: { announce?: boolean }) => {
     const u = await getMe()
     // 1948: a signed-in user again (e.g. the account a signup just created): the
     // notice about the earlier, dead login has done its job.
@@ -359,21 +395,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const before = getAuthStamp().userId
     setUser(u)
     // The sign-in page and sign-up end here: other tabs hear that the shared cookie is another account's now.
-    if (before !== u.user_id) broadcastLogin(u.user_id)
+    if (opts?.announce || before !== u.user_id) broadcastLogin(u.user_id)
   }, [broadcastLogin, setUser])
 
   const logout = useCallback(async () => {
     bumpAuthGeneration(); resetDirectSession() // 1948: nothing issued before the sign-out may act after it
+    const support = await signsOutOfSupportView()
     // Notify other tabs first so they can clear their master key in parallel
     // with this tab's local cleanup. Receivers run the same local logout
     // path but do NOT re-broadcast (see the channel onMessage handler).
     try {
-      channelRef.current?.postMessage({ type: 'logout' } satisfies AuthBroadcastMessage)
+      channelRef.current?.postMessage({ type: 'logout', support } satisfies AuthBroadcastMessage)
     } catch { /* channel may already be closed during teardown */ }
     clearHeldCoupon() // a coupon held in this tab belongs to nobody once the account leaves (1814)
     clearAllDismissed() // 1822: so does a dismissed account notice
     resetRegionStore() // 1919: and the region list + preference (sign-out is a soft transition)
-    await onLogoutCallback?.()
+    await clearThisBrowser(support)
     // Best-effort server-side logout — the session may already be gone (e.g.
     // account deletion invalidates ALL of the user's sessions server-side
     // before this ever runs, task 1407) or the network may be down. Local
@@ -382,8 +419,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // guest-only route. Mirrors the identical best-effort handling already
     // used by the BroadcastChannel receiver above.
     try {
-      await apiLogout()
+      await endServerSession()
     } catch { /* ignore — local cleanup is what matters here */ }
+    clearSupportViewAfterServer()
     setUser(null)
   }, [setUser])
 

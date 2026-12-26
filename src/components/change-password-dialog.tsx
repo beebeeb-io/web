@@ -2,8 +2,9 @@
 import { useState, useCallback, useEffect } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
-import { BBInput } from '@beebeeb/shared'
+import { BBInput, clearLegacyBearer } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
+import { signInSwitchState } from '../lib/sign-in-switch'
 import {
   changePasswordOpaqueStart,
   changePasswordOpaqueFinish,
@@ -57,16 +58,22 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
   const [error, setError] = useState<string | null>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
 
-  // Reset on open
+  // Every opening starts empty, and what was typed goes with the dialog.
   useEffect(() => {
-    if (open) {
+    if (!open) return
+    setError(null)
+    setLoading(false)
+    return () => {
       setCurrentPw('')
       setNewPw('')
       setConfirmPw('')
-      setError(null)
-      setLoading(false)
     }
   }, [open])
+
+  // Not while the change runs: how it ended has to be seen.
+  const close = () => {
+    if (!loading) onClose()
+  }
 
   const strength = evaluateStrength(newPw)
   const mismatch = confirmPw.length > 0 && newPw !== confirmPw
@@ -141,6 +148,9 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
         toBase64(x25519Pub),
       )
 
+      // The new session is in the cookie. With sign-in at the account page the token is not kept beside it.
+      if (signInSwitchState() === 'on') clearLegacyBearer()
+
       // (e) CRITICAL — lockout prevention. Re-wrap the local IndexedDB vault
       //     under the NEW password. Without this the wrapped key on this device
       //     (and the relogin path) still expects the OLD password, locking the
@@ -194,7 +204,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center" onClick={close}>
       {/* Backdrop */}
       <div className="absolute inset-0 bg-ink/20" />
 
@@ -213,7 +223,7 @@ export function ChangePasswordDialog({ open, onClose, onSuccess }: ChangePasswor
             <Icon name="lock" size={14} className="text-ink" />
             <span className="text-sm font-semibold text-ink">Change password</span>
             <button
-              onClick={onClose}
+              onClick={close}
               aria-label="Close"
               className="ml-auto text-ink-3 hover:text-ink transition-colors"
             >

@@ -4,9 +4,9 @@
  * wasm-bindgen's async `init()`. One instance per test process, whatever the
  * file order or the machine's speed.
  *
- * LD-0079. `src/lib/share-links-wasm.ts`, `thumbnail-policy.ts`,
- * `archive-name.ts`, `format.ts` and `preview.ts` call `init()` when they are
- * imported (the module-slots preload already imports the first of them).
+ * LD-0079. `src/lib/page-wasm.ts` calls `init()` when it is imported, and the
+ * modules that need core on the page import it (the module-slots preload
+ * already imports one of them).
  * wasm-bindgen's `init()` checks for an instance only BEFORE it awaits the
  * fetch, so an `init()` still in flight when a test file's `initSync` runs makes
  * a second instance when it lands, and replaces the first one. A class object

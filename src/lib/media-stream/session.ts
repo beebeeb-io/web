@@ -167,6 +167,12 @@ export interface StreamSession {
    * `offset`. Never crosses a chunk boundary. Returns a fresh copy.
    */
   read(reqId: string, offset: number, max: number): Promise<Uint8Array>
+  /**
+   * The player let `reqId` go (a seek). A read of it that still waits rejects
+   * with an AbortError and its download counts as read-ahead from then on, so
+   * the next pull's window decides whether it goes on.
+   */
+  cancel?(reqId: string): void
   close(): Promise<void>
   onEvent(cb: (event: StreamEvent) => void): () => void
   /** Plaintext bytes currently retained in the cache (bounded by the §3 budget). */
@@ -243,6 +249,12 @@ function isAbortError(err: unknown): boolean {
 
 /** A read joins a superseded fetch at most this often before it gives up (without failing the session). */
 const MAX_SUPERSEDED_REREADS = 3
+
+/** A read that waits for its chunk: `stop` rejects it and lets go of the chunk. */
+interface WaitingRead {
+  index: number
+  stop(): void
+}
 
 /** One in-flight chunk open: its promise and the controller that can abort it. */
 interface PendingFetch {
@@ -332,6 +344,7 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
   const pendingFetches = new Map<number, PendingFetch>()
   const controllers = new Set<AbortController>()
   const prefetchControllers = new Map<number, AbortController>()
+  const waitingReads = new Map<string, Set<WaitingRead>>()
   const verified = new Set<number>()
 
   const emit = (event: StreamEvent): void => {
@@ -589,6 +602,7 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
     const entry: PendingFetch = { controller, promise: Promise.resolve(new Uint8Array(0)) }
     entry.promise = withSlot(() => openAndStore(index, controller.signal, entry)).finally(() => {
       controllers.delete(controller)
+      if (prefetchControllers.get(index) === controller) prefetchControllers.delete(index)
       dropPending(index, entry)
     })
     pendingFetches.set(index, entry)
@@ -623,8 +637,8 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
 
   let latestPull: { reqId: string; index: number; at: number } | null = null
 
-  function notePull(reqId: string, index: number): void {
-    latestPull = { reqId, index, at: clock.now() }
+  /** Abort every read-ahead outside the chunks that follow `index`. */
+  function dropOutsideWindow(index: number): void {
     const from = index + 1
     const to = Math.min(N - 1, index + bounds.readAhead)
     for (const [prefetchIndex, controller] of prefetchControllers) {
@@ -640,10 +654,29 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
         if (entry?.controller === controller) pendingFetches.delete(prefetchIndex)
       }
     }
-    for (let i = from; i <= to; i++) startPrefetch(i)
+  }
+
+  function notePull(reqId: string, index: number): void {
+    latestPull = { reqId, index, at: clock.now() }
+    dropOutsideWindow(index)
     // Read-ahead belongs to the most recent pull only. A later pull replaces
     // this window; an idle reqId loses its hint and re-reads by offset.
-    void latestPull
+    const to = Math.min(N - 1, index + bounds.readAhead)
+    for (let i = index + 1; i <= to; i++) startPrefetch(i)
+  }
+
+  function cancel(reqId: string): void {
+    const reads = waitingReads.get(reqId)
+    if (!reads) return
+    waitingReads.delete(reqId)
+    for (const { index, stop } of reads) {
+      stop()
+      const entry = pendingFetches.get(index)
+      if (!entry || entry.controller.signal.aborted || (refs.get(index) ?? 0) > 0) continue
+      prefetchControllers.set(index, entry.controller)
+      // The newer pull may have come first; the chunk it asked for stays.
+      if (latestPull && latestPull.index !== index) dropOutsideWindow(latestPull.index)
+    }
   }
 
   // ── Setup (§5.1-5.4) ───────────────────────────────────────────────────────
@@ -833,6 +866,28 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
     const loc = chunkForOffset(offset, chunkSize, N, totalSize)
     const length = Math.min(max, MAX_MESSAGE_BYTES, loc.available)
     acquire(loc.index)
+    let held = true
+    const letGo = (): void => {
+      if (!held) return
+      held = false
+      release(loc.index)
+    }
+    let stopped = false
+    let onStop!: (reason: unknown) => void
+    const stop = new Promise<never>((_resolve, reject) => {
+      onStop = reject
+    })
+    stop.catch(() => {})
+    const waiting: WaitingRead = {
+      index: loc.index,
+      stop: () => {
+        stopped = true
+        letGo()
+        onStop(new DOMException('read cancelled', 'AbortError'))
+      },
+    }
+    const reads = waitingReads.get(reqId) ?? new Set<WaitingRead>()
+    waitingReads.set(reqId, reads.add(waiting))
     try {
       for (let attempt = 1; ; attempt++) {
         // Start the requested chunk BEFORE read-ahead so a player pull never
@@ -840,13 +895,14 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
         const pending = ensureChunk(loc.index)
         if (attempt === 1) notePull(reqId, loc.index)
         try {
-          const chunk = await pending
+          const chunk = await Promise.race([pending, stop])
           if (terminal) throw terminal
           if (closed) throw closedError()
           return chunk.slice(loc.offsetInChunk, loc.offsetInChunk + length)
         } catch (err) {
           if (terminal) throw terminal
           if (closed) throw closedError()
+          if (stopped) throw err
           // A superseded read-ahead's abort is never a session failure: open
           // the chunk again. Only a real failure ends the session.
           if (isAbortError(err)) {
@@ -859,7 +915,9 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
         }
       }
     } finally {
-      release(loc.index)
+      letGo()
+      reads.delete(waiting)
+      if (!reads.size && waitingReads.get(reqId) === reads) waitingReads.delete(reqId)
     }
   }
 
@@ -901,6 +959,7 @@ export async function openStreamSession(opts: OpenStreamOptions): Promise<Stream
     chunkSize,
     verified,
     read,
+    cancel,
     close,
     onEvent(cb: (event: StreamEvent) => void): () => void {
       listeners.add(cb)

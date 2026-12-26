@@ -1,9 +1,11 @@
 // The drive's upload cards and open questions. They live above the page, so opening another page loses neither.
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'react'
+import { useToast } from '../../components/toast'
 import type { UploadItem } from '../../components/upload-progress'
 import { useLeaveWarning } from '../../hooks/use-leave-warning'
 import { useAuth } from '../../lib/auth-context'
+import { releaseAllFailed, UPLOAD_FAILED_KEY } from '../../lib/running-uploads'
 import { UploadQuotaLedger } from '../../lib/upload-quota'
 import type { DedupWarning } from './drive-banners'
 import type { PendingConflictUpload, PendingUpload } from './use-drive-uploads'
@@ -39,6 +41,7 @@ export function useDriveUploadsState(): DriveUploadsState {
 
 export function DriveUploadsProvider({ children }: { children: ReactNode }) {
   const userId = useAuth().user?.user_id
+  const { dismissToast, dismissNamed } = useToast()
   const [uploads, setUploads] = useState<UploadItem[]>([])
   const uploadAbortRef = useRef<Map<string, AbortController>>(new Map())
   const uploadFilesRef = useRef<Map<string, PendingUpload>>(new Map())
@@ -56,7 +59,10 @@ export function DriveUploadsProvider({ children }: { children: ReactNode }) {
     uploadAbortRef.current = new Map()
     uploadFilesRef.current = new Map()
     quotaLedgerRef.current = new UploadQuotaLedger()
-  }, [userId])
+    releaseAllFailed()
+    dismissToast(UPLOAD_FAILED_KEY)
+    dismissNamed()
+  }, [userId, dismissToast, dismissNamed])
 
   useLeaveWarning(
     uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')

@@ -68,6 +68,8 @@ export async function listAllFiles(
         trashed: options?.trashed,
         starred: options?.starred,
         recent: options?.recent,
+        // The largest page the server gives: a big folder takes as few trips as it can.
+        limit: 500,
         cursor,
       })
       return { items: page.files, nextCursor: page.next_cursor }
@@ -77,21 +79,34 @@ export async function listAllFiles(
   )
 }
 
+/** The new folder's own key for the people of the shared folder it is made in, sealed under that folder's key. */
+export interface FolderKeyWithCreate {
+  shared_folder_id: string
+  encrypted_file_key: string
+  /** `l7` exactly when the key is sealed in that format; absent for legacy. */
+  format?: 'l7'
+}
+
 /**
  * Create a folder under the id THIS client minted (`folderId`; its name is
  * sealed under the key derived from it). L13 (SF-0001): an answer naming any
  * other item throws `ServerChangedItemIdError` before a caller can publish a
  * wrap for it, move items into it, or navigate to it.
+ *
+ * With `folderKey` the folder and its key arrive in one call. Only an answer
+ * with `key_stored: true` says that the key is there.
  */
 export async function createFolder(
   nameEncrypted: string,
   parentId: string | undefined,
   folderId: string,
   sharedWrite = false,
-): Promise<DriveFile> {
-  const created = await request<DriveFile>('/api/v1/files/folder', {
+  folderKey?: FolderKeyWithCreate,
+): Promise<DriveFile & { key_stored?: boolean }> {
+  const folder = { name_encrypted: nameEncrypted, parent_id: parentId, folder_id: folderId }
+  const created = await request<DriveFile & { key_stored?: boolean }>('/api/v1/files/folder', {
     method: 'POST',
-    body: JSON.stringify({ name_encrypted: nameEncrypted, parent_id: parentId, folder_id: folderId }),
+    body: JSON.stringify(folderKey ? { ...folder, folder_key: folderKey } : folder),
     headers: uploadStepHeaders(false, sharedWrite),
   })
   assertEchoedItemId(folderId, created.id)
@@ -580,8 +595,8 @@ export async function uploadThumbnailLarge(fileId: string, blob: Blob): Promise<
   }
 }
 
-export async function getSnapshot(): Promise<SyncSnapshot> {
-  return request<SyncSnapshot>('/api/v1/sync/snapshot')
+export async function getSnapshot(signal?: AbortSignal): Promise<SyncSnapshot> {
+  return request<SyncSnapshot>('/api/v1/sync/snapshot', { signal })
 }
 
 export async function getSyncOps(since: number): Promise<SyncOp[]> {

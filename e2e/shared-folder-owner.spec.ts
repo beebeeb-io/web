@@ -26,6 +26,8 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
  */
 test.describe('2237b — owner creates, pauses and revokes folder links', () => {
   test.describe.configure({ retries: 0 })
+  // Signing up starts in a browser where nobody is signed in.
+  test.use({ storageState: { cookies: [], origins: [] } })
 
   test('the panel mints a /f link with #key=, and the guest page lists the folder', async ({ page, browser }) => {
     test.setTimeout(240_000)

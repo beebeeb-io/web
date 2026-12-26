@@ -2,6 +2,7 @@ import { describe, test, expect } from 'bun:test'
 import {
   createPendingSelectTimerRef,
   clearPendingSelectTimer,
+  endsAnotherDoubleClick,
   handleRowClick,
   handleRowDoubleClick,
   handleRowInteractionCapture,
@@ -287,5 +288,19 @@ describe('handleRowInteractionCapture() — nested-control clicks that never rea
     expect(ref.current).not.toBeNull()
     await wait(WAIT_MS)
     expect(calls).toEqual(['selectFile'])
+  })
+})
+
+describe('a double-click on a folder that opens at the first click', () => {
+  test('the second click does nothing on the row that is under the mouse by then', () => {
+    expect(endsAnotherDoubleClick('folder', 1)).toBe(false)
+    expect(endsAnotherDoubleClick('row-inside', 2)).toBe(true)
+    // The next click there is meant.
+    expect(endsAnotherDoubleClick('row-inside', 1)).toBe(false)
+  })
+
+  test('a double-click that stays on its row counts', () => {
+    expect(endsAnotherDoubleClick('file', 1)).toBe(false)
+    expect(endsAnotherDoubleClick('file', 2)).toBe(false)
   })
 })

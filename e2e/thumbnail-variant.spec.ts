@@ -16,7 +16,7 @@ import { writePng, uploadAndWait, openImagePreview, escapeRe } from './helpers/t
  */
 
 const LARGE_GET_RE = /\/api\/v1\/files\/[^/]+\/thumbnail\/large/
-const MEDIUM_GET_RE = /\/api\/v1\/files\/[^/]+\/thumbnail(\?|$)/
+const ORIGINAL_GET_RE = /\/api\/v1\/files\/[^/]+\/download/
 
 test.describe('Large-thumbnail gate (0685)', () => {
   let png: string
@@ -109,11 +109,11 @@ test.describe('Large-thumbnail gate (0685)', () => {
     })
 
     let largeGet = false
-    let mediumGet = false
+    let originalGet = false
     page.on('request', (req) => {
       if (req.method() !== 'GET') return
       if (LARGE_GET_RE.test(req.url())) largeGet = true
-      else if (MEDIUM_GET_RE.test(req.url())) mediumGet = true
+      else if (ORIGINAL_GET_RE.test(req.url())) originalGet = true
     })
 
     await page.goto('/')
@@ -123,6 +123,7 @@ test.describe('Large-thumbnail gate (0685)', () => {
     await page.waitForTimeout(1500)
 
     expect(largeGet, 'gate failed: /thumbnail/large requested for a medium-only file').toBe(false)
-    expect(mediumGet, 'medium fallback should be used').toBe(true)
+    // No request says so: the browser that made the medium picture keeps it.
+    expect(originalGet, 'the medium picture should be used, not the original').toBe(false)
   })
 })

@@ -1,5 +1,5 @@
 // Display preferences (font size, sidebar density) and their provider.
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 export type FontSize = 'compact' | 'default' | 'comfortable'
@@ -73,8 +73,8 @@ const DisplayContext = createContext<DisplayContextValue>({
 export function DisplayProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<DisplayPreferences>(getStored)
 
-  // Apply CSS variables on mount and changes
-  useEffect(() => {
+  // Apply CSS variables on mount and changes, before the browser paints
+  useLayoutEffect(() => {
     applyDisplayVars(prefs)
   }, [prefs])
 
@@ -103,11 +103,12 @@ export function DisplayProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  return (
-    <DisplayContext.Provider value={{ ...prefs, setFontSize, setSidebarDensity }}>
-      {children}
-    </DisplayContext.Provider>
+  const value = useMemo(
+    () => ({ ...prefs, setFontSize, setSidebarDensity }),
+    [prefs, setFontSize, setSidebarDensity],
   )
+
+  return <DisplayContext.Provider value={value}>{children}</DisplayContext.Provider>
 }
 
 export function useDisplay() {

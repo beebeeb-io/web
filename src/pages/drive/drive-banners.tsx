@@ -1,4 +1,4 @@
-// The drive's notice banners: dedup warning and folder suggestion.
+// The drive's notice banners: uploads, storage, shares and folder suggestion.
 import { BBButton, Icon } from '@beebeeb/shared'
 import type { StorageUsage, Subscription } from '../../lib/api'
 import { StorageFullBanner } from '../../components/upgrade-nudge-modal'
@@ -37,6 +37,10 @@ export interface DriveBannersProps {
   pendingSharesDismissed: boolean
   onDismissPendingShares: () => void
   onViewPendingShares: () => void
+  /** Items in the open folder that the people it is shared with can't open yet. */
+  closedForOthersCount: number
+  onShareClosed: () => void
+  onDismissClosed: () => void
   folderSuggestion: FolderSuggestion | null
   suggestionCreating: boolean
   isRoot: boolean
@@ -62,6 +66,9 @@ export function DriveBanners({
   pendingSharesDismissed,
   onDismissPendingShares,
   onViewPendingShares,
+  closedForOthersCount,
+  onShareClosed,
+  onDismissClosed,
   folderSuggestion,
   suggestionCreating,
   isRoot,
@@ -236,6 +243,30 @@ export function DriveBanners({
                 </button>
               </div>
             )}
+          </div>
+        )}
+
+        {/* What the others can't open yet; nothing is shared before the owner confirms it in the Share window */}
+        {closedForOthersCount > 0 && (
+          <div className="px-5 py-2.5 border-b border-amber/30 border-l-4 border-l-amber bg-amber-bg flex items-center gap-3 text-sm">
+            <Icon name="lock" size={14} className="text-amber-deep shrink-0" />
+            <span className="text-ink">
+              {closedForOthersCount} item{closedForOthersCount !== 1 ? 's' : ''} in this folder can't be opened by the others yet.
+            </span>
+            <BBButton
+              size="sm"
+              variant="amber"
+              className="ml-auto gap-1.5"
+              onClick={onShareClosed}
+            >
+              Share
+            </BBButton>
+            <button
+              onClick={onDismissClosed} aria-label="Not now" type="button"
+              className="p-1 text-ink-3 hover:text-ink transition-colors cursor-pointer"
+            >
+              <Icon name="x" size={14} />
+            </button>
           </div>
         )}
 

@@ -5,6 +5,7 @@ import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
+import { maySignOut } from '../hooks/use-leave-warning'
 import {
   listPasskeys,
   startPasskeyLogin,
@@ -212,10 +213,11 @@ export function VaultUnlock() {
       <form onSubmit={handleSubmit}>
         {!noPassword && (
           <div className="mb-3.5">
-            <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
+            <label htmlFor="vault-unlock-password" className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
             <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
               <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
               <input
+                id="vault-unlock-password"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Your password"
                 value={password}
@@ -228,7 +230,7 @@ export function VaultUnlock() {
                 type="button"
                 className="text-ink-3 hover:text-ink-2 transition-colors"
                 onClick={() => setShowPassword(!showPassword)}
-                tabIndex={-1}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
               >
                 <Icon name={showPassword ? 'eye-off' : 'eye'} size={16} />
               </button>
@@ -277,7 +279,7 @@ export function VaultUnlock() {
 
         <button
           type="button"
-          onClick={logout}
+          onClick={() => { if (maySignOut()) logout() }}
           className="w-full mt-3 text-xs text-ink-3 hover:text-ink-2 transition-colors"
         >
           {noPassword ? 'Sign out' : 'Sign out and use a different account'}

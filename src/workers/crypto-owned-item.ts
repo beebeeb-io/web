@@ -28,7 +28,16 @@ export interface OwnedItemWorkerOps {
   ): Promise<{ key: Uint8Array; convention: string }>
   mintItemId(masterKey: Uint8Array, foreign: boolean): Promise<{ idText: string; tag: Uint8Array }>
   resumeItemId(masterKey: Uint8Array, itemId: string, tag: Uint8Array): Promise<{ idText: string; tag: Uint8Array }>
-  isForeignItemId(itemId: string): Promise<boolean>
+  /** The id class of each of these ids, in their order; null for a text that is not a canonical id. */
+  areForeignItemIds(itemIds: string[]): Promise<Array<boolean | null>>
+  /**
+   * The names of many rows of the account itself (`kind`: 1 file, 2 folder). Left out: a row that is not
+   * the account's own by its id, one core reads under a repair key, and one it cannot read.
+   */
+  readOwnNames(
+    masterKey: Uint8Array,
+    rows: Array<{ id: string; kind: number; nameEncrypted: string }>,
+  ): Promise<Array<{ id: string; name: string; mimeType: string | null; takenMs: number | null }>>
   resolveOwnedItem(args: {
     masterKey: Uint8Array
     itemId: string
@@ -63,7 +72,10 @@ export interface OwnedItemWorkerOps {
     newName: string,
     mime?: string,
   ): Promise<string>
-  /** Replace / restore: seal the new version id under the given counter. `versionId` is 24 hex chars. */
+  /**
+   * Replace / restore: seal the new version id under the given counter. `versionId` is 24 hex chars.
+   * `takenMs` is the day of the new content: the name takes it only when the file has no day of its own.
+   */
   sealVersionName(
     itemId: string,
     currentNameEncrypted: string,
@@ -71,7 +83,14 @@ export interface OwnedItemWorkerOps {
     mime: string | undefined,
     versionId: string,
     versionCounter: number,
+    takenMs?: number | null,
   ): Promise<string>
+  /** Put the day a photo or video was taken into a sealed name that has none; any other name comes back as it was. */
+  addNameDay(fileKey: Uint8Array, nameEncrypted: string, takenMs: number): Promise<string>
+  /** The day in the first 262,144 bytes of a photo, else in its name. `moov`: a video, ask `takenDayFromMoov`. */
+  takenDayFromHead(head: Uint8Array, name: string, nowMs: number): Promise<WasmTypes.TakenDayFound | undefined>
+  /** The day in the `moov` box of a video, given from the box's own header on. */
+  takenDayFromMoov(moov: Uint8Array, nowMs: number): Promise<WasmTypes.TakenDayFound | undefined>
   readVersionCommitment(
     itemId: string,
     nameEncrypted: string,
@@ -140,6 +159,8 @@ export interface OwnedItemWorkerOps {
     filename: string,
     mimeType: string | null,
     version?: { versionId: string; versionCounter: number } | null,
+    /** The row's day (`renameTarget.takenMs`); without it the new name has none. */
+    takenMs?: number | null,
   ): Promise<string>
   /** L12: mint a guest (F-class) item id from core. */
   mintGuestItemId(): Promise<string>
@@ -190,6 +211,16 @@ function hexToBytes(hex: string): Uint8Array {
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+/** `sealed` with this day in it. As it was when there is none, it has one, or it can't be added: a day never stops a write. */
+function withDay(wasm: Wasm, key: Uint8Array, sealed: string, takenMs: number | null | undefined): string {
+  if (takenMs === null || takenMs === undefined) return sealed
+  try {
+    return wasm.addNameDay(key, sealed, takenMs)
+  } catch {
+    return sealed
+  }
 }
 
 function freeHeld(held: HeldTarget): void {
@@ -307,8 +338,38 @@ export function ownedItemWorkerOps(
       return { idText: resumed.idText, tag: Uint8Array.from(resumed.tag) }
     },
 
-    async isForeignItemId(itemId) {
-      return (await ensureWasm()).isForeignItemId(itemId)
+    async areForeignItemIds(itemIds) {
+      const wasm = await ensureWasm()
+      return itemIds.map((itemId) => {
+        try {
+          return wasm.isForeignItemId(itemId)
+        } catch {
+          return null
+        }
+      })
+    },
+
+    async readOwnNames(masterKey, rows) {
+      const wasm = await ensureWasm()
+      const ops = createContentOps(wasm)
+      const read: Array<{ id: string; name: string; mimeType: string | null; takenMs: number | null }> = []
+      for (const { id, kind, nameEncrypted } of rows) {
+        try {
+          if (wasm.isForeignItemId(id)) continue
+          const { resolved, target } = await resolveCore({ masterKey, itemId: id, kind, nameEncrypted }, false)
+          target?.free()
+          try {
+            if (resolved.origin !== 'derived') continue
+            const meta = ops.readNameMetadata(resolved.key, nameEncrypted)
+            read.push({ id, name: meta.name.trim() || meta.name, mimeType: meta.mimeType ?? null, takenMs: meta.takenMs ?? null })
+          } finally {
+            resolved.key.fill(0)
+          }
+        } catch {
+          // The caller asks for this row by itself and learns why.
+        }
+      }
+      return read
     },
 
     async resolveOwnedItem(args) {
@@ -386,11 +447,25 @@ export function ownedItemWorkerOps(
       return wasm.encryptNameCarryingVersion(fileKey, newName, mime ?? null, currentNameEncrypted)
     },
 
-    async sealVersionName(itemId, currentNameEncrypted, newName, mime, versionId, versionCounter) {
+    async sealVersionName(itemId, currentNameEncrypted, newName, mime, versionId, versionCounter, takenMs) {
       const wasm = await ensureWasm()
       const held = heldFor(itemId, currentNameEncrypted)
       openCurrent(wasm, held.key, currentNameEncrypted)
-      return wasm.encryptNameForTargetVersion(held.target, newName, mime ?? null, hexToBytes(versionId), versionCounter)
+      const sealed = wasm.encryptNameForTargetVersion(held.target, newName, mime ?? null, hexToBytes(versionId), versionCounter)
+      // Core carries the file's own day along; a file without one takes the day of this content.
+      return withDay(wasm, held.key, sealed, takenMs)
+    },
+
+    async addNameDay(fileKey, nameEncrypted, takenMs) {
+      return withDay(await ensureWasm(), fileKey, nameEncrypted, takenMs)
+    },
+
+    async takenDayFromHead(head, name, nowMs) {
+      return (await ensureWasm()).takenDayFromHead(head, name, nowMs)
+    },
+
+    async takenDayFromMoov(moov, nowMs) {
+      return (await ensureWasm()).takenDayFromMoov(moov, nowMs)
     },
 
     async readVersionCommitment(itemId, nameEncrypted) {
@@ -473,7 +548,7 @@ export function ownedItemWorkerOps(
       }
     },
 
-    async sealRequestRename(masterKey, itemId, pin, filename, mimeType, version) {
+    async sealRequestRename(masterKey, itemId, pin, filename, mimeType, version, takenMs) {
       const wasm = await ensureWasm()
       if (version) {
         return wasm.sealRequestRenameWithVersion(
@@ -484,9 +559,10 @@ export function ownedItemWorkerOps(
           version.versionCounter,
           filename,
           mimeType,
+          takenMs ?? null,
         )
       }
-      return sealRequestRenameWith(wasm, { masterKey, itemId, pin, filename, mimeType })
+      return sealRequestRenameWith(wasm, { masterKey, itemId, pin, filename, mimeType, takenMs })
     },
 
     async mintGuestItemId() {

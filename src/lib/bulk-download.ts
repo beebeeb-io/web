@@ -1,34 +1,52 @@
 /**
  * Client-side bulk download: decrypts multiple files and packages them as a
- * ZIP archive using fflate's STREAMING `Zip` class.
+ * ZIP archive that is written while they arrive (`download/zip-archive.ts`).
  *
  * Memory behaviour:
- *   - Files are decrypted one at a time. After each file is pushed into the
- *     archive, the decrypted reference is dropped so the GC can reclaim it.
+ *   - Files go into the archive one at a time, a piece at a time. A few small
+ *     ones are fetched ahead (`AHEAD_BYTES` at most), so a folder of many small
+ *     files does not wait for the server at each of them. After each file is
+ *     pushed into the archive, the decrypted reference is dropped so the GC
+ *     can reclaim it.
  *   - The growing ZIP output is streamed to disk via the service worker
  *     download proxy (see `public/sw.js`, task 0462). Each archive chunk
- *     emitted by fflate is enqueued into the SW's response stream and the
+ *     is enqueued into the SW's response stream and the
  *     reference dropped — no full archive is held in memory.
  *   - Fallback path (no service worker, Safari without transferable streams,
- *     or registration failure): buffer chunks into a Blob and trigger a
- *     normal anchor download. This preserves correctness at the cost of
- *     peak memory (still strictly better than the previous `zipSync`
- *     implementation, which also held every decrypted file simultaneously).
+ *     or registration failure): gather the chunks in Blobs, which the browser
+ *     can keep outside the page's memory, and trigger a normal anchor download.
  *
  * Folder selections are expanded recursively, preserving directory structure.
  */
 
-import { Zip, ZipPassThrough, ZipDeflate, strToU8 } from 'fflate'
-import { decryptToBlob } from './encrypted-download'
-import { listAllFiles, type DriveFile } from './api'
+import { ZipPassThrough, ZipDeflate, strToU8 } from 'fflate'
+import { decryptToBlob, saveBlobAs } from './encrypted-download'
+import { ApiError, listAllFiles, type DriveFile } from './api'
 import { decryptFileMetadata } from './crypto'
 import { awaitController } from './download/streaming-to-disk'
+import { ZipArchive } from './download/zip-archive'
 import { ensureArchiveNameWasm, safeArchiveName } from './archive-name'
 import { contentKeyBytes, type ContentKey } from './request-row'
+import { WorkQueue } from './work-queue'
+import { mayPass, withNetworkRetry } from './net-retry'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
 export const ZIP_SIZE_WARNING_BYTES = 1_073_741_824 // 1 GiB
+
+/** Folders of one archive are listed this many at a time. */
+const LISTS_AT_ONCE = 6
+/** At most this many files are fetched before their turn, together no larger than `AHEAD_BYTES`. */
+const FILES_AHEAD = 4
+const AHEAD_BYTES = 32 * 1024 * 1024
+/** A file goes into the archive in pieces of this size, so the page stays free in between. */
+const PIECE_BYTES = 1024 * 1024
+/** What may wait for the disk before the archive pauses. */
+const DISK_QUEUE_BYTES = 4 * 1024 * 1024
+/** In memory, finished pieces are folded into a Blob at this size. */
+const FOLD_BYTES = 32 * 1024 * 1024
+/** Progress is told this often; the last step always. */
+const PROGRESS_MS = 100
 
 /**
  * Filename extensions whose content is already compressed. We skip DEFLATE
@@ -81,7 +99,8 @@ export interface QueueEntry {
 
 /**
  * Recursively expand any folders in `items`, returning a flat list of
- * non-folder files with their zip-path prefixes.
+ * non-folder files with their zip-path prefixes, in the order of the tree.
+ * Several folders are read at the same time.
  *
  * Folder names are decrypted on the fly using the per-file key. If
  * decryption fails (key unavailable, encoding error), a fallback name
@@ -92,18 +111,13 @@ async function expandToFiles(
   ports: BulkDownloadPorts,
   prefix = '',
   onListError?: (prefix: string, err: unknown) => void,
+  lists = new WorkQueue(LISTS_AT_ONCE),
 ): Promise<QueueEntry[]> {
   // Names are rewritten by core's path-safety rule, which needs the module in
   // memory before the first folder name is turned into a path.
   await ensureArchiveNameWasm()
-  const queue: QueueEntry[] = []
 
-  for (const item of items) {
-    if (!item.is_folder) {
-      queue.push({ file: item, prefix })
-      continue
-    }
-
+  const readFolder = async (item: DriveFile): Promise<{ childPrefix: string; children: DriveFile[] }> => {
     // Decrypt folder name for the path (folders never use the request-key path,
     // but ports.getFileKey handles that branch transparently).
     let folderName = `folder-${item.id.slice(0, 8)}`
@@ -120,18 +134,27 @@ async function expandToFiles(
     const safeName = safeArchiveName(folderName, `folder-${item.id.slice(0, 8)}`)
     const childPrefix = `${prefix}${safeName}/`
 
-    let children: DriveFile[] = []
     try {
-      children = await ports.listChildren(item.id)
+      return { childPrefix, children: await ports.listChildren(item.id) }
     } catch (err) {
       // A folder we cannot list contributes no entries. The caller decides
       // how the gap is reported; it must never pass as a complete archive.
       onListError?.(childPrefix, err)
+      return { childPrefix, children: [] }
     }
-    const nested = await expandToFiles(children, ports, childPrefix, onListError)
-    queue.push(...nested)
   }
 
+  const nested = await Promise.all(items.filter((item) => item.is_folder).map(async (item) => {
+    const { childPrefix, children } = await lists.run(() => readFolder(item))
+    return expandToFiles(children, ports, childPrefix, onListError, lists)
+  }))
+
+  const queue: QueueEntry[] = []
+  let folder = 0
+  for (const item of items) {
+    if (item.is_folder) for (const entry of nested[folder++]) queue.push(entry)
+    else queue.push({ file: item, prefix })
+  }
   return queue
 }
 
@@ -220,9 +243,21 @@ async function createSwSink(
   // Build the ReadableStream that the SW will consume. We retain the
   // controller so `write` / `close` / `abort` can drive it from the page.
   let controller!: ReadableStreamDefaultController<Uint8Array>
+  let cancelled = false
+  // Set while `write` waits for the disk to catch up.
+  let goOn: (() => void) | null = null
+  const wake = () => {
+    goOn?.()
+    goOn = null
+  }
   const stream = new ReadableStream<Uint8Array>({
     start(c) { controller = c },
-  })
+    pull: wake,
+    cancel() {
+      cancelled = true
+      wake()
+    },
+  }, new ByteLengthQueuingStrategy({ highWaterMark: DISK_QUEUE_BYTES }))
 
   // Wait for the SW to acknowledge registration (so we know it has the
   // stream before we navigate to the URL).
@@ -278,11 +313,11 @@ async function createSwSink(
 
   return {
     async write(chunk) {
+      if (cancelled) throw new DOMException('The download was cancelled.', 'AbortError')
       controller.enqueue(chunk)
-      // Apply soft backpressure — if the SW's reader has fallen behind,
-      // wait for the queue to drain a bit before pushing more.
-      if (controller.desiredSize !== null && controller.desiredSize < 0) {
-        await new Promise<void>((r) => setTimeout(r, 0))
+      // The browser saves slower than we make it: wait until there is room again.
+      if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+        await new Promise<void>((resolve) => { goOn = resolve })
       }
     },
     async close() {
@@ -295,33 +330,43 @@ async function createSwSink(
   }
 }
 
-/** Fallback sink: buffer everything into an array of Uint8Array chunks and
- *  build a Blob on `close()`. */
+/** Fallback sink: gather everything in Blobs, one per `FOLD_BYTES`, and save
+ *  them as one file on `close()`. */
 function createBlobSink(filename: string, mimeType: string): ZipSink {
-  const chunks: Uint8Array[] = []
+  let folded: Blob[] = []
+  let chunks: Uint8Array[] = []
+  let size = 0
   let aborted = false
+  const fold = () => {
+    folded.push(new Blob(chunks as BlobPart[]))
+    chunks = []
+    size = 0
+  }
   return {
     buffered: true,
     async write(chunk) {
-      if (!aborted) chunks.push(chunk)
+      if (aborted) return
+      chunks.push(chunk)
+      size += chunk.byteLength
+      if (size >= FOLD_BYTES) fold()
     },
     async close() {
       if (aborted) return
-      const blob = new Blob(chunks as BlobPart[], { type: mimeType })
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = filename
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      URL.revokeObjectURL(url)
+      fold()
+      saveBlobAs(new Blob(folded, { type: mimeType }), filename)
+      folded = []
     },
     async abort() {
       aborted = true
-      chunks.length = 0
+      folded = []
+      chunks = []
     },
   }
+}
+
+/** What `fetch` throws when the line drops, as the error a retry knows; anything else as it is. */
+function asLostLine(err: unknown): unknown {
+  return err instanceof TypeError && /fetch|network|load failed|input stream/i.test(err.message) ? new ApiError(err.message, 0) : err
 }
 
 // ─── Public API ───────────────────────────────────────────────────────────────
@@ -332,8 +377,10 @@ export interface ZipSource {
   pathFor: (filename: string) => string
   /** Name shown while the file is still being decrypted. */
   fallbackName: string
-  /** Resolve the plaintext at write time so only one file is held at a time. */
+  /** Resolve the plaintext at write time, or a little before it when `sizeBytes` is small. */
   load: () => Promise<{ plaintext: Blob; filename: string }>
+  /** The file's size. Without it the file is not fetched before its turn. */
+  sizeBytes?: number
   /**
    * Optional: stream the plaintext into the archive chunk by chunk instead of
    * loading the whole file, so memory stays at about one chunk. The filename
@@ -379,7 +426,6 @@ export async function packageZip(
   options: PackageZipOptions = {},
 ): Promise<BulkDownloadResult> {
   const {
-    onProgress,
     zipFilename = 'beebeeb-files.zip',
     sink: overrideSink,
     totalEstimatedBytes = 0,
@@ -397,6 +443,14 @@ export async function packageZip(
 
   const sizeWarning = totalEstimatedBytes > ZIP_SIZE_WARNING_BYTES
 
+  // Hundreds of small files a second are told in a few steps.
+  let toldAt = 0
+  const onProgress = (done: number, name: string) => {
+    if (done < sources.length && Date.now() - toldAt < PROGRESS_MS) return
+    toldAt = Date.now()
+    options.onProgress?.(done, sources.length, name)
+  }
+
   // ── Choose sink: SW streaming preferred, Blob fallback otherwise ─────────
   const sink: ZipSink =
     overrideSink ??
@@ -411,20 +465,16 @@ export async function packageZip(
   }
 
   // ── Streaming ZIP assembly ───────────────────────────────────────────────
-  // fflate's `Zip` emits chunks via `ondata(err, chunk, final)` as files are
-  // added and finalised. We forward each chunk to the sink. Decrypted file
-  // bytes are pushed into per-file streams and the references dropped.
+  // The archive gives its bytes in order while files are pushed into it; each
+  // chunk goes on to the sink. Decrypted file bytes are pushed into per-file
+  // streams and the references dropped.
 
   const errors: string[] = [...initialErrors]
   const usedZipPaths = new Set<string>()
 
   let zipError: Error | null = null
-  let zipDone = false
-  let resolveDone!: () => void
-  const donePromise = new Promise<void>((resolve) => { resolveDone = resolve })
 
-  // Sink writes from inside `archive.ondata` happen synchronously w.r.t.
-  // fflate but async w.r.t. the SW. We chain them so back-pressure is
+  // The archive gives its bytes at once, the SW takes them in its own time. We chain them so back-pressure is
   // respected; otherwise the SW stream queue could grow unboundedly.
   let sinkChain: Promise<void> = Promise.resolve()
   const enqueue = (chunk: Uint8Array) => {
@@ -433,84 +483,32 @@ export async function packageZip(
     })
   }
 
-  const archive = new Zip((err, chunk, final) => {
-    if (err) {
-      zipError = err
-      if (!zipDone) {
-        zipDone = true
-        resolveDone()
-      }
-      return
-    }
-    if (chunk && chunk.length > 0) {
-      enqueue(chunk)
-    }
-    if (final && !zipDone) {
-      zipDone = true
-      resolveDone()
-    }
-  })
+  const archive = new ZipArchive(enqueue)
 
-  /** Push a decrypted buffer through a fresh stream entry and wait for it
-   *  to fully drain. We await per-entry so backpressure is preserved and
-   *  the previous file's bytes are eligible for GC before we decrypt the
-   *  next one. */
-  function addEntry(zipPath: string, bytes: Uint8Array, compress: boolean): Promise<void> {
-    return new Promise((resolve, reject) => {
-      const entry = compress
-        ? new ZipDeflate(zipPath, { level: 1 })
-        : new ZipPassThrough(zipPath)
-      // The per-file `ondata` is wired by fflate when we call archive.add().
-      // We override it AFTER add() so we can observe per-file completion.
-      archive.add(entry)
-      const wrapped = entry.ondata
-      entry.ondata = (err, dat, final) => {
-        wrapped.call(entry, err, dat, final)
-        if (err) reject(err)
-        else if (final) resolve()
-      }
-      // Push the whole decrypted buffer in one go (final=true). For very
-      // large files we could chunk this further, but the per-chunk
-      // decryption already produced a single Uint8Array — chunking it
-      // again here would not reduce peak memory for this file.
-      try {
-        entry.push(bytes, true)
-      } catch (e) {
-        reject(e instanceof Error ? e : new Error(String(e)))
-      }
-    })
-  }
-
-  /** Stream one source into a fresh entry, chunk by chunk, waiting for the
-   *  sink after every chunk so at most about one chunk is in flight. The entry
-   *  is created on the first chunk: a wrong key or a gone file (which fail
-   *  before any plaintext) leaves no partial entry behind. */
-  async function streamEntry(
-    source: ZipSource & { streamTo: NonNullable<ZipSource['streamTo']> },
+  /** Write one file into a fresh entry, piece by piece, waiting for the sink
+   *  after every piece so at most about one piece is in flight. The entry is
+   *  created on the first piece: a wrong key or a gone file (which fail before
+   *  any plaintext) leaves no partial entry behind. */
+  async function writeEntry(
+    zipPath: string,
+    compress: boolean,
+    expectedBytes: number,
+    open: (push: (piece: Uint8Array) => Promise<void>) => Promise<void>,
   ): Promise<void> {
-    const filename = source.streamTo.filename
-    const zipPath = uniqueZipPath(source.pathFor(filename), usedZipPaths)
-    const compress = !INCOMPRESSIBLE_EXT.test(filename)
     let entry: ZipDeflate | ZipPassThrough | null = null
     let finished: Promise<void> | null = null
     const begin = (): ZipDeflate | ZipPassThrough => {
       const created = compress ? new ZipDeflate(zipPath, { level: 1 }) : new ZipPassThrough(zipPath)
-      archive.add(created)
-      finished = new Promise<void>((resolve, reject) => {
-        const wrapped = created.ondata
-        created.ondata = (err, dat, final) => {
-          wrapped.call(created, err, dat, final)
-          if (err) reject(err)
-          else if (final) resolve()
-        }
-      })
+      finished = archive.add(created, expectedBytes)
+      // Heard here as well: an archive with a broken file in it is not finished.
+      finished.catch((err) => { zipError ??= err instanceof Error ? err : new Error(String(err)) })
       entry = created
       return created
     }
     try {
-      await source.streamTo.open(async (chunk) => {
+      await open(async (piece) => {
         const target = entry ?? begin()
-        target.push(chunk, false)
+        target.push(piece, false)
         await sinkChain
         if (zipError) throw zipError
       })
@@ -533,49 +531,82 @@ export async function packageZip(
     }
   }
 
-  // ── Decrypt + write each file sequentially ───────────────────────────────
+  /** Every piece is read into a buffer of its own: that is all that is copied on its way to the disk. */
+  const piecesOf = (plaintext: Blob) => async (push: (piece: Uint8Array) => Promise<void>) => {
+    for (let at = 0; at < plaintext.size; at += PIECE_BYTES) {
+      await push(new Uint8Array(await plaintext.slice(at, at + PIECE_BYTES).arrayBuffer()))
+    }
+  }
+
+  // ── Fetch ahead ──────────────────────────────────────────────────────────
+  type Loaded = { plaintext: Blob; filename: string } | { error: unknown }
+  const ahead = new Map<number, { bytes: number; loaded: Promise<Loaded> }>()
+  // The line or the server stayed away for a whole file: the rest is asked for once, until one arrives again.
+  let gone = false
+  const load = async (at: number): Promise<Loaded> => {
+    const once = () => sources[at].load().catch((err: unknown) => { throw asLostLine(err) })
+    try {
+      const loaded = await (gone ? once() : withNetworkRetry(once, undefined, { patient: true, busy: true }))
+      gone = false
+      return loaded
+    } catch (error) {
+      if (mayPass(error)) gone = true
+      return { error }
+    }
+  }
+  /** Starts the next few files after `at` that are small enough. */
+  const fetchAhead = (at: number) => {
+    let bytes = 0
+    for (const waiting of ahead.values()) bytes += waiting.bytes
+    for (let next = at + 1; next < sources.length && ahead.size < FILES_AHEAD; next++) {
+      if (ahead.has(next)) continue
+      const size = sources[next].sizeBytes
+      if (size === undefined || sources[next].streamTo || bytes + size > AHEAD_BYTES) return
+      bytes += size
+      ahead.set(next, { bytes: size, loaded: load(next) })
+    }
+  }
+
+  // ── Decrypt + write the files in order ───────────────────────────────────
   for (let i = 0; i < sources.length; i++) {
     if (zipError) break
     const source = sources[i]
 
     // Placeholder name while we decrypt
     const fallbackPath = source.pathFor(source.fallbackName)
-    onProgress?.(i, sources.length, source.fallbackName)
-
-    if (source.streamTo) {
-      try {
-        await streamEntry(source as ZipSource & { streamTo: NonNullable<ZipSource['streamTo']> })
-        onProgress?.(i + 1, sources.length, source.streamTo.filename)
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Unknown error'
-        errors.push(`${fallbackPath}: ${msg}`)
-        onProgress?.(i + 1, sources.length, source.fallbackName)
-      }
-      continue
-    }
+    onProgress(i, source.fallbackName)
 
     try {
-      const { plaintext, filename } = await source.load()
-
-      // Materialise into a Uint8Array for fflate, then drop the Blob.
-      let bytes: Uint8Array | null = new Uint8Array(await plaintext.arrayBuffer())
-
-      // Deduplicate zip paths — if a name already exists (e.g. two files
-      // called "report.pdf" in the same folder), number the later ones.
-      const zipPath = uniqueZipPath(source.pathFor(filename), usedZipPaths)
-
-      const compress = !INCOMPRESSIBLE_EXT.test(filename)
-      await addEntry(zipPath, bytes, compress)
-
-      // Drop our reference — fflate has already processed the data and
-      // emitted the corresponding zip chunks via the archive `ondata`.
-      bytes = null
-
-      onProgress?.(i + 1, sources.length, filename)
+      let filename: string
+      if (source.streamTo) {
+        filename = source.streamTo.filename
+        await writeEntry(
+          uniqueZipPath(source.pathFor(filename), usedZipPaths),
+          !INCOMPRESSIBLE_EXT.test(filename),
+          source.sizeBytes ?? Infinity,
+          source.streamTo.open,
+        )
+      } else {
+        const loading = ahead.get(i)?.loaded ?? load(i)
+        ahead.delete(i)
+        fetchAhead(i)
+        const loaded = await loading
+        if ('error' in loaded) throw loaded.error
+        filename = loaded.filename
+        // Deduplicate zip paths — if a name already exists (e.g. two files
+        // called "report.pdf" in the same folder), number the later ones.
+        await writeEntry(
+          uniqueZipPath(source.pathFor(filename), usedZipPaths),
+          !INCOMPRESSIBLE_EXT.test(filename),
+          loaded.plaintext.size,
+          piecesOf(loaded.plaintext),
+        )
+      }
+      onProgress(i + 1, filename)
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unknown error'
       errors.push(`${fallbackPath}: ${msg}`)
-      onProgress?.(i + 1, sources.length, source.fallbackName)
+      onProgress(i + 1, source.fallbackName)
     }
   }
 
@@ -589,15 +620,15 @@ export async function packageZip(
       'Try downloading them individually from the Beebeeb web app.',
     ]
     try {
-      await addEntry('_errors.txt', strToU8(lines.join('\n')), true)
+      const text = strToU8(lines.join('\n'))
+      await writeEntry('_errors.txt', true, text.length, (push) => push(text))
     } catch {
       // If even the error manifest fails to add, fall through to end().
     }
   }
 
   // ── Finalise archive ──────────────────────────────────────────────────────
-  archive.end()
-  await donePromise
+  if (!zipError) archive.end()
   // Make sure every chunk has been written to the sink before closing it.
   await sinkChain
 
@@ -682,6 +713,7 @@ export async function downloadAsZipWith(
       pathFor: (filename: string) =>
         `${prefix}${safeArchiveName(filename, `file-${file.id.slice(0, 8)}`)}`,
       fallbackName: `file-${file.id.slice(0, 8)}`,
+      sizeBytes: file.size_bytes,
       load: async () => {
         const key = await ports.getFileKey(file)
         return ports.decryptToBlob(file, key)

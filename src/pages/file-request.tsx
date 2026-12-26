@@ -13,17 +13,19 @@
  *   - "Copy link" later: unwrap R_priv (master key) → derive R_pub → rebuild the
  *     link. Zero pubkey is stored server-side.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { DriveLayout } from '../components/drive-layout'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { useToast } from '../components/toast'
+import { displayNameFrom, useDecryptedNames } from '../components/file-list/use-decrypted-names'
 import {
-  listFiles,
+  listFilesPage,
   listFileRequests,
   createFileRequest,
   closeFileRequest,
   hideFileRequest,
+  type DriveFile,
   type FileRequest,
 } from '../lib/api'
 import {
@@ -31,7 +33,6 @@ import {
   wrapRequestPrivate,
   unwrapRequestPrivate,
   derivePublicFromPrivate,
-  decryptFileMetadata,
   toBase64,
   toBase64url,
   fromBase64,
@@ -39,6 +40,7 @@ import {
 } from '../lib/crypto'
 import { formatBytes } from '../lib/format'
 import { formatDocumentDate } from '../lib/dates'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 // ─── Small helpers ──────────────────────────────────────────────────────────
 
@@ -63,15 +65,22 @@ const EXPIRY_OPTIONS: { label: string; secs: number | null }[] = [
 
 const SIZE_OPTIONS: { label: string; bytes: number | null }[] = [
   { label: 'No limit', bytes: null },
-  { label: '100 MB', bytes: 100 * 1024 * 1024 },
-  { label: '500 MB', bytes: 500 * 1024 * 1024 },
-  { label: '1 GB', bytes: 1024 * 1024 * 1024 },
-  { label: '5 GB', bytes: 5 * 1024 * 1024 * 1024 },
+  { label: '100 MB', bytes: 100_000_000 },
+  { label: '500 MB', bytes: 500_000_000 },
+  { label: '1 GB', bytes: 1_000_000_000 },
+  { label: '5 GB', bytes: 5_000_000_000 },
 ]
+
+const MAX_FILES = 1000
+
+/** What is typed in "Max files", as a number the server takes. */
+const fileCount = (typed: string) => Math.max(1, Math.min(MAX_FILES, Math.floor(Number(typed)) || 1))
 
 // ─── Inline folder picker (drill-down; selected target = current folder) ─────
 
 interface Crumb { id: string | null; name: string }
+
+const NO_FOLDERS: DriveFile[] = []
 
 function FolderPicker({
   value,
@@ -80,35 +89,32 @@ function FolderPicker({
   value: Crumb[]
   onChange: (path: Crumb[]) => void
 }) {
-  const { getFileKey, isUnlocked } = useKeys()
-  const [subfolders, setSubfolders] = useState<{ id: string; name: string }[]>([])
-  const [loading, setLoading] = useState(false)
+  /** Null while they are read. */
+  const [subfolders, setSubfolders] = useState<DriveFile[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+  const names = useDecryptedNames(subfolders ?? NO_FOLDERS)
   const current = value[value.length - 1]
+  const loading = !failed && (subfolders === null || subfolders.some((f) => names[f.id] === undefined))
 
   useEffect(() => {
-    let cancelled = false
-    setLoading(true)
-    listFiles(current.id ?? undefined, false)
-      .then(async (files) => {
-        const folders = files.filter((f) => f.is_folder)
-        const named = await Promise.all(
-          folders.map(async (f) => {
-            let name = f.name_encrypted
-            if (isUnlocked) {
-              try {
-                const key = await getFileKey(f.id)
-                name = (await decryptFileMetadata(key, f.name_encrypted)).name
-              } catch { /* keep raw */ }
-            }
-            return { id: f.id, name }
-          }),
-        )
-        if (!cancelled) setSubfolders(named)
-      })
-      .catch(() => { if (!cancelled) setSubfolders([]) })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [current.id, getFileKey, isUnlocked])
+    let live = true
+    setSubfolders(null)
+    setFailed(false)
+    void (async () => {
+      const folders: DriveFile[] = []
+      let cursor: string | undefined
+      do {
+        const page = await listFilesPage({ parentId: current.id ?? undefined, trashed: false, cursor })
+        if (!live) return
+        folders.push(...page.files.filter((f) => f.is_folder))
+        // Folders come first in a listing: after a file there are no more of them.
+        cursor = page.files.at(-1)?.is_folder ? page.next_cursor ?? undefined : undefined
+      } while (cursor)
+      setSubfolders(folders)
+    })().catch(() => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [current.id, attempt])
 
   return (
     <div className="rounded-lg border border-line bg-paper">
@@ -138,21 +144,35 @@ function FolderPicker({
       <div className="max-h-40 overflow-y-auto">
         {loading ? (
           <div className="px-3 py-4 text-center text-[12px] text-ink-3">Loading…</div>
+        ) : !subfolders ? (
+          <div className="px-3 py-4 text-center text-[12px] text-ink-3" role="alert">
+            These folders could not be loaded.{' '}
+            <button
+              type="button"
+              onClick={() => setAttempt((n) => n + 1)}
+              className="text-amber-deep font-medium hover:underline cursor-pointer"
+            >
+              Try again
+            </button>
+          </div>
         ) : subfolders.length === 0 ? (
           <div className="px-3 py-4 text-center text-[12px] text-ink-4">No subfolders here</div>
         ) : (
-          subfolders.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onChange([...value, { id: f.id, name: f.name }])}
-              className="w-full text-left flex items-center gap-2 px-3 py-2 hover:bg-paper-2 transition-colors cursor-pointer"
-            >
-              <Icon name="folder" size={13} className="text-ink-3" />
-              <span className="text-[12px] text-ink truncate">{f.name}</span>
-              <Icon name="chevron-right" size={11} className="text-ink-4 ml-auto" />
-            </button>
-          ))
+          subfolders.map((f) => {
+            const name = displayNameFrom(names, f) ?? ''
+            return (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => onChange([...value, { id: f.id, name }])}
+                className="w-full text-left flex items-center gap-2 px-3 py-2 hover:bg-paper-2 transition-colors cursor-pointer"
+              >
+                <Icon name="folder" size={13} className="text-ink-3" />
+                <span className="text-[12px] text-ink truncate">{name}</span>
+                <Icon name="chevron-right" size={11} className="text-ink-4 ml-auto" />
+              </button>
+            )
+          })
         )}
       </div>
     </div>
@@ -181,20 +201,22 @@ export function FileRequestPage() {
   const { getMasterKey, isUnlocked } = useKeys()
   const { showToast } = useToast()
 
-  const [requests, setRequests] = useState<FileRequest[]>([])
-  const [loading, setLoading] = useState(true)
+  /** Null until the list was read once; from then on it stays while it is read again. */
+  const [requests, setRequests] = useState<FileRequest[] | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
+  const lastRead = useRef(0)
   const [showForm, setShowForm] = useState(false)
 
   // Form state
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
   const [folderPath, setFolderPath] = useState<Crumb[]>([{ id: null, name: 'All files' }])
-  const [maxFiles, setMaxFiles] = useState(1)
+  const [maxFiles, setMaxFiles] = useState('1')
   const [maxBytes, setMaxBytes] = useState<number | null>(null)
   const [expirySecs, setExpirySecs] = useState<number | null>(null)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
-  const [justCreatedLink, setJustCreatedLink] = useState<string | null>(null)
+  const [justCreated, setJustCreated] = useState<{ link: string; copied: boolean } | null>(null)
 
   const [closingId, setClosingId] = useState<string | null>(null)
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null)
@@ -202,25 +224,31 @@ export function FileRequestPage() {
   const targetFolderId = folderPath[folderPath.length - 1]?.id ?? null
 
   const refresh = useCallback(async () => {
-    setLoading(true)
+    const read = ++lastRead.current
+    setListError(null)
     try {
       const { file_requests } = await listFileRequests()
-      setRequests(file_requests)
+      if (read === lastRead.current) setRequests(file_requests)
     } catch (e) {
-      console.error('[file-requests] list failed', e)
-    } finally {
-      setLoading(false)
+      if (read === lastRead.current) setListError(userFriendlyError(e))
     }
+  }, [])
+
+  /** What the server just said yes to shows at once; the list is read again behind it. */
+  const patchRequest = useCallback((id: string, change: Partial<FileRequest>) => {
+    setRequests((prev) => prev?.map((r) => (r.id === id ? { ...r, ...change } : r)) ?? null)
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const copyLinkToClipboard = useCallback(async (link: string) => {
+  const copyLinkToClipboard = useCallback(async (link: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(link)
       showToast({ icon: 'check', title: 'Link copied to clipboard' })
+      return true
     } catch {
       showToast({ icon: 'link', title: 'Could not copy automatically', description: 'Select the link and copy it manually.', danger: true })
+      return false
     }
   }, [showToast])
 
@@ -228,7 +256,7 @@ export function FileRequestPage() {
     setTitle('')
     setDescription('')
     setFolderPath([{ id: null, name: 'All files' }])
-    setMaxFiles(1)
+    setMaxFiles('1')
     setMaxBytes(null)
     setExpirySecs(null)
     setCreateError(null)
@@ -245,32 +273,37 @@ export function FileRequestPage() {
     }
     setCreating(true)
     setCreateError(null)
-    setJustCreatedLink(null)
+    setJustCreated(null)
 
-    const keypair = await generateRequestKeypair()
+    const secrets: Uint8Array[] = []
     try {
+      const keypair = await generateRequestKeypair()
+      secrets.push(keypair.privateKey)
       const masterKey = getMasterKey()
+      secrets.push(masterKey)
       const { wrapped, nonce } = await wrapRequestPrivate(masterKey, keypair.privateKey)
       const result = await createFileRequest({
         title: title.trim(),
         description: description.trim() || undefined,
         target_folder_id: targetFolderId ?? undefined,
-        max_files: maxFiles,
+        max_files: fileCount(maxFiles),
         max_total_bytes: maxBytes ?? undefined,
         expires_in_secs: expirySecs ?? undefined,
         wrapped_private_key: toBase64(wrapped),
         wrap_nonce: toBase64(nonce),
       })
       const link = buildLink(result.token, keypair.publicKey)
-      setJustCreatedLink(link)
-      await copyLinkToClipboard(link)
+      setJustCreated({ link, copied: false })
       resetForm()
       setShowForm(false)
-      await refresh()
+      void refresh()
+      void copyLinkToClipboard(link).then((copied) => {
+        setJustCreated((shown) => (shown?.link === link ? { link, copied } : shown))
+      })
     } catch (e) {
-      setCreateError(e instanceof Error ? e.message : 'Could not create the request. Please try again.')
+      setCreateError(userFriendlyError(e))
     } finally {
-      zeroize(keypair.privateKey)
+      secrets.forEach(zeroize)
       setCreating(false)
     }
   }, [title, description, targetFolderId, maxFiles, maxBytes, expirySecs, isUnlocked, getMasterKey, copyLinkToClipboard, resetForm, refresh])
@@ -285,17 +318,19 @@ export function FileRequestPage() {
       showToast({ icon: 'lock', title: 'Vault locked', description: 'Unlock your vault to rebuild the link.', danger: true })
       return
     }
-    let rPriv: Uint8Array | null = null
+    const secrets: Uint8Array[] = []
     try {
       const masterKey = getMasterKey()
-      rPriv = await unwrapRequestPrivate(masterKey, fromBase64(r.wrapped_private_key), fromBase64(r.wrap_nonce))
+      secrets.push(masterKey)
+      const rPriv = await unwrapRequestPrivate(masterKey, fromBase64(r.wrapped_private_key), fromBase64(r.wrap_nonce))
+      secrets.push(rPriv)
       const rPub = await derivePublicFromPrivate(rPriv)
       await copyLinkToClipboard(buildLink(r.token, rPub))
     } catch (e) {
       console.error('[file-requests] rebuild link failed', e)
       showToast({ icon: 'link', title: 'Could not rebuild the link', danger: true })
     } finally {
-      if (rPriv) zeroize(rPriv)
+      secrets.forEach(zeroize)
     }
   }, [isUnlocked, getMasterKey, copyLinkToClipboard, showToast])
 
@@ -303,29 +338,32 @@ export function FileRequestPage() {
     setClosingId(id)
     try {
       await closeFileRequest(id)
+      patchRequest(id, { closed: true })
       showToast({ icon: 'check', title: 'Request closed', description: 'No new uploads will be accepted. Received files are kept.' })
       setConfirmCloseId(null)
-      await refresh()
+      void refresh()
     } catch (e) {
-      showToast({ icon: 'shield', title: 'Could not close the request', description: e instanceof Error ? e.message : undefined, danger: true })
+      showToast({ icon: 'shield', title: 'Could not close the request', description: userFriendlyError(e), danger: true })
     } finally {
       setClosingId(null)
     }
-  }, [refresh, showToast])
+  }, [patchRequest, refresh, showToast])
 
   // Task 2512: Remove = server-side hide. The row (and the key inside it) stays
   // in the list response and in `requests`, only the visible list leaves it out.
   const handleRemove = useCallback(async (id: string) => {
+    patchRequest(id, { hidden: true })
     try {
       await hideFileRequest(id)
       showToast({ icon: 'check', title: 'Removed from your list', description: 'Files already received stay in your vault.' })
-      await refresh()
+      void refresh()
     } catch (e) {
-      showToast({ icon: 'shield', title: 'Could not remove the request', description: e instanceof Error ? e.message : undefined, danger: true })
+      patchRequest(id, { hidden: false })
+      showToast({ icon: 'shield', title: 'Could not remove the request', description: userFriendlyError(e), danger: true })
     }
-  }, [refresh, showToast])
+  }, [patchRequest, refresh, showToast])
 
-  const visibleRequests = useMemo(() => requests.filter((r) => !r.hidden), [requests])
+  const visibleRequests = useMemo(() => (requests ?? []).filter((r) => !r.hidden), [requests])
   const openCount = useMemo(() => visibleRequests.filter((r) => statusOf(r) === 'open').length, [visibleRequests])
 
   return (
@@ -345,24 +383,26 @@ export function FileRequestPage() {
               </p>
             </div>
             {!showForm && (
-              <BBButton onClick={() => { setShowForm(true); setJustCreatedLink(null) }}>
+              <BBButton onClick={() => { setShowForm(true); setJustCreated(null) }}>
                 New request
               </BBButton>
             )}
           </div>
 
           {/* Just-created link banner */}
-          {justCreatedLink && (
+          {justCreated && (
             <div className="mb-6 rounded-xl border border-amber/30 bg-amber-bg p-4">
               <div className="flex items-center gap-1.5 mb-2">
                 <Icon name="check" size={13} className="text-amber-deep" />
-                <span className="text-[12px] font-semibold text-ink">Request created — link copied</span>
+                <span className="text-[12px] font-semibold text-ink">
+                  {justCreated.copied ? 'Request created — link copied' : 'Request created'}
+                </span>
               </div>
               <div className="flex items-center gap-2">
                 <code className="flex-1 min-w-0 truncate rounded-md bg-paper border border-line px-2.5 py-1.5 text-[11px] font-mono text-ink-2">
-                  {justCreatedLink}
+                  {justCreated.link}
                 </code>
-                <BBButton size="sm" onClick={() => copyLinkToClipboard(justCreatedLink)}>Copy</BBButton>
+                <BBButton size="sm" onClick={() => copyLinkToClipboard(justCreated.link)}>Copy</BBButton>
               </div>
               <p className="text-[11px] text-ink-3 mt-2">
                 Keep the whole link intact — the part after <span className="font-mono">#</span> is the
@@ -416,9 +456,10 @@ export function FileRequestPage() {
                   <input
                     type="number"
                     min={1}
-                    max={1000}
+                    max={MAX_FILES}
                     value={maxFiles}
-                    onChange={(e) => setMaxFiles(Math.max(1, Math.min(1000, Number(e.target.value) || 1)))}
+                    onChange={(e) => setMaxFiles(e.target.value)}
+                    onBlur={() => setMaxFiles(String(fileCount(maxFiles)))}
                     className="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink outline-none focus:ring-2 focus:ring-amber/30 focus:border-amber-deep"
                   />
                 </label>
@@ -475,7 +516,13 @@ export function FileRequestPage() {
           )}
 
           {/* Requests list */}
-          {loading ? (
+          {!requests && listError ? (
+            <div className="py-12 text-center" role="alert">
+              <p className="text-[14px] font-medium text-ink">Your file requests could not be loaded</p>
+              <p className="text-[12px] text-ink-3 mt-1 mb-4">{listError}</p>
+              <BBButton size="sm" onClick={refresh}>Try again</BBButton>
+            </div>
+          ) : !requests ? (
             <div className="py-12 text-center text-[13px] text-ink-3">Loading your requests…</div>
           ) : visibleRequests.length === 0 ? (
             !showForm && (

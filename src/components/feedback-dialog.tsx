@@ -63,7 +63,7 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
     const trimmed = message.trim()
     if (!trimmed) return
 
-    // MVP: open mailto link with category + message
+    // The message goes out by the person's own mail app; nothing is sent from here.
     const subject = encodeURIComponent(`[${category}] Feedback from app`)
     const body = encodeURIComponent(`Category: ${category}\n\n${trimmed}`)
     window.open(`mailto:feedback@beebeeb.io?subject=${subject}&body=${body}`, '_blank')
@@ -107,13 +107,13 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
             /* Success state */
             <div className="text-center py-2">
               <div className="w-10 h-10 mx-auto mb-3 rounded-full bg-green/10 flex items-center justify-center">
-                <Icon name="check" size={18} className="text-green-text" />
+                <Icon name="mail" size={18} className="text-green-text" />
               </div>
               <p className="text-sm font-medium text-ink mb-1">
-                Thanks for the feedback.
+                Your message is ready in your mail app.
               </p>
               <p className="text-xs text-ink-3 mb-4">
-                We read every message.
+                Send it there; we read every message. Did nothing open? Write to feedback@beebeeb.io.
               </p>
               <BBButton size="md" onClick={onClose} className="mx-auto">
                 Done
@@ -122,12 +122,15 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
           ) : (
             <>
               {/* Category selector */}
-              <label className="block text-xs font-medium text-ink-2 mb-1.5">
+              <div className="block text-xs font-medium text-ink-2 mb-1.5">
                 Category
-              </label>
+              </div>
               <div ref={dropdownRef} className="relative mb-4">
                 <button
                   type="button"
+                  aria-label={`Category: ${category}`}
+                  aria-haspopup="true"
+                  aria-expanded={dropdownOpen}
                   onClick={() => setDropdownOpen(!dropdownOpen)}
                   className="w-full flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 text-[13px] text-ink transition-all hover:border-line-2"
                 >
@@ -158,10 +161,11 @@ export function FeedbackDialog({ open, onClose, defaultCategory }: FeedbackDialo
               </div>
 
               {/* Message textarea */}
-              <label className="block text-xs font-medium text-ink-2 mb-1.5">
+              <label htmlFor="feedback-message" className="block text-xs font-medium text-ink-2 mb-1.5">
                 Message
               </label>
               <textarea
+                id="feedback-message"
                 ref={textareaRef}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}

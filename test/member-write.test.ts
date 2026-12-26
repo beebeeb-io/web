@@ -3,7 +3,7 @@
  * sealed. The crypto is the real core WASM behind the worker-free mirror; the
  * upload pipeline and the API are fakes that record what they were handed.
  */
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { ApiError } from '@beebeeb/shared'
 import { loadWasm } from './helpers/wasm-crypto-mirror'
@@ -21,11 +21,16 @@ const FILE_ID = '22222222-2222-4222-8222-222222222222'
 const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) => ({
   ...r,
   unwrapFolderChild: ownedFolderCrypto().unwrapFolderChild,
+  wrapFolderChild: ownedFolderCrypto().wrapFolderChild,
+  folderKeyId: async (key: Uint8Array) => key,
   // F9 (L13): memberUploadFiles mints each create's id through core. Without
   // this mirror the call crosses to the crypto worker, which has no worker
   // under `bun test`, and every upload hangs until the test times out.
-  mintItemIdWorker: async (masterKey: Uint8Array, foreign: boolean) =>
-    foreign ? wasm.newForeignItemId(masterKey) : wasm.newOwnerItemId(masterKey),
+  // Plain data, as the worker answers: a spread of the WASM object itself loses its getters.
+  mintItemIdWorker: async (masterKey: Uint8Array, foreign: boolean) => {
+    const minted = foreign ? wasm.newForeignItemId(masterKey) : wasm.newOwnerItemId(masterKey)
+    return { idText: minted.idText as string, tag: Uint8Array.from(minted.tag as Uint8Array) }
+  },
   deriveFileKey: async (masterKey: Uint8Array, fileId: string) =>
     wasm.derive_file_key(masterKey, encoder.encode(fileId)),
   encryptChunk: async (key: Uint8Array, plaintext: Uint8Array) => {
@@ -67,24 +72,35 @@ let uploadRefusal: Error | null = null
 let answerLost = false
 /** What the server says about a file when it is looked up; null: it has none. */
 let row: ((id: string) => unknown) | null = null
-const folders: Array<{ parentId?: string; folderId: string; sharedWrite?: boolean }> = []
-const folderKeys: Array<{ sharedFolderId: string; itemId: string; isFolder: boolean }> = []
+interface SentFolderKey { shared_folder_id: string; encrypted_file_key: string; format?: 'l7' }
+const folders: Array<{ parentId?: string; folderId: string; sharedWrite?: boolean; folderKey?: SentFolderKey }> = []
+/** Every call that sends a key on its own. */
+const folderKeys: Array<{ inviteId: string; itemId: string; wrapped: string; format?: 'l7' }> = []
+/** The server stores a key that comes with a new folder. */
+let storesKey = false
+/** The owner's app has converted the folder: the legacy format is refused. */
+let converted = false
+/** Whether the custody read finds the folder's record. */
+let record = true
+let custodyReads = 0
+/** The folder is converted while a file goes up. */
+let convertedDuringUpload = false
+const upgradeRequired = () => new ApiError('upgrade', 409, 'upgrade_required')
 
 await mockModuleScoped('../src/lib/owner-upload-key', import.meta.dir, {
-  createOwnerFolder: async (args: { parentId?: string; folderId: string; sharedWrite?: boolean }) => {
-    folders.push({ parentId: args.parentId, folderId: args.folderId, sharedWrite: args.sharedWrite })
-    return { id: args.folderId }
+  createOwnerFolder: async (args: { parentId?: string; folderId: string; sharedWrite?: boolean; folderKey?: SentFolderKey }) => {
+    folders.push({ parentId: args.parentId, folderId: args.folderId, sharedWrite: args.sharedWrite, folderKey: args.folderKey })
+    if (converted && args.folderKey?.format !== 'l7') throw upgradeRequired()
+    return storesKey ? { id: args.folderId, key_stored: true } : { id: args.folderId }
   },
 })
 
 await mockModuleScoped('../src/lib/encrypted-upload', import.meta.dir, {
   uploadThumbnails: async () => undefined,
-  addSharedFolderKey: async (ctx: { sharedFolderId: string }, itemId: string, isFolder: boolean) => {
-    folderKeys.push({ sharedFolderId: ctx.sharedFolderId, itemId, isFolder })
-  },
   encryptedUpload: async (...args: unknown[]) => {
     uploadCalls.push({ args })
     if (uploadRefusal) throw uploadRefusal
+    if (convertedDuringUpload) (args[7] as { format: string }).format = 'l7'
     if (uploadFails > 0) {
       uploadFails -= 1
       throw new Error('upload refused')
@@ -119,6 +135,15 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
     if (!row) throw new ApiError('not found', 404, 'not_found')
     return row(id)
   },
+  addFolderKeys: async (inviteId: string, keys: { file_id: string; encrypted_file_key: string }[], _id: string, format?: 'l7') => {
+    for (const key of keys) folderKeys.push({ inviteId, itemId: key.file_id, wrapped: key.encrypted_file_key, format })
+    if (converted && format !== 'l7') throw upgradeRequired()
+  },
+  getSharedFolder: async (id: string) => {
+    custodyReads += 1
+    if (!record) throw new ApiError('not found', 404, 'not_found')
+    return { folder_id: id, role: 'member' }
+  },
   abandonUpload: async () => {
     throw new ApiError('not found', 404, 'not_found')
   },
@@ -145,6 +170,24 @@ const {
   memberUploadTasks,
   memberRename,
 } = await import('../src/lib/member-write')
+const { addSharedFolderKey } = await import('../src/lib/encrypted-upload')
+const { hasSeenCustody, resetCustodyMemoryForTests } = await import('../src/lib/custody-memory')
+
+function resetFolderServer() {
+  folders.length = 0
+  folderKeys.length = 0
+  storesKey = false
+  converted = false
+  record = true
+  custodyReads = 0
+  convertedDuringUpload = false
+  resetCustodyMemoryForTests()
+}
+afterAll(resetCustodyMemoryForTests)
+
+/** Opens an L7 wrap for exactly this item of the shared folder; throws for any other. */
+const openL7 = (wrapped: string, itemId: string, kind: 1 | 2) =>
+  wasm.unwrapFolderChild(FOLDER_KEY, FOLDER_ID, itemId, kind, (real.fromBase64 as (s: string) => Uint8Array)(wrapped)) as Uint8Array
 
 function context(
   level: 'view' | 'add' | 'edit',
@@ -215,8 +258,7 @@ describe('memberUploadFiles', () => {
   beforeEach(() => {
     uploadCalls.length = 0
     forgotten.length = 0
-    folders.length = 0
-    folderKeys.length = 0
+    resetFolderServer()
     answerLost = false
     row = null
   })
@@ -279,11 +321,70 @@ describe('memberUploadFiles', () => {
     const [trip, year] = folders
     expect(trip).toMatchObject({ parentId: FOLDER_ID, sharedWrite: true })
     expect(year).toMatchObject({ parentId: trip.folderId, sharedWrite: true })
-    expect(folderKeys).toEqual([
-      { sharedFolderId: FOLDER_ID, itemId: trip.folderId, isFolder: true },
-      { sharedFolderId: FOLDER_ID, itemId: year.folderId, isFolder: true },
+    // This server says nothing about the key: it is sent on its own as well.
+    expect(folderKeys).toMatchObject([
+      { inviteId: INVITE_ID, itemId: trip.folderId },
+      { inviteId: INVITE_ID, itemId: year.folderId },
     ])
     expect(uploadCalls.map((call) => call.args[4])).toEqual([trip.folderId, year.folderId, year.folderId])
+  })
+
+  test('a server that stores the key with the folder gets one call', async () => {
+    storesKey = true
+    const result = await send(context('add', undefined, 'l7'), [pick(new File(['a'], 'a.txt'), 'Trip/a.txt')])
+    expect(result).toEqual({ added: 1, failed: [] })
+    expect(folders).toHaveLength(1)
+    const { folderId, folderKey } = folders[0]
+    expect(folderKey).toMatchObject({ shared_folder_id: FOLDER_ID, format: 'l7' })
+    expect(openL7(folderKey!.encrypted_file_key, folderId, 2)).toEqual(
+      wasm.derive_file_key(MEMBER_MASTER, encoder.encode(folderId)),
+    )
+    expect(folderKeys).toHaveLength(0)
+  })
+
+  test('a legacy folder key goes out without a format', async () => {
+    storesKey = true
+    await send(context('add'), [pick(new File(['a'], 'a.txt'), 'Trip/a.txt')])
+    expect(folders).toHaveLength(1)
+    expect('format' in folders[0].folderKey!).toBe(false)
+  })
+
+  test('the folder was converted meanwhile: one more try in L7, and what follows starts in it', async () => {
+    storesKey = true
+    converted = true
+    const result = await send(context('add'), [
+      pick(new File(['a'], 'a.txt'), 'Trip/a.txt'),
+      pick(new File(['b'], 'b.txt'), 'Trip/2026/b.txt'),
+    ])
+    expect(result).toEqual({ added: 2, failed: [] })
+    expect(folders.map((f) => f.folderKey?.format)).toEqual([undefined, 'l7', 'l7'])
+    expect(folders[1].folderId).toBe(folders[0].folderId)
+    expect(openL7(folders[1].folderKey!.encrypted_file_key, folders[1].folderId, 2)).toHaveLength(32)
+    expect(custodyReads).toBe(1)
+    expect(hasSeenCustody(FOLDER_ID)).toBe(true)
+    for (const call of uploadCalls) expect(call.args[7]).toMatchObject({ format: 'l7' })
+  })
+
+  test('refused without a record: the refusal stands and nothing is tried again', async () => {
+    converted = true
+    record = false
+    const result = await send(context('add'), [pick(new File(['a'], 'a.txt'), 'Trip/a.txt')])
+    expect(result.added).toBe(0)
+    expect(folders).toHaveLength(1)
+    expect(uploadCalls).toHaveLength(0)
+    expect(hasSeenCustody(FOLDER_ID)).toBe(false)
+  })
+
+  test('a file that found the folder converted hands the new format to the next one', async () => {
+    convertedDuringUpload = true
+    const formats: string[] = []
+    await memberUploadFiles(
+      context('add'),
+      memberUploadTasks(FOLDER_ID, [pick(new File(['a'], 'a.txt')), pick(new File(['b'], 'b.txt'), 'Trip/b.txt')]),
+      () => undefined,
+    )
+    for (const { folderKey } of folders) formats.push(folderKey?.format ?? 'legacy')
+    expect(formats).toEqual(['l7'])
   })
 
   test('only the answer was lost: the file counts as added and is not sent again', async () => {
@@ -304,6 +405,49 @@ describe('memberUploadFiles', () => {
     row = (id) => ({ id, is_uploading: false, is_trashed: false })
     expect(await memberUploadFiles(context('add'), result.failed, () => undefined)).toEqual({ added: 1, failed: [] })
     expect(uploadCalls).toHaveLength(1)
+  })
+})
+
+describe('addSharedFolderKey', () => {
+  const fileKey = new Uint8Array(32).fill(7)
+  const shared = (format: 'l7' | 'legacy_invite') => ({
+    folderKey: FOLDER_KEY, format, sharedFolderId: FOLDER_ID, inviteId: INVITE_ID,
+  })
+  beforeEach(resetFolderServer)
+
+  test('after upgrade_required the same key goes out once more, in L7', async () => {
+    converted = true
+    const ctx = shared('legacy_invite')
+    await addSharedFolderKey(ctx, FILE_ID, false, fileKey)
+    expect(folderKeys.map((k) => k.format)).toEqual([undefined, 'l7'])
+    expect(openL7(folderKeys[1].wrapped, FILE_ID, 1)).toEqual(fileKey)
+    expect(ctx.format).toBe('l7')
+    expect(hasSeenCustody(FOLDER_ID)).toBe(true)
+  })
+
+  test('two uploads with one context both arrive in L7', async () => {
+    converted = true
+    const ctx = shared('legacy_invite')
+    const other = '33333333-3333-4333-8333-333333333333'
+    await Promise.all([addSharedFolderKey(ctx, FILE_ID, false, fileKey), addSharedFolderKey(ctx, other, false, fileKey)])
+    const arrived = folderKeys.filter((k) => k.format === 'l7')
+    expect(arrived.map((k) => k.itemId).sort()).toEqual([FILE_ID, other])
+    for (const k of arrived) expect(openL7(k.wrapped, k.itemId, 1)).toEqual(fileKey)
+  })
+
+  test('no record: the refusal stands, and the format stays', async () => {
+    converted = true
+    record = false
+    const ctx = shared('legacy_invite')
+    await expect(addSharedFolderKey(ctx, FILE_ID, false, fileKey)).rejects.toMatchObject({ status: 409, code: 'upgrade_required' })
+    expect(folderKeys).toHaveLength(1)
+    expect(ctx.format).toBe('legacy_invite')
+  })
+
+  test('an L7 context sends L7 once and asks nothing', async () => {
+    await addSharedFolderKey(shared('l7'), FILE_ID, false, fileKey)
+    expect(folderKeys.map((k) => k.format)).toEqual(['l7'])
+    expect(custodyReads).toBe(0)
   })
 })
 

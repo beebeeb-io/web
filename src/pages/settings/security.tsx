@@ -1,5 +1,5 @@
 // The settings security page: password, 2FA, and passkeys.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { SettingsShell, SettingsHeader, SettingsRow } from '../../components/settings-shell'
 import { BBButton } from '@beebeeb/shared'
@@ -9,6 +9,8 @@ import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { useKeys } from '../../lib/key-context'
 import { useAuth } from '../../lib/auth-context'
+import { known, knownEpoch, readKnown, remember, useKnown } from '../../lib/account-known'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { ChangePasswordDialog } from '../../components/change-password-dialog'
 import { StepUpAuth } from '../../components/step-up-auth'
 import {
@@ -16,8 +18,9 @@ import {
   listPasskeys, deletePasskey,
   setup2fa, enable2fa, disable2fa,
   ApiError,
+  getMe,
   getMySignIns,
-  type AccountSession, type PasskeyInfo, type MySignIn,
+  type AccountSession, type PasskeyInfo,
 } from '../../lib/api'
 import { getVaultTTL, setVaultTTL, TTL_OPTIONS } from '../../lib/session-persist'
 import { PasskeyCopyNotice } from '../../components/passkey-copy-notice'
@@ -25,6 +28,10 @@ import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../../lib/passkey-errors'
 import QRCode from 'qrcode'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
+import { accountPageUrl } from '../../lib/account-signin'
+import { useSignInSwitch } from '../login'
+
+const SESSIONS_KEY = 'account-sessions'
 
 /* ── Master key ────────────────────────────── */
 
@@ -73,26 +80,10 @@ function deviceLabel(ua: string | null): string {
 }
 
 function RecentSignInsSection() {
-  const [loading, setLoading] = useState(true)
-  const [optedIn, setOptedIn] = useState(false)
-  const [signIns, setSignIns] = useState<MySignIn[]>([])
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    getMySignIns()
-      .then((res) => {
-        if (cancelled) return
-        setOptedIn(res.opted_in)
-        setSignIns(res.sign_ins)
-      })
-      .catch(() => {
-        if (cancelled) return
-        setError('Could not load sign-in history.')
-      })
-      .finally(() => { if (!cancelled) setLoading(false) })
-    return () => { cancelled = true }
-  }, [])
+  const { value, loading } = useKnown('sign-ins', getMySignIns)
+  const optedIn = value?.opted_in ?? false
+  const signIns = value?.sign_ins ?? []
+  const error = value === undefined ? 'Could not load sign-in history.' : null
 
   return (
     <SettingsRow
@@ -176,6 +167,7 @@ function MasterPasswordSection() {
         onClose={() => setOpen(false)}
         onSuccess={() => {
           showToast({ icon: 'check', title: 'Password changed', description: 'All other sessions have been signed out' })
+          readKnown(SESSIONS_KEY, getAccountSessions, 0).catch(() => {})
         }}
       />
     </>
@@ -205,6 +197,7 @@ function VaultTimeoutSection() {
       hint="How long you can stay idle before this browser asks you to unlock again. Any activity resets the clock — up to 60 minutes."
     >
       <select
+        aria-label="Stay unlocked"
         value={ttl}
         onChange={handleChange}
         className="rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink font-sans cursor-pointer"
@@ -222,12 +215,10 @@ function VaultTimeoutSection() {
 function PasskeysSection() {
   const { showToast } = useToast()
   const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
-  const [passkeys, setPasskeys] = useState<PasskeyInfo[]>([])
+  const { value: stored, reload } = useKnown('passkeys', listPasskeys)
+  const passkeys = stored ?? []
   const [deletingId, setDeletingId] = useState<string | null>(null)
-
-  useEffect(() => {
-    listPasskeys().then(setPasskeys).catch(() => {})
-  }, [])
+  const [removing, setRemoving] = useState(false)
 
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
   // a passkey assertion for passkey-only accounts) before the server will
@@ -238,7 +229,9 @@ function PasskeysSection() {
     isUnlocked,
     getMasterKey,
     onAdded: (info, opensFiles) => {
-      setPasskeys((prev) => [...prev, info])
+      const list = known<PasskeyInfo[]>('passkeys')
+      if (list) remember(knownEpoch(), 'passkeys', [...list, info])
+      else void reload()
       showToast({ icon: 'check', title: passkeyAddedMessage(opensFiles) })
     },
     onError: (message) => {
@@ -251,16 +244,24 @@ function PasskeysSection() {
   }, [requestAddPasskey])
 
   const handleDelete = useCallback(async (id: string) => {
+    if (removing) return
+    setRemoving(true)
+    const epoch = knownEpoch()
     try {
-      await deletePasskey(id)
+      await deletePasskey(id).catch((err) => {
+        // Already gone: the answer to an earlier try was lost.
+        if (!(err instanceof ApiError && err.status === 404)) throw err
+      })
       void forgetRemovedPasskeyVault()
-      setPasskeys((prev) => prev.filter((p) => p.id !== id))
+      remember(epoch, 'passkeys', (known<PasskeyInfo[]>('passkeys') ?? []).filter((p) => p.id !== id))
       setDeletingId(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
     } catch {
       showToast({ icon: 'x', title: 'Failed to remove passkey', danger: true })
+    } finally {
+      setRemoving(false)
     }
-  }, [showToast, forgetRemovedPasskeyVault])
+  }, [removing, showToast, forgetRemovedPasskeyVault])
 
   return (
     <SettingsRow
@@ -303,7 +304,7 @@ function PasskeysSection() {
             {pk.id && deletingId === pk.id && (
               <div className="flex items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                 <span className="text-xs text-ink-2 flex-1">Remove this passkey?</span>
-                <BBButton size="sm" variant="danger" onClick={() => handleDelete(pk.id)}>
+                <BBButton size="sm" variant="danger" onClick={() => handleDelete(pk.id)} disabled={removing}>
                   Confirm
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => setDeletingId(null)}>
@@ -325,6 +326,20 @@ function PasskeysSection() {
 /* ── TOTP / 2FA ──────────────────────────────────── */
 
 type TotpStep = 'idle' | 'setup' | 'verify' | 'backup'
+
+/** Only a wrong code is called one; a lost connection or a limit says so itself. */
+function codeError(err: unknown): string {
+  return err instanceof ApiError && err.code === 'invalid_totp_code' ? 'Invalid code. Try again.' : userFriendlyError(err)
+}
+
+/**
+ * Whether two-factor is on right now, asked after a try that failed for another reason than its
+ * code: an earlier try can have gone through while its answer was lost. Null: could not ask.
+ */
+async function totpOnNow(err: unknown): Promise<boolean | null> {
+  if (err instanceof ApiError && err.code === 'invalid_totp_code') return null
+  return (await getMe().catch(() => null))?.totp_enabled ?? null
+}
 
 /**
  * Task 1610 — the settings row used to run its OWN `getMe()` fetch and start
@@ -355,20 +370,34 @@ export function TotpSection() {
   const [reauthCode, setReauthCode] = useState('')
   const [stepUpOpen, setStepUpOpen] = useState(false)
   const [error, setError] = useState('')
+  // One request at a time: a second set-up would replace the secret of the code on screen.
+  const [busy, setBusy] = useState(false)
+  // Two-factor was off when this set-up began, so finding it on means this code turned it on.
+  const [freshSetup, setFreshSetup] = useState(false)
+
+  /** The secret, its code and the backup codes stay no longer than their step. */
+  const forgetSetup = useCallback(() => {
+    setCode('')
+    setSecret('')
+    setQrDataUrl('')
+    setBackupCodes([])
+  }, [])
 
   /** Shared by the fresh-setup and the reauthenticated "set up again" paths —
    *  both end at the same QR/secret/backup-codes step. */
   const runSetup = useCallback(async (opts?: { code?: string; confirmToken?: string }) => {
     const data = await setup2fa(opts)
+    const url = await QRCode.toDataURL(data.qr_uri, { width: 180, margin: 1 })
     setSecret(data.secret)
     setBackupCodes(data.backup_codes)
-    const url = await QRCode.toDataURL(data.qr_uri, { width: 180, margin: 1 })
     setQrDataUrl(url)
+    setFreshSetup(!opts)
     setStep('setup')
   }, [])
 
   const handleSetup = useCallback(async () => {
     setError('')
+    setBusy(true)
     try {
       await runSetup()
     } catch (err) {
@@ -383,11 +412,14 @@ export function TotpSection() {
         return
       }
       showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
+    } finally {
+      setBusy(false)
     }
   }, [runSetup, refreshUser, showToast])
 
   const handleReauthCode = useCallback(async () => {
     setError('')
+    setBusy(true)
     try {
       await runSetup({ code: reauthCode })
       setPanel('none')
@@ -398,58 +430,72 @@ export function TotpSection() {
       } else {
         setError('Could not verify that code. Try again, or use your password instead.')
       }
+    } finally {
+      setBusy(false)
     }
   }, [reauthCode, runSetup])
 
   const handleStepUpConfirmed = useCallback(async (confirmToken: string) => {
     setStepUpOpen(false)
     setError('')
+    setBusy(true)
     try {
       await runSetup({ confirmToken })
       setPanel('none')
       setReauthCode('')
     } catch {
       showToast({ icon: 'x', title: 'Failed to start two-factor setup', danger: true })
+    } finally {
+      setBusy(false)
     }
   }, [runSetup, showToast])
 
   const handleVerify = useCallback(async () => {
     setError('')
+    setBusy(true)
     try {
-      await enable2fa(code)
+      await enable2fa(code).catch(async (err) => {
+        if (!(freshSetup && (await totpOnNow(err)) === true)) throw err
+      })
       setStep('backup')
       // Refresh AuthProvider's `user` so anything deriving live state from
       // `user.totp_enabled` (e.g. the drive's welcome checklist, task 1527)
       // sees this immediately instead of the stale value from login/boot
       // until a full page reload (Codex review, PR #74).
       refreshUser().catch(() => {})
-    } catch {
-      setError('Invalid code. Try again.')
+    } catch (err) {
+      setError(codeError(err))
+    } finally {
+      setBusy(false)
     }
-  }, [code, refreshUser])
+  }, [code, freshSetup, refreshUser])
 
   const handleBackupDone = useCallback(() => {
     setStep('idle')
-    setCode('')
-    setQrDataUrl('')
+    forgetSetup()
     showToast({ icon: 'check', title: 'Two-factor authentication enabled' })
     // The On-state chip reads straight from useAuth().user now, so it needs
     // the same refresh handleVerify already fires — belt and suspenders for
     // callers that land here without that refresh having settled yet.
     refreshUser().catch(() => {})
-  }, [showToast, refreshUser])
+  }, [forgetSetup, showToast, refreshUser])
 
   const handleDisable = useCallback(async () => {
     setError('')
+    setBusy(true)
     try {
-      await disable2fa(disableCode)
+      await disable2fa(disableCode).catch(async (err) => {
+        if ((await totpOnNow(err)) !== false) throw err
+      })
       setPanel('none')
       setDisableCode('')
       showToast({ icon: 'check', title: 'Two-factor authentication disabled' })
       // See handleVerify above — same stale-`user` fix (Codex review, PR #74).
       refreshUser().catch(() => {})
-    } catch {
-      setError('Invalid code. Try again.')
+    } catch (err) {
+      setError(codeError(err))
+    } finally {
+      setBusy(false)
     }
   }, [disableCode, showToast, refreshUser])
 
@@ -494,10 +540,10 @@ export function TotpSection() {
             {error && <div className="text-xs text-red-text">{error}</div>}
           </div>
           <div className="flex gap-2">
-            <BBButton size="sm" onClick={handleVerify} disabled={code.length < 6}>
+            <BBButton size="sm" onClick={handleVerify} disabled={busy || code.length < 6}>
               Verify
             </BBButton>
-            <BBButton size="sm" variant="ghost" onClick={() => { setStep('idle'); setCode(''); setError('') }}>
+            <BBButton size="sm" variant="ghost" onClick={() => { setStep('idle'); forgetSetup(); setError('') }} disabled={busy}>
               Cancel
             </BBButton>
           </div>
@@ -511,7 +557,12 @@ export function TotpSection() {
     const copyBackupCodes = async () => {
       const text = backupCodes.map((c, i) => `${String(i + 1).padStart(2, '0')}. ${c}`).join('\n')
       const full = `Beebeeb — Two-factor backup codes\n${'─'.repeat(30)}\n\n${text}\n\nEach code can only be used once.\nGenerated: ${new Date().toISOString()}`
-      await navigator.clipboard.writeText(full)
+      try {
+        await navigator.clipboard.writeText(full)
+      } catch {
+        showToast({ icon: 'x', title: 'Could not copy the codes', description: 'Write them down, or select and copy them yourself.', danger: true })
+        return
+      }
       // Auto-clear clipboard after 60s to limit exposure of backup codes
       setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60000)
       showToast({ icon: 'check', title: 'Backup codes copied to clipboard' })
@@ -586,7 +637,7 @@ export function TotpSection() {
               />
               {error && <div className="text-xs text-red-text">{error}</div>}
               <div className="flex gap-2">
-                <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={disableCode.length < 6}>
+                <BBButton size="sm" variant="danger" onClick={handleDisable} disabled={busy || disableCode.length < 6}>
                   Turn off two-factor
                 </BBButton>
                 <BBButton size="sm" variant="ghost" onClick={() => { setPanel('none'); setDisableCode(''); setError('') }}>
@@ -621,7 +672,7 @@ export function TotpSection() {
                   <BBButton size="sm" variant="ghost" onClick={() => { setPanel('none'); setReauthCode(''); setError('') }}>
                     Cancel
                   </BBButton>
-                  <BBButton size="sm" variant="amber" onClick={handleReauthCode} disabled={reauthCode.length < 6}>
+                  <BBButton size="sm" variant="amber" onClick={handleReauthCode} disabled={busy || reauthCode.length < 6}>
                     Continue
                   </BBButton>
                 </div>
@@ -630,7 +681,7 @@ export function TotpSection() {
           )}
         </div>
       ) : (
-        <BBButton size="sm" onClick={handleSetup}>Set up</BBButton>
+        <BBButton size="sm" onClick={handleSetup} disabled={busy}>Set up</BBButton>
       )}
       {stepUpModal}
     </SettingsRow>
@@ -684,27 +735,40 @@ function timeAgoLabel(iso: string): string {
   return `Active ${formatDocumentDate(iso)}`
 }
 
+/** The list after a sign-out: only what `keep` says is left. */
+function keepSessions(epoch: unknown, keep: (s: AccountSession) => boolean) {
+  const list = known<{ sessions: AccountSession[] }>(SESSIONS_KEY)
+  if (list) remember(epoch, SESSIONS_KEY, { ...list, sessions: list.sessions.filter(keep) })
+}
+
 function DevicesSessionsSection() {
   const { showToast } = useToast()
-  const [sessions, setSessions] = useState<AccountSession[]>([])
-  const [sessionsLoading, setSessionsLoading] = useState(true)
+  // The "Sign in a new device" row is shown only while the server's switch is on.
+  const switchOn = useSignInSwitch() === 'on'
+  const { value: stored, loading: sessionsLoading, error: sessionsError } = useKnown(SESSIONS_KEY, getAccountSessions)
+  const sessions = stored?.sessions ?? []
   const [revoking, setRevoking] = useState<string | null>(null)
+  const [signingOut, setSigningOut] = useState(false)
   const [revokingAll, setRevokingAll] = useState(false)
 
-  useEffect(() => {
-    getAccountSessions().then((data) => setSessions(data.sessions)).catch(() => {}).finally(() => setSessionsLoading(false))
-  }, [])
-
   const confirmRevoke = useCallback(async (id: string) => {
+    if (signingOut) return
+    setSigningOut(true)
+    const epoch = knownEpoch()
     try {
-      await revokeAccountSession(id)
-      setSessions((prev) => prev.filter((s) => s.id !== id))
+      await revokeAccountSession(id).catch((err) => {
+        // Already signed out: the answer to an earlier try was lost.
+        if (!(err instanceof ApiError && err.status === 404)) throw err
+      })
+      keepSessions(epoch, (s) => s.id !== id)
       setRevoking(null)
       showToast({ icon: 'check', title: 'Device signed out' })
     } catch {
       showToast({ icon: 'x', title: 'Could not sign out that device', danger: true })
+    } finally {
+      setSigningOut(false)
     }
-  }, [showToast])
+  }, [signingOut, showToast])
 
   // Task 1543 finding 1: this bulk action existed server-side and in a
   // client wrapper (revokeAllOtherSessions) but was reachable from NO
@@ -713,9 +777,10 @@ function DevicesSessionsSection() {
   // compromised needs to kill every OTHER session in one action.
   const handleRevokeAll = useCallback(async () => {
     setRevokingAll(true)
+    const epoch = knownEpoch()
     try {
       const result = await revokeAllOtherSessions()
-      setSessions((prev) => prev.filter((s) => s.is_current))
+      keepSessions(epoch, (s) => s.is_current)
       const n = result.revoked
       showToast({ icon: 'check', title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
     } catch {
@@ -733,6 +798,22 @@ function DevicesSessionsSection() {
       hint="Every device holding an active session."
     >
       <div className="flex flex-col gap-2 max-w-[480px]">
+        {switchOn && (
+      <a
+        href={accountPageUrl('/device')}
+        data-testid="new-device-entry-devices"
+        className="flex items-center gap-3.5 rounded-xl border border-line bg-paper shadow-1 px-4 py-3.5 max-w-[480px] hover:bg-paper-2 transition-colors"
+      >
+        <span className="w-10 h-10 rounded-lg bg-paper-2 flex items-center justify-center text-ink-2 shrink-0">
+          <Icon name="plus" size={18} />
+        </span>
+        <span className="flex-1 min-w-0">
+          <span className="block text-[15px] font-semibold text-ink">Sign in a new device</span>
+          <span className="block text-[13px] text-ink-3">Type the code it shows</span>
+        </span>
+        <Icon name="chevron-right" size={16} className="text-ink-3" />
+      </a>
+        )}
         {!sessionsLoading && otherSessionsCount > 0 && (
           <div className="flex justify-end mb-0.5">
             <BBButton
@@ -755,6 +836,8 @@ function DevicesSessionsSection() {
           <div className="h-8 flex items-center">
             <span className="w-3.5 h-3.5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
           </div>
+        ) : stored === undefined ? (
+          <span className="text-[12.5px] text-ink-3">{userFriendlyError(sessionsError)}</span>
         ) : sessions.length === 0 ? (
           <div className="text-[12.5px] text-ink-3 py-2">No active sessions</div>
         ) : (
@@ -790,7 +873,7 @@ function DevicesSessionsSection() {
               {revoking === s.id && (
                 <div className="flex items-center gap-2 px-3 py-2 rounded-md border border-red/30 bg-red/5">
                   <span className="text-xs text-ink-2 flex-1">This device will be signed out.</span>
-                  <BBButton size="sm" variant="danger" onClick={() => confirmRevoke(s.id)}>
+                  <BBButton size="sm" variant="danger" onClick={() => confirmRevoke(s.id)} disabled={signingOut}>
                     Sign out
                   </BBButton>
                   <BBButton size="sm" variant="ghost" onClick={() => setRevoking(null)}>

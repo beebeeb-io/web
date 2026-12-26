@@ -535,9 +535,14 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
           ) : deletion.sent ? (
             <>
               <div className="mb-2.5">
-                <DeleteRequestSent sent={deletion.sent} />
+                <DeleteRequestSent
+                  sent={deletion.sent}
+                  onStop={deletion.stop}
+                  stopping={deletion.stopping}
+                  disabled={deletion.sending}
+                />
               </div>
-              <BBButton type="button" size="sm" onClick={deletion.askNewLink} disabled={deletion.sending}>
+              <BBButton type="button" size="sm" onClick={deletion.askNewLink} disabled={deletion.sending || deletion.stopping}>
                 {deletion.sending ? 'Sending…' : 'Ask for a new link'}
               </BBButton>
             </>
@@ -549,12 +554,13 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
               </p>
               <div className="mb-2">
                 <BBInput
+                  id="locked-delete-confirmation"
                   value={accountConfirm}
                   onChange={(e) => setAccountConfirm(e.currentTarget.value)}
                   placeholder="DELETE"
                   className="font-mono font-semibold"
                 />
-                <p className="text-[11px] text-ink-3 mt-1">Type DELETE to confirm</p>
+                <label htmlFor="locked-delete-confirmation" className="block text-[11px] text-ink-3 mt-1">Type DELETE to confirm</label>
               </div>
               <BBCheckbox
                 checked={accountGate}

@@ -31,6 +31,7 @@ const FILE_LIST_DB_VERSION = 1
 const FILE_LIST_STORE = 'fileLists'
 const FILE_LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000 // 7 days
 const FILE_LIST_TOTAL_ROW_CAP = 50_000
+const TOUCH_EVERY_MS = 60 * 60 * 1000 // 1 hour
 
 const ROOT_KEY = '__root__'
 let cacheEpoch = 0
@@ -111,24 +112,39 @@ async function fileListGetAll(db: IDBDatabase): Promise<FileListRecord[]> {
   return idbReq(tx.objectStore(FILE_LIST_STORE).getAll()) as Promise<FileListRecord[]>
 }
 
+/** Rows and last use of every stored list. Read from the store once, so a write does not read all lists to count them. */
+let storedLists: Map<string, { rows: number; accessedAt: number }> | null = null
+
 /**
  * Evict LRU entries until the total stored row count is at or below the cap.
- * The just-written entry (excludeKey) is never evicted.
+ * The just-written entry is never evicted.
  */
-async function enforceRowCap(db: IDBDatabase, excludeKey: string): Promise<void> {
-  const all = await fileListGetAll(db)
-  let total = all.reduce((sum, r) => sum + r.files.length, 0)
+async function enforceRowCap(
+  db: IDBDatabase,
+  written: FileListRecord,
+  scope: ReturnType<typeof getOfflineCacheScope>,
+): Promise<void> {
+  if (!storedLists) {
+    const all = await fileListGetAll(db)
+    if (!isCurrentOfflineCacheScope(scope)) return
+    storedLists = new Map(all.map((r) => [r.parentId, { rows: r.files.length, accessedAt: r.accessedAt }]))
+  }
+  const lists = storedLists
+  lists.set(written.parentId, { rows: written.files.length, accessedAt: written.accessedAt })
+  let total = 0
+  for (const { rows } of lists.values()) total += rows
   if (total <= FILE_LIST_TOTAL_ROW_CAP) return
 
   // Oldest accessedAt first; skip the entry we just wrote.
-  const candidates = all
-    .filter((r) => r.parentId !== excludeKey)
-    .sort((a, b) => a.accessedAt - b.accessedAt)
+  const candidates = [...lists]
+    .filter(([key]) => key !== written.parentId)
+    .sort(([, a], [, b]) => a.accessedAt - b.accessedAt)
 
-  for (const victim of candidates) {
+  for (const [key, { rows }] of candidates) {
     if (total <= FILE_LIST_TOTAL_ROW_CAP) break
-    await fileListDelete(db, victim.parentId)
-    total -= victim.files.length
+    await fileListDelete(db, key)
+    lists.delete(key)
+    total -= rows
   }
 }
 
@@ -177,7 +193,7 @@ export async function cacheFileList(
         accessedAt: now,
       }
       await fileListPut(db, record)
-      if (isCurrentOfflineCacheScope(scope)) await enforceRowCap(db, key)
+      if (isCurrentOfflineCacheScope(scope)) await enforceRowCap(db, record, scope)
     } finally {
       db.close()
     }
@@ -204,8 +220,11 @@ export async function getCachedFileList(parentId: string | null): Promise<Cached
       const record = await fileListGet(db, key)
       if (!record || record.ownerId !== scope.stamp.userId || !isCurrentOfflineCacheScope(scope)) return null
       const stale = Date.now() - record.cachedAt > FILE_LIST_TTL_MS
-      // LRU touch on read.
-      await fileListPut(db, { ...record, accessedAt: Date.now() })
+      // LRU touch on read. In the store only now and then: it writes the whole list again.
+      const now = Date.now()
+      const list = storedLists?.get(key)
+      if (list) list.accessedAt = now
+      if (now - record.accessedAt > TOUCH_EVERY_MS) await fileListPut(db, { ...record, accessedAt: now })
       if (!isCurrentOfflineCacheScope(scope)) return null
       return {
         files: record.files,
@@ -228,7 +247,10 @@ export async function invalidateFileListCache(parentId: string | null): Promise<
   try {
     const db = await openFileListDB()
     try {
-      if (isCurrentOfflineCacheScope(scope)) await fileListDelete(db, parentKey(parentId))
+      if (isCurrentOfflineCacheScope(scope)) {
+        await fileListDelete(db, parentKey(parentId))
+        storedLists?.delete(parentKey(parentId))
+      }
     } finally {
       db.close()
     }
@@ -358,6 +380,7 @@ export async function getCachedFilePreview(fileId: string): Promise<string | nul
 export async function clearOfflineCaches(): Promise<void> {
   // Invalidate pending reads/writes synchronously, before opening either DB.
   cacheEpoch++
+  storedLists = null
   const stores: Array<[() => Promise<IDBDatabase>, string]> = [
     [openFileListDB, FILE_LIST_STORE], [openPreviewDB, PREVIEW_STORE],
   ]

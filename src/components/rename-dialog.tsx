@@ -74,7 +74,7 @@ export function RenameDialog({ open, onClose, currentName, onRename, existingNam
         </div>
 
         <div className="px-xl py-lg">
-          <label className="block text-xs font-medium text-ink-2 mb-1.5">
+          <label htmlFor="rename-new-name" className="block text-xs font-medium text-ink-2 mb-1.5">
             New name
           </label>
           <div
@@ -85,6 +85,7 @@ export function RenameDialog({ open, onClose, currentName, onRename, existingNam
             }`}
           >
             <input
+              id="rename-new-name"
               ref={inputRef}
               value={name}
               onChange={(e) => setName(e.target.value)}

@@ -3,22 +3,26 @@
 import type { ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { BBLogo, Icon, type IconName } from '@beebeeb/shared'
+import { useSignInSwitch } from '../lib/sign-in-switch'
 import { useSession } from './session'
 
 export const DRIVE_URL = 'https://app.beebeeb.io'
 
+export { useSignInSwitch, type SignInSwitch } from '../lib/sign-in-switch'
+
 const NAV: { href: string; label: string; icon: IconName }[] = [
   { href: '/', label: 'Overview', icon: 'users' },
   { href: '/security', label: 'Security', icon: 'shield' },
-  { href: '/sessions', label: 'Sessions', icon: 'clock' },
+  { href: '/sessions', label: 'Devices', icon: 'clock' },
 ]
 
-function NavLinks({ mobile }: { mobile?: boolean }) {
+function NavLinks({ mobile, switchOn }: { mobile?: boolean; switchOn: boolean }) {
   const { pathname } = useLocation()
   return (
     <>
       {NAV.map((item) => {
         const active = pathname === item.href
+        const label = item.href === '/sessions' && !switchOn ? 'Sessions' : item.label
         return (
           <Link
             key={item.href}
@@ -29,7 +33,7 @@ function NavLinks({ mobile }: { mobile?: boolean }) {
             }`}
           >
             <Icon name={item.icon} size={12} className={`shrink-0 ${active ? 'text-ink' : 'text-ink-3'}`} />
-            <span>{item.label}</span>
+            <span>{label}</span>
           </Link>
         )
       })}
@@ -39,9 +43,20 @@ function NavLinks({ mobile }: { mobile?: boolean }) {
 
 export function AccountShell({ children }: { children: ReactNode }) {
   const { user } = useSession()
+  const switchOn = useSignInSwitch() === 'on'
   return (
     <div className="min-h-screen flex flex-col bg-paper">
-      <a href="#main-content" className="skip-to-content">Skip to main content</a>
+      <a
+        href="#main-content"
+        className="skip-to-content"
+        onClick={(e) => {
+          // No address change: that would count as leaving the page and free the open key.
+          e.preventDefault()
+          document.getElementById('main-content')?.focus()
+        }}
+      >
+        Skip to main content
+      </a>
       <header className="border-b border-line bg-paper-2">
         <div className="max-w-[880px] mx-auto flex items-center gap-3 px-4 md:px-7 h-14">
           <Link to="/" className="flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-deep">
@@ -50,7 +65,7 @@ export function AccountShell({ children }: { children: ReactNode }) {
             <span className="text-[13px] font-semibold text-ink">Account</span>
           </Link>
           <nav aria-label="Account" className="hidden md:flex items-center gap-1 ml-2">
-            <NavLinks />
+            <NavLinks switchOn={switchOn} />
           </nav>
           <div className="ml-auto flex items-center gap-3 min-w-0">
             {user && (
@@ -70,11 +85,11 @@ export function AccountShell({ children }: { children: ReactNode }) {
           aria-label="Account"
           className="md:hidden flex overflow-x-auto gap-1 border-t border-line px-2 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          <NavLinks mobile />
+          <NavLinks mobile switchOn={switchOn} />
         </nav>
       </header>
 
-      <main id="main-content" className="flex-1 w-full max-w-[880px] mx-auto md:border-l md:border-r border-line">
+      <main id="main-content" tabIndex={-1} style={{ outline: 'none' }} className="flex-1 w-full max-w-[880px] mx-auto md:border-l md:border-r border-line">
         {children}
       </main>
 

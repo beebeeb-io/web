@@ -8,6 +8,7 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 
 let row: Record<string, unknown> | Error
 let sessionOpen: boolean
+const asked: string[] = []
 let history: { current_version: number; versions: { id: string }[] } | Error
 let abandonError: Error | null
 const abandoned: string[] = []
@@ -18,7 +19,10 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
     if (row instanceof Error) throw row
     return row
   },
-  uploadSessionIsOpen: async () => sessionOpen,
+  uploadSessionIsOpen: async (id: string) => {
+    asked.push(id)
+    return sessionOpen
+  },
   listVersions: async () => {
     if (history instanceof Error) throw history
     return history
@@ -40,6 +44,7 @@ const { endSentUpload, forgetSentUpload, newFileThatLanded, readReplacedFile, re
 beforeEach(() => {
   abandoned.length = 0
   forgotten.length = 0
+  asked.length = 0
   abandonError = null
   sessionOpen = false
   row = { id: 'f', is_uploading: false, is_trashed: false }
@@ -68,9 +73,16 @@ describe('a new file', () => {
   })
 
   test('with a session of its own is ended only while that is the open one', async () => {
-    await endSentUpload({ ...sent, sessionId: 's' })
+    await endSentUpload({ ...sent, sessionId: 's', versionId: 'v1' })
+    expect(asked).toEqual(['s'])
     expect(abandoned).toEqual([])
     expect(forgotten).toEqual(['f'])
+  })
+
+  test('whose start got no answer is ended by its own id, without asking', async () => {
+    await endSentUpload({ ...sent, sessionId: 'proposed' })
+    expect(asked).toEqual([])
+    expect(abandoned).toEqual(['f'])
   })
 
   test('that never reached the server is not an error', async () => {
@@ -95,6 +107,23 @@ describe('a new version', () => {
     sessionOpen = true
     await endSentUpload(sent)
     expect(abandoned).toEqual(['f'])
+  })
+
+  test('whose start got no answer is ended only while the proposed session is open', async () => {
+    const unanswered = { fileId: 'f', isNew: false, sessionId: 'proposed' }
+    await endSentUpload(unanswered)
+    expect(asked).toEqual(['proposed'])
+    expect(abandoned).toEqual([])
+    sessionOpen = true
+    await endSentUpload(unanswered)
+    expect(abandoned).toEqual(['f'])
+  })
+
+  test('that never proposed a session ends nothing', async () => {
+    sessionOpen = true
+    await endSentUpload({ fileId: 'f', isNew: false })
+    expect(asked).toEqual([])
+    expect(abandoned).toEqual([])
   })
 
   test('is not offered again once its card is taken away, also without a connection', async () => {

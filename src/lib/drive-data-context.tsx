@@ -1,5 +1,5 @@
 // Shares the drive's file data with panels rendered outside the drive page.
-import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   getPreference,
@@ -15,6 +15,7 @@ import {
 } from './api'
 import { useAuth } from './auth-context'
 import { useKeys } from './key-context'
+import { sameAccount } from './account-known'
 import { useWsEvent } from './ws-context'
 import { FEATURE_ONBOARDING_DOCUMENT } from './flags'
 import { fetchOnboardingDocument } from './onboarding/client'
@@ -27,7 +28,7 @@ import {
   settleAccountDoc,
   type AccountDocSlice,
 } from './account-doc-cache'
-import type { AccountState } from '@beebeeb/shared'
+import type { AccountState, AuthUser } from '@beebeeb/shared'
 
 const USAGE_DEBOUNCE_MS = 500
 /**
@@ -38,8 +39,18 @@ const USAGE_DEBOUNCE_MS = 500
  */
 const USAGE_MIN_INTERVAL_MS = 3_000
 
+/** How long an answer from before the vault opened still counts when it opens. */
+const EARLY_ANSWER_MS = 60_000
+
 const PINNED_FOLDERS_PREF = 'pinned_folders'
 const LEGACY_PINNED_FOLDERS_PREF = 'pinned_shared_folders'
+
+/** The pinned folders. The older list counts only while this account never saved the newer one: an empty one was emptied. */
+async function readPins(): Promise<string[]> {
+  const saved = await getPreference<{ folder_ids?: string[] }>(PINNED_FOLDERS_PREF)
+  if (saved?.folder_ids) return saved.folder_ids
+  return (await getPreference<{ folder_ids?: string[] }>(LEGACY_PINNED_FOLDERS_PREF))?.folder_ids ?? []
+}
 
 /**
  * `GET /files/usage` plus the best-effort `/billing/usage` enrichment.
@@ -58,6 +69,11 @@ interface PlanDetails {
 interface DriveDataState {
   pinnedFolderIds: string[]
   refreshPinnedFolders: () => void
+  /**
+   * Reads the saved pins, applies `change` and saves the result. False when they could not be read or saved: then nothing
+   * was written over them. `change` gives back the same array when there is nothing to save.
+   */
+  changePins: (change: (ids: string[]) => string[]) => Promise<boolean>
   /**
    * Remove folder ids from Quick Access and persist. Used as the deletion hook
    * (a trashed folder must not linger as a pin) and as the self-heal path when
@@ -124,7 +140,11 @@ export function useDriveData(): DriveDataState {
 
 export function DriveDataProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth()
-  const { isUnlocked } = useKeys()
+  const { isUnlocked, vaultChecked, vaultExists } = useKeys()
+  // Whose answers may land: one that was asked for an earlier account is dropped.
+  const userId = user?.user_id ?? null
+  const accountRef = useRef(userId)
+  accountRef.current = userId
 
   const [pinnedFolderIds, setPinnedFolderIds] = useState<string[]>([])
   const [usage, setUsage] = useState<DriveUsage | null>(null)
@@ -176,16 +196,27 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
   // ── Pinned folders ────────────────────────────────────────────────────────
 
   const refreshPinnedFolders = useCallback(() => {
-    getPreference<{ folder_ids: string[] }>(PINNED_FOLDERS_PREF)
-      .then(async (pref) => {
-        if (pref?.folder_ids?.length) {
-          setPinnedFolderIds(pref.folder_ids)
-          return
-        }
-        const legacy = await getPreference<{ folder_ids: string[] }>(LEGACY_PINNED_FOLDERS_PREF).catch(() => null)
-        setPinnedFolderIds(legacy?.folder_ids ?? [])
+    const account = accountRef.current
+    readPins()
+      .then((ids) => {
+        if (accountRef.current === account) setPinnedFolderIds(ids)
       })
       .catch(() => {})
+  }, [])
+
+  const changePins = useCallback(async (change: (ids: string[]) => string[]): Promise<boolean> => {
+    const mine = sameAccount()
+    try {
+      const ids = await readPins()
+      if (!mine()) return false
+      const next = change(ids)
+      if (next !== ids) await setPreference(PINNED_FOLDERS_PREF, { folder_ids: next })
+      if (mine()) setPinnedFolderIds(next)
+      return true
+    } catch (err) {
+      console.error('[DriveData] Failed to save pinned folders:', err)
+      return false
+    }
   }, [])
 
   const unpinFolders = useCallback((folderIds: string[]) => {
@@ -213,22 +244,21 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
    * best-effort enrichment that never flips the outcome.
    */
   const refreshUsage = useCallback((): Promise<boolean> => {
+    const account = accountRef.current
+    // The billing endpoint (may 404 when not yet deployed), asked together with the
+    // primary one: its data is merged in so the sidebar shows the billing-aware
+    // numbers. Enrichment failure does not un-freshen the primary fetch.
+    const billing = fetchUsage().catch(() => null)
     return getStorageUsage()
       .then(async (u) => {
+        if (accountRef.current !== account) return false
         setUsage(u)
-        // Try the billing endpoint (may 404 when not yet deployed) — if it returns
-        // data, merge it in so the sidebar shows the billing-aware numbers.
-        // Enrichment failure does not un-freshen the primary fetch.
-        try {
-          const b = await fetchUsage()
-          if (!b) return true
-          setUsage((prev) => {
-            if (!prev) return prev
-            return { ...prev, used_bytes: b.used_bytes, plan_limit_bytes: b.quota_bytes, percentage: b.percentage }
-          })
-        } catch {
-          // best-effort enrichment
-        }
+        const b = await billing
+        if (!b || accountRef.current !== account) return true
+        setUsage((prev) => {
+          if (!prev) return prev
+          return { ...prev, used_bytes: b.used_bytes, plan_limit_bytes: b.quota_bytes, percentage: b.percentage }
+        })
         return true
       })
       .catch(() => false)
@@ -255,21 +285,24 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
 
   const refreshPlanDetails = useCallback(() => {
     refreshAccountDocument()
+    const account = accountRef.current
     // The subscription lands on its own (task 1037) — the route gate reads
     // `account_state` from it and must not wait on, or fail with, the plans
     // catalogue. The plan match follows once both are in.
     const subPromise = getSubscription()
     subPromise
       .then((subscription) => {
+        if (accountRef.current !== account) return
         setPlanDetails((prev) => ({
           plan: prev.plan && prev.plan.id === subscription.plan ? prev.plan : null,
           subscription,
         }))
       })
       .catch(() => {})
-      .finally(() => setSubSettled(true))
+      .finally(() => { if (accountRef.current === account) setSubSettled(true) })
     Promise.all([getPlans(), subPromise])
       .then(([plans, subscription]) => {
+        if (accountRef.current !== account) return
         const plan = plans.find((p) => p.id === subscription.plan) ?? null
         setPlanDetails({ plan, subscription })
       })
@@ -293,10 +326,17 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
     [refreshAccountDocument],
   )
 
+  /** The signed-in account as it was when the plan, the usage and the pins were asked; null when they have to be asked (again). */
+  const askedFor = useRef<AuthUser | null>(null)
+
   // Signed out (or a different account signs in): drop the previous account's
-  // subscription so the route gate never decides on someone else's state.
-  const userId = user?.user_id ?? null
+  // data, so the route gate never decides on someone else's state and nothing of
+  // it shows in the sidebar.
   useEffect(() => {
+    askedFor.current = null
+    setUsage(null)
+    setPinnedFolderIds([])
+    setIncomingCount(0)
     setPlanDetails({ plan: null, subscription: null })
     setSubSettled(false)
     docSeqRef.current += 1
@@ -318,20 +358,40 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
 
   const refreshIncoming = useCallback(() => {
     if (!isUnlocked) return
+    const account = accountRef.current
     getIncomingInvites()
-      .then((invites) => setIncomingCount(invites.length))
+      .then((invites) => { if (accountRef.current === account) setIncomingCount(invites.length) })
       .catch(() => {})
   }, [isUnlocked])
 
-  // ── Initial fetch (once, when auth + vault are ready) ────────────────────
+  // ── Initial fetch ────────────────────────────────────────────────────────
+
+  // The plan, the usage and the pins do not wait for the vault: they are asked as
+  // soon as the account is known, and are here once the password is typed. Only
+  // an account that has no vault in this browser yet (signing up, a new browser)
+  // is asked for when that is made, because its plan can still change on the way.
+  const canAsk = isUnlocked || !vaultChecked || vaultExists
+  useEffect(() => {
+    if (!user || !canAsk || askedFor.current === user) return
+    askedFor.current = user
+    refreshPinnedFolders()
+    void refreshUsage()
+    refreshPlanDetails()
+  }, [user, canAsk, isUnlocked, refreshPinnedFolders, refreshUsage, refreshPlanDetails])
+
+  // A vault that stays closed for longer: what was answered is too old to decide on, so it is asked again when it opens.
+  useEffect(() => {
+    if (isUnlocked || !user) return
+    const timer = setTimeout(() => {
+      askedFor.current = null
+      setSubSettled(false)
+    }, EARLY_ANSWER_MS)
+    return () => clearTimeout(timer)
+  }, [isUnlocked, user])
 
   useEffect(() => {
-    if (!isUnlocked || !user) return
-    refreshPinnedFolders()
-    refreshUsage()
-    refreshPlanDetails()
-    refreshIncoming()
-  }, [isUnlocked, user, refreshPinnedFolders, refreshUsage, refreshPlanDetails, refreshIncoming])
+    if (user) refreshIncoming()
+  }, [user, refreshIncoming])
 
   // ── React to plan changes (e.g. after upgrade) ────────────────────────────
 
@@ -385,30 +445,45 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener('beebeeb:pins-changed', onPinsChanged)
   }, [refreshPinnedFolders])
 
-  return (
-    <DriveDataContext.Provider
-      value={{
-        pinnedFolderIds,
-        refreshPinnedFolders,
-        unpinFolders,
-        usage,
-        refreshUsage,
-        planDetails,
-        refreshPlanDetails,
-        subscriptionSettled,
-        applySubscription,
-        accountState: effectiveAccountState(accountDoc, planDetails.subscription),
-        accountBlocking: accountDocumentBlocks(accountDoc),
-        accountStateSource: accountStateFromDocument(accountDoc) ? 'document' : 'legacy',
-        accountStateLabel: accountStateFromDocument(accountDoc) ? (accountDoc?.account?.state ?? null) : null,
-        accountDocument: accountDoc,
-        incomingCount,
-        refreshIncoming,
-        isOffline,
-        setOffline: setIsOffline,
-      }}
-    >
-      {children}
-    </DriveDataContext.Provider>
-  )
+  const value = useMemo<DriveDataState>(() => {
+    const fromDocument = accountStateFromDocument(accountDoc)
+    return {
+      pinnedFolderIds,
+      refreshPinnedFolders,
+      changePins,
+      unpinFolders,
+      usage,
+      refreshUsage,
+      planDetails,
+      refreshPlanDetails,
+      subscriptionSettled,
+      applySubscription,
+      accountState: effectiveAccountState(accountDoc, planDetails.subscription),
+      accountBlocking: accountDocumentBlocks(accountDoc),
+      accountStateSource: fromDocument ? 'document' : 'legacy',
+      accountStateLabel: fromDocument ? (accountDoc?.account?.state ?? null) : null,
+      accountDocument: accountDoc,
+      incomingCount,
+      refreshIncoming,
+      isOffline,
+      setOffline: setIsOffline,
+    }
+  }, [
+    pinnedFolderIds,
+    refreshPinnedFolders,
+    changePins,
+    unpinFolders,
+    usage,
+    refreshUsage,
+    planDetails,
+    refreshPlanDetails,
+    subscriptionSettled,
+    applySubscription,
+    accountDoc,
+    incomingCount,
+    refreshIncoming,
+    isOffline,
+  ])
+
+  return <DriveDataContext.Provider value={value}>{children}</DriveDataContext.Provider>
 }

@@ -19,7 +19,6 @@ import {
   reactivateSubscription,
   pauseSubscription,
   resumeSubscription,
-  setPreference,
   exportBillingTransactions,
   convertTrial,
   createCheckoutSession,
@@ -86,8 +85,7 @@ export function useBillingActions(data: BillingData) {
     setDowngradeTarget,
     setCancellingDowngrade,
     meta,
-    invoiceSendEmail,
-    invoiceEmail,
+    saveInvoicePref,
     setSavingInvoicePrefs,
     setExportingTransactions,
     loadData,
@@ -221,7 +219,6 @@ export function useBillingActions(data: BillingData) {
             : `Your plan stays active until ${paidUntil ? formatDate(paidUntil) : 'the end of the period you paid for'}.`,
       })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       await loadData()
     } catch (err) {
       if (showedPaymentPending(err)) return
@@ -258,7 +255,6 @@ export function useBillingActions(data: BillingData) {
         description: `Billing resumes on ${formatDate(result.pause_until)}. Your data stays accessible.`,
       })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       await loadData()
     } catch (err) {
       showToast({
@@ -278,7 +274,6 @@ export function useBillingActions(data: BillingData) {
       await resumeSubscription()
       showToast({ icon: 'check', title: 'Plan resumed', description: 'Billing has restarted.' })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       await loadData()
     } catch (err) {
       showToast({
@@ -318,7 +313,6 @@ export function useBillingActions(data: BillingData) {
       setPendingCheckoutState(null)
       showToast({ icon: 'check', title: 'Plan reactivated' })
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       await loadData()
     } catch (err) {
       // 404: no cancelled plan is running any more, because it ended or was reactivated elsewhere.
@@ -404,7 +398,7 @@ export function useBillingActions(data: BillingData) {
   async function handleSaveInvoicePrefs() {
     setSavingInvoicePrefs(true)
     try {
-      await setPreference('invoice_settings', { send_email: invoiceSendEmail, invoice_email: invoiceEmail })
+      await saveInvoicePref()
       showToast({ icon: 'check', title: 'Invoice preferences saved' })
     } catch {
       showToast({ icon: 'x', title: 'Failed to save preferences', danger: true })
@@ -527,7 +521,6 @@ export function useBillingActions(data: BillingData) {
         setPendingCheckoutState(null)
         await loadData()
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         setResumeCheckoutLoading(false)
         return
       }
@@ -625,7 +618,6 @@ export function useBillingActions(data: BillingData) {
           description: 'This plan is free right now — nothing was charged.',
         })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         await loadData()
         setConvertLoading(false)
         return
@@ -668,7 +660,6 @@ export function useBillingActions(data: BillingData) {
           description: 'Your trial has already been converted.',
         })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         await loadData()
         setConvertLoading(false)
         return

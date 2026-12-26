@@ -1,32 +1,13 @@
-// The /join route: accept a transfer or share invite by code.
-import { useEffect, useState } from 'react'
+// The /join route: somebody's referral link. The code itself is checked at sign-up.
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom'
 import { SplitAuthScreen } from '../components/split-auth-screen'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { getApiUrl } from '../lib/api'
-
-async function validateReferralCode(code: string): Promise<void> {
-  try {
-    const res = await fetch(`${getApiUrl()}/api/v1/referrals/validate/${encodeURIComponent(code)}`)
-    if (!res.ok && res.status !== 404) {
-      // Non-404 errors are still ignored — code validated at signup
-    }
-  } catch {
-    // Network error — still show page
-  }
-}
 
 export function JoinPage() {
   const { code } = useParams<{ code: string }>()
   const navigate = useNavigate()
-  const [ready, setReady] = useState(false)
-
-  useEffect(() => {
-    if (!code) return
-    void validateReferralCode(code).then(() => setReady(true))
-  }, [code])
 
   if (!code) return <Navigate to="/signup" replace />
 
@@ -101,7 +82,6 @@ export function JoinPage() {
           variant="amber"
           size="lg"
           className="w-full"
-          disabled={!ready}
           onClick={() => { navigate(signupUrl) }}
         >
           Start your free trial

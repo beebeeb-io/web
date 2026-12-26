@@ -1,6 +1,6 @@
 // Share API calls: create, fetch, passphrase-verify, and download shared items.
 import { ApiError, readErrorResponse, request } from '@beebeeb/shared'
-import type { CreateBundleShareRequest, InviteActivity, MyShare, ShareInfo, ShareInvite, ShareOptions, ShareStats, ShareView, SharedFileDownload } from '@beebeeb/shared'
+import type { CreateBundleShareRequest, InviteActivity, MyShare, ShareInfo, ShareInvite, ShareOptions, ShareStats, ShareView } from '@beebeeb/shared'
 import { API_URL } from './api-session'
 
 export async function createShare(
@@ -30,6 +30,15 @@ export async function createBundleShare(req: CreateBundleShareRequest): Promise<
   })
 }
 
+/** `fetch`, where no answer at all (offline, DNS, reset) is network-class (status 0), so withNetworkRetry tries it again. */
+async function publicFetch(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (e) {
+    throw new ApiError(e instanceof Error ? e.message : 'Network error', 0)
+  }
+}
+
 /**
  * Fetch a share manifest. Bundle-aware: when the share is a bundle the server
  * returns `share_type:'bundle'` + the ordered `items` array (keyset-paginated
@@ -45,7 +54,7 @@ export async function getShare(
   if (page?.cursor != null) params.set('cursor', String(page.cursor))
   if (page?.limit != null) params.set('limit', String(page.limit))
   const qs = params.toString()
-  const res = await fetch(`${API_URL}/api/v1/shares/${token}${qs ? `?${qs}` : ''}`)
+  const res = await publicFetch(`${API_URL}/api/v1/shares/${token}${qs ? `?${qs}` : ''}`)
 
   if (!res.ok) {
     const { body, fallbackMessage } = await readErrorResponse(res)
@@ -56,85 +65,26 @@ export async function getShare(
   }
 
   return res.json() as Promise<ShareView>
+}
+
+/** A share download that answered: the open body, and the sizes its headers name. */
+export interface ShareDownload {
+  res: Response
+  chunkCount: number | null
+  chunkSize: number | null
+  originalSize: number | null
 }
 
 /**
- * Download one item of a bundle share (task 0417). The recipient unwraps the
- * item's FileKey from the manifest (`unwrapBundleItemKey`) and uses it to
- * decrypt the streamed ciphertext. `passphrase` (if the bundle is locked) is
- * sent via the `X-Share-Passphrase` HEADER only — never a query parameter.
+ * Open a public download. `passphrase` (of a locked share) is sent via the
+ * `X-Share-Passphrase` HEADER only — never a query parameter. The body comes
+ * back unread, so the caller can decrypt while it arrives (share-content.ts).
  */
-export async function downloadBundleItem(
-  token: string,
-  fileId: string,
-  passphrase?: string,
-): Promise<SharedFileDownload & { chunkSize: number | null }> {
+async function openShareDownload(path: string, passphrase?: string): Promise<ShareDownload> {
   const headers: HeadersInit = passphrase
     ? { 'X-Share-Passphrase': passphrase }
     : {}
-  let res: Response
-  try {
-    res = await fetch(`${API_URL}/api/v1/shares/${token}/items/${fileId}/download`, { headers })
-  } catch (e) {
-    // fetch threw before any response (offline / DNS / reset / CORS) — surface
-    // as network-class (status 0) so withNetworkRetry treats it as transient.
-    throw new ApiError(e instanceof Error ? e.message : 'Network error', 0)
-  }
-  if (!res.ok) {
-    const body = await res.json().catch(() => null) as Record<string, unknown> | null
-    const message = ((body?.message ?? body?.error) || res.statusText || 'Download failed') as string
-    throw new ApiError(message, res.status, typeof body?.error === 'string' ? body.error : undefined)
-  }
-
-  const parseHeaderInt = (value: string | null): number | null => {
-    if (!value) return null
-    const n = Number.parseInt(value, 10)
-    return Number.isFinite(n) && n >= 0 ? n : null
-  }
-
-  const chunkCount = parseHeaderInt(res.headers.get('X-Chunk-Count'))
-  const chunkSize = parseHeaderInt(res.headers.get('X-Chunk-Size'))
-  const originalSize = parseHeaderInt(res.headers.get('X-Original-Size'))
-  const blob = await res.blob()
-  return { blob, chunkCount, chunkSize, originalSize }
-}
-
-export async function verifySharePassphrase(
-  token: string,
-  passphrase: string,
-): Promise<ShareView> {
-  const res = await fetch(`${API_URL}/api/v1/shares/${token}/verify`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ passphrase }),
-  })
-
-  if (!res.ok) {
-    const { body, fallbackMessage } = await readErrorResponse(res)
-    throw new ApiError(
-      (body.message ?? body.error ?? fallbackMessage) as string,
-      res.status,
-    )
-  }
-
-  return res.json() as Promise<ShareView>
-}
-
-export async function downloadSharedFile(
-  token: string,
-  passphrase?: string,
-): Promise<SharedFileDownload & { chunkSize: number | null }> {
-  const headers: HeadersInit = passphrase
-    ? { 'X-Share-Passphrase': passphrase }
-    : {}
-  let res: Response
-  try {
-    res = await fetch(`${API_URL}/api/v1/shares/${token}/download`, { headers })
-  } catch (e) {
-    // fetch threw before any response (offline / DNS / reset / CORS) — surface
-    // as network-class (status 0) so withNetworkRetry treats it as transient.
-    throw new ApiError(e instanceof Error ? e.message : 'Network error', 0)
-  }
+  const res = await publicFetch(`${API_URL}${path}`, { headers })
   if (!res.ok) {
     // Try to read the server's JSON error body so we surface the real message
     // (e.g. "link has expired", "incorrect passphrase") instead of the opaque
@@ -150,17 +100,62 @@ export async function downloadSharedFile(
     return Number.isFinite(n) && n >= 0 ? n : null
   }
 
-  const chunkCount = parseHeaderInt(res.headers.get('X-Chunk-Count'))
-  const chunkSize = parseHeaderInt(res.headers.get('X-Chunk-Size'))
-  const originalSize = parseHeaderInt(res.headers.get('X-Original-Size'))
-  const blob = await res.blob()
-  return { blob, chunkCount, chunkSize, originalSize }
+  return {
+    res,
+    chunkCount: parseHeaderInt(res.headers.get('X-Chunk-Count')),
+    chunkSize: parseHeaderInt(res.headers.get('X-Chunk-Size')),
+    originalSize: parseHeaderInt(res.headers.get('X-Original-Size')),
+  }
+}
+
+/**
+ * Download one item of a bundle share (task 0417). The recipient unwraps the
+ * item's FileKey from the manifest (`unwrapBundleItemKey`) and uses it to
+ * decrypt the streamed ciphertext.
+ */
+export function downloadBundleItem(
+  token: string,
+  fileId: string,
+  passphrase?: string,
+): Promise<ShareDownload> {
+  return openShareDownload(`/api/v1/shares/${token}/items/${fileId}/download`, passphrase)
+}
+
+/**
+ * Open a share that has a password. The next pages of a locked bundle come
+ * from here too (`page.cursor`): a plain GET only ever answers with the gate.
+ */
+export async function verifySharePassphrase(
+  token: string,
+  passphrase: string,
+  page?: { cursor: number },
+): Promise<ShareView> {
+  const res = await publicFetch(`${API_URL}/api/v1/shares/${token}/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(page ? { passphrase, cursor: page.cursor } : { passphrase }),
+  })
+
+  if (!res.ok) {
+    const { body, fallbackMessage } = await readErrorResponse(res)
+    throw new ApiError(
+      (body.message ?? body.error ?? fallbackMessage) as string,
+      res.status,
+    )
+  }
+
+  return res.json() as Promise<ShareView>
+}
+
+export function downloadSharedFile(token: string, passphrase?: string): Promise<ShareDownload> {
+  return openShareDownload(`/api/v1/shares/${token}/download`, passphrase)
 }
 
 /**
  * Fetch the first `byteCount` bytes of a shared file's raw ciphertext.
  * Used by the Glassbox "what the server sees" panel to show a real hex dump.
- * Sends a Range header; falls back gracefully if the server returns 200.
+ * Only the first bytes are read; the rest of the file is let go. The server
+ * counts it as an open, so it is never called for a link with limited opens.
  */
 export async function fetchShareCiphertextPreview(
   token: string,
@@ -169,7 +164,7 @@ export async function fetchShareCiphertextPreview(
 ): Promise<Uint8Array> {
   // Omit the Range header: it is a non-simple header that triggers a preflight,
   // and the server doesn't support range requests on the share download endpoint
-  // anyway. We slice client-side.
+  // anyway. The read below stops as soon as it has enough.
   const headers: HeadersInit = passphrase
     ? { 'X-Share-Passphrase': passphrase }
     : {}
@@ -181,8 +176,22 @@ export async function fetchShareCiphertextPreview(
     }
     throw new ApiError(res.statusText, res.status)
   }
-  const buf = await res.arrayBuffer()
-  return new Uint8Array(buf).slice(0, byteCount)
+  if (!res.body) return new Uint8Array(await res.arrayBuffer()).slice(0, byteCount)
+  const reader = res.body.getReader()
+  const head = new Uint8Array(byteCount)
+  let filled = 0
+  try {
+    while (filled < byteCount) {
+      const { done, value } = await reader.read()
+      if (done) break
+      const part = value.subarray(0, byteCount - filled)
+      head.set(part, filled)
+      filled += part.length
+    }
+  } finally {
+    void reader.cancel().catch(() => {})
+  }
+  return head.slice(0, filled)
 }
 
 export async function listMyShares(): Promise<MyShare[]> {
@@ -222,6 +231,9 @@ export async function resolveSharingContact(query: string): Promise<SharingConta
   return data.contact ?? null
 }
 
+/** What an invited person may do in a folder. The server takes "read" when it is left out. */
+export type InvitePermission = 'read' | 'add' | 'write'
+
 export async function createInvite(
   fileId: string,
   recipientEmail: string,
@@ -235,6 +247,7 @@ export async function createInvite(
     /** Contract 2237 §1: `l7` exactly when `folder_keys` are L7 wraps. */
     format?: 'l7'
   },
+  permission?: InvitePermission,
 ): Promise<{ invite_id: string; status: string; recipient_public_key?: string | null }> {
   return request('/api/v1/shares/invites', {
     method: 'POST',
@@ -242,6 +255,7 @@ export async function createInvite(
       file_id: fileId,
       recipient_email: recipientEmail,
       ...folderShare,
+      ...(permission ? { permission } : {}),
     }),
   })
 }

@@ -1,10 +1,11 @@
 // The public profile share route.
-import { useCallback, useState, useEffect } from 'react'
+import { useCallback, useState, useEffect, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { BBButton, BBLogo } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { getPublicProfile, type PublicProfile, type PublicProfileShare } from '../lib/api'
 import { formatBytes } from '../lib/format'
+import { formatExpiry } from './shared/format'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -12,7 +13,8 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 function formatRelativeDate(dateStr: string): string {
   const date = new Date(dateStr)
   const now = Date.now()
-  const diff = now - date.getTime()
+  // A clock that runs behind the server's puts a new share a moment in the future.
+  const diff = Math.max(0, now - date.getTime())
   const days = Math.floor(diff / (1000 * 60 * 60 * 24))
   if (days === 0) return 'Today'
   if (days === 1) return 'Yesterday'
@@ -145,7 +147,7 @@ function ShareCard({ share }: { share: PublicProfileShare }) {
         </div>
         {share.expires_at && (
           <span className="text-[11px] text-ink-4">
-            Expires {formatRelativeDate(share.expires_at)}
+            {formatExpiry(share.expires_at)}
           </span>
         )}
       </div>
@@ -255,14 +257,19 @@ export function PublicProfilePage() {
   const [notFound, setNotFound] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const asked = useRef('')
+
   const loadProfile = useCallback(() => {
     if (!username) return
+    asked.current = username
     setLoading(true)
     setNotFound(false)
     setError(null)
+    setProfile(null)
     getPublicProfile(username)
-      .then(setProfile)
+      .then((found) => { if (asked.current === username) setProfile(found) })
       .catch((e) => {
+        if (asked.current !== username) return
         if (
           e &&
           typeof e === 'object' &&
@@ -274,7 +281,7 @@ export function PublicProfilePage() {
           setError(userFriendlyError(e))
         }
       })
-      .finally(() => setLoading(false))
+      .finally(() => { if (asked.current === username) setLoading(false) })
   }, [username])
 
   useEffect(() => {

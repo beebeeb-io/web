@@ -13,11 +13,20 @@
  *  - no write carries `actor_name_encrypted`: a signed-in member is identified
  *    by `uploaded_by`, unlike an anonymous link guest.
  */
+import { getAuthStamp } from '@beebeeb/shared'
 import type { DriveFile } from './api'
 import { mintUploadIdentity } from './upload-identity'
-import { ApiError, updateFile } from './api'
+import { ApiError, getFile, updateFile } from './api'
 import { deriveFileKey, encryptFileMetadata, readNameMetadata, sealRenameNameWithKey, VersionUnreadableError } from './crypto'
-import { addSharedFolderKey, encryptedUpload, uploadThumbnails, type SharedFolderUploadContext, type UploadProgress } from './encrypted-upload'
+import {
+  addSharedFolderKey,
+  encryptedUpload,
+  sealSharedFolderKey,
+  sendInFolderFormat,
+  uploadThumbnails,
+  type SharedFolderUploadContext,
+  type UploadProgress,
+} from './encrypted-upload'
 import { createImportFolderTree } from './import-folders'
 import { withNetworkRetry } from './net-retry'
 import { ownedItem } from './owned-item'
@@ -25,7 +34,7 @@ import { createOwnerFolder } from './owner-upload-key'
 import { newFileThatLanded, type SentUpload } from './sent-upload'
 import { removeUploadState } from './upload-resume'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
-import { openFolderChild, type FolderWrapFormat } from './folder-share-crypto'
+import { openFolderChild, wireWrapFormat, type FolderWrapFormat } from './folder-share-crypto'
 
 export interface MemberContext {
   folderId: string
@@ -118,7 +127,7 @@ function sharedFolderContext(ctx: MemberContext): SharedFolderUploadContext {
  * The tasks of one upload into `parentId`, the shared folder or a folder in it.
  * A folder that is made gets a foreign id and a name key like a member's file
  * does, and that key goes to the owner and the other members under the shared
- * folder's key.
+ * folder's key, in the same call when the server takes it.
  */
 export function memberUploadTasks(parentId: string, picked: PickedFile[]): MemberUploadTask[] {
   const running = () => {
@@ -133,9 +142,27 @@ export function memberUploadTasks(parentId: string, picked: PickedFile[]): Membe
       sealName: encryptFileMetadata,
       createFolder: async ({ nameKey, ...folder }) => {
         if (!nameKey) throw new Error('a folder in a shared folder needs its name key')
-        const created = await createOwnerFolder({ ...folder, sharedWrite: true })
-        await addSharedFolderKey(sharedFolderContext(running()), created.id, true, nameKey)
-        return created
+        const ctx = running()
+        const shared = sharedFolderContext(ctx)
+        try {
+          const created = await sendInFolderFormat(shared, async (current) => {
+            const format = wireWrapFormat(current.format)
+            return createOwnerFolder({
+              ...folder,
+              sharedWrite: true,
+              folderKey: {
+                shared_folder_id: current.sharedFolderId,
+                encrypted_file_key: await sealSharedFolderKey(current, folder.folderId, true, nameKey),
+                ...(format ? { format } : {}),
+              },
+            })
+          })
+          if (created.key_stored !== true) await addSharedFolderKey(shared, created.id, true, nameKey)
+          return created
+        } finally {
+          // Converted meanwhile: the next folder or file starts in the new format.
+          if (shared.format === 'l7') ctx.format = 'l7'
+        }
       },
     }),
   }
@@ -158,6 +185,7 @@ async function sendMemberFile(
   // core re-checks the id/tag before a chunk is sealed. encryptedUpload
   // aborts on any other id the init answers.
   const identity = await mintUploadIdentity(masterKey, 'foreign')
+  const shared = sharedFolderContext(ctx)
   try {
     await encryptedUpload(
       task.file,
@@ -171,7 +199,7 @@ async function sendMemberFile(
         onProgress(p)
       },
       undefined,
-      sharedFolderContext(ctx),
+      shared,
       undefined,
       { newItemId: { idText: identity.idText, tag: identity.tag } },
     )
@@ -185,6 +213,9 @@ async function sendMemberFile(
       await removeUploadState(identity.idText).catch(() => {})
       throw err
     }
+  } finally {
+    // Converted meanwhile: the next file starts in the new format.
+    if (shared.format === 'l7') ctx.format = 'l7'
   }
 }
 
@@ -225,7 +256,13 @@ export async function memberUploadFiles(
     batch.ctx = running
     batch.folders.retryStopped()
   }
+  const account = getAuthStamp().userId
   for (const [at, task] of tasks.entries()) {
+    // Somebody else signed in meanwhile: the rest is not sent.
+    if (getAuthStamp().userId !== account) {
+      failed.push(...tasks.slice(at))
+      break
+    }
     try {
       await sendMemberFile(running, task, (p) => onProgress(task, p))
       added += 1
@@ -249,6 +286,7 @@ export interface MemberRenameDeps {
   readName: typeof readNameMetadata
   seal: typeof sealRenameNameWithKey
   update: typeof updateFile
+  getFile: typeof getFile
 }
 
 /**
@@ -261,16 +299,18 @@ export async function memberRename(
   ctx: MemberContext,
   item: DriveFile,
   newName: string,
-  deps: MemberRenameDeps = { openKey: itemFileKey, readName: readNameMetadata, seal: sealRenameNameWithKey, update: updateFile },
+  deps: MemberRenameDeps = { openKey: itemFileKey, readName: readNameMetadata, seal: sealRenameNameWithKey, update: updateFile, getFile },
 ): Promise<DriveFile> {
   if (!memberPermissions(ctx.level).canRename) {
     throw new Error("This link can't rename files.")
   }
   const fileKey = await deps.openKey(ctx, item)
-  const current = await deps.readName(fileKey, item.name_encrypted).catch(() => {
+  // The page can hold an older record than the server has by now.
+  const row = await deps.getFile(item.id).catch(() => item)
+  const current = await deps.readName(fileKey, row.name_encrypted).catch(() => {
     throw new VersionUnreadableError()
   })
-  const sealed = await deps.seal(fileKey, item.name_encrypted, newName, current.mimeType ?? undefined)
+  const sealed = await deps.seal(fileKey, row.name_encrypted, newName, current.mimeType ?? undefined)
   // Sealed with the item's own key, which the owner has: the call may say so.
   return deps.update(item.id, { name_encrypted: sealed }, undefined, true)
 }

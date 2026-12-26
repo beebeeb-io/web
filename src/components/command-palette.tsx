@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { useAuth } from '../lib/auth-context'
+import { useClientNames } from '../lib/client-names'
 import { useKeys } from '../lib/key-context'
 import { readRowName } from '../lib/row-name'
 import { useSync } from '../lib/sync-context'
@@ -60,12 +61,16 @@ function fuzzyMatch(query: string, text: string): boolean {
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
+/** The palette names devices only. */
+const NO_SESSIONS: never[] = []
+
 export function CommandPalette({ open, onClose }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const [fileHits, setFileHits] = useState<FileHit[]>([])
   const [recentEntries, setRecentEntries] = useState<FileHit[]>([])
   const [devices, setDevices] = useState<ClientDevice[]>([])
+  const clientNames = useClientNames(devices, NO_SESSIONS)
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const navigate = useNavigate()
@@ -184,15 +189,23 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
     nameCacheRef.current.clear()
   }, [indexVersion])
 
+  // The palette stays on the page at a lock and a sign-out; what it named does not.
+  useEffect(() => {
+    if (isUnlocked) return
+    nameCacheRef.current.clear()
+    setRecentEntries([])
+    setDevices([])
+  }, [isUnlocked])
+
   // Load linked devices once per open so the empty palette can surface them.
   useEffect(() => {
-    if (!open || devices.length > 0) return
+    if (!open || !isUnlocked || devices.length > 0) return
     let cancelled = false
     listClientDevices()
       .then((res) => { if (!cancelled) setDevices(res.devices) })
       .catch(() => { /* devices are a nice-to-have, never block the palette */ })
     return () => { cancelled = true }
-  }, [open, devices.length])
+  }, [open, isUnlocked, devices.length])
 
   const items = useMemo<PaletteItem[]>(() => {
     const go = (path: string) => () => { navigate(path); onClose() }
@@ -273,7 +286,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
         all.push({
           id: `device-${d.id}`,
           icon: 'key',
-          label: d.hostname,
+          label: clientNames.device(d),
           description: `${d.platform}${d.session_count ? ` · ${d.session_count} sync${d.session_count !== 1 ? 's' : ''}` : ''}`,
           group: 'devices',
           keywords: `${d.platform} device`,
@@ -312,7 +325,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
       )
     }
     return all
-  }, [query, navigate, onClose, logout, fileHits, recentEntries, devices])
+  }, [query, navigate, onClose, logout, fileHits, recentEntries, devices, clientNames])
 
   // Group items for rendering
   const groups = useMemo(() => {
@@ -409,7 +422,7 @@ export function CommandPalette({ open, onClose }: CommandPaletteProps) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Type to search or run a command..."
-            className="flex-1 bg-transparent text-lg text-ink outline-none placeholder:text-ink-4"
+            className="flex-1 bg-transparent text-lg! text-ink outline-none placeholder:text-ink-4"
           />
           <kbd className="inline-flex items-center px-1.5 py-0.5 text-[10px] font-mono text-ink-3 bg-paper-2 border border-line rounded">
             esc

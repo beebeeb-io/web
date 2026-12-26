@@ -18,6 +18,7 @@ import { getSharesForFile, revokeShare, type MyShare } from '../lib/api'
 import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
 import { buildShareLink, canRebuildShareLink } from '../lib/share-link'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { Icon } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 
@@ -59,6 +60,7 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
   const popoverRef = useRef<HTMLDivElement>(null)
   const [shares, setShares] = useState<MyShare[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [revokingId, setRevokingId] = useState<string | null>(null)
 
   // Load shares for this file on mount
@@ -66,7 +68,7 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
     let cancelled = false
     getSharesForFile(fileId)
       .then((s) => { if (!cancelled) { setShares(s); setLoading(false) } })
-      .catch(() => { if (!cancelled) setLoading(false) })
+      .catch((e) => { if (!cancelled) { setLoadError(userFriendlyError(e)); setLoading(false) } })
     return () => { cancelled = true }
   }, [fileId])
 
@@ -127,13 +129,14 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
   const vw = window.innerWidth
   const vh = window.innerHeight
   const POPOVER_WIDTH = 360
-  const POPOVER_EST_HEIGHT = 80 + shares.length * 68
+  // The header, and a list that scrolls from 320px on.
+  const POPOVER_EST_HEIGHT = 42 + Math.min(320, Math.max(1, shares.length) * 96)
 
   let left = anchorRect.left
   if (left + POPOVER_WIDTH > vw - 8) left = Math.max(8, vw - POPOVER_WIDTH - 8)
 
   let top = anchorRect.bottom + 6
-  if (top + POPOVER_EST_HEIGHT > vh - 8) top = anchorRect.top - POPOVER_EST_HEIGHT - 6
+  if (top + POPOVER_EST_HEIGHT > vh - 8) top = Math.max(8, anchorRect.top - POPOVER_EST_HEIGHT - 6)
 
   return (
     <div
@@ -163,6 +166,8 @@ export function SharePopover({ fileId, anchorRect, onClose, onRevoked }: SharePo
       <div className="max-h-[320px] overflow-y-auto">
         {loading ? (
           <div className="py-8 text-center text-[12px] text-ink-4">Loading…</div>
+        ) : loadError ? (
+          <div role="alert" className="py-8 px-4 text-center text-[12px] text-red-text">{loadError}</div>
         ) : shares.length === 0 ? (
           <div className="py-8 text-center text-[12px] text-ink-3">No active shares</div>
         ) : (
