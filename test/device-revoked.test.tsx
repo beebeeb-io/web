@@ -1,5 +1,5 @@
 /** `401 device_revoked` on any API answer: the app hears it with the login it was sent under. */
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -14,6 +14,8 @@ const answering = (status: number, body: string) =>
   withDeviceRevokedWatch((async () => new Response(body, { status })) as unknown as typeof fetch, API)
 const REVOKED = JSON.stringify({ error: 'device_revoked', message: 'x' })
 
+// Another file of the same run may have left its own signed-out note behind.
+beforeEach(clearSignedOutInactive)
 afterEach(() => {
   registerDeviceRevokedHandler(null)
   clearSignedOutInactive()
