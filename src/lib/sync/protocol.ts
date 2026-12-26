@@ -85,6 +85,16 @@ export function payloadToNode(
   }
 }
 
+/**
+ * What a `file_dates` op holds: the sealed name, with the day a photo was taken in it, and the moment of the upload.
+ * An old op can come without that moment.
+ */
+export interface FileDatesPayload {
+  id: string
+  name_encrypted: string
+  created_at?: string
+}
+
 /** The key a held op is ordered by in the current mode; null = not orderable. */
 export function opOrderKey(op: SyncOp, userSeqMode: boolean): number | null {
   return userSeqMode ? userSeqOf(op as UserSeqSyncOp) : op.seq_id

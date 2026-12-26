@@ -201,8 +201,16 @@ describe('member level fallback', () => {
     expect(memberAccessLevel(null, null, true)).toBe('view')
   })
 
-  // rv-web198d P2-1 residual: with the flag off the member page is the page
-  // main has, read only. An `add` invite must not bring back write actions.
+  test('flag off: a custody record is read only too, whatever its level', () => {
+    expect(memberAccessLevel({ access_level: 'edit' }, null, false)).toBe('view')
+    const html = screen({ level: memberAccessLevel({ access_level: 'edit' }, null, false) })
+    expect(html).not.toContain('data-testid="member-upload"')
+    expect(html).not.toContain('member-rename')
+    expect(plain(html)).toContain('note.txt')
+  })
+
+  // rv-web198d P2-1 residual: with the flag off the member page is read only.
+  // An `add` invite must not bring back write actions.
   test('flag off: a legacy invite is read only, whatever its permission', () => {
     expect(memberAccessLevel(null, { permission: 'add' }, false)).toBe('view')
     expect(memberAccessLevel(null, { permission: 'write' }, false)).toBe('view')

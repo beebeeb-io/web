@@ -88,18 +88,23 @@ export class AccountFlow {
         }
     }
     /**
+     * `storeRenewalKnown`: true after the error `store_renewal_unconfirmed`, when the person was
+     * told that their plan renews through a store and goes on. Leave it out otherwise.
+     * It gets past that refusal; others can follow. When the code is asked for after it, call
+     * this again with the code and still true.
      * @param {string} password
      * @param {string | null} [code]
+     * @param {boolean | null} [storeRenewalKnown]
      * @returns {any}
      */
-    deleteAccount(password, code) {
+    deleteAccount(password, code, storeRenewalKnown) {
         try {
             const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
             const ptr0 = passStringToWasm0(password, wasm.__wbindgen_export, wasm.__wbindgen_export2);
             const len0 = WASM_VECTOR_LEN;
             var ptr1 = isLikeNone(code) ? 0 : passStringToWasm0(code, wasm.__wbindgen_export, wasm.__wbindgen_export2);
             var len1 = WASM_VECTOR_LEN;
-            wasm.accountflow_deleteAccount(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            wasm.accountflow_deleteAccount(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, isLikeNone(storeRenewalKnown) ? 0xFFFFFF : storeRenewalKnown ? 1 : 0);
             var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
             var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
             var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -1050,10 +1055,163 @@ export class ClientMetaKey {
 if (Symbol.dispose) ClientMetaKey.prototype[Symbol.dispose] = ClientMetaKey.prototype.free;
 
 /**
+ * One call at a time. `masterKey` is the 32-byte account key; `nowMs` is `Date.now()`.
+ */
+export class KeyEntryFlow {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        KeyEntryFlowFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_keyentryflow_free(ptr, 0);
+    }
+    abandon() {
+        wasm.keyentryflow_abandon(this.__wbg_ptr);
+    }
+    constructor() {
+        const ret = wasm.keyentryflow_new();
+        this.__wbg_ptr = ret >>> 0;
+        KeyEntryFlowFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * @param {number | null | undefined} status
+     * @param {string} body_text
+     * @returns {any}
+     */
+    resume(status, body_text) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body_text, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.keyentryflow_resume(retptr, this.__wbg_ptr, isLikeNone(status) ? 0xFFFFFF : status, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {Uint8Array} master_key
+     * @returns {any}
+     */
+    reveal(master_key) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.keyentryflow_reveal(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {Uint8Array} master_key
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    status(master_key, now_ms) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.keyentryflow_status(retptr, this.__wbg_ptr, ptr0, len0, now_ms);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `draft`: the bytes of `WasmSignupCeremony.keyEntryDraft`.
+     * @param {Uint8Array} master_key
+     * @param {Uint8Array} draft
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    storeDraft(master_key, draft, now_ms) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(draft, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.keyentryflow_storeDraft(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, now_ms);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {Uint8Array} master_key
+     * @param {string} words
+     * @param {string} email
+     * @param {string} api_base
+     * @param {string} user_id
+     * @param {number} now_ms
+     * @returns {any}
+     */
+    storeWords(master_key, words, email, api_base, user_id, now_ms) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(words, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(email, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(api_base, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len3 = WASM_VECTOR_LEN;
+            const ptr4 = passStringToWasm0(user_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len4 = WASM_VECTOR_LEN;
+            wasm.keyentryflow_storeWords(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, now_ms);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) KeyEntryFlow.prototype[Symbol.dispose] = KeyEntryFlow.prototype.free;
+
+/**
  * `new PhraseRecovery(policyStatus, policyBody, email, phrase)`; `start()` then
  * `onStartResponse`, `evaluate`, `breachRequest` / `onBreachResponse`, `setPassword` (a request),
  * `onRegisterResponse` (a request), `onFinalizeResponse` (`{kind: "signed_in", sessionToken,
- * masterKey}` or `{kind: "sign_in_required"}`).
+ * masterKey}` or `{kind: "sign_in_required"}`). A caller that sends the `capabilities` of that request
+ * as `X-Beebeeb-Capabilities` also gets `{kind: "second_factor"}` for an account with two-factor on, and
+ * goes on with `verifyRequest(code)` / `onVerifyResponse`.
  */
 export class PhraseRecovery {
     __destroy_into_raw() {
@@ -1160,7 +1318,7 @@ export class PhraseRecovery {
         }
     }
     /**
-     * The last step; the object is spent afterwards.
+     * The object is spent after `signed_in` and `sign_in_required`.
      * @param {number} status
      * @param {string} body
      * @param {number | null} [retry_after_secs]
@@ -1227,6 +1385,31 @@ export class PhraseRecovery {
         }
     }
     /**
+     * `{kind: "signed_in", sessionToken, masterKey}`; throws `wrong_code` and stays ready for the next
+     * code. `partial_token_expired` and `account_deleted` end the recovery.
+     * @param {number} status
+     * @param {string} body
+     * @param {number | null} [retry_after_secs]
+     * @returns {any}
+     */
+    onVerifyResponse(status, body, retry_after_secs) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.phraserecovery_onVerifyResponse(retptr, this.__wbg_ptr, status, ptr0, len0, isLikeNone(retry_after_secs) ? 0x100000001 : (retry_after_secs) >>> 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @param {string} password
      * @param {string} confirmation
      * @returns {any}
@@ -1268,8 +1451,180 @@ export class PhraseRecovery {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
+    /**
+     * The request for a 6-digit authenticator or 8-digit backup code.
+     * @param {string} code
+     * @returns {any}
+     */
+    verifyRequest(code) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(code, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.phraserecovery_verifyRequest(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
 }
 if (Symbol.dispose) PhraseRecovery.prototype[Symbol.dispose] = PhraseRecovery.prototype.free;
+
+/**
+ * One run: `next()`, do what it says, tell it how that went, until `{kind: "done"}`. `beebeeb-records/README.md` has
+ * the loop. `free()` it afterwards; it may be dropped at any moment.
+ */
+export class RecordsRun {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        RecordsRunFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_recordsrun_free(ptr, 0);
+    }
+    /**
+     * @param {number} status
+     * @param {string} body
+     * @param {number | null} [retry_after_secs]
+     */
+    answer(status, body, retry_after_secs) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.recordsrun_answer(retptr, this.__wbg_ptr, status, ptr0, len0, isLikeNone(retry_after_secs) ? 0x100000001 : (retry_after_secs) >>> 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Synchronous: call it inside the transaction, with the state and the rows read in that transaction. Throws
+     * `superseded` when another run took over: abort the transaction and drop this run.
+     * @param {Uint8Array | null | undefined} state
+     * @param {RecordRow[]} rows
+     * @returns {RecordsCommit}
+     */
+    commit(state, rows) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            var ptr0 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+            var len0 = WASM_VECTOR_LEN;
+            wasm.recordsrun_commit(retptr, this.__wbg_ptr, ptr0, len0, addHeapObject(rows));
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * No answer: no internet, a timeout.
+     */
+    failed() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.recordsrun_failed(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `deviceId` is a random UUID kept on this device; `state` is what the app stored, nothing before the first run.
+     * A state of another account or product is refused (`other_account`).
+     * @param {string} account_id
+     * @param {string} product
+     * @param {string} device_id
+     * @param {Uint8Array} master_key
+     * @param {RecordsMerge} merge
+     * @param {Uint8Array | null} [state]
+     */
+    constructor(account_id, product, device_id, master_key, merge, state) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(product, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(device_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+            const len3 = WASM_VECTOR_LEN;
+            var ptr4 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+            var len4 = WASM_VECTOR_LEN;
+            wasm.recordsrun_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, addHeapObject(merge), ptr4, len4);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            RecordsRunFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * What to do now; the same step again until it is answered.
+     * @returns {RecordsStep}
+     */
+    next() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.recordsrun_next(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The transaction of the last `commit` succeeded.
+     */
+    stored() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.recordsrun_stored(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) RecordsRun.prototype[Symbol.dispose] = RecordsRun.prototype.free;
 
 /**
  * `new ShareCreateLink(appUrl, fileId, masterKey, fileKey, expiresInHours?, maxOpens?, passphrase?)`;
@@ -2118,6 +2473,328 @@ export class SignupFlow {
 if (Symbol.dispose) SignupFlow.prototype[Symbol.dispose] = SignupFlow.prototype.free;
 
 /**
+ * The account master key, opaque, for at most ten minutes.
+ */
+export class WasmAccountKey {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WasmAccountKey.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmAccountKeyFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmAccountKeyFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmaccountkey_free(ptr, 0);
+    }
+    /**
+     * Answer `POST …/{id}/proof/start` for one sign-in request (`KeyProofBinding::Approval`).
+     * @param {Uint8Array} nonce
+     * @param {Uint8Array} server_public
+     * @param {Uint8Array} request_id
+     * @param {Uint8Array} account_id
+     * @returns {Uint8Array}
+     */
+    answerApprovalKeyProof(nonce, server_public, request_id, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(nonce, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(server_public, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArray8ToWasm0(request_id, wasm.__wbindgen_export);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArray8ToWasm0(account_id, wasm.__wbindgen_export);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_answerApprovalKeyProof(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v5 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v5;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Answer a session key proof (`KeyProofBinding::Session`).
+     * @param {Uint8Array} nonce
+     * @param {Uint8Array} server_public
+     * @param {Uint8Array} session_id
+     * @param {Uint8Array} account_id
+     * @returns {Uint8Array}
+     */
+    answerSessionKeyProof(nonce, server_public, session_id, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(nonce, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(server_public, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArray8ToWasm0(session_id, wasm.__wbindgen_export);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArray8ToWasm0(account_id, wasm.__wbindgen_export);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_answerSessionKeyProof(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v5 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v5;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Open the passkey copy (the escrow blob) with the passkey's PRF output
+     * (`passkeyPrfEvalInput` as `prf.eval.first`). Throws `passkey_did_not_open`.
+     * @param {Uint8Array} prf_output
+     * @param {Uint8Array} blob
+     * @returns {WasmAccountKey}
+     */
+    static fromPasskey(prf_output, blob) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(prf_output, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(blob, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_fromPasskey(retptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmAccountKey.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Open the password copy (`GET /api/v1/auth/password-wrap`) with the password the person
+     * just signed in with and the account id (the lowercase user id). Throws
+     * `password_copy_did_not_open` for a wrong password, another account or an edited copy, and
+     * `password_copy_unavailable` when Argon2id could not run (memory).
+     * @param {Uint8Array} wrap
+     * @param {string} password
+     * @param {string} account_id
+     * @returns {WasmAccountKey}
+     */
+    static fromPasswordCopy(wrap, password, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(wrap, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(password, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_fromPasswordCopy(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmAccountKey.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Open the key from the 12 words. Throws `invalid_phrase`.
+     * @param {string} phrase
+     * @returns {WasmAccountKey}
+     */
+    static fromPhrase(phrase) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(phrase, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_fromPhrase(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmAccountKey.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Milliseconds this handle may still be used (0 once expired).
+     * @returns {number}
+     */
+    msLeft() {
+        const ret = wasm.wasmaccountkey_msLeft(this.__wbg_ptr);
+        return ret;
+    }
+    /**
+     * The keys of the app named by `slug` for `account_id`, as a `WasmProductKeys` handle. The
+     * master key is inside it only when `withDrive` is true; without it `driveKey()` throws
+     * `drive_not_asked`. Throws `bad_input` for a slug that cannot name an app or an empty or
+     * over-long account id, and `account_key_expired` when this handle is past its ten minutes.
+     * @param {string} slug
+     * @param {string} account_id
+     * @param {boolean} with_drive
+     * @returns {WasmProductKeys}
+     */
+    productKeys(slug, account_id, with_drive) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(slug, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_productKeys(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, with_drive);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmProductKeys.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The recovery check of this key, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     * @returns {string}
+     */
+    recoveryCheck() {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmaccountkey_recoveryCheck(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr1 = r0;
+            var len1 = r1;
+            if (r3) {
+                ptr1 = 0; len1 = 0;
+                throw takeObject(r2);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * The X25519 public key for user-to-user sharing, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     * @returns {string}
+     */
+    sharingPublicKey() {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmaccountkey_sharingPublicKey(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr1 = r0;
+            var len1 = r1;
+            if (r3) {
+                ptr1 = 0; len1 = 0;
+                throw takeObject(r2);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
+        }
+    }
+    /**
+     * Seal a passkey copy of this key under a passkey's PRF output (32 bytes): the escrow blob
+     * `nonce(12) || ciphertext(32) || tag(16)`, for `POST /api/v1/auth/vault-key-escrow`. Throws
+     * `invalid_input` for a PRF output that is not 32 bytes.
+     * @param {Uint8Array} prf_output
+     * @returns {Uint8Array}
+     */
+    toPasskeyCopy(prf_output) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(prf_output, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_toPasskeyCopy(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Seal a fresh password copy (93 bytes) for `PUT /api/v1/auth/password-wrap`, so the next
+     * sign-in needs only the password.
+     * @param {string} password
+     * @param {string} account_id
+     * @returns {Uint8Array}
+     */
+    toPasswordCopy(password, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(password, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkey_toPasswordCopy(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v3 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v3;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) WasmAccountKey.prototype[Symbol.dispose] = WasmAccountKey.prototype.free;
+
+/**
  * Account key material stays opaque after device approval. It can answer a
  * proof but has no byte getter.
  */
@@ -2138,6 +2815,39 @@ export class WasmAccountKeyMaterial {
     free() {
         const ptr = this.__destroy_into_raw();
         wasm.__wbg_wasmaccountkeymaterial_free(ptr, 0);
+    }
+    /**
+     * @param {Uint8Array} nonce
+     * @param {Uint8Array} server_public
+     * @param {Uint8Array} request_id
+     * @param {Uint8Array} account_id
+     * @returns {Uint8Array}
+     */
+    answerApprovalKeyProof(nonce, server_public, request_id, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(nonce, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(server_public, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArray8ToWasm0(request_id, wasm.__wbindgen_export);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passArray8ToWasm0(account_id, wasm.__wbindgen_export);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.wasmaccountkeymaterial_answerApprovalKeyProof(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v5 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v5;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
     }
     /**
      * @param {Uint8Array} nonce
@@ -2204,6 +2914,278 @@ export class WasmAccountKeyMaterial {
     }
 }
 if (Symbol.dispose) WasmAccountKeyMaterial.prototype[Symbol.dispose] = WasmAccountKeyMaterial.prototype.free;
+
+/**
+ * The approver's side. `WasmApproval.fromScan(text)`, `fromTyped(code)` or
+ * `fromAuthorizeUrl(url)`, then `start()` and `onResponse(...)` until `approved` or `ended`.
+ *
+ * Between `approve()` and its answer it holds a copy of the account key, for no longer than the
+ * `WasmAccountKey` it came from: the first call after those ten minutes wipes it. `cancel()`
+ * wipes it at once.
+ */
+export class WasmApproval {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WasmApproval.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmApprovalFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmApprovalFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmapproval_free(ptr, 0);
+    }
+    /**
+     * Approve with the account key (after the review and the device's own user check). The key
+     * stays in the handle; free it once approved. This object holds a copy until the answer to
+     * this request is in: `cancel()` when none comes.
+     * @param {WasmAccountKey} key
+     * @param {string} account_id
+     * @returns {any}
+     */
+    approve(key, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(key, WasmAccountKey);
+            const ptr0 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_approve(retptr, this.__wbg_ptr, key.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Approve a Station request (no key moves) with an `X-Confirm-Token` of purpose
+     * `device_approval` and the name the owner gives the device.
+     * @param {string} confirm_token
+     * @param {string | null} [name]
+     * @returns {any}
+     */
+    approveWithoutKey(confirm_token, name) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(confirm_token, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            var ptr1 = isLikeNone(name) ? 0 : passStringToWasm0(name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            var len1 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_approveWithoutKey(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Wipe the copy of the account key at once and go back to the review (`approve` or `deny`
+     * again). Call it when the request of `approve` could not be sent or got no answer, and when
+     * the person leaves or hides the page or signs out. Without a key in hand it changes nothing.
+     */
+    cancel() {
+        wasm.wasmapproval_cancel(this.__wbg_ptr);
+    }
+    /**
+     * Deny: `"refused"` (the person said no) or `"wrong_code"`. May be called again until its
+     * answer is in.
+     * @param {string} reason
+     * @returns {any}
+     */
+    deny(reason) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(reason, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_deny(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The facts of the request, once looked up (`undefined` before).
+     * @returns {any}
+     */
+    facts() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmapproval_facts(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The account page's own address (`/authorize?request=…#…`), on the new device.
+     * @param {string} url
+     * @returns {WasmApproval}
+     */
+    static fromAuthorizeUrl(url) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(url, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_fromAuthorizeUrl(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmApproval.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The text the in-app scanner read.
+     * @param {string} scanned
+     * @returns {WasmApproval}
+     */
+    static fromScan(scanned) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(scanned, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_fromScan(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmApproval.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * A typed code: 12 characters, or a Station code of 8. Throws `invalid_input` for anything else.
+     * @param {string} typed
+     * @returns {WasmApproval}
+     */
+    static fromTyped(typed) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(typed, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_fromTyped(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmApproval.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `{kind: "send", request}`, `{kind: "wait_for_device", secs}` (then `poll()`),
+     * `{kind: "review", facts}`, `{kind: "approved", redirectTo?}` or
+     * `{kind: "ended", reason, redirectTo?}`. After a denial, and after `product_off` (the account
+     * does not have the app's product), `redirectTo` takes the browser back to the app that asked.
+     * Throws `account_key_expired` when the key of `approve` is past its ten minutes: open it and
+     * approve again. Any other error but `request_not_found` and `already_handled` leaves the approval
+     * where the person can go on: while a typed code is checked, `poll()` again; after `approve`,
+     * `approve` or `deny` again (`wrong_state`: the approval was sent already and this object is
+     * done); after `deny` the refusal may not be stored, `deny` again. An error on the look-up
+     * ends this object: begin a new one with the same QR or code, because nothing was guessed yet.
+     * `protocol` ends it too; once the look-up was answered, a typed code is used up then and the new
+     * device has to show another.
+     * @param {number} status
+     * @param {string} body
+     * @param {number | null} [retry_after_secs]
+     * @returns {any}
+     */
+    onResponse(status, body, retry_after_secs) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmapproval_onResponse(retptr, this.__wbg_ptr, status, ptr0, len0, isLikeNone(retry_after_secs) ? 0x100000001 : (retry_after_secs) >>> 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Ask again while a typed code is checked: after `wait_for_device`, an error or no answer. Never
+     * type the code again for that: it would count as a second guess and end the request. After a wrong
+     * code this is the refusal once more, until the server has it.
+     * @returns {any}
+     */
+    poll() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmapproval_poll(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The lookup request (once).
+     * @returns {any}
+     */
+    start() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmapproval_start(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) WasmApproval.prototype[Symbol.dispose] = WasmApproval.prototype.free;
 
 /**
  * One extraction run. The driver acts on each step (create the folder,
@@ -4001,6 +4983,36 @@ export class WasmNewDeviceLink {
         }
     }
     /**
+     * Scan and redirect paths: open the approval relayed for this link
+     * (`handoff.approver_key`, `nonce`, `ciphertext`). One attempt: it
+     * consumes the link. Returns the opaque account key.
+     * @param {Uint8Array} approver_key
+     * @param {Uint8Array} nonce
+     * @param {Uint8Array} ciphertext
+     * @returns {WasmAccountKey}
+     */
+    openScanned(approver_key, nonce, ciphertext) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(approver_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(nonce, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passArray8ToWasm0(ciphertext, wasm.__wbindgen_export);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.wasmnewdevicelink_openScanned(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmAccountKey.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @returns {any}
      */
     publicFields() {
@@ -4016,6 +5028,36 @@ export class WasmNewDeviceLink {
             return takeObject(r0);
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The v3 QR text (`beebeeb-link:v3:`): show it as the QR, or put it after
+     * `#` in a same-device redirect. It holds the scan secret: **never send it
+     * to the server** and never log it. The handoff id is `session_id`.
+     * @returns {string}
+     */
+    qrPayloadV3() {
+        let deferred2_0;
+        let deferred2_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmnewdevicelink_qrPayloadV3(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr1 = r0;
+            var len1 = r1;
+            if (r3) {
+                ptr1 = 0; len1 = 0;
+                throw takeObject(r2);
+            }
+            deferred2_0 = ptr1;
+            deferred2_1 = len1;
+            return getStringFromWasm0(ptr1, len1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred2_0, deferred2_1, 1);
         }
     }
     /**
@@ -4113,6 +5155,150 @@ export class WasmNewItemId {
     }
 }
 if (Symbol.dispose) WasmNewItemId.prototype[Symbol.dispose] = WasmNewItemId.prototype.free;
+
+/**
+ * The keys of one app for one account: the product key, the records key and, only with
+ * `withDrive`, the master key. Wiped on `free()` and drop. No `Debug`.
+ */
+export class WasmProductKeys {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WasmProductKeys.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmProductKeysFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmProductKeysFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmproductkeys_free(ptr, 0);
+    }
+    /**
+     * The 32-byte master key, for Drive's own functions. Throws `drive_not_asked` when the handle
+     * was made without `withDrive`: the master key is not inside it.
+     * @returns {Uint8Array}
+     */
+    driveKey() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmproductkeys_driveKey(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v1 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Open a blob made by `seal` for this `slug` and `accountId` with the same 32-byte `sealKey`.
+     * `withDrive` is read from inside the blob. Throws `keys_did_not_open` for another seal key,
+     * slug, account or version, or for changed or shortened bytes.
+     * @param {Uint8Array} sealed
+     * @param {Uint8Array} seal_key
+     * @param {string} slug
+     * @param {string} account_id
+     * @returns {WasmProductKeys}
+     */
+    static open(sealed, seal_key, slug, account_id) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(sealed, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(seal_key, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(slug, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len3 = WASM_VECTOR_LEN;
+            wasm.wasmproductkeys_open(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmProductKeys.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The 32-byte product key of this app, the same in every app of that slug
+     * (`beebeeb_core::product_keys::derive_product_key_for`).
+     * @returns {Uint8Array}
+     */
+    productKey() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmproductkeys_productKey(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The 32-byte key that seals this app's encrypted records
+     * (`beebeeb_core::product_keys::derive_records_key`).
+     * @returns {Uint8Array}
+     */
+    recordsKey() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmproductkeys_recordsKey(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Seal these keys under a 32-byte `sealKey` the host keeps apart from the blob: AES-256-GCM
+     * with a random nonce, bound to this app's slug, its account id and the format version.
+     * Throws `invalid_input` for a seal key that is not 32 bytes.
+     * @param {Uint8Array} seal_key
+     * @returns {Uint8Array}
+     */
+    seal(seal_key) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(seal_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmproductkeys_seal(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            var v2 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v2;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) WasmProductKeys.prototype[Symbol.dispose] = WasmProductKeys.prototype.free;
 
 /**
  * A request row's decrypt-only content reader (task 2275 §15; 2326 delta2
@@ -4220,6 +5406,115 @@ export class WasmRequestContentReader {
     }
 }
 if (Symbol.dispose) WasmRequestContentReader.prototype[Symbol.dispose] = WasmRequestContentReader.prototype.free;
+
+/**
+ * v3 scan path, approver side: the text the in-app scanner read from
+ * the new device's screen, or the text after `#` of a same-device redirect.
+ * Look the request up with `handoffId`, show `deviceName` (never the
+ * relay's), then `seal` once. The scan secret stays inside.
+ */
+export class WasmScannedLink {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmScannedLinkFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmscannedlink_free(ptr, 0);
+    }
+    /**
+     * @returns {string}
+     */
+    get deviceName() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmscannedlink_deviceName(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            deferred1_0 = r0;
+            deferred1_1 = r1;
+            return getStringFromWasm0(r0, r1);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
+        }
+    }
+    /**
+     * @returns {Uint8Array}
+     */
+    get handoffId() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmscannedlink_handoffId(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var v1 = getArrayU8FromWasm0(r0, r1).slice();
+            wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            return v1;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Throws `not_a_device_link_qr` for anything but a v3 device-link QR.
+     * @param {string} scanned
+     */
+    constructor(scanned) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(scanned, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmscannedlink_new(retptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            WasmScannedLinkFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Seal the account key to the relayed key (the lookup's `handoff_key`)
+     * after checking it and the relayed `device_name` against the scan.
+     * Throws `device_name_changed` or `device_key_changed` before anything is
+     * sealed (deny the request). Returns `{ approver_key, nonce, ciphertext }`
+     * for `approve`. One seal: it consumes the scanned link either way.
+     * @param {WasmAccountKey} key
+     * @param {Uint8Array} relayed_public
+     * @param {string} relayed_device_name
+     * @returns {any}
+     */
+    seal(key, relayed_public, relayed_device_name) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(key, WasmAccountKey);
+            const ptr0 = passArray8ToWasm0(relayed_public, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(relayed_device_name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.wasmscannedlink_seal(retptr, this.__wbg_ptr, key.__wbg_ptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) WasmScannedLink.prototype[Symbol.dispose] = WasmScannedLink.prototype.free;
 
 /**
  * A stateful, client-side search index over a vault's file names.
@@ -4516,6 +5811,267 @@ export class WasmSearchIndex {
 if (Symbol.dispose) WasmSearchIndex.prototype[Symbol.dispose] = WasmSearchIndex.prototype.free;
 
 /**
+ * The new device's side. `new WasmSignIn(clientId, deviceName, deviceKind, version, redirectUri?,
+ * accountOrigin?)`, `start()`, `onStarted(...)` (what to show), then `poll()` / `onToken(...)` until
+ * `{kind: "done"}` or `{kind: "ended", reason}`; with a redirect, `finishRedirect(callbackUrl)`.
+ *
+ * `deviceKind` is `web`, `extension`, `desktop`, `ios`, `android`, `cli` or `app`.
+ * `accountOrigin` is where the account page is (`https://<host>[:port]`, `http` only on this device
+ * itself); without it the public one. It is a setting of the app: `onStarted` throws `protocol` for
+ * an `authorizeUrl` or a `verificationUri` on any other page.
+ */
+export class WasmSignIn {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(WasmSignIn.prototype);
+        obj.__wbg_ptr = ptr;
+        WasmSignInFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        WasmSignInFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_wasmsignin_free(ptr, 0);
+    }
+    /**
+     * The browser came back to the redirect address: the request to send, then `onToken`. For a
+     * refusal that is an ordinary poll, whose answer ends the sign-in with `denied`. Throws
+     * `invalid_input` for a callback that is not this sign-in's or came twice; the sign-in goes on.
+     * @param {string} callback_url
+     * @returns {any}
+     */
+    finishRedirect(callback_url) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(callback_url, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_finishRedirect(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * @param {string} client_id
+     * @param {string} device_name
+     * @param {string} device_kind
+     * @param {string} version
+     * @param {string | null} [redirect_uri]
+     * @param {string | null} [account_origin]
+     */
+    constructor(client_id, device_name, device_kind, version, redirect_uri, account_origin) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(client_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(device_name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(device_kind, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            const ptr3 = passStringToWasm0(version, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len3 = WASM_VECTOR_LEN;
+            var ptr4 = isLikeNone(redirect_uri) ? 0 : passStringToWasm0(redirect_uri, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            var len4 = WASM_VECTOR_LEN;
+            var ptr5 = isLikeNone(account_origin) ? 0 : passStringToWasm0(account_origin, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            var len5 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_new(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, ptr4, len4, ptr5, len5);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            this.__wbg_ptr = r0 >>> 0;
+            WasmSignInFinalization.register(this, this.__wbg_ptr, this);
+            return this;
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `{qrText, typedCode, authorizeUrl?, verificationUri, expiresIn, interval}`. Show the QR and
+     * the code, to type at `verificationUri` (always `/device` on the account page); open
+     * `authorizeUrl` for a same-device sign-in. Never log any of them.
+     * @param {number} status
+     * @param {string} body
+     * @param {number | null} [retry_after_secs]
+     * @returns {any}
+     */
+    onStarted(status, body, retry_after_secs) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_onStarted(retptr, this.__wbg_ptr, status, ptr0, len0, isLikeNone(retry_after_secs) ? 0x100000001 : (retry_after_secs) >>> 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * `{kind: "waiting", secs}`, `{kind: "done", sessionToken?, sessionId, accountId, email}` (then
+     * `takeAccountKey()`) or `{kind: "ended", reason}` (`denied`, `wrong_code`, `product_off`,
+     * `expired`, `failed`).
+     * @param {number} status
+     * @param {string} body
+     * @param {number | null} [retry_after_secs]
+     * @returns {any}
+     */
+    onToken(status, body, retry_after_secs) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_onToken(retptr, this.__wbg_ptr, status, ptr0, len0, isLikeNone(retry_after_secs) ? 0x100000001 : (retry_after_secs) >>> 0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The next `POST /oauth/token`.
+     * @returns {any}
+     */
+    poll() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmsignin_poll(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Open a blob from `suspend`: the flow as it was, ready for `finishRedirect`. Throws `invalid_input` for a
+     * wrong key or a changed blob.
+     * @param {string} blob
+     * @param {Uint8Array} seal_key
+     * @returns {WasmSignIn}
+     */
+    static resume(blob, seal_key) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(blob, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passArray8ToWasm0(seal_key, wasm.__wbindgen_export);
+            const len1 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_resume(retptr, ptr0, len0, ptr1, len1);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmSignIn.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The `POST /oauth/device_authorization` request (once).
+     * @returns {any}
+     */
+    start() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmsignin_start(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * Seal this redirect sign-in for the trip to the account page (it started with a redirect address and
+     * `onStarted` ran): one opaque string, opened only with the same 32-byte `sealKey` the host keeps
+     * apart from it. Never the password or the account key.
+     * @param {Uint8Array} seal_key
+     * @returns {string}
+     */
+    suspend(seal_key) {
+        let deferred3_0;
+        let deferred3_1;
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passArray8ToWasm0(seal_key, wasm.__wbindgen_export);
+            const len0 = WASM_VECTOR_LEN;
+            wasm.wasmsignin_suspend(retptr, this.__wbg_ptr, ptr0, len0);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            var ptr2 = r0;
+            var len2 = r1;
+            if (r3) {
+                ptr2 = 0; len2 = 0;
+                throw takeObject(r2);
+            }
+            deferred3_0 = ptr2;
+            deferred3_1 = len2;
+            return getStringFromWasm0(ptr2, len2);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+            wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
+        }
+    }
+    /**
+     * The account key the sign-in brought, once, as an opaque handle (ten minutes): seal it
+     * for this device straight away.
+     * @returns {WasmAccountKey}
+     */
+    takeAccountKey() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.wasmsignin_takeAccountKey(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return WasmAccountKey.__wrap(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+}
+if (Symbol.dispose) WasmSignIn.prototype[Symbol.dispose] = WasmSignIn.prototype.free;
+
+/**
  * A presigned storage link as the `fetch` step carries it: a bearer capability until it expires. It
  * is an object, not a string, so that `console.log`, `String(url)`, a template literal and
  * `JSON.stringify(step)` can never show it: all of them give the redacted form (scheme and host).
@@ -4653,7 +6209,9 @@ export class WasmSignupCeremony {
     /**
      * The server accepted `register-finish`. Returns the 32-byte master key as
      * `Uint8Array`; the caller owns it and must wipe it when done (the same
-     * contract as `generate_recovery_phrase`). The ceremony wipes the rest.
+     * contract as `generate_recovery_phrase`). The ceremony wipes the password and keeps the
+     * confirmed words, unreadable, for `keyEntryDraft`: until that is called, or `abandon` or
+     * `free`. A page that makes no key entry calls `abandon` right after this.
      * The only Rust-side copy of the key is a `Zeroizing` temporary that is
      * wiped as soon as the bytes have been copied into the JS array.
      * @returns {Uint8Array}
@@ -4842,6 +6400,43 @@ export class WasmSignupCeremony {
                 throw takeObject(r1);
             }
             return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
+     * The new account's key entry, sealed, for `KeyEntryFlow.storeDraft`. Given once, after
+     * `accountCreated`; `undefined` before that and on every later call. It holds no readable
+     * word. `nowMs` is `Date.now()`.
+     * @param {string} email
+     * @param {string} api_base
+     * @param {string} user_id
+     * @param {number} now_ms
+     * @returns {Uint8Array | undefined}
+     */
+    keyEntryDraft(email, api_base, user_id, now_ms) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            const ptr0 = passStringToWasm0(email, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len0 = WASM_VECTOR_LEN;
+            const ptr1 = passStringToWasm0(api_base, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len1 = WASM_VECTOR_LEN;
+            const ptr2 = passStringToWasm0(user_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+            const len2 = WASM_VECTOR_LEN;
+            wasm.wasmsignupceremony_keyEntryDraft(retptr, this.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2, now_ms);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+            if (r3) {
+                throw takeObject(r2);
+            }
+            let v4;
+            if (r0 !== 0) {
+                v4 = getArrayU8FromWasm0(r0, r1).slice();
+                wasm.__wbindgen_export4(r0, r1 * 1, 1);
+            }
+            return v4;
         } finally {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
@@ -5248,6 +6843,27 @@ export class WasmTypedApproval {
             wasm.__wbindgen_add_to_stack_pointer(16);
         }
     }
+    /**
+     * `seal` with the opaque account key: the account page never holds raw key bytes.
+     * @param {WasmAccountKey} key
+     * @returns {any}
+     */
+    sealWithAccountKey(key) {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            _assertClass(key, WasmAccountKey);
+            wasm.wasmtypedapproval_sealWithAccountKey(retptr, this.__wbg_ptr, key.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+            if (r2) {
+                throw takeObject(r1);
+            }
+            return takeObject(r0);
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
 }
 if (Symbol.dispose) WasmTypedApproval.prototype[Symbol.dispose] = WasmTypedApproval.prototype.free;
 
@@ -5406,6 +7022,45 @@ export class WasmWriteTarget {
     }
 }
 if (Symbol.dispose) WasmWriteTarget.prototype[Symbol.dispose] = WasmWriteTarget.prototype.free;
+
+/**
+ * Put the day a photo was taken (milliseconds since 1970, UTC) into a sealed
+ * name that has none; every other field stays. A name that has a day comes back
+ * unchanged. Throws on a name that was never sealed, one this key does not open
+ * and a day outside the years 1900 to 2200.
+ * @param {Uint8Array} file_key
+ * @param {string} name_encrypted
+ * @param {number} taken_ms
+ * @returns {string}
+ */
+export function addNameDay(file_key, name_encrypted, taken_ms) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(file_key, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(name_encrypted, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.addNameDay(retptr, ptr0, len0, ptr1, len1, taken_ms);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr3 = r0;
+        var len3 = r1;
+        if (r3) {
+            ptr3 = 0; len3 = 0;
+            throw takeObject(r2);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
+    }
+}
 
 /**
  * @param {Uint8Array} master_key
@@ -6140,6 +7795,26 @@ export function buildShareLink(app_url, token, key, route) {
 }
 
 /**
+ * The request for the public plan catalog: `{method, path, body, needsSession}`.
+ * @returns {any}
+ */
+export function catalogRequest() {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.catalogRequest(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * Check one server-provided name (a single component, never a path).
  *
  * `portable` selects the strict cross-platform rule set (what a pulled tree or
@@ -6782,6 +8457,27 @@ export function decrypt_thumbnail(file_key, frame) {
 }
 
 /**
+ * The built-in catalog, as JSON.
+ * @returns {string}
+ */
+export function defaultCatalog() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.defaultCatalog(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred1_0 = r0;
+        deferred1_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
  * Stretch a folder-link passphrase (Argon2id over the canonical NFC form,
  * token-bound salt). Refuses an empty passphrase. Pass the result to
  * `combineFolderLinkKey`; never send it to the server.
@@ -6797,6 +8493,66 @@ export function deriveFolderLinkPassphraseStretch(passphrase, token) {
         const ptr1 = passStringToWasm0(token, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         const len1 = WASM_VECTOR_LEN;
         wasm.deriveFolderLinkPassphraseStretch(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v3 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 1, 1);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The 32-byte key of the product `slug`, from which that product derives its own keys. The same key as in the apps.
+ * Not the key of its records: that is `deriveRecordsKey`.
+ * @param {Uint8Array} masterKey
+ * @param {string} slug
+ * @returns {Uint8Array}
+ */
+export function deriveProductKey(masterKey, slug) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(masterKey, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(slug, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.deriveProductKey(retptr, ptr0, len0, ptr1, len1);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v3 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 1, 1);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The 32-byte key that seals the records of the product `slug`: `RecordsKey::from_bytes` of `beebeeb-records` in the
+ * product's own module. A page that uses `RecordsRun` of this module does not need it.
+ * @param {Uint8Array} masterKey
+ * @param {string} slug
+ * @returns {Uint8Array}
+ */
+export function deriveRecordsKey(masterKey, slug) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(masterKey, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(slug, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.deriveRecordsKey(retptr, ptr0, len0, ptr1, len1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -7122,8 +8878,8 @@ export function encodeMetadataEnvelope(nonce, ciphertext) {
 
 /**
  * Rename through the item key alone (shared-folder members): open the current
- * name with `file_key`, then seal the new name carrying its chunk format and
- * version commitment. A legacy name stays a plain seal.
+ * name with `file_key`, then seal the new name carrying its chunk format,
+ * version commitment and its day. A legacy name stays a plain seal.
  * @param {Uint8Array} file_key
  * @param {string} filename
  * @param {string | null | undefined} mime_type
@@ -8274,6 +10030,47 @@ export function normalizeEmail(raw) {
 }
 
 /**
+ * Merge a catalog with the store's products (see the uniffi `offers_merge`). Returns Offers JSON.
+ * @param {string} catalog_json
+ * @param {string} source
+ * @param {string} app
+ * @param {string} store_products_json
+ * @returns {string}
+ */
+export function offersMerge(catalog_json, source, app, store_products_json) {
+    let deferred6_0;
+    let deferred6_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(catalog_json, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(source, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(app, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passStringToWasm0(store_products_json, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len3 = WASM_VECTOR_LEN;
+        wasm.offersMerge(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr5 = r0;
+        var len5 = r1;
+        if (r3) {
+            ptr5 = 0; len5 = 0;
+            throw takeObject(r2);
+        }
+        deferred6_0 = ptr5;
+        deferred6_1 = len5;
+        return getStringFromWasm0(ptr5, len5);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred6_0, deferred6_1, 1);
+    }
+}
+
+/**
  * Finish OPAQUE client login. Returns `{ message: Uint8Array, session_key: Uint8Array, export_key: Uint8Array }`.
  *
  * Normal login accepts only the current KSF version (1). A server-supplied
@@ -8504,6 +10301,77 @@ export function openLegacyInviteOwnerCopy(master_key, folder_id, legacy_copy, ro
 }
 
 /**
+ * Open the list of days of this account. Throws when it is not this account's list or was changed: make it again.
+ * @param {Uint8Array} masterKey
+ * @param {string} accountId
+ * @param {Uint8Array} sealed
+ * @returns {Uint8Array}
+ */
+export function openPhotoDays(masterKey, accountId, sealed) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(masterKey, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(accountId, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArray8ToWasm0(sealed, wasm.__wbindgen_export);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.openPhotoDays(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v4 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 1, 1);
+        return v4;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Open a `preview_sealed` text and return the BlurHash. Throws when it is not
+ * this file's preview: show none.
+ * @param {Uint8Array} file_key
+ * @param {string} file_id
+ * @param {string} preview_sealed
+ * @returns {string}
+ */
+export function openPhotoPreview(file_key, file_id, preview_sealed) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(file_key, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(file_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(preview_sealed, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.openPhotoPreview(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr4 = r0;
+        var len4 = r1;
+        if (r3) {
+            ptr4 = 0; len4 = 0;
+            throw takeObject(r2);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred5_0, deferred5_1, 1);
+    }
+}
+
+/**
  * Open a sealed request upload (owner decrypt path). Recovers the content key.
  * `r_priv` and `e_pub` are 32 bytes; `file_id` is arbitrary bytes. Returns
  * 32-byte `Uint8Array`.
@@ -8680,6 +10548,39 @@ export function pairsAllowed(discovery, direction, pairs) {
         return r0 !== 0;
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The catalog JSON from the answer to `catalogRequest`.
+ * @param {number} status
+ * @param {string} body
+ * @returns {string}
+ */
+export function parseCatalog(status, body) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.parseCatalog(retptr, status, ptr0, len0);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr2 = r0;
+        var len2 = r1;
+        if (r3) {
+            ptr2 = 0; len2 = 0;
+            throw takeObject(r2);
+        }
+        deferred3_0 = ptr2;
+        deferred3_1 = len2;
+        return getStringFromWasm0(ptr2, len2);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
 
@@ -9114,6 +11015,201 @@ export function rateLimitWaitMs(streak, retry_after_seconds, jitter_permille) {
 }
 
 /**
+ * After the answer to `recordsWipeRequest`, over all rows. `sendAgain`: everything of this device goes up again with
+ * the next run; otherwise as `recordsStartOver`. `resync_required`: another device was first and nothing was removed;
+ * start a run.
+ * @param {string} account_id
+ * @param {string} product
+ * @param {Uint8Array} master_key
+ * @param {Uint8Array | null | undefined} state
+ * @param {RecordRow[]} rows
+ * @param {number} status
+ * @param {string} body
+ * @param {boolean} send_again
+ * @returns {RecordsCommit}
+ */
+export function recordsAfterWipe(account_id, product, master_key, state, rows, status, body, send_again) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(account_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(product, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArray8ToWasm0(master_key, wasm.__wbindgen_export);
+        const len2 = WASM_VECTOR_LEN;
+        var ptr3 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+        var len3 = WASM_VECTOR_LEN;
+        const ptr4 = passStringToWasm0(body, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len4 = WASM_VECTOR_LEN;
+        wasm.recordsAfterWipe(retptr, ptr0, len0, ptr1, len1, ptr2, len2, ptr3, len3, addHeapObject(rows), status, ptr4, len4, send_again);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The person's answer to `emptiedElsewhere`, over all rows. `sendAgain` false: remove here what was removed there (own
+ * unsent changes stay).
+ * @param {Uint8Array | null | undefined} state
+ * @param {RecordRow[]} rows
+ * @param {boolean} send_again
+ * @returns {RecordsCommit}
+ */
+export function recordsAnswerEmptied(state, rows, send_again) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        var ptr0 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+        var len0 = WASM_VECTOR_LEN;
+        wasm.recordsAnswerEmptied(retptr, ptr0, len0, addHeapObject(rows), send_again);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Whether `records.changed` with this revision tells this device something new. A revision that is no whole number a
+ * JS number can hold exactly throws `bad_input`.
+ * @param {Uint8Array | null | undefined} state
+ * @param {number} revision
+ * @returns {boolean}
+ */
+export function recordsBehind(state, revision) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        var ptr0 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+        var len0 = WASM_VECTOR_LEN;
+        wasm.recordsBehind(retptr, ptr0, len0, revision);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return r0 !== 0;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The longest body a record can have.
+ * @returns {number}
+ */
+export function recordsMaxBodyBytes() {
+    const ret = wasm.recordsMaxBodyBytes();
+    return ret >>> 0;
+}
+
+/**
+ * The id of a new record. Never use the id of a deleted record again.
+ * @returns {string}
+ */
+export function recordsNewId() {
+    let deferred1_0;
+    let deferred1_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.recordsNewId(retptr);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred1_0 = r0;
+        deferred1_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * The account does not have this row as it is now.
+ * @param {RecordRow} row
+ * @returns {boolean}
+ */
+export function recordsRowWaiting(row) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.recordsRowWaiting(retptr, addHeapObject(row));
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return r0 !== 0;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Forget the account and keep every body.
+ * @param {RecordRow[]} rows
+ * @returns {RecordsCommit}
+ */
+export function recordsStartOver(rows) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        wasm.recordsStartOver(retptr, addHeapObject(rows));
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Remove everything of this product from the account, as the last complete run saw it. The token comes from the step-up.
+ * Store the state first, then send the request. `bad_state`: no complete run yet. `sendAgain` is the same here and in
+ * `recordsAfterWipe`.
+ * @param {string} product
+ * @param {Uint8Array | null | undefined} state
+ * @param {boolean} send_again
+ * @param {string} confirm_token
+ * @returns {RecordsWipe}
+ */
+export function recordsWipeRequest(product, state, send_again, confirm_token) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passStringToWasm0(product, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len0 = WASM_VECTOR_LEN;
+        var ptr1 = isLikeNone(state) ? 0 : passArray8ToWasm0(state, wasm.__wbindgen_export);
+        var len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(confirm_token, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.recordsWipeRequest(retptr, ptr0, len0, ptr1, len1, send_again, ptr2, len2);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
  * Recover the derived key from the 12 words of a master key.
  * Returns the 32-byte master key as `Uint8Array`.
  * @param {string} phrase
@@ -9193,7 +11289,7 @@ export function redactUrl(url) {
  * authenticate content chunk 0 (`firstChunkFrame`) and is refused without one.
  *
  * Returns `{ key: Uint8Array, contentKey: Uint8Array | null, origin: string,
- * name: {name?, mimeType?, plaintext?, chunkFormat}, writeTarget:
+ * name: {name?, mimeType?, plaintext?, chunkFormat, takenMs?}, writeTarget:
  * WasmWriteTarget | null }`. `origin` is "derived", "derived_binary",
  * "derived_upper_repair", "owner_wrap" or "folder_wrap". `contentKey` is set
  * only for an SF-0002 split row (name and content under different
@@ -9250,8 +11346,9 @@ export function resolveOwnedKey(master_key, item_id, kind, owner_wrap, name_encr
  * chunkFormat, seal, renameTarget}`. `content` is a decrypt-only
  * `WasmRequestContentReader` for the row's content key; no raw key reaches JS,
  * so a request-row result offers no sealing path. The seal is `"bound"` or
- * `"unbound"` (§15), and `renameTarget` is `{origin, pin}` or null when the
- * name is upper-repair (read-only). Renames go through `sealRequestRename`.
+ * `"unbound"` (§15), and `renameTarget` is `{origin, pin, versionId,
+ * versionCounter, takenMs?}` or null when the name is upper-repair (read-only).
+ * Renames go through `sealRequestRename`.
  *
  * `request_wrap_context` is the context the owner wrapped the request private
  * key under: empty for every request created so far (the server mints the
@@ -9651,6 +11748,79 @@ export function sealFolderActorName(folder_key, shared_folder_id, name) {
 }
 
 /**
+ * Seal the list of days of this account, to keep it in the browser. At most 16 MB.
+ * @param {Uint8Array} masterKey
+ * @param {string} accountId
+ * @param {Uint8Array} plaintext
+ * @returns {Uint8Array}
+ */
+export function sealPhotoDays(masterKey, accountId, plaintext) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(masterKey, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(accountId, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArray8ToWasm0(plaintext, wasm.__wbindgen_export);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.sealPhotoDays(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        if (r3) {
+            throw takeObject(r2);
+        }
+        var v4 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export4(r0, r1 * 1, 1);
+        return v4;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Seal a file's BlurHash into the text for `preview_sealed`: always 124
+ * base64url characters. `fileKey` is the 32-byte key the thumbnail is sealed
+ * with, `fileId` the server's id (lowercase). Throws when `blurhash` is not a
+ * BlurHash of at most 64 characters: upload the thumbnail without a preview.
+ * @param {Uint8Array} file_key
+ * @param {string} file_id
+ * @param {string} blurhash
+ * @returns {string}
+ */
+export function sealPhotoPreview(file_key, file_id, blurhash) {
+    let deferred5_0;
+    let deferred5_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(file_key, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(file_id, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(blurhash, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len2 = WASM_VECTOR_LEN;
+        wasm.sealPhotoPreview(retptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        var r3 = getDataViewMemory0().getInt32(retptr + 4 * 3, true);
+        var ptr4 = r0;
+        var len4 = r1;
+        if (r3) {
+            ptr4 = 0; len4 = 0;
+            throw takeObject(r2);
+        }
+        deferred5_0 = ptr4;
+        deferred5_1 = len4;
+        return getStringFromWasm0(ptr4, len4);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export4(deferred5_0, deferred5_1, 1);
+    }
+}
+
+/**
  * Seal a request-row rename under the section 15 string-convention key derived
  * from `item_id`, keeping the row's recorded `pin` (`chunkFormat` from
  * `resolveRequestRow`). This is the only sealing path a request-row result
@@ -9665,14 +11835,17 @@ export function sealFolderActorName(folder_key, shared_folder_id, name) {
  * - a pin of 0 on a v2 row drops the recorded 2, turns frame-0 detection back
  *   on, and lets a server serve the uploader's old no-AAD name blob under `C`
  *   as a one-frame v1 file.
+ *
+ * `taken_ms` is `renameTarget.takenMs`; without it the new name has no day.
  * @param {Uint8Array} master_key
  * @param {string} item_id
  * @param {number} pin
  * @param {string} filename
  * @param {string | null} [mime_type]
+ * @param {number | null} [taken_ms]
  * @returns {string}
  */
-export function sealRequestRename(master_key, item_id, pin, filename, mime_type) {
+export function sealRequestRename(master_key, item_id, pin, filename, mime_type, taken_ms) {
     let deferred6_0;
     let deferred6_1;
     try {
@@ -9685,7 +11858,7 @@ export function sealRequestRename(master_key, item_id, pin, filename, mime_type)
         const len2 = WASM_VECTOR_LEN;
         var ptr3 = isLikeNone(mime_type) ? 0 : passStringToWasm0(mime_type, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         var len3 = WASM_VECTOR_LEN;
-        wasm.sealRequestRename(retptr, ptr0, len0, ptr1, len1, pin, ptr2, len2, ptr3, len3);
+        wasm.sealRequestRename(retptr, ptr0, len0, ptr1, len1, pin, ptr2, len2, ptr3, len3, !isLikeNone(taken_ms), isLikeNone(taken_ms) ? 0 : taken_ms);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -9706,7 +11879,7 @@ export function sealRequestRename(master_key, item_id, pin, filename, mime_type)
 }
 
 /**
- * Protected request-row rename preserving the resolver's version fields.
+ * Protected request-row rename preserving the resolver's version fields and day.
  * @param {Uint8Array} master_key
  * @param {string} item_id
  * @param {number} pin
@@ -9714,9 +11887,10 @@ export function sealRequestRename(master_key, item_id, pin, filename, mime_type)
  * @param {number} version_counter
  * @param {string} filename
  * @param {string | null} [mime_type]
+ * @param {number | null} [taken_ms]
  * @returns {string}
  */
-export function sealRequestRenameWithVersion(master_key, item_id, pin, version_id, version_counter, filename, mime_type) {
+export function sealRequestRenameWithVersion(master_key, item_id, pin, version_id, version_counter, filename, mime_type, taken_ms) {
     let deferred7_0;
     let deferred7_1;
     try {
@@ -9731,7 +11905,7 @@ export function sealRequestRenameWithVersion(master_key, item_id, pin, version_i
         const len3 = WASM_VECTOR_LEN;
         var ptr4 = isLikeNone(mime_type) ? 0 : passStringToWasm0(mime_type, wasm.__wbindgen_export, wasm.__wbindgen_export2);
         var len4 = WASM_VECTOR_LEN;
-        wasm.sealRequestRenameWithVersion(retptr, ptr0, len0, ptr1, len1, pin, ptr2, len2, version_counter, ptr3, len3, ptr4, len4);
+        wasm.sealRequestRenameWithVersion(retptr, ptr0, len0, ptr1, len1, pin, ptr2, len2, version_counter, ptr3, len3, ptr4, len4, !isLikeNone(taken_ms), isLikeNone(taken_ms) ? 0 : taken_ms);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -10242,6 +12416,58 @@ export function storage_format_si(bytes) {
     } finally {
         wasm.__wbindgen_add_to_stack_pointer(16);
         wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
+    }
+}
+
+/**
+ * The day in the first 262,144 bytes of a file, else in its name; `undefined` when neither has one. `nowMs` is
+ * `Date.now()`: a day after tomorrow is no day.
+ * @param {Uint8Array} head
+ * @param {string} name
+ * @param {number} nowMs
+ * @returns {TakenDayFound | undefined}
+ */
+export function takenDayFromHead(head, name, nowMs) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(head, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(name, wasm.__wbindgen_export, wasm.__wbindgen_export2);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.takenDayFromHead(retptr, ptr0, len0, ptr1, len1, nowMs);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * The day in the `moov` box of a video, given from the box's own header on; `undefined` when it has none.
+ * @param {Uint8Array} moov
+ * @param {number} nowMs
+ * @returns {TakenDayFound | undefined}
+ */
+export function takenDayFromMoov(moov, nowMs) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(moov, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.takenDayFromMoov(retptr, ptr0, len0, nowMs);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
+        if (r2) {
+            throw takeObject(r1);
+        }
+        return takeObject(r0);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
     }
 }
 
@@ -11175,6 +13401,10 @@ function __wbg_get_imports() {
         __wbg___wbindgen_throw_6b64449b9b9ed33c: function(arg0, arg1) {
             throw new Error(getStringFromWasm0(arg0, arg1));
         },
+        __wbg_apply_4c35bd236dda9c14: function() { return handleError(function (arg0, arg1, arg2) {
+            const ret = getObject(arg0).apply(getObject(arg1), getObject(arg2));
+            return addHeapObject(ret);
+        }, arguments); },
         __wbg_call_14b169f759b26747: function() { return handleError(function (arg0, arg1) {
             const ret = getObject(arg0).call(getObject(arg1));
             return addHeapObject(ret);
@@ -11322,6 +13552,10 @@ function __wbg_get_imports() {
             const ret = getObject(arg0).node;
             return addHeapObject(ret);
         },
+        __wbg_now_a9b7df1cbee90986: function() {
+            const ret = Date.now();
+            return ret;
+        },
         __wbg_process_44c7a14e11e9f69e: function(arg0) {
             const ret = getObject(arg0).process;
             return addHeapObject(ret);
@@ -11455,9 +13689,15 @@ const AuthStepUpFinalization = (typeof FinalizationRegistry === 'undefined')
 const ClientMetaKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_clientmetakey_free(ptr >>> 0, 1));
+const KeyEntryFlowFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_keyentryflow_free(ptr >>> 0, 1));
 const PhraseRecoveryFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_phraserecovery_free(ptr >>> 0, 1));
+const RecordsRunFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_recordsrun_free(ptr >>> 0, 1));
 const ShareCreateLinkFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_sharecreatelink_free(ptr >>> 0, 1));
@@ -11473,9 +13713,15 @@ const ShareMemberInviteFinalization = (typeof FinalizationRegistry === 'undefine
 const SignupFlowFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_signupflow_free(ptr >>> 0, 1));
+const WasmAccountKeyFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmaccountkey_free(ptr >>> 0, 1));
 const WasmAccountKeyMaterialFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmaccountkeymaterial_free(ptr >>> 0, 1));
+const WasmApprovalFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmapproval_free(ptr >>> 0, 1));
 const WasmArchiveExtractionFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmarchiveextraction_free(ptr >>> 0, 1));
@@ -11509,12 +13755,21 @@ const WasmNewDeviceLinkFinalization = (typeof FinalizationRegistry === 'undefine
 const WasmNewItemIdFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmnewitemid_free(ptr >>> 0, 1));
+const WasmProductKeysFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmproductkeys_free(ptr >>> 0, 1));
 const WasmRequestContentReaderFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmrequestcontentreader_free(ptr >>> 0, 1));
+const WasmScannedLinkFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmscannedlink_free(ptr >>> 0, 1));
 const WasmSearchIndexFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmsearchindex_free(ptr >>> 0, 1));
+const WasmSignInFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_wasmsignin_free(ptr >>> 0, 1));
 const WasmSignedUrlFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_wasmsignedurl_free(ptr >>> 0, 1));

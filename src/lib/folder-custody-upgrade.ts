@@ -42,6 +42,7 @@ import {
 } from './folder-share-crypto'
 import { FolderUpgradeRefusedError, type FolderUpgradeRunner } from './folder-upgrade'
 import { assertNoSeenAncestor } from './custody-memory'
+import { fewAtOnce } from './share-few'
 
 export type { LegacyFolderKeyRow }
 
@@ -141,6 +142,9 @@ function errorStatus(err: unknown): unknown {
 /** How often the rows are listed and re-sealed when they change underneath (409 rewrap_incomplete). */
 const UPGRADE_ATTEMPTS = 2
 
+/** Rows opened and sealed together. */
+const ROWS_AT_ONCE = 32
+
 /**
  * Every row re-sealed L7 for its own (root, item, kind), or a refusal. All or
  * nothing: one row that does not open under `folderKey` refuses the upgrade.
@@ -150,30 +154,29 @@ async function resealRows(
   folderKey: Uint8Array,
   rows: readonly LegacyFolderKeyRow[],
 ): Promise<{ file_id: string; encrypted_file_key: string }[]> {
-  const keys: { file_id: string; encrypted_file_key: string }[] = []
   let unopened = 0
-  for (const row of rows) {
+  const keys = await fewAtOnce(rows, ROWS_AT_ONCE, async (row) => {
     let childKey: Uint8Array
     try {
       childKey = await legacyInviteChildKey(folderKey, row.encrypted_file_key)
     } catch {
       unopened += 1
-      continue
+      return null
     }
     try {
-      keys.push({
+      return {
         file_id: row.file_id,
         encrypted_file_key: await sealChildKey(folderKey, { rootId: folderId, itemId: row.file_id, isFolder: row.is_folder }, childKey),
-      })
+      }
     } finally {
       zeroize(childKey)
     }
-  }
+  })
   if (unopened > 0) {
     console.warn('[custody-upgrade] folder stays legacy: rows that do not open under its key', { count: unopened })
     throw new FolderUpgradeRefusedError('rows_unopened', FOLDER_ROWS_UNOPENED)
   }
-  return keys
+  return keys.filter((key) => key !== null)
 }
 
 /** Another device upgraded first: its custody record is the truth (L6), never overwritten. */

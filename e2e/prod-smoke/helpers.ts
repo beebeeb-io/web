@@ -32,7 +32,7 @@ export function stripAnsi(s: string): string {
 export type VerificationCodeSource = 'mailpit' | 'file'
 
 /**
- * Read the 6-digit email-verification code for `email`.
+ * Read the 8-digit email-verification code for `email`.
  *
  * - `mailpit` (default, local target): polls the local Mailpit REST API
  *   (`docker compose up -d mailpit`, task 1448 — SMTP :1025, REST :8025) for
@@ -66,7 +66,7 @@ export async function readVerificationCode(
     const deadline = Date.now() + timeoutMs
     console.log(
       `[prod-smoke] waiting for the verification code for ${email} — write it to: ${filePath}\n` +
-        `[prod-smoke]   e.g.: echo 123456 > '${filePath}'`,
+        `[prod-smoke]   e.g.: echo 12345678 > '${filePath}'`,
     )
     let lastReminder = Date.now()
     while (Date.now() < deadline) {
@@ -105,7 +105,7 @@ export async function readVerificationCode(
           if (msgRes.ok) {
             const msg = (await msgRes.json()) as { Text?: string }
             const text = msg.Text ?? ''
-            const m = text.match(/account:\s*(\d{4,8})/i) ?? text.match(/(\d{6})/)
+            const m = text.match(/account:\s*(\d{4,8})/i) ?? text.match(/(\d{8})/)
             if (m) return m[1]
             lastError = `found a message for ${email} but no code pattern matched its body`
           }

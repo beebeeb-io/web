@@ -67,11 +67,12 @@ export interface RequestRowEngine {
     pin: number
     filename: string
     mimeType: string | null
+    takenMs: number | null
   }): Promise<string>
 }
 
 export interface RequestRowResolver {
-  /** Core's answer for one row, cached per id until a rename or `clear()`. */
+  /** Core's answer for one row, cached per id and sealed name until a rename here or `clear()`. */
   resolveRow(file: RequestFile, masterKey: Uint8Array): Promise<ResolvedRequestRow>
   /** L13/A9: the sealed new name; refuses a read-only (upper-repair) row. */
   sealRename(file: RequestFile, newName: string, masterKey: Uint8Array): Promise<string>
@@ -99,6 +100,7 @@ const workerEngine: RequestRowEngine = {
       chunkFormat: resolved.chunkFormat,
       name: resolved.name,
       mimeType: resolved.mimeType,
+      takenMs: resolved.renameTarget?.takenMs ?? null,
       async startStream() {
         const handle = await requestReaderDecryptor(resolved.handle)
         // 2326 review P2-1: the handle is what `createChunkReader` hands to
@@ -129,7 +131,7 @@ const workerEngine: RequestRowEngine = {
     }
   },
   async sealRename(args) {
-    return sealRequestRenameWorker(args.masterKey, args.itemId, args.pin, args.filename, args.mimeType)
+    return sealRequestRenameWorker(args.masterKey, args.itemId, args.pin, args.filename, args.mimeType, null, args.takenMs)
   },
 }
 
@@ -162,6 +164,7 @@ export function createLocalRequestRowEngine(
         pin: args.pin,
         filename: args.filename,
         mimeType: args.mimeType,
+        takenMs: args.takenMs,
       })
     },
   }
@@ -170,6 +173,8 @@ export function createLocalRequestRowEngine(
 export function createRequestRowResolverWith(engine: RequestRowEngine): RequestRowResolver {
   let requestsPromise: Promise<Map<string, FileRequest>> | null = null
   const rows = new Map<string, ResolvedRequestRow>()
+  // One answer per sealed name: a rename elsewhere seals a new text, so that row is asked again.
+  const rowKey = (file: RequestFile): string => `${file.id}\n${file.name_encrypted}`
 
   const loadRequests = (force: boolean): Promise<Map<string, FileRequest>> => {
     if (force || !requestsPromise) {
@@ -199,7 +204,7 @@ export function createRequestRowResolverWith(engine: RequestRowEngine): RequestR
 
   const resolveRow = async (file: RequestFile, masterKey: Uint8Array): Promise<ResolvedRequestRow> => {
     if (!isRequestUpload(file)) throw new Error('resolveRow called on a non-request file')
-    const cached = rows.get(file.id)
+    const cached = rows.get(rowKey(file))
     if (cached) return cached
     const request = await requestFor(file.file_request_id!)
     const row = await engine.resolve({
@@ -214,7 +219,13 @@ export function createRequestRowResolverWith(engine: RequestRowEngine): RequestR
       wrappedContentKey: fromBase64(file.wrapped_content_key!),
       nameEncrypted: file.name_encrypted,
     })
-    rows.set(file.id, row)
+    const first = rows.get(rowKey(file))
+    if (first) {
+      // Two readers asked at once: keep one reader open, not two.
+      void row.content.close()
+      return first
+    }
+    rows.set(rowKey(file), row)
     return row
   }
 
@@ -231,13 +242,14 @@ export function createRequestRowResolverWith(engine: RequestRowEngine): RequestR
         pin: row.renameTarget.pin,
         filename: newName,
         mimeType: row.mimeType,
+        takenMs: row.renameTarget.takenMs ?? null,
       })
       // The cached row's name is now stale; re-resolve on next read. Free its
       // decrypt-only reader first: a reader's lifetime is the resolver cache
       // entry that holds it (freed here, by `clear()` on lock/logout, and by
       // any caller that wants a per-play lifetime), never the cache beyond.
       await row.content.close()
-      rows.delete(file.id)
+      rows.delete(rowKey(file))
       return sealed
     },
 

@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 import { contentKeyBytes, isRequestUpload } from '../../lib/request-row'
 import { useKeys } from '../../lib/key-context'
 import { decryptManyNames } from '../../lib/crypto'
+import { cachedName, nameCacheEpoch, rememberName } from '../../lib/name-cache'
+import { readOwnNames } from '../../lib/read-names'
 import type { DriveFile } from '../../lib/api'
 
 /**
@@ -18,6 +20,12 @@ import type { DriveFile } from '../../lib/api'
  */
 export type DecryptedNames = Record<string, string | null>
 
+/** `next`, or `prev` when it says the same: the list is not drawn again for the names it shows already. */
+function keepSame(prev: DecryptedNames, next: DecryptedNames): DecryptedNames {
+  const ids = Object.keys(next)
+  return Object.keys(prev).length === ids.length && ids.every((id) => prev[id] === next[id]) ? prev : next
+}
+
 export function useDecryptedNames(
   files: DriveFile[],
   externalDecryptedNames?: Record<string, string>,
@@ -30,15 +38,12 @@ export function useDecryptedNames(
       setDecryptedNames(externalDecryptedNames)
       return
     }
-    if (!isUnlocked) {
-      setDecryptedNames({})
-      return
-    }
-    if (files.length === 0) {
-      setDecryptedNames({})
+    if (!isUnlocked || files.length === 0) {
+      setDecryptedNames((prev) => keepSame(prev, {}))
       return
     }
     let cancelled = false
+    const epoch = nameCacheEpoch()
 
     // Retry transient failures (commonly: WASM still initializing when the
     // first render fires, a brief master-key handoff race, or — for folders
@@ -48,8 +53,9 @@ export function useDecryptedNames(
     const MAX_ATTEMPTS = 4
     const RETRY_DELAY_MS = 300
 
-    // Per-file decryption is split into two phases so we can collapse N
-    // worker round-trips into 1:
+    // The account's own rows are read many at a time (`readOwnNames`). For the
+    // others decryption is split into two phases so we can collapse N worker
+    // round-trips into 1:
     //   1) Key derivation runs on the main thread in parallel (cheap, cached).
     //   2) The decrypt is one batched Comlink call to the worker, which reads
     //      every envelope with core's name reader (name subkey first, then the
@@ -60,7 +66,7 @@ export function useDecryptedNames(
     // per-item (an unparsable or unopenable envelope included).
     type Prepared =
       | { id: string; status: 'ok'; fileKey: Uint8Array; nameEncrypted: string }
-      | { id: string; status: 'resolved'; name: string | null }
+      | { id: string; status: 'resolved'; name: string | null; mimeType: string | null; takenMs: number | null; nameEncrypted: string }
       | { id: string; status: 'plaintext'; name: string }
       | { id: string; status: 'error'; error: unknown }
 
@@ -74,7 +80,14 @@ export function useDecryptedNames(
           // Core's resolver picks the name key (derived first, or under C for
           // a shipped row); there is no key to hand out.
           const row = await getRequestRow(file)
-          return { id: file.id, status: 'resolved', name: row.name }
+          return {
+            id: file.id,
+            status: 'resolved',
+            name: row.name,
+            mimeType: row.mimeType,
+            takenMs: row.renameTarget?.takenMs ?? null,
+            nameEncrypted: file.name_encrypted,
+          }
         } catch (err) {
           return { id: file.id, status: 'error', error: err }
         }
@@ -98,9 +111,24 @@ export function useDecryptedNames(
     async function decryptAll() {
       const names: Record<string, string | null> = {}
       const errors = new Map<string, unknown>()
-      // Files that still need a retry pass — initialized to all files, then
-      // narrowed each attempt to only those that failed.
-      let pending: DriveFile[] = files.slice()
+      // Files that still need a retry pass — initialized to all files whose name
+      // is not open yet, then narrowed each attempt to only those that failed.
+      let pending: DriveFile[] = []
+      for (const file of files) {
+        const known = cachedName(file.id, file.name_encrypted)
+        if (known) names[file.id] = known.name
+        else pending.push(file)
+      }
+      const show = () => setDecryptedNames((prev) => keepSame(prev, { ...prev, ...names }))
+      // The known names do not wait for the others.
+      if (pending.length > 0 && pending.length < files.length) show()
+
+      const own = await readOwnNames(pending, epoch, () => cancelled)
+      pending = pending.filter((file) => {
+        const read = own.get(file.id)
+        if (read) names[file.id] = read.name
+        return !read
+      })
 
       for (let attempt = 0; attempt < MAX_ATTEMPTS && pending.length > 0; attempt++) {
         if (cancelled) return
@@ -127,6 +155,7 @@ export function useDecryptedNames(
         if (cancelled) return
 
         const resultById = new Map(batchResults.map((r) => [r.id, r]))
+        const fileById = new Map(pending.map((file) => [file.id, file]))
         const stillFailing: DriveFile[] = []
 
         for (const p of prepared) {
@@ -137,28 +166,34 @@ export function useDecryptedNames(
           }
           if (p.status === 'resolved') {
             names[p.id] = p.name
+            if (p.name !== null) {
+              rememberName(epoch, p.id, p.nameEncrypted, { name: p.name, mimeType: p.mimeType, takenMs: p.takenMs })
+            }
             errors.delete(p.id)
             continue
           }
           if (p.status === 'error') {
             errors.set(p.id, p.error)
-            const f = pending.find((file) => file.id === p.id)
+            const f = fileById.get(p.id)
             if (f) stillFailing.push(f)
             continue
           }
           const r = resultById.get(p.id)
           if (r && r.error === undefined && typeof r.name === 'string') {
             names[p.id] = r.name
+            rememberName(epoch, p.id, p.nameEncrypted, { name: r.name, mimeType: r.mimeType ?? null, takenMs: r.takenMs ?? null })
             errors.delete(p.id)
           } else {
             errors.set(p.id, r?.error ?? errors.get(p.id) ?? new Error('decryption failed'))
-            const f = pending.find((file) => file.id === p.id)
+            const f = fileById.get(p.id)
             if (f) stillFailing.push(f)
           }
         }
 
         pending = stillFailing
         if (pending.length > 0 && attempt < MAX_ATTEMPTS - 1) {
+          // The names that opened do not wait for the ones that are tried again.
+          show()
           await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)))
         }
       }
@@ -166,18 +201,15 @@ export function useDecryptedNames(
       if (cancelled) return
 
       // Anything still in `pending` after retries failed permanently.
-      for (const file of pending) {
-        names[file.id] = null
-        // eslint-disable-next-line no-console
+      for (const file of pending) names[file.id] = null
+      if (pending.length > 0) {
+        const why = errors.get(pending[0].id)
         console.error('[file-list] decryption failed', {
-          fileId: file.id,
-          error:
-            errors.get(file.id) instanceof Error
-              ? (errors.get(file.id) as Error).message
-              : String(errors.get(file.id)),
+          rows: pending.length,
+          error: why instanceof Error ? why.message : String(why),
         })
       }
-      setDecryptedNames(names)
+      setDecryptedNames((prev) => keepSame(prev, names))
     }
     decryptAll()
     return () => { cancelled = true }

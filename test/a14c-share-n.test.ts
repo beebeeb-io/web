@@ -23,6 +23,8 @@ const REQUEST = '55555555-5555-4555-8555-555555555555'
 const FOLDER_KEY = new Uint8Array(32).fill(0x5a)
 
 const published: Array<{ root: string; keys: { file_id: string; encrypted_file_key: string }[] }> = []
+/** How many of the sent keys the server already had. */
+let alreadyThere = 0
 let listCalls = 0
 let inventory: { file_id: string; encrypted_file_key: string }[] = []
 let tree: Record<string, Record<string, unknown>[]> = {}
@@ -48,7 +50,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
   },
   publishSharedFolderKeys: async (root: string, keys: { file_id: string; encrypted_file_key: string }[]) => {
     published.push({ root, keys })
-    return { written: keys.length, skipped: 0 }
+    return { written: keys.length - alreadyThere, skipped: alreadyThere }
   },
 }))
 await mockModuleScoped('../src/lib/api-folder-links', import.meta.dir, () => ({
@@ -65,19 +67,21 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (real) => ({
       masterKey: Uint8Array
       itemId: string
       kind: number
+      ownerWrap?: Uint8Array | null
       nameEncrypted: string
       sharedFolderId?: string | null
       folderKey?: Uint8Array | null
+      folderWrap?: Uint8Array | null
     }) {
       const v = wasm.resolveOwnedKey(
         args.masterKey,
         args.itemId,
         args.kind,
-        null,
+        args.ownerWrap ?? null,
         args.nameEncrypted,
         args.sharedFolderId ?? null,
         args.folderKey ?? null,
-        null,
+        args.folderWrap ?? null,
         null,
       ) as Record<string, unknown>
       return {
@@ -102,10 +106,12 @@ await mockModuleScoped('../src/lib/owned-item', import.meta.dir, (real) => ({
 }))
 
 const { collectShareCandidates, publishShareCandidates, cannotShareReason } = await import('../src/lib/share-missing-items')
+const { encryptAllChildrenKeys } = await import('../src/lib/folder-share-crypto')
 const { fromBase64, toBase64 } = await import('../src/lib/crypto')
 
 beforeEach(() => {
   published.length = 0
+  alreadyThere = 0
   listCalls = 0
   const alreadyKey = wasm.derive_file_key(MASTER, encoder.encode(ALREADY)) as Uint8Array
   inventory = [
@@ -166,5 +172,68 @@ describe('A14c: Share N items with this folder', () => {
       const opened = wasm.unwrapFolderChild(FOLDER_KEY, ROOT, file_id, kind, fromBase64(encrypted_file_key) as Uint8Array) as Uint8Array
       expect(Array.from(opened)).toEqual(Array.from(wasm.derive_file_key(MASTER, encoder.encode(file_id)) as Uint8Array))
     }
+  })
+
+  test('an item a member added is shown by name, as shared', async () => {
+    const id = wasm.newForeignItemId(MASTER).idText
+    const key = new Uint8Array(32).fill(9)
+    tree[ROOT].push({
+      id,
+      is_folder: false,
+      name_encrypted: wasm.encrypt_name_for(key, 'from-anna.pdf', null, 0),
+      file_request_id: null,
+      owner_wrapped_file_key: null,
+    })
+    inventory.push({ file_id: id, encrypted_file_key: toBase64(wasm.wrapFolderChild(FOLDER_KEY, ROOT, id, 1, key) as Uint8Array) })
+    const { candidates } = await collectShareCandidates({ rootId: ROOT, masterKey: MASTER, folderKey: FOLDER_KEY })
+    const item = candidates.find((c) => c.id === id)
+    expect(item?.status).toBe('already_shared')
+    expect(item?.name).toBe('from-anna.pdf')
+  })
+
+  test('the number shared is what the server stored', async () => {
+    const { shareable } = await collectShareCandidates({ rootId: ROOT, masterKey: MASTER, folderKey: FOLDER_KEY })
+    alreadyThere = 1
+    expect((await publishShareCandidates({ rootId: ROOT, folderKey: FOLDER_KEY, confirmed: shareable })).written).toBe(2)
+  })
+
+  test('an item with another key in the list is named, and not offered', async () => {
+    inventory.push({
+      file_id: SHAREABLE,
+      encrypted_file_key: toBase64(wasm.wrapFolderChild(FOLDER_KEY, ROOT, SHAREABLE, 1, new Uint8Array(32).fill(3)) as Uint8Array),
+    })
+    const { candidates, shareable } = await collectShareCandidates({ rootId: ROOT, masterKey: MASTER, folderKey: FOLDER_KEY })
+    const item = candidates.find((c) => c.id === SHAREABLE)
+    expect(item?.status).toBe('unresolvable')
+    expect(item?.name).toBe('holiday.pdf')
+    expect(shareable.map((c) => c.id)).not.toContain(SHAREABLE)
+  })
+})
+
+describe('the keys of a folder that is shared', () => {
+  test('an item somebody else added goes with its own key, and a file request row gets no entry', async () => {
+    const id = wasm.newForeignItemId(MASTER).idText
+    const key = new Uint8Array(32).fill(9)
+    tree = {
+      [ROOT]: [
+        {
+          id,
+          is_folder: false,
+          name_encrypted: wasm.encrypt_name_for(key, 'from-anna.pdf', null, 0),
+          file_request_id: null,
+          owner_wrapped_file_key: toBase64(wasm.wrapOwnerFileKey(MASTER, id, key) as Uint8Array),
+        },
+        { id: SHAREABLE, is_folder: false, name_encrypted: nameOf(SHAREABLE, 'holiday.pdf'), file_request_id: null },
+        { id: REQUEST, is_folder: false, name_encrypted: nameOf(REQUEST, 'incoming.pdf'), file_request_id: 'req-1' },
+      ],
+    }
+    const progress: number[] = []
+    const entries = await encryptAllChildrenKeys(MASTER, FOLDER_KEY, ROOT, 'l7', (done) => progress.push(done))
+    expect(entries.map((e) => e.file_id)).toEqual([id, SHAREABLE])
+    expect(progress).toEqual([1, 2, 3])
+    const open = (n: number) =>
+      Array.from(wasm.unwrapFolderChild(FOLDER_KEY, ROOT, entries[n].file_id, 1, fromBase64(entries[n].encrypted_file_key) as Uint8Array) as Uint8Array)
+    expect(open(0)).toEqual(Array.from(key))
+    expect(open(1)).toEqual(Array.from(wasm.derive_file_key(MASTER, encoder.encode(SHAREABLE)) as Uint8Array))
   })
 })

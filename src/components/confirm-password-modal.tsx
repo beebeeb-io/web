@@ -1,5 +1,5 @@
 // The re-authentication modal shown before sensitive account actions.
-import { useState, useCallback, useEffect } from 'react'
+import { useState, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
@@ -40,22 +40,31 @@ export function ConfirmPasswordModal({
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
   const { showToast } = useToast()
 
+  // Each opening is a question of its own: an answer that comes after it closed starts nothing.
+  const openingRef = useRef(0)
+  useLayoutEffect(() => {
+    openingRef.current += 1
+    return () => { openingRef.current += 1 }
+  }, [open])
+
+  // Empty at each opening, and the typed password goes when it closes.
   useEffect(() => {
-    if (open) {
-      setPassword('')
-      setError(null)
-      setLoading(false)
-    }
+    setPassword('')
+    setError(null)
+    setLoading(false)
   }, [open])
 
   const handleSubmit = useCallback(async () => {
     if (password.length === 0 || loading) return
+    const opening = openingRef.current
+    const isOpen = () => openingRef.current === opening
     setLoading(true)
     setError(null)
     try {
       const { confirmation_token } = await confirmAction(password)
-      onConfirmed(confirmation_token, password)
+      if (isOpen()) onConfirmed(confirmation_token, password)
     } catch (e) {
+      if (!isOpen()) return
       if (e instanceof SessionTooOldForConfirmationError) {
         // Re-typing the password cannot fix this — the session itself is too
         // old. Close the modal and surface a toast directing the user to
@@ -75,7 +84,7 @@ export function ConfirmPasswordModal({
         setError(e instanceof Error ? e.message : 'Could not confirm. Try again.')
       }
     } finally {
-      setLoading(false)
+      if (isOpen()) setLoading(false)
     }
   }, [password, loading, onConfirmed, onCancel, showToast])
 

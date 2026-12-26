@@ -21,7 +21,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { DriveFile } from '../../lib/api'
-import { abandonUpload, getFile, listVersions } from '../../lib/api'
+import { getFile, listVersions } from '../../lib/api'
+import { endSentUpload, type SentUpload } from '../../lib/sent-upload'
 import { discardInFlightUpload } from '../../lib/upload-discard'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { readFileMetadata } from '../../lib/crypto'
@@ -226,6 +227,13 @@ export function OfficeEditor({
   // fix, same race) — set together with `inFlightUploadRef` above, before
   // the same first `await`, cleared together in the same `finally` blocks.
   const inFlightFileIdRef = useRef<string | null>(null)
+  // The session that save opened. The server's abandon covers the whole file, so a discard only
+  // ends the upload while this session is the open one, never another device's.
+  const inFlightSessionRef = useRef<Pick<SentUpload, 'sessionId' | 'versionId'>>({})
+  const endInFlightUpload = useCallback(
+    (fileId: string) => endSentUpload({ fileId, isNew: false, ...inFlightSessionRef.current }),
+    [],
+  )
   const inFlightUploadPromiseRef = useRef<Promise<unknown> | null>(null)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const canvasAreaRef = useRef<HTMLDivElement>(null)
@@ -608,7 +616,8 @@ export function OfficeEditor({
     const mimeType = EXT_MIME[ext] ?? 'application/octet-stream'
     const uploadFile = new File([savedBytes as BlobPart], name, { type: mimeType })
     const masterKey = getMasterKey()
-    return encryptedUpload(uploadFile, uploadFileId, fileKey, masterKey, file.parent_id ?? undefined, undefined, undefined, undefined, signal, { conflictCreated, replaceOf: target.replaceOf, baseVersionNumber, newItemId: target.newItemId })
+    inFlightSessionRef.current = {}
+    return encryptedUpload(uploadFile, uploadFileId, fileKey, masterKey, file.parent_id ?? undefined, undefined, undefined, undefined, signal, { conflictCreated, replaceOf: target.replaceOf, baseVersionNumber, newItemId: target.newItemId, onSession: (session) => { inFlightSessionRef.current = session } })
   }
 
   const saveDoc = useCallback(async function save(checkedAgain: boolean): Promise<void> {
@@ -997,7 +1006,7 @@ export function OfficeEditor({
                 // for that case.
                 setConfirmExit(false)
                 reportDirty(false)
-                const discard = discardInFlightUpload(inFlightUploadRef.current, inFlightFileIdRef.current, inFlightUploadPromiseRef.current, abandonUpload)
+                const discard = discardInFlightUpload(inFlightUploadRef.current, inFlightFileIdRef.current, inFlightUploadPromiseRef.current, endInFlightUpload)
                 void Promise.race([discard, new Promise<void>((resolve) => setTimeout(resolve, DISCARD_EXIT_CAP_MS))]).then(() => onExit())
               }}
               onCancel={() => setConfirmExit(false)}

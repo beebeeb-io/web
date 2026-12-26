@@ -17,6 +17,7 @@ import { useNavigate, useSearchParams, useLocation } from 'react-router-dom'
 import { isCheckoutReturn } from '../../lib/checkout-return'
 import { useToast } from '../../components/toast'
 import {
+  ApiError,
   getSubscription,
   getPaymentStatus,
   getBillingInvoices,
@@ -27,6 +28,7 @@ import {
   listFiles,
   getPaymentMethod,
   getPreference,
+  setPreference,
   getStorageAddons,
   type Subscription,
   type BillingInvoice,
@@ -43,6 +45,7 @@ import { noCardTrialStatus, trialEndedStatus, trialOfferView } from '../../lib/n
 import { useWsEvent } from '../../lib/ws-context'
 import { type BillingResetNavigationState } from '../../lib/billing-reset'
 import { holdsWebPlan, purchaseGate } from '../../lib/can-buy'
+import { sameAccount } from '../../lib/account-known'
 import { formatMoneyCents } from '../../lib/billing/money'
 import {
   lowestExtraTB,
@@ -110,6 +113,17 @@ import {
   type CheckoutReturnState,
   type CycleSwitchTarget,
 } from './payment-machine'
+
+interface InvoicePreference {
+  send_email: boolean
+  invoice_email: string
+}
+
+/** Every field, also those a stored value leaves out. */
+const wholeInvoicePref = (stored: Partial<InvoicePreference> | null): InvoicePreference => ({
+  send_email: stored?.send_email ?? true,
+  invoice_email: stored?.invoice_email ?? '',
+})
 
 export function useBillingData() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -325,7 +339,6 @@ export function useBillingData() {
       setPendingCheckoutState(null)
       intentRef.current = null
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       void loadData()
     }
 
@@ -443,8 +456,24 @@ export function useBillingData() {
     : null
 
   // Invoice preferences
-  const [invoiceSendEmail, setInvoiceSendEmail] = useState(true)
-  const [invoiceEmail, setInvoiceEmail] = useState('')
+  const [storedInvoicePref, setStoredInvoicePref] = useState<InvoicePreference | null>(null)
+  /** What was changed on the page and not saved yet; a reload leaves it alone. */
+  const [invoiceDraft, setInvoiceDraft] = useState<Partial<InvoicePreference>>({})
+  const invoicePref = { ...wholeInvoicePref(storedInvoicePref), ...invoiceDraft }
+  const invoiceSendEmail = invoicePref.send_email
+  const invoiceEmail = invoicePref.invoice_email
+  const setInvoiceSendEmail = (send_email: boolean) => setInvoiceDraft((d) => ({ ...d, send_email }))
+  const setInvoiceEmail = (invoice_email: string) => setInvoiceDraft((d) => ({ ...d, invoice_email }))
+  /** Saves over what the server has now, so a value that was never read is not replaced by an empty one. */
+  const saveInvoicePref = async () => {
+    const mine = sameAccount()
+    const next = { ...wholeInvoicePref(await getPreference<InvoicePreference>('invoice_settings')), ...invoiceDraft }
+    if (!mine()) throw new Error('Another account is signed in.')
+    await setPreference('invoice_settings', next)
+    setStoredInvoicePref(next)
+    // What was typed while it was being saved stays.
+    setInvoiceDraft((d) => (d === invoiceDraft ? {} : d))
+  }
   const [savingInvoicePrefs, setSavingInvoicePrefs] = useState(false)
 
   // Payment method on file (task 0925). `null` = no card (server 404) or not yet
@@ -455,48 +484,63 @@ export function useBillingData() {
   // CSV export of the payment history (#7 "Export all", task 0942).
   const [exportingTransactions, setExportingTransactions] = useState(false)
 
+  /** Only the load that began last fills the page. */
+  const loadTurn = useRef(0)
+
   const loadData = useCallback(async () => {
+    const turn = ++loadTurn.current
     setLoading(true)
     setError(null)
     try {
       // getSubscription is fetched fresh here so cancel/reactivate flows see
       // the updated status immediately. getPlans is needed for the upgrade
       // cards section (context only stores the matched current-user plan).
-      const [subData, invData, cnData, txnData, invoicePref, plansData, filesData, addonsData, pmData] = await Promise.all([
+      // A part that could not be read is null and leaves what the page has.
+      const [subData, invData, cnData, txnData, prefData, plansData, addonsData, pmData] = await Promise.all([
         getSubscription(),
-        getBillingInvoices().catch(() => [] as BillingInvoice[]),
-        getBillingCreditNotes().catch(() => [] as BillingCreditNote[]),
-        getBillingTransactions().catch(() => [] as BillingTransaction[]),
-        getPreference<{ send_email: boolean; invoice_email: string }>('invoice_settings').catch(() => null),
+        getBillingInvoices().catch(() => null),
+        getBillingCreditNotes().catch(() => null),
+        getBillingTransactions().catch(() => null),
+        getPreference<InvoicePreference>('invoice_settings').catch(() => null),
         getPlans().catch(() => null),
-        listFiles(undefined, false).catch(() => null),
         getStorageAddons().catch(() => null),
-        // 404 = no card on file (not an error) → null. Any other failure also
-        // resolves null so a missing payment-method endpoint never breaks the page.
-        getPaymentMethod().catch(() => null),
+        // 404 = no card on file (not an error). Any other failure never breaks the page,
+        // and never reads as "no card" either.
+        getPaymentMethod().then(
+          (onFile) => ({ onFile: onFile as PaymentMethod | null }),
+          (err) => (err instanceof ApiError && err.status === 404 ? { onFile: null } : null),
+        ),
       ])
+      if (turn !== loadTurn.current) return
       setSub(subData)
-      setInvoices(invData ?? [])
-      setCreditNotes(cnData ?? [])
-      setTransactions(txnData ?? [])
-      setPlans(plansData)
-      setFiles(filesData)
-      setPaymentMethod(pmData)
-      setPmLoaded(true)
+      if (invData) setInvoices(invData)
+      if (cnData) setCreditNotes(cnData)
+      if (txnData) setTransactions(txnData)
+      if (plansData) setPlans(plansData)
+      if (pmData) {
+        setPaymentMethod(pmData.onFile)
+        setPmLoaded(true)
+      }
       if (addonsData) {
         setAddonState(addonsData)
       }
       setPickedTB(null)
-      if (invoicePref) {
-        setInvoiceSendEmail(invoicePref.send_email ?? true)
-        setInvoiceEmail(invoicePref.invoice_email ?? '')
-      }
+      if (prefData) setStoredInvoicePref(prefData)
     } catch (err) {
+      if (turn !== loadTurn.current) return
       setError(err instanceof Error ? err.message : 'Failed to load billing data')
     } finally {
-      setLoading(false)
+      if (turn === loadTurn.current) setLoading(false)
     }
   }, [])
+
+  // Only the breakdown of the change view counts the files; the page does not wait for them.
+  useEffect(() => {
+    if (view !== 'change') return
+    let gone = false
+    listFiles(undefined, false).then((list) => { if (!gone) setFiles(list) }, () => {})
+    return () => { gone = true }
+  }, [view])
 
   useEffect(() => {
     void loadData()
@@ -532,7 +576,6 @@ export function useBillingData() {
       }).catch(() => {})
       // Always refresh app-wide storage/quota UI on a billing change.
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       // task 0957 follow-up (PR #53 review): the two decisions below are
       // INDEPENDENT — resolving the intent must not require `showUpgraded`.
       // The intent is a localStorage record of what the user is waiting for;
@@ -1102,6 +1145,7 @@ export function useBillingData() {
     setInvoiceSendEmail,
     invoiceEmail,
     setInvoiceEmail,
+    saveInvoicePref,
     savingInvoicePrefs,
     setSavingInvoicePrefs,
     paymentMethod,

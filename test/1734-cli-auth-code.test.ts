@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   CODE_RE,
   countryName,
+  deniedText,
   describeAge,
   describeClient,
   describePlace,
@@ -115,5 +116,30 @@ describe('describeClient — what the device SAYS it is', () => {
 
   test('still reports a system when the program is unknown', () => {
     expect(describeClient({ client: null, client_version: null, os: 'linux' })).toBe('Linux')
+  })
+})
+
+describe('deniedText — what the page says after "This isn\'t me"', () => {
+  test('the device was told', () => {
+    expect(deniedText(null)).toEqual({
+      text: 'The device was told no, and its code does not work any more.',
+      again: false,
+    })
+  })
+
+  test('there was nothing left to refuse', () => {
+    expect(deniedText(404)).toEqual({
+      text: 'Nothing was approved here. The code had run out or was used already.',
+      again: false,
+    })
+  })
+
+  test('any other answer, or none, can be tried again', () => {
+    for (const status of [0, 401, 403, 429, 500]) {
+      expect(deniedText(status)).toEqual({
+        text: 'Nothing was approved here, but we could not tell the device. Its code runs out by itself within 5 minutes.',
+        again: true,
+      })
+    }
   })
 })

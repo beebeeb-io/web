@@ -1,14 +1,14 @@
 /**
  * LD-0079: one beebeeb-wasm instance per test process.
  *
- * Five src modules call wasm-bindgen's `init()` when imported. `init()` checks
+ * src/lib/page-wasm.ts calls wasm-bindgen's `init()` when imported. `init()` checks
  * for an instance only before it awaits the fetch, so one in flight when a
  * test's `initSync` runs lands later as a SECOND instance and replaces the
  * first; a class handle made on the first is then freed on the second by its
  * FinalizationRegistry ("RuntimeError: Out of bounds memory access" between
  * tests). It hit test/2326-f-class-refusal.test.ts run alone on the
  * ubuntu-26.04 CI runners. The cure is test/helpers/wasm-preload.ts, the first
- * preload: the instance exists before any of those imports runs.
+ * preload: the instance exists before that import runs.
  *
  * The first test is the guard: it goes red on a bunfig without that preload or
  * with it moved down (seen red on that mutant). The second checks what the
@@ -35,7 +35,7 @@ describe('LD-0079: one beebeeb-wasm instance per test process', () => {
     expect(preload).toContain('./test/helpers/module-slots-preload.ts')
   })
 
-  test('every import-time init() lands on the preload instance, and a handle made on it frees cleanly', async () => {
+  test('the import-time init() lands on the preload instance, and a handle made on it frees cleanly', async () => {
     const instance = loadCommittedWasm()
     const handle = newForeignItemId(new Uint8Array(32).fill(7))
 

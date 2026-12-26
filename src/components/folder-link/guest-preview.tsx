@@ -1,5 +1,5 @@
 // The guest folder-link preview overlay for one file.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { PreviewChrome } from '../preview/preview-chrome'
 import { ImagePreview } from '../preview/image-preview'
 import { VideoPreview } from '../preview/video-preview'
@@ -15,6 +15,7 @@ import {
   fetchGuestPlaintextBlob,
 } from '../../lib/guest-bytes'
 import type { Proof } from '../../lib/folder-link-types'
+import { saveBlob } from '../../lib/share-content'
 import type { GuestNode } from './use-guest-listing'
 
 /**
@@ -35,20 +36,33 @@ export function GuestPreview(props: {
 }) {
   const { node } = props
   const name = node.name ?? "can't read name"
-  const [blob, setBlob] = useState<Blob | null>(null)
-  const [failed, setFailed] = useState<'missing' | 'too_large' | 'broken' | null>(
-    node.fileKey ? null : 'missing',
-  )
+  const kind = getFileType(name, false)
+  // Only what the player takes; other video formats get the download notice.
+  const shows = kind === 'video'
+    ? VIDEO_EXTENSIONS_SET.has(getExtension(name))
+    : kind === 'image' || kind === 'pdf' || isTextKind(kind, node.mimeType)
+  /** What came of opening one version of one file; for any other file it does not count. */
+  const file = `${node.item.id}/${node.item.version_number}`
+  const [opened, setOpened] = useState<{ file: string; blob?: Blob; failed?: 'too_large' | 'broken' } | null>(null)
+  const here = opened?.file === file ? opened : null
+  const blob = here?.blob ?? null
+  const failed = node.fileKey ? here?.failed ?? null : 'missing'
   const [zoom, setZoom] = useState(1)
   const rotation = 0
-  const [busy, setBusy] = useState(false)
+  /** The files being saved right now; the guest can have gone on to the next one. */
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set())
+  const busy = saving.has(node.item.id)
+  const onScreen = useRef(file)
+  onScreen.current = file
 
+  // A list that was read again does not open the same version again.
   useEffect(() => {
-    if (!node.fileKey) return
+    setOpened(null)
+    setZoom(1)
+    // A kind that can't be shown here is not fetched to find that out.
+    if (!node.fileKey || !shows) return
     let live = true
     const controller = new AbortController()
-    setBlob(null)
-    setFailed(null)
     void fetchGuestPlaintextBlob({
       token: props.token,
       item: node.item,
@@ -57,17 +71,18 @@ export function GuestPreview(props: {
       signal: controller.signal,
     })
       .then((next) => {
-        if (live) setBlob(next)
+        if (live) setOpened({ file, blob: next })
       })
       .catch((err) => {
         if (!live) return
-        setFailed(err instanceof GuestPreviewTooLargeError ? 'too_large' : 'broken')
+        setOpened({ file, failed: err instanceof GuestPreviewTooLargeError ? 'too_large' : 'broken' })
       })
     return () => {
       live = false
       controller.abort()
     }
-  }, [node, props.token, props.proof])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [file, shows, props.token, props.proof])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -81,33 +96,27 @@ export function GuestPreview(props: {
 
   const download = async () => {
     if (!node.fileKey || busy) return
-    setBusy(true)
+    const { id } = node.item
+    setSaving((current) => new Set(current).add(id))
     try {
-      const full = await fetchGuestDownloadBlob({
+      saveBlob(blob ?? await fetchGuestDownloadBlob({
         token: props.token,
         item: node.item,
         fileKey: node.fileKey,
         proof: props.proof,
-      })
-      const url = URL.createObjectURL(full)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = name
-      anchor.click()
-      URL.revokeObjectURL(url)
+      }), name)
     } catch {
-      setFailed('broken')
+      if (onScreen.current === file) setOpened({ file, failed: 'broken' })
     } finally {
-      setBusy(false)
+      setSaving((current) => new Set([...current].filter((other) => other !== id)))
     }
   }
 
-  const kind = getFileType(name, false)
   const leaves = () => {
     if (failed === 'missing') {
       return <Notice text="This file can't be opened here." />
     }
-    if (failed === 'too_large' || failed === 'broken') {
+    if (!shows || failed === 'too_large' || failed === 'broken') {
       return (
         <Notice
           text="Download to open this file."
@@ -142,27 +151,9 @@ export function GuestPreview(props: {
         />
       )
     }
-    // Only what the player takes; other video formats get the download notice.
-    if (kind === 'video' && VIDEO_EXTENSIONS_SET.has(getExtension(name))) return <VideoPreview blob={blob} />
+    if (kind === 'video') return <VideoPreview blob={blob} filename={name} />
     if (kind === 'pdf') return <PdfPreview blob={blob} />
-    if (isTextKind(kind, node.mimeType)) {
-      return <TextPreview blob={blob} filename={name} />
-    }
-    return (
-      <Notice
-        text="Download to open this file."
-        action={
-          <button
-            type="button"
-            onClick={download}
-            disabled={busy}
-            className="mt-3 rounded-lg bg-amber hover:brightness-95 active:brightness-90 px-3 py-1.5 text-sm font-semibold text-on-amber disabled:opacity-50"
-          >
-            Download
-          </button>
-        }
-      />
-    )
+    return <TextPreview blob={blob} filename={name} />
   }
 
   return (

@@ -35,6 +35,9 @@ export const DEFAULT_NUM_SHARDS = 64
 
 export type { CoreEncryptedShard, ShardSyncPlan, ShardRef }
 
+/** Entries per worker call of `apply`: the open folder uses the same worker. */
+const APPLY_BATCH = 2000
+
 /** A `(fileId, name)` pair fed into `build`. */
 export interface IndexFileEntry {
   fileId: string
@@ -59,6 +62,8 @@ export class CoreSearchIndex {
   readonly numShards: number
   #pending = new Set<number>()
   #fullPending = false
+  /** Per bucket the pages the server can have: those of the manifest this index was loaded from, and those sent since. */
+  #stored = new Map<number, Set<number>>()
   #publication: Promise<unknown> = Promise.resolve()
   #lifetime = new AbortController()
 
@@ -101,7 +106,9 @@ export class CoreSearchIndex {
     }
     const shards = await getShards(manifest.map((m) => ({ bucket: m.bucket, page: m.page })))
     const proxy = await proxyFromShards(masterKey, shards as CoreEncryptedShard[], numShards)
-    return { index: new CoreSearchIndex(proxy, numShards), manifest }
+    const index = new CoreSearchIndex(proxy, numShards)
+    index.#remember(manifest)
+    return { index, manifest }
   }
 
   /** Insert/update a file name. Returns the dirty bucket set. */
@@ -112,6 +119,16 @@ export class CoreSearchIndex {
   /** Remove a file. Returns the dirty bucket set. */
   async remove(fileId: string): Promise<number[]> {
     return this.#proxy.remove(fileId)
+  }
+
+  /** Many entries at once. Returns the buckets that changed: none for a name that is in the index already. */
+  async apply(upserts: Array<{ id: string; name: string }>, removes: string[]): Promise<number[]> {
+    const dirty = new Set<number>()
+    for (let at = 0; at < Math.max(upserts.length, removes.length); at += APPLY_BATCH) {
+      const end = at + APPLY_BATCH
+      for (const b of await this.#proxy.apply(upserts.slice(at, end), removes.slice(at, end))) dirty.add(b)
+    }
+    return [...dirty]
   }
 
   /** Search; returns matching file_ids. */
@@ -150,13 +167,10 @@ export class CoreSearchIndex {
           ? await this.#proxy.encryptShards(masterKey)
           : await this.#proxy.encryptBuckets(masterKey, buckets)
         this.#lifetime.signal.throwIfAborted()
+        // Before they go: a page whose answer is lost can be there too.
+        this.#remember(shards)
         await putShards(shards as EncryptedShard[], this.#lifetime.signal)
-        if (!full) {
-          const wrote = new Set(shards.map(s => s.bucket))
-          for (const bucket of buckets.filter(b => !wrote.has(b))) {
-            await deleteShard(bucket, 0, this.#lifetime.signal)
-          }
-        }
+        await this.#deleteBehind(full ? [...this.#stored.keys()] : buckets, shards)
         return shards
       } catch (error) {
         for (const bucket of buckets) this.#pending.add(bucket)
@@ -166,6 +180,27 @@ export class CoreSearchIndex {
     })
     this.#publication = publish.catch(() => {})
     return publish
+  }
+
+  #remember(pages: Array<{ bucket: number; page: number }>): void {
+    for (const { bucket, page } of pages) {
+      const stored = this.#stored.get(bucket)
+      if (stored) stored.add(page)
+      else this.#stored.set(bucket, new Set([page]))
+    }
+  }
+
+  /** A bucket that got smaller: the pages behind its last one go, and all of them when it is empty. */
+  async #deleteBehind(buckets: number[], sent: CoreEncryptedShard[]): Promise<void> {
+    const pages = new Map<number, number>()
+    for (const { bucket } of sent) pages.set(bucket, (pages.get(bucket) ?? 0) + 1)
+    for (const bucket of buckets) {
+      const stored = this.#stored.get(bucket) ?? new Set([0])
+      for (const page of [...stored].filter((p) => p >= (pages.get(bucket) ?? 0))) {
+        await deleteShard(bucket, page, this.#lifetime.signal)
+        stored.delete(page)
+      }
+    }
   }
 
   /** Free the worker-side WASM instance. Idempotent. */

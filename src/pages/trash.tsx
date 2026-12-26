@@ -13,8 +13,8 @@ import { bulkToast } from '../lib/bulk-toast'
 import { useKeys } from '../lib/key-context'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { TrashRowSkeleton } from '@beebeeb/shared'
-import { readNameMetadata } from '../lib/crypto'
-import { isRequestContentSource } from '../lib/request-row'
+import { cachedName } from '../lib/name-cache'
+import { readNames } from '../lib/read-names'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { EmptyTrash } from '../components/empty-states/empty-trash'
 import { RestoreFromEraseOffer } from '../components/restore-from-erase'
@@ -24,6 +24,7 @@ import { ConfirmPasswordModal } from '../components/confirm-password-modal'
 import { formatBytes } from '../lib/format'
 import { FileDetailsPanel, type FileDetailsMeta } from '../components/file-details-panel'
 import { FilePreview } from '../components/preview/file-preview'
+import { besidePreview } from '../components/preview/preview-pictures'
 import { useFilePreview } from '../hooks/use-file-preview'
 
 // ─── Helpers ─────────────────────────────────────
@@ -133,7 +134,9 @@ export function Trash() {
   const [files, setFiles] = useState<(DriveFile & { was_in: string })[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  // `loading`: the first list is not there yet. `busy`: an own action runs; the rows stay on screen.
   const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [confirmDialog, setConfirmDialog] = useState<{
     open: boolean
@@ -153,20 +156,22 @@ export function Trash() {
   const refreshAfterEraseRef = useRef(false)
 
   // Fetch trashed files from API
+  const listingRef = useRef(0)
   const fetchTrash = useCallback(async () => {
-    setLoading(true)
+    // A later list replaces the rows when it is there; of two, the newest counts.
+    const listing = ++listingRef.current
     try {
       // Enumerate EVERY trashed row (follows next_cursor), not just the first
       // page — so the displayed list, "empty trash", and "restore all" all cover
       // the entire trash even when it holds more than one server page (~200).
       const data = await listAllFiles(undefined, { trashed: true })
-      setFiles(data.map((f) => ({ ...f, was_in: '/' })))
+      if (listing === listingRef.current) setFiles(data.map((f) => ({ ...f, was_in: '/' })))
     } catch (err) {
+      if (listing !== listingRef.current) return
       console.error('[Trash] Failed to load trashed files:', err)
       showToast({ icon: 'x', title: 'Could not load Trash', danger: true })
-      setFiles([])
     } finally {
-      setLoading(false)
+      if (listing === listingRef.current) setLoading(false)
     }
   }, [])
 
@@ -178,7 +183,7 @@ export function Trash() {
   // round 4d: the erase status (what of the erase is left in the trash) changed too; the restore
   // offer re-reads it (coalesced) when the shared cache is invalidated. Task 2493: Empty Trash is
   // one event per erased row, and each refetch re-lists the whole trash; once per burst. A refetch
-  // between two erase batches would also clear `loading` mid-erase, re-enabling Empty / Restore.
+  // between two erase batches would re-list the trash while it is being emptied.
   useCoalescedWsEvent(
     ['file.trashed', 'file.restored', 'file.deleted'],
     500,
@@ -200,54 +205,26 @@ export function Trash() {
     }
     let cancelled = false
 
-    // Decrypt a single file's name, handling both new JSON metadata format
-    // and legacy bare-string format. Mirrors the reference implementation in
-    // file-list.tsx.
-    async function decryptOne(file: DriveFile): Promise<string> {
-      // Legacy format (iOS before 930c61a): plain-text name, not JSON-encrypted.
-      if (!file.name_encrypted.startsWith('{')) {
-        return file.name_encrypted
-      }
-      const fileKey = await getFileKeyForFile(file)
-      if (isRequestContentSource(fileKey)) return fileKey.name ?? 'Encrypted file'
-      // Core's display reader (task 1943): name subkey first, then the legacy
-      // raw key; a {name, mime_type} plaintext or a bare legacy filename.
-      const { name } = await readNameMetadata(fileKey, file.name_encrypted)
-      return name.trim() || name
-    }
-
     async function decryptAll() {
-      const names: Record<string, string> = {}
+      let waiting: DriveFile[] = files
       // Retry transient failures (WASM init race, key cache warm-up).
       const MAX_ATTEMPTS = 4
       const RETRY_DELAY_MS = 300
-      for (const file of files) {
+      for (let attempt = 0; attempt < MAX_ATTEMPTS && waiting.length > 0; attempt++) {
+        if (attempt > 0) await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * attempt))
         if (cancelled) return
-        let lastErr: unknown
-        let resolved: string | null = null
-        for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
-          try {
-            resolved = await decryptOne(file)
-            break
-          } catch (err) {
-            lastErr = err
-            if (attempt < MAX_ATTEMPTS - 1) {
-              await new Promise((r) => setTimeout(r, RETRY_DELAY_MS * (attempt + 1)))
-            }
-          }
-          if (cancelled) return
-        }
-        if (resolved !== null) {
-          names[file.id] = resolved
-        } else {
-          names[file.id] = 'Encrypted file'
-          console.error('[trash] decryption failed', {
-            fileId: file.id,
-            error: lastErr instanceof Error ? lastErr.message : String(lastErr),
-          })
-        }
+        // All names together, and none that this tab opened before.
+        const read = await readNames(waiting, (row) => getFileKeyForFile(row))
+        if (cancelled) return
+        waiting = waiting.filter((f) => !read.has(f.id))
+        const names: Record<string, string> = {}
+        for (const [id, { name }] of read) names[id] = name.trim() || name
+        setDecryptedNames((prev) => ({ ...prev, ...names }))
       }
-      if (!cancelled) setDecryptedNames(names)
+      if (cancelled || waiting.length === 0) return
+      console.error('[trash] decryption failed', { rows: waiting.length })
+      const unread = Object.fromEntries(waiting.map((f) => [f.id, 'Encrypted file']))
+      setDecryptedNames((prev) => ({ ...prev, ...unread }))
     }
     decryptAll()
     return () => { cancelled = true }
@@ -255,7 +232,7 @@ export function Trash() {
 
   /** Get the display name for a file (decrypted if available, raw otherwise). */
   function displayName(file: DriveFile): string {
-    return decryptedNames[file.id] ?? 'Encrypted file'
+    return decryptedNames[file.id] ?? cachedName(file.id, file.name_encrypted)?.name ?? 'Encrypted file'
   }
   const nameOf = (id: string) => decryptedNames[id]
 
@@ -278,7 +255,7 @@ export function Trash() {
   }
 
   const handleRestore = async (id: string) => {
-    setLoading(true)
+    setBusy(true)
     try {
       const result = await restoreFile(id)
       setFiles((prev) => prev.filter((f) => f.id !== id))
@@ -304,7 +281,7 @@ export function Trash() {
       showToast({ icon: 'x', title: 'Restore failed', description: err instanceof Error ? err.message : 'Could not restore file', danger: true })
     } finally {
       trashChanged()
-      setLoading(false)
+      setBusy(false)
     }
   }
 
@@ -356,7 +333,7 @@ export function Trash() {
     }
 
     setDeleteProgress({ current: 0, total: ids.length })
-    setLoading(true)
+    setBusy(true)
     erasingRef.current = true
 
     // Erased now, or already gone: a folder in an earlier batch takes its contents along.
@@ -406,7 +383,7 @@ export function Trash() {
       trashChanged()
       erasingRef.current = false
       setDeleteProgress(null)
-      setLoading(false)
+      setBusy(false)
       if (refreshAfterEraseRef.current) {
         refreshAfterEraseRef.current = false
         fetchTrash()
@@ -448,24 +425,24 @@ export function Trash() {
   const handleRestoreSelected = async () => {
     const ids = Array.from(selected)
     if (ids.length === 0) return
-    setLoading(true)
+    setBusy(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
     } finally {
       trashChanged()
-      setLoading(false)
+      setBusy(false)
     }
   }
 
   const handleRestoreAll = async () => {
     const ids = files.map((f) => f.id)
     if (ids.length === 0) return
-    setLoading(true)
+    setBusy(true)
     try {
       applyBulkRestore(await restoreInWaves(ids))
     } finally {
       trashChanged()
-      setLoading(false)
+      setBusy(false)
     }
   }
 
@@ -523,14 +500,14 @@ export function Trash() {
             </div>
           </div>
           <div className="flex gap-2">
-            <BBButton size="sm" onClick={handleRestoreAll} disabled={loading || files.length === 0}>
+            <BBButton size="sm" onClick={handleRestoreAll} disabled={loading || busy || files.length === 0}>
               Restore all
             </BBButton>
             <BBButton
               size="sm"
               variant="danger"
               onClick={requestEmptyTrash}
-              disabled={loading || files.length === 0}
+              disabled={loading || busy || files.length === 0}
             >
               Empty Trash
             </BBButton>
@@ -615,7 +592,7 @@ export function Trash() {
                   <div className="flex gap-1.5 justify-end" onClick={(e) => e.stopPropagation()}>
                     <button
                       onClick={() => handleRestore(file.id)}
-                      disabled={loading}
+                      disabled={loading || busy}
                       className="text-amber-deep text-[11.5px] font-medium cursor-pointer hover:underline"
                     >
                       Restore
@@ -623,7 +600,7 @@ export function Trash() {
                     <span className="text-ink-4 text-[11px]">|</span>
                     <button
                       onClick={() => requestPermanentDelete(file.id)}
-                      disabled={loading}
+                      disabled={loading || busy}
                       title="Delete permanently"
                       aria-label="Delete permanently"
                       className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
@@ -649,22 +626,14 @@ export function Trash() {
           }}
         />
 
-        {previewFile && (() => {
-          const previewIdx = files.findIndex((f) => f.id === previewFile.id)
-          const hasPrev = previewIdx > 0
-          const hasNext = previewIdx < files.length - 1
-          return (
-            <FilePreview
-              file={previewFile}
-              decryptedName={decryptedNames[previewFile.id] ?? undefined}
-              onClose={closePreview}
-              hasPrev={hasPrev}
-              hasNext={hasNext}
-              onPrev={hasPrev ? () => openPreview(files[previewIdx - 1]) : undefined}
-              onNext={hasNext ? () => openPreview(files[previewIdx + 1]) : undefined}
-            />
-          )
-        })()}
+        {previewFile && (
+          <FilePreview
+            file={previewFile}
+            decryptedName={decryptedNames[previewFile.id] ?? undefined}
+            onClose={closePreview}
+            {...besidePreview(files, previewFile, openPreview)}
+          />
+        )}
 
         {/* Status bar */}
         <div className="px-5 py-2 border-t border-line bg-paper-2 flex items-center gap-3.5 text-[11px] text-ink-3">
@@ -689,7 +658,7 @@ export function Trash() {
               <BBButton
                 size="sm"
                 onClick={handleRestoreSelected}
-                disabled={loading}
+                disabled={loading || busy}
               >
                 Restore selected
               </BBButton>
@@ -697,7 +666,7 @@ export function Trash() {
                 size="sm"
                 variant="danger"
                 onClick={requestDeleteSelected}
-                disabled={loading}
+                disabled={loading || busy}
               >
                 Delete permanently
               </BBButton>

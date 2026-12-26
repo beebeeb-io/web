@@ -2,7 +2,7 @@
 // stream, catch-up, optimistic submit, snapshot re-apply) shares one schema.
 
 import type { SyncNode } from '../api'
-import { payloadToNode } from './protocol'
+import { payloadToNode, type FileDatesPayload } from './protocol'
 
 /**
  * Mutate the in-memory tree based on op type + payload.
@@ -81,6 +81,20 @@ export function applyOpToTree(
           (payload.new_name_encrypted as string | undefined) ?? existing.name_encrypted,
         updated_at: new Date().toISOString(),
       })
+      return 'applied'
+    }
+    case 'file_dates': {
+      // The sealed name holds the day a photo was taken; `created_at` is the upload. Nobody changed the file, so
+      // `updated_at` stays. A row in Trash has no node here and needs none: no resync for it.
+      const { id, name_encrypted, created_at } = payload as Partial<FileDatesPayload>
+      const existing = id ? tree.get(id) : undefined
+      if (id && existing) {
+        tree.set(id, {
+          ...existing,
+          name_encrypted: name_encrypted || existing.name_encrypted,
+          created_at: created_at || existing.created_at,
+        })
+      }
       return 'applied'
     }
     case 'file_trash': {

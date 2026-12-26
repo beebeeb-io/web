@@ -62,6 +62,8 @@ export interface IndexDiffTarget {
   readonly hasPendingPublication?: boolean
   upsert(id: string, name: string): Promise<number[]>
   remove(id: string): Promise<number[]>
+  /** All of them in one go, when the index can. */
+  apply?(upserts: { id: string; name: string }[], prunes: string[]): Promise<number[]>
   pushBuckets(masterKey: Uint8Array, dirty: number[]): Promise<unknown>
 }
 
@@ -86,12 +88,14 @@ export async function applyIndexDiff(
   masterKey: Uint8Array,
   plan: IndexReconcilePlan,
 ): Promise<IndexDiffResult> {
-  const dirty = new Set<number>()
-  for (const u of plan.upserts) {
-    for (const b of await index.upsert(u.id, u.name)) dirty.add(b)
-  }
-  for (const id of plan.prunes) {
-    for (const b of await index.remove(id)) dirty.add(b)
+  const dirty = new Set<number>(await index.apply?.(plan.upserts, plan.prunes))
+  if (!index.apply) {
+    for (const u of plan.upserts) {
+      for (const b of await index.upsert(u.id, u.name)) dirty.add(b)
+    }
+    for (const id of plan.prunes) {
+      for (const b of await index.remove(id)) dirty.add(b)
+    }
   }
   if (dirty.size === 0 && !index.hasPendingPublication) return { dirtyCount: 0, pushed: true }
   try {

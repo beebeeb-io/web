@@ -36,14 +36,19 @@ export function InvoicePreferencesPanel() {
                   Receive a PDF invoice for each payment.
                 </div>
               </div>
-              <BBToggle on={invoiceSendEmail} onChange={setInvoiceSendEmail} />
+              <BBToggle
+                aria-label="Send invoices via email"
+                on={invoiceSendEmail}
+                onChange={setInvoiceSendEmail}
+              />
             </div>
             {invoiceSendEmail && (
               <div>
-                <label className="text-[11.5px] text-ink-3 mb-1.5 block">
+                <label htmlFor="invoice-email" className="text-[11.5px] text-ink-3 mb-1.5 block">
                   Invoice email
                 </label>
                 <BBInput
+                  id="invoice-email"
                   value={invoiceEmail}
                   onChange={(e) => setInvoiceEmail(e.target.value)}
                   placeholder="billing@company.com"

@@ -26,6 +26,7 @@ import { assertCurrentVersionWritable, isForeignId } from './owner-write-guard'
 
 /** The calls a rename makes; tests pass the worker's ops in process. */
 export interface RenameDeps {
+  getFile: typeof getFile
   resolveWriteTarget: typeof resolveWriteTarget
   sealRenameName: typeof sealRenameName
   sealRenameNameWithKey: typeof sealRenameNameWithKey
@@ -35,6 +36,7 @@ export interface RenameDeps {
 }
 
 const defaultDeps: RenameDeps = {
+  getFile,
   resolveWriteTarget,
   sealRenameName,
   sealRenameNameWithKey,
@@ -96,10 +98,11 @@ async function openRow(args: RenameKeyArgs, file: DriveFile): Promise<{ key: Uin
  * never opened, and nothing is PATCHed.
  *
  * Round 3 (X1): the read-only mark is checked on the id first, whatever the
- * page has, and a row the page does not have in its listing (reached from the
- * sidebar tree, search, a breadcrumb, or a list that refreshed) is read from
- * the server. The write check and the resolved key then both use that row, so
- * nothing falls back to the plain derivation.
+ * page has. The row is then read from the server, also when the page lists it:
+ * a page can hold an older record. The write check and the resolved key both
+ * use that row, so nothing falls back to the plain derivation.
+ *
+ * The answer is the row as the server keeps it now, with its new sealed name.
  */
 export async function renameOwnerRow(
   args: RenameKeyArgs & {
@@ -109,10 +112,15 @@ export async function renameOwnerRow(
     residentUserId: string | null
     deps?: Partial<RenameDeps>
   },
-): Promise<void> {
+): Promise<DriveFile> {
   const deps: RenameDeps = { ...defaultDeps, ...args.deps }
   assertOwnerRepairWritable(args.fileId)
-  const file = args.file && args.file.id === args.fileId ? args.file : await getFile(args.fileId)
+  // The new name is sealed from the record as it is now; the listed row is only for a server that gives no answer.
+  const listed = args.file?.id === args.fileId ? args.file : undefined
+  const file = await deps.getFile(args.fileId).catch((e: unknown) => {
+    if (listed) return listed
+    throw e
+  })
   await deps.assertWritable(file, args.masterKey, { viewerId: args.residentUserId })
   // §15: a request row has no key of ours to seal with. Its rename goes only
   // through core's string-convention seal (never C); an upper-repair row has no
@@ -120,19 +128,17 @@ export async function renameOwnerRow(
   if (isRequestUpload(file)) {
     if (!args.sealRequestRename) throw new Error(RENAME_KEY_UNAVAILABLE)
     const sealed = await args.sealRequestRename(file, args.newName)
-    await deps.updateFile(args.fileId, { name_encrypted: sealed })
-    return
+    return await deps.updateFile(args.fileId, { name_encrypted: sealed })
   }
   // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
   if (await hasOwnKey(file, args.viewerId)) {
     const { key: fileKey, mime } = await openRow(args, file)
     try {
       const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName, mime)
-      await deps.updateFile(args.fileId, { name_encrypted: sealed })
+      return await deps.updateFile(args.fileId, { name_encrypted: sealed })
     } finally {
       fileKey.fill(0)
     }
-    return
   }
   // An owner row: core resolves the row's write target and holds it; the seal keeps a protected name's
   // version id and counter (a legacy name stays a plain seal). An unreadable name throws and sends nothing.
@@ -152,7 +158,7 @@ export async function renameOwnerRow(
   }
   try {
     const sealed = await deps.sealRenameName(file.id, file.name_encrypted, args.newName, target.mime ?? undefined)
-    await deps.updateFile(args.fileId, { name_encrypted: sealed })
+    return await deps.updateFile(args.fileId, { name_encrypted: sealed })
   } finally {
     await deps.releaseWriteTarget(target.handle)
   }

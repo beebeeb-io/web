@@ -120,3 +120,21 @@ export function describeClient(facts: Pick<CliRequestFacts, 'client' | 'client_v
   const os = facts.os ? ` on ${OS_LABEL[facts.os]}` : ''
   return `${name}${version}${os}`
 }
+
+/**
+ * What the page says after "This isn't me". `status` is null when the server
+ * took the refusal, otherwise the HTTP status it answered with (0 when it could
+ * not be reached). `again` is true when trying once more can still help.
+ */
+export function deniedText(status: number | null): { text: string; again: boolean } {
+  if (status === null) {
+    return { text: 'The device was told no, and its code does not work any more.', again: false }
+  }
+  if (status === 404) {
+    return { text: 'Nothing was approved here. The code had run out or was used already.', again: false }
+  }
+  return {
+    text: 'Nothing was approved here, but we could not tell the device. Its code runs out by itself within 5 minutes.',
+    again: true,
+  }
+}

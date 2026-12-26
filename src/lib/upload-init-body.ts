@@ -20,6 +20,13 @@ export interface UploadInitMetadata {
   version_metadata_encrypted?: string
   /** A new version of a file: the version it replaces. The server refuses the init when that is no longer the current one. */
   base_version_number?: number
+  /** The session id this client proposes, so that it recognises its own session when the answer is lost. */
+  upload_session_id?: string
+}
+
+/** The id of one upload session, proposed at init. It names a session, never a file: file ids come from core. */
+export function newUploadSessionId(): string {
+  return crypto.randomUUID()
 }
 
 export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<string, unknown> {
@@ -44,5 +51,6 @@ export function buildUploadInitV2Body(metadata: UploadInitMetadata): Record<stri
       ? { version_metadata_encrypted: metadata.version_metadata_encrypted }
       : {}),
     ...(metadata.base_version_number !== undefined ? { base_version_number: metadata.base_version_number } : {}),
+    ...(metadata.upload_session_id !== undefined ? { upload_session_id: metadata.upload_session_id } : {}),
   }
 }

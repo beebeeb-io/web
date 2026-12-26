@@ -1,5 +1,5 @@
 // The settings appearance page.
-import { type ReactNode, useState, useEffect, useCallback } from 'react'
+import { type ReactNode, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { SettingsShell, SettingsHeader, SettingsRow } from '../../components/settings-shell'
@@ -9,6 +9,7 @@ import { BBButton } from '@beebeeb/shared'
 import { useTheme } from '../../lib/theme-context'
 import { useDisplay } from '../../lib/display-context'
 import { getPreference, setPreference } from '../../lib/api'
+import { known, knownEpoch, readKnown, remember, sameAccount, useKnown } from '../../lib/account-known'
 import { useToast } from '../../components/toast'
 import type { ThemeMode } from '../../lib/theme-context'
 import type { FontSize, SidebarDensity } from '../../lib/display-context'
@@ -234,6 +235,39 @@ interface LocalePreference {
   firstDay?: 'Sun' | 'Mon'
 }
 
+const LOCALE_KEY = 'locale'
+const readLocale = () => getPreference<LocalePreference>('locale')
+
+/** Made once per page load: every zone takes a date formatter of its own, and there are hundreds. */
+let zoneGroups: ReturnType<typeof getTimezoneGroups> | null = null
+
+/** One zone in the form of the list. */
+function zoneLabel(tz: string): string {
+  let offset = ''
+  try {
+    offset = new Intl.DateTimeFormat('en-GB', { timeZone: tz, timeZoneName: 'shortOffset' })
+      .formatToParts(new Date())
+      .find((p) => p.type === 'timeZoneName')?.value ?? ''
+  } catch { /* a name this browser does not know */ }
+  return `${offset} — ${tz.split('/').pop()!.replace(/_/g, ' ')}`
+}
+
+/** The zones to choose from; null until the page stands and the browser has a quiet moment. */
+function useZoneGroups() {
+  const [groups, setGroups] = useState(zoneGroups)
+  const fill = useCallback(() => setGroups((zoneGroups ??= getTimezoneGroups())), [])
+  useEffect(() => {
+    if (zoneGroups) return
+    if (typeof requestIdleCallback === 'function') {
+      const id = requestIdleCallback(fill, { timeout: 2_000 })
+      return () => cancelIdleCallback(id)
+    }
+    const id = setTimeout(fill, 300)
+    return () => clearTimeout(id)
+  }, [fill])
+  return { groups, fill }
+}
+
 export function SettingsAppearance() {
   const { mode, setMode, resolved } = useTheme()
   const { fontSize, sidebarDensity, setFontSize, setSidebarDensity } = useDisplay()
@@ -241,24 +275,59 @@ export function SettingsAppearance() {
   const navigate = useNavigate()
   const { showToast } = useToast()
 
-  const defaultTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  const [region, setRegion] = useState('Europe · 24h · metric · EUR')
-  const [timezone, setTimezone] = useState(defaultTimezone)
-  const [firstDay, setFirstDay] = useState<'Sun' | 'Mon'>('Mon')
+  const { value: stored } = useKnown(LOCALE_KEY, readLocale)
+  /** Choices made here whose answer is still on its way. */
+  const [chosen, setChosen] = useState<LocalePreference>({})
+  const region = chosen.region ?? stored?.region ?? 'Europe · 24h · metric · EUR'
+  const timezone = chosen.timezone ?? stored?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const firstDay = chosen.firstDay ?? stored?.firstDay ?? 'Mon'
   const [reopeningTour, setReopeningTour] = useState(false)
 
-  useEffect(() => {
-    getPreference<LocalePreference>('locale').then((pref) => {
-      if (!pref) return
-      if (pref.region) setRegion(pref.region)
-      if (pref.timezone) setTimezone(pref.timezone)
-      if (pref.firstDay) setFirstDay(pref.firstDay)
-    }).catch(() => {})
-  }, [])
+  const { groups, fill } = useZoneGroups()
+  const zoneOptions = useMemo(
+    () =>
+      groups?.map((group) => (
+        <optgroup key={group.region} label={group.region}>
+          {group.zones.map((tz) => (
+            <option key={tz.value} value={tz.value}>{tz.label}</option>
+          ))}
+        </optgroup>
+      )),
+    [groups],
+  )
+  // A zone outside the list (Europe/Ljubljana) is shown as itself, never as the first of the list.
+  const ownZone = useMemo(
+    () => (groups?.some((g) => g.zones.some((z) => z.value === timezone)) ? null : zoneLabel(timezone)),
+    [groups, timezone],
+  )
 
-  function saveLocale(patch: Partial<LocalePreference>) {
-    const next = { region, timezone, firstDay, ...patch }
-    setPreference('locale', next).catch(() => {})
+  // One save at a time: the preference is stored as a whole, so each save starts from the one before.
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  function saveLocale(patch: LocalePreference) {
+    setChosen((c) => ({ ...c, ...patch }))
+    const shown = { region, timezone, firstDay }
+    const mine = sameAccount()
+    queue.current = queue.current.then(async () => {
+      if (!mine()) return
+      const epoch = knownEpoch()
+      try {
+        const before = known<LocalePreference | null>(LOCALE_KEY)
+        const next = { ...shown, ...(before === undefined ? await readKnown(LOCALE_KEY, readLocale) : before), ...patch }
+        if (!mine()) return
+        await setPreference('locale', next)
+        remember(epoch, LOCALE_KEY, next)
+      } catch {
+        showToast({ icon: 'x', title: 'Failed to save preferences', description: 'Check your connection and try again.', danger: true })
+      }
+      // From here on the stored choice shows: what was not saved does not stay on screen as if it was.
+      setChosen((c) => {
+        const rest: LocalePreference = { ...c }
+        for (const key of Object.keys(patch) as (keyof LocalePreference)[]) {
+          if (rest[key] === patch[key]) delete rest[key]
+        }
+        return rest
+      })
+    })
   }
 
   // Task 1527 — the welcome checklist's footer says "Find this in Settings
@@ -267,12 +336,14 @@ export function SettingsAppearance() {
   // `seen` flips back to false.
   const handleShowWelcomeChecklist = useCallback(async () => {
     setReopeningTour(true)
+    const mine = sameAccount()
     try {
       // Do NOT swallow a failed read into `null` here (Codex review, PR
       // #74) — that made a transient GET failure look like "no preference
       // exists yet" and the write below then overwrote real completed
       // progress with []. Letting it throw aborts the write entirely.
       const existing = await getPreference<{ seen?: boolean; completed?: string[] }>('welcome_tour')
+      if (!mine()) return
       await setPreference('welcome_tour', {
         seen: false,
         completed: existing?.completed ?? [],
@@ -290,7 +361,7 @@ export function SettingsAppearance() {
       })
     } finally {
       setReopeningTour(false)
-      navigate('/')
+      if (mine()) navigate('/')
     }
   }, [navigate, showToast])
 
@@ -393,11 +464,9 @@ export function SettingsAppearance() {
       {/* ─ Region format ─────────────────────────── */}
       <SettingsRow label="Region format" hint="Affects dates, numbers, currency displays">
         <select
+          aria-label="Region format"
           value={region}
-          onChange={(e) => {
-            setRegion(e.target.value)
-            saveLocale({ region: e.target.value })
-          }}
+          onChange={(e) => saveLocale({ region: e.target.value })}
           className="border rounded-md bg-paper px-3 py-2 border-line max-w-[280px] text-sm text-ink appearance-none bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237d7770%22%20stroke-width%3D%222.5%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_10px_center] pr-8 cursor-pointer"
         >
           <option value="Europe · 24h · metric · EUR">Europe · 24h · metric · EUR</option>
@@ -409,20 +478,15 @@ export function SettingsAppearance() {
       {/* ─ Timezone ──────────────────────────────── */}
       <SettingsRow label="Timezone" hint="Used for activity log and shared link expiry">
         <select
+          aria-label="Timezone"
           value={timezone}
-          onChange={(e) => {
-            setTimezone(e.target.value)
-            saveLocale({ timezone: e.target.value })
-          }}
+          onPointerDown={fill}
+          onFocus={fill}
+          onChange={(e) => saveLocale({ timezone: e.target.value })}
           className="border rounded-md bg-paper px-3 py-2 border-line max-w-[280px] text-sm text-ink appearance-none bg-[url('data:image/svg+xml;charset=utf-8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2212%22%20height%3D%2212%22%20viewBox%3D%220%200%2024%2024%22%20fill%3D%22none%22%20stroke%3D%22%237d7770%22%20stroke-width%3D%222.5%22%3E%3Cpath%20d%3D%22M6%209l6%206%206-6%22%2F%3E%3C%2Fsvg%3E')] bg-no-repeat bg-[right_10px_center] pr-8 cursor-pointer"
         >
-          {getTimezoneGroups().map(group => (
-            <optgroup key={group.region} label={group.region}>
-              {group.zones.map(tz => (
-                <option key={tz.value} value={tz.value}>{tz.label}</option>
-              ))}
-            </optgroup>
-          ))}
+          {ownZone && <option value={timezone}>{ownZone}</option>}
+          {zoneOptions}
         </select>
       </SettingsRow>
 
@@ -433,10 +497,7 @@ export function SettingsAppearance() {
             <button
               key={day}
               type="button"
-              onClick={() => {
-                setFirstDay(day)
-                saveLocale({ firstDay: day })
-              }}
+              onClick={() => saveLocale({ firstDay: day })}
               className={`px-3.5 py-1.5 text-[12.5px] rounded-sm border cursor-pointer transition-colors ${
                 firstDay === day
                   ? 'bg-ink text-paper border-ink'

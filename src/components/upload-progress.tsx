@@ -22,6 +22,8 @@ export interface UploadItem {
   storageCountry?: string
   /** Human-readable failure reason — surfaced when stage === 'Error' */
   errorMessage?: string
+  /** Started on the Photos page, which shows only these cards. */
+  fromPhotos?: true
 }
 
 interface UploadProgressProps {

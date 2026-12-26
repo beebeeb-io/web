@@ -119,7 +119,7 @@ export function reduceMediaState(state: MediaState, event: MediaEvent): MediaSta
     case 'ready':
       return state.transport === 'preparing' ? { ...state, transport: 'ready' } : state
     case 'play':
-      return state.transport === 'ready' || isPlaying(state.transport)
+      return state.transport === 'ready' || state.transport === 'ended' || isPlaying(state.transport)
         ? { ...state, transport: 'playing' }
         : state
     case 'pause':
@@ -155,6 +155,8 @@ export function reduceMediaState(state: MediaState, event: MediaEvent): MediaSta
     case 'error':
       if (
         state.transport === 'preparing' ||
+        state.transport === 'ready' ||
+        state.transport === 'ended' ||
         isPlaying(state.transport) ||
         state.transport === 'downloading' ||
         state.transport === 'decrypting'

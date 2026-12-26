@@ -214,10 +214,10 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, p
         </div>
       )}
       <form onSubmit={handleRestore}>
-        <label className="block text-xs font-medium text-ink-2 mb-2">
+        <div id="provision-words-label" className="block text-xs font-medium text-ink-2 mb-2">
           Master key
-        </label>
-        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+        </div>
+        <div role="group" aria-labelledby="provision-words-label" className="grid grid-cols-2 sm:grid-cols-3 gap-2">
           {words.map((word, index) => (
             <label
               key={index}

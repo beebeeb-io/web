@@ -1,5 +1,5 @@
 // One file-list row: name, metadata, and action handlers.
-import type { ReactNode, RefObject } from 'react'
+import { memo, type ReactNode, type RefObject } from 'react'
 import { BBCheckbox } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
@@ -69,6 +69,9 @@ export interface FileRowProps {
   }
   /** Replaces the kebab button when set (e.g. the Shared page's own menu). */
   renderActions?: (file: DriveFile) => ReactNode
+  /** Goes up when the texts that age ("3m ago") have to be drawn again. */
+  age?: number
+  /** Not compared between renders: they must reach the list's latest state by themselves. */
   handlers: FileRowHandlers
 }
 
@@ -94,7 +97,7 @@ export interface FileRowHandlers {
   setThumbRef(el: HTMLElement | null): void
 }
 
-export function FileRow({
+function FileRowView({
   file,
   rowIndex,
   name,
@@ -225,6 +228,7 @@ export function FileRow({
           {inlineRename.editing ? (
             <input
               ref={inlineRename.inputRef}
+              aria-label="New name"
               className="font-medium bg-transparent border border-amber-deep rounded px-1 outline-none min-w-0 flex-1"
               value={inlineRename.value}
               onChange={(e) => inlineRename.onChange(e.target.value)}
@@ -426,6 +430,28 @@ export function FileRow({
     </FileBrowserRow>
   )
 }
+
+function sameFields<T extends object>(a: T, b: T): boolean {
+  return (Object.keys(a) as (keyof T)[]).every((key) => a[key] === b[key])
+}
+
+/** A row is drawn again only when something it shows has changed. */
+function sameRow(a: FileRowProps, b: FileRowProps): boolean {
+  return (
+    a.file === b.file &&
+    a.rowIndex === b.rowIndex &&
+    a.name === b.name &&
+    a.age === b.age &&
+    a.renderActions === b.renderActions &&
+    sameFields(a.selection, b.selection) &&
+    sameFields(a.flags, b.flags) &&
+    sameFields(a.thumbnail, b.thumbnail) &&
+    a.inlineRename.editing === b.inlineRename.editing &&
+    (!b.inlineRename.editing || a.inlineRename.value === b.inlineRename.value)
+  )
+}
+
+export const FileRow = memo(FileRowView, sameRow)
 
 function typeLabel(file: DriveFile): string {
   if (file.is_folder) return 'Folder'

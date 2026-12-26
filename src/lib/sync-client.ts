@@ -12,12 +12,13 @@ import {
   RECONNECT_BACKOFF,
   SyncBackoff,
 } from './sync/backoff'
-import { SNAPSHOT_TIMEOUT_MS, SYNC_REQUEST_TIMEOUT_MS, SyncTransport } from './sync/transport'
+import { SNAPSHOT_TIMEOUT_MAX_MS, SNAPSHOT_TIMEOUT_MS, SYNC_REQUEST_TIMEOUT_MS, SyncTransport } from './sync/transport'
 import { classifyStreamFrame, opOrderKey, userSeqOf } from './sync/protocol'
 import type { StreamFrame } from './sync/protocol'
 import { getDeviceId, loadLastSeq, saveLastSeq, uuid } from './sync/cursor-store'
 import { SYNC_OPS_PAGE_CAP, coverageComplete } from './sync/coverage'
 import { locateOrphanedPending } from './sync/orphans'
+import { NodeTree } from './sync/node-tree'
 import { StarOrder } from './sync/star-order'
 import { applyOpToTree } from './sync/tree-ops'
 import type { SyncNode, SyncOp, SyncSnapshot, UserSeqSyncOp, UserSeqSyncSnapshot } from './api'
@@ -70,7 +71,7 @@ type UserSeqCatchUp =
  *   c.stop()               // close stream, keep last_seq in storage
  */
 export class SyncClient {
-  private tree = new Map<string, SyncNode>()
+  private tree = new NodeTree()
   /**
    * Global `seq_id` cursor. It orders ops while the server does not number
    * them per user (an older server). In user_seq mode it is only kept as a
@@ -112,6 +113,8 @@ export class SyncClient {
   private listeners = new Set<Listener>()
   private started = false
   private destroyed = false
+  /** True once `establishCoverage()` succeeded; until then no stream opens. */
+  private covered = false
   /**
    * Tree coverage (task 1700). True once a full snapshot has merged and the
    * sequenced stream has been contiguous since (no known hole). While false,
@@ -153,6 +156,8 @@ export class SyncClient {
   private deferredStreamFrames: StreamFrame[] = []
   /** Snapshot fetch bound; overridable so tests can exercise the timeout. */
   private readonly snapshotTimeoutMs: number
+  /** Failed list downloads since the last good one: each doubles the time the next one gets. */
+  private snapshotFailures = 0
   /** Every network call the client makes. */
   private readonly transport = new SyncTransport()
 
@@ -189,12 +194,7 @@ export class SyncClient {
 
   /** Children of a folder. `null`/`undefined` returns root nodes. */
   getChildren(parentId: string | null | undefined): SyncNode[] {
-    const target = parentId ?? null
-    const out: SyncNode[] = []
-    for (const node of this.tree.values()) {
-      if ((node.parent_id ?? null) === target) out.push(node)
-    }
-    return out
+    return this.tree.childrenOf(parentId ?? null)
   }
 
   subscribe(listener: Listener): () => void {
@@ -249,7 +249,11 @@ export class SyncClient {
     }
   }
 
-  /** Boot. Idempotent — calling twice is a no-op. */
+  /**
+   * Boot. Idempotent — calling twice is a no-op. Rejects when the first list
+   * load fails, and keeps trying in the background until it is there or
+   * `stop()` is called.
+   */
   async start(): Promise<void> {
     if (this.started || this.destroyed) return
     this.started = true
@@ -261,17 +265,19 @@ export class SyncClient {
       // ops for unknown nodes, leaving root-level nodes missing — which the
       // drive read as an empty vault.
       await this.establishCoverage()
+      if (this.destroyed) return
 
-      this.openStream()
+      void this.openStream()
 
       // Flush any locally-queued ops from a prior session.
       if (this.queue.size > 0) {
         void this.flushPending()
       }
     } catch (err) {
-      this.started = false
-      this.setStatus('disconnected')
-      this.emit({ type: 'error', error: err instanceof Error ? err : new Error(String(err)) })
+      if (!this.destroyed) {
+        this.emit({ type: 'error', error: err instanceof Error ? err : new Error(String(err)) })
+        this.scheduleReconnect()
+      }
       throw err
     }
   }
@@ -294,8 +300,10 @@ export class SyncClient {
     this.knownAbsentIds.clear()
     this.pendingMissingIds.clear()
     await this.resyncSnapshot()
+    if (this.destroyed) return
     try {
       const { truncated } = await this.catchUpOps()
+      if (this.destroyed) return
       if (truncated) {
         // The tail itself exceeds one server page — merge a newer snapshot
         // rather than silently skipping the rest of it.
@@ -306,6 +314,8 @@ export class SyncClient {
       // is best-effort and a buffered hole re-triggers a gap fill on its own.
       console.warn('[SyncClient] op catch-up after snapshot failed', err)
     }
+    if (this.destroyed) return
+    this.covered = true
     if (this.reorderBuffer.size > 0) this.scheduleGapFill()
     this.refreshCoverageFlag()
   }
@@ -317,6 +327,7 @@ export class SyncClient {
       return { truncated: outcome === 'contradiction' || outcome === 'truncated' }
     }
     const ops = await this.transport.opsSince(this.lastSeq)
+    if (this.destroyed) return { truncated: false }
     for (const op of ops) {
       this.applyRemoteOp(op)
     }
@@ -415,10 +426,13 @@ export class SyncClient {
     try {
       token = await this.transport.streamToken()
     } catch (err) {
+      if (this.destroyed) return
       this.scheduleReconnect()
       this.emit({ type: 'error', error: err instanceof Error ? err : new Error(String(err)) })
       return
     }
+
+    if (this.destroyed) return
 
     const url = this.transport.streamUrl(token)
     // Echoes published while no stream was open are gone for good; waiting
@@ -462,12 +476,22 @@ export class SyncClient {
     // Always re-establish full coverage (task 1700): a disconnect can span
     // more ops than the server's op log retains, so an ops-only catch-up is
     // not guaranteed gapless.
+    const firstCoverage = !this.covered
     try {
       await this.establishCoverage()
     } catch (err) {
+      if (this.destroyed) return
       console.warn('[SyncClient] reconnect coverage failed', err)
+      if (!this.covered) {
+        // No list yet: a stream over an empty tree says nothing. Try again.
+        this.scheduleReconnect()
+        return
+      }
     }
+    if (this.destroyed) return
     void this.openStream()
+    // The boot failed before it could send the ops of a prior session.
+    if (firstCoverage && this.queue.size > 0) void this.flushPending()
   }
 
   /**
@@ -846,7 +870,14 @@ export class SyncClient {
       this.snapshotFetchInFlight = true
       let snap: SyncSnapshot
       try {
-        snap = await this.transport.snapshot(this.snapshotTimeoutMs)
+        const bound = Math.min(this.snapshotTimeoutMs * 2 ** this.snapshotFailures, SNAPSHOT_TIMEOUT_MAX_MS)
+        try {
+          snap = await this.transport.snapshot(bound)
+          this.snapshotFailures = 0
+        } catch (err) {
+          this.snapshotFailures += 1
+          throw err
+        }
         // Task 1973 r2: still holding stream frames, find orphaned pending ops
         // the server recorded, so the merge confirms them instead of
         // re-applying them over the snapshot.
@@ -854,6 +885,7 @@ export class SyncClient {
       } finally {
         this.snapshotFetchInFlight = false
       }
+      if (this.destroyed) return
       this.mergeSnapshot(snap)
       this.adoptSnapshotCursors(snap)
       // Snapshot is authoritative for the missing ids that scheduled it: a

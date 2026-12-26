@@ -16,10 +16,11 @@
 //       visible empty-search window. Queries flip to shard-backed once the core
 //       index is populated (`shardReady`).
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { useKeys } from './key-context'
 import type { SyncNode } from '@beebeeb/shared'
+import { clearNameCache, nameCacheEpoch } from './name-cache'
 import { CoreSearchIndex } from './search-index-core'
 import {
   applyIndexDiff,
@@ -38,8 +39,8 @@ import {
 /** Window that batches cross-client delete/trash unindex events (review S3). */
 const UNINDEX_COALESCE_MS = 1500
 
-/** Resolves a sync node's plaintext name (decrypt + cache lives in the caller). */
-export type NodeNameResolver = (node: SyncNode) => Promise<string | null>
+/** Plaintext names by node id (decrypt + cache lives in the caller); a node it cannot read now is left out. */
+export type NodeNamesResolver = (nodes: SyncNode[]) => Promise<Map<string, string>>
 
 /**
  * The legacy `SearchIndexEntry` shape. Kept so drive.tsx's `indexFile` /
@@ -69,7 +70,7 @@ export interface SearchIndexContextValue {
   /** Remove multiple files in one pass. */
   unindexFiles: (fileIds: string[]) => Promise<void>
   /** Backfill from the full vault tree; ALSO the rebuild-on-empty entry point. */
-  reconcileFromTree: (nodes: SyncNode[], resolveName: NodeNameResolver) => Promise<void>
+  reconcileFromTree: (nodes: SyncNode[], resolveName: NodeNamesResolver) => Promise<void>
   /**
    * Query the index → matching file_ids. Uses the shard-backed core index once
    * ready; falls back to the legacy blob during the first-unlock rebuild window
@@ -124,8 +125,12 @@ function useProvideSearchIndex(): SearchIndexContextValue {
    * is unchanged — no decrypt, no upsert, no dirty bucket, no shard PUT.
    */
   const nameCacheRef = useRef<Map<string, IndexNameCacheEntry>>(new Map())
+  /** Rows whose name did not open in a whole pass, by the text that did not open: these are tried once per pass. */
+  const unreadRef = useRef<Map<string, string>>(new Map())
   /** Ids written to the index this session — the prune set for the diff. */
   const indexedIdsRef = useRef<Set<string>>(new Set())
+  /** The vault session (`nameCacheEpoch`) the index in `indexRef` was loaded in. */
+  const indexEpochRef = useRef(-1)
   /**
    * Single-flight queue: reconcile passes serialize; a pass requested while
    * one is running queues behind it instead of interleaving (task 1700).
@@ -194,8 +199,8 @@ function useProvideSearchIndex(): SearchIndexContextValue {
 
   // ── Unlock / lock lifecycle ──────────────────────────────────────────────
   useEffect(() => {
-    if (!isUnlocked) {
-      // Free the worker-side WASM instance and reset everything on lock.
+    const forgetIndex = () => {
+      // Free the worker-side WASM instance and reset everything.
       const idx = indexRef.current
       indexRef.current = null
       initRef.current = null
@@ -203,6 +208,8 @@ function useProvideSearchIndex(): SearchIndexContextValue {
       pendingPrunesRef.current.clear()
       rebuildingRef.current = false
       nameCacheRef.current.clear()
+      unreadRef.current.clear()
+      clearNameCache()
       indexedIdsRef.current.clear()
       reconcileQueueRef.current = Promise.resolve()
       if (reconcileRetryRef.current.timer) clearTimeout(reconcileRetryRef.current.timer)
@@ -210,8 +217,18 @@ function useProvideSearchIndex(): SearchIndexContextValue {
       removeCoalescer.cancel()
       setReady(false)
       if (idx) void idx.dispose()
+    }
+    if (!isUnlocked) {
+      forgetIndex()
       return
     }
+    if (indexRef.current) {
+      // Same vault session: a new `getMasterKey` (the profile was read again) is no reason to load the index again.
+      if (indexEpochRef.current === nameCacheEpoch()) return
+      forgetIndex()
+    }
+    // After forgetIndex(), which begins a new epoch.
+    indexEpochRef.current = nameCacheEpoch()
 
     let cancelled = false
     async function load() {
@@ -239,27 +256,24 @@ function useProvideSearchIndex(): SearchIndexContextValue {
           // First unlock after migration: shards empty. Seed the legacy blob as
           // the fallback so queries answer during the upcoming rebuild (D).
           setReady(false)
-          try {
-            fallbackRef.current = await fetchIndex(masterKey)
-          } catch {
-            fallbackRef.current = null
-          }
+          const legacy = await fetchIndex(masterKey).catch(() => null)
+          // Not `cancelled`: a new `getMasterKey` in the same vault session keeps this index, and so its fallback.
+          if (indexRef.current !== index) return
+          fallbackRef.current = legacy
           bump()
         }
       } catch {
         // Shard load failed (network/decrypt). Fall back to the legacy blob so
         // search still works; reconcileFromTree will later build core shards.
         if (cancelled) return
-        try {
-          fallbackRef.current = await fetchIndex(masterKey)
-        } catch {
-          fallbackRef.current = null
+        const legacy = await fetchIndex(masterKey).catch(() => null)
+        const empty = await CoreSearchIndex.empty().catch(() => null)
+        if (cancelled) {
+          void empty?.dispose()
+          return
         }
-        try {
-          indexRef.current = await CoreSearchIndex.empty()
-        } catch {
-          indexRef.current = null
-        }
+        fallbackRef.current = legacy
+        indexRef.current = empty
         setReady(false)
         bump()
       }
@@ -290,7 +304,10 @@ function useProvideSearchIndex(): SearchIndexContextValue {
       })()
     }
 
-    void load()
+    // Whoever needs the index meanwhile waits for this load (ensureIndex) and makes no second one beside it.
+    const loading = load().then(() => indexRef.current)
+    initRef.current = loading
+    void loading.then(() => { if (initRef.current === loading) initRef.current = null })
     return () => {
       cancelled = true
     }
@@ -300,18 +317,24 @@ function useProvideSearchIndex(): SearchIndexContextValue {
   const ensureIndex = useCallback(async (): Promise<CoreSearchIndex | null> => {
     if (indexRef.current) return indexRef.current
     if (initRef.current) return initRef.current
-    initRef.current = (async () => {
+    const epoch = nameCacheEpoch()
+    const init = (async () => {
       try {
         const idx = await CoreSearchIndex.empty()
+        if (nameCacheEpoch() !== epoch) {
+          void idx.dispose()
+          return null
+        }
         indexRef.current = idx
         return idx
       } catch {
         return null
       } finally {
-        initRef.current = null
+        if (nameCacheEpoch() === epoch) initRef.current = null
       }
     })()
-    return initRef.current
+    initRef.current = init
+    return init
   }, [])
 
   // ── Mutations ─────────────────────────────────────────────────────────────
@@ -324,11 +347,13 @@ function useProvideSearchIndex(): SearchIndexContextValue {
       } catch {
         return
       }
+      const epoch = nameCacheEpoch()
       const idx = await ensureIndex()
-      if (!idx) return
+      if (!idx || nameCacheEpoch() !== epoch) return
       const dirty = await idx.upsert(fileId, entry.name)
       try { await idx.pushBuckets(masterKey, dirty) }
       catch { bump(); return }
+      if (nameCacheEpoch() !== epoch) return
       indexedIdsRef.current.add(fileId)
       nameCacheRef.current.set(fileId, { cipher: '', name: entry.name })
       bump()
@@ -349,12 +374,14 @@ function useProvideSearchIndex(): SearchIndexContextValue {
       } catch {
         return
       }
+      const epoch = nameCacheEpoch()
       const idx = indexRef.current
       if (!idx) return
       // upsert is insert-or-update; a rename of an indexed id updates in place.
       const dirty = await idx.upsert(fileId, fields.name)
       try { await idx.pushBuckets(masterKey, dirty) }
       catch { bump(); return }
+      if (nameCacheEpoch() !== epoch) return
       indexedIdsRef.current.add(fileId)
       nameCacheRef.current.set(fileId, { cipher: '', name: fields.name })
       bump()
@@ -392,14 +419,13 @@ function useProvideSearchIndex(): SearchIndexContextValue {
         for (const id of fileIds) pendingPrunesRef.current.add(id)
         return
       }
-      const dirty = new Set<number>()
+      const dirty = await idx.apply([], fileIds)
       for (const id of fileIds) {
-        for (const b of await idx.remove(id)) dirty.add(b)
         indexedIdsRef.current.delete(id)
         nameCacheRef.current.delete(id)
       }
-      if (dirty.size === 0) return
-      await idx.pushBuckets(masterKey, [...dirty]).catch(() => {})
+      if (dirty.length === 0) return
+      await idx.pushBuckets(masterKey, dirty).catch(() => {})
       bump()
     },
     [isUnlocked, getMasterKey, bump],
@@ -407,12 +433,16 @@ function useProvideSearchIndex(): SearchIndexContextValue {
 
   // ── Backfill + rebuild-on-empty (A) + cross-client self-heal ───────────────
   const reconcileFromTree = useCallback(
-    (nodes: SyncNode[], resolveName: NodeNameResolver): Promise<void> => {
+    (nodes: SyncNode[], resolveName: NodeNamesResolver): Promise<void> => {
       // Single-flight (task 1700): reconcile passes serialize. A treeVersion
       // burst queues at most one follow-up pass behind the running one instead
       // of interleaving decrypts and pushes.
+      //
+      // A lock begins a new epoch: then nothing this pass read may be indexed,
+      // sent or kept, also when it was still waiting behind another pass.
+      const epoch = nameCacheEpoch()
       const run = async (): Promise<void> => {
-        if (!isUnlocked || nodes.length === 0) return
+        if (!isUnlocked || nodes.length === 0 || nameCacheEpoch() !== epoch) return
         let masterKey: Uint8Array
         try {
           masterKey = getMasterKey()
@@ -427,13 +457,13 @@ function useProvideSearchIndex(): SearchIndexContextValue {
         // only new/renamed nodes are decrypted this pass (task 1700).
         const resolvedNames = new Map<string, string>()
         const cache = nameCacheRef.current
-        let pendingIds: string[] = []
+        let pending: SyncNode[] = []
         for (const node of liveNodes) {
           const cached = cache.get(node.id)
           if (cached && cached.cipher === node.name_encrypted) {
             resolvedNames.set(node.id, cached.name)
           } else {
-            pendingIds.push(node.id)
+            pending.push(node)
           }
         }
 
@@ -442,31 +472,38 @@ function useProvideSearchIndex(): SearchIndexContextValue {
         // transiently fail). Only cache SUCCESSES so a transient failure is
         // re-attempted, never memoized as null.
         const MAX_PASSES = 5
-        for (let pass = 0; pass < MAX_PASSES && pendingIds.length > 0; pass++) {
-          if (pass > 0) await new Promise((r) => setTimeout(r, 300 * pass))
-          const stillPending: string[] = []
-          for (const id of pendingIds) {
-            const node = byId.get(id)
-            if (!node) continue
-            let name: string | null = null
-            try {
-              name = await resolveName(node)
-            } catch {
-              name = null
-            }
-            if (name) resolvedNames.set(id, name)
-            else stillPending.push(id)
+        const unread = unreadRef.current
+        for (let pass = 0; pass < MAX_PASSES && pending.length > 0; pass++) {
+          if (pass > 0) {
+            if (pending.every((node) => unread.get(node.id) === node.name_encrypted)) break
+            await new Promise((r) => setTimeout(r, 300 * pass))
           }
-          pendingIds = stillPending
+          let names = new Map<string, string>()
+          try {
+            names = await resolveName(pending)
+          } catch {
+            // Every node of this pass stays pending for the next one.
+          }
+          if (nameCacheEpoch() !== epoch) return
+          const stillPending: SyncNode[] = []
+          for (const node of pending) {
+            const name = names.get(node.id)
+            if (name) resolvedNames.set(node.id, name)
+            else stillPending.push(node)
+          }
+          pending = stillPending
         }
+        for (const node of pending) unread.set(node.id, node.name_encrypted)
 
         const idx = await ensureIndex()
+        if (nameCacheEpoch() !== epoch) return
         if (!idx) return
 
         // ── Rebuild-on-empty (first unlock after migration) ──────────────────
         // If the core index is empty AND we have resolved names, do a full BUILD +
         // push-all-shards once. Guarded so two reconcile passes don't both rebuild.
         const fileCount = await idx.fileCount()
+        if (nameCacheEpoch() !== epoch) return
         if (fileCount === 0 && resolvedNames.size > 0 && !shardReadyRef.current) {
           if (rebuildingRef.current) return
           rebuildingRef.current = true
@@ -476,12 +513,17 @@ function useProvideSearchIndex(): SearchIndexContextValue {
               .filter((e): e is { fileId: string; name: string } => typeof e.name === 'string')
             // Rebuild a fresh index and publish ALL shards.
             const rebuilt = await CoreSearchIndex.buildFrom(entries)
+            if (nameCacheEpoch() !== epoch) {
+              void rebuilt.dispose()
+              return
+            }
             const previous = indexRef.current
             indexRef.current = rebuilt
             if (previous && previous !== rebuilt) void previous.dispose()
             await rebuilt.pushAllShards(masterKey).catch(() => {
               /* best-effort: a failed publish self-heals on the next reconcile */
             })
+            if (nameCacheEpoch() !== epoch) return
             // The replaced instance contained exactly these entries; reset the
             // session tracking to match it.
             indexedIdsRef.current = new Set(entries.map((e) => e.fileId))
@@ -495,7 +537,7 @@ function useProvideSearchIndex(): SearchIndexContextValue {
             bump()
             window.dispatchEvent(new Event('beebeeb:search-index-updated'))
           } finally {
-            rebuildingRef.current = false
+            if (nameCacheEpoch() === epoch) rebuildingRef.current = false
           }
           return
         }
@@ -503,6 +545,8 @@ function useProvideSearchIndex(): SearchIndexContextValue {
         // ── Incremental self-heal (already-populated index) ──────────────────
         // Diff against the cipher-keyed name cache: unchanged nodes perform
         // zero upserts, an unchanged pass performs ZERO putShards (task 1700).
+        // The first pass after a load upserts every node; the buckets whose
+        // entries were as they are stay unpublished (`searchIndexApply`).
         const plan = planIndexDiff({
           nodes,
           resolved: resolvedNames,
@@ -510,6 +554,7 @@ function useProvideSearchIndex(): SearchIndexContextValue {
           cachedNames: cache,
         })
         const { dirtyCount, pushed } = await applyIndexDiff(idx, masterKey, plan)
+        if (nameCacheEpoch() !== epoch) return
 
         if (!pushed) {
           // The push failed: keep indexedIds/name cache dirty so the SAME diff
@@ -593,7 +638,7 @@ function useProvideSearchIndex(): SearchIndexContextValue {
     return []
   }, [])
 
-  return {
+  return useMemo(() => ({
     indexFile,
     reindexFields,
     unindexFile,
@@ -602,7 +647,7 @@ function useProvideSearchIndex(): SearchIndexContextValue {
     query,
     shardReady,
     version,
-  }
+  }), [indexFile, reindexFields, unindexFile, unindexFiles, reconcileFromTree, query, shardReady, version])
 }
 
 /**

@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -323,11 +324,10 @@ export function WsProvider({ children }: { children: ReactNode }) {
   // quiet regardless.
   useWebSocket({ onEvent: handleEvent, enabled: shouldOpenWs(isLeader, user) })
 
-  return (
-    <WsContext.Provider value={{ subscribe }}>
-      {children}
-    </WsContext.Provider>
-  )
+  // The same value for good: with a new one, every listener in the app subscribes again.
+  const value = useMemo(() => ({ subscribe }), [subscribe])
+
+  return <WsContext.Provider value={value}>{children}</WsContext.Provider>
 }
 
 /**

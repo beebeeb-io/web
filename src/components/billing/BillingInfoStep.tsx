@@ -311,7 +311,7 @@ export function BillingInfoStep({
               >
                 <div className="flex items-center gap-2">
                   <span
-                    className={`w-3.5 h-3.5 rounded-full border-[1.5px] flex items-center justify-center ${
+                    className={`w-3.5 h-3.5 shrink-0 rounded-full border-[1.5px] flex items-center justify-center ${
                       active ? 'border-amber-deep bg-amber' : 'border-line-2'
                     }`}
                   >

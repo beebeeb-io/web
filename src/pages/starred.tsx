@@ -1,15 +1,16 @@
 // The /starred route: starred files and folders.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import { FileList } from '../components/file-list'
 import { FileDetailsPanel, type FileDetailsMeta } from '../components/file-details-panel'
 import { FilePreview } from '../components/preview/file-preview'
+import { besidePreview } from '../components/preview/preview-pictures'
 import { ShareDialog } from '../components/share-dialog'
 import { MoveModal } from '../components/move-modal'
 import { RenameDialog } from '../components/rename-dialog'
-import { useFilePreview } from '../hooks/use-file-preview'
+import { freshPreviewFile, useFilePreview } from '../hooks/use-file-preview'
 import { useToast } from '../components/toast'
 import { useKeys } from '../lib/key-context'
 import { readFileMetadata } from '../lib/crypto'
@@ -24,6 +25,8 @@ import {
   deleteFile,
   type DriveFile,
 } from '../lib/api'
+import { keepRows, lastRows } from '../lib/last-visit'
+import { getOfflineCacheScope } from '../lib/offline-cache'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { useSync } from '../lib/sync-context'
 import { useSelfHealRefetch } from '../hooks/use-self-heal-refetch'
@@ -37,8 +40,11 @@ export function Starred() {
   const navigate = useNavigate()
   const { previewFile, openPreview, closePreview } = useFilePreview()
 
-  const [files, setFiles] = useState<DriveFile[]>([])
-  const [loading, setLoading] = useState(true)
+  const [before] = useState(() => lastRows('starred'))
+  const [files, setFiles] = useState<DriveFile[]>(before ?? [])
+  const [loading, setLoading] = useState(!before)
+  /** The account and the unlocking that `files` belongs to; null until they were read. */
+  const scopeRef = useRef(before && getOfflineCacheScope())
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string | null>>({})
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
 
@@ -47,15 +53,16 @@ export function Starred() {
   const [moveFileId, setMoveFileId] = useState<string | null>(null)
   const [renameFileId, setRenameFileId] = useState<string | null>(null)
 
+  // `loading` covers the first load only: a refetch keeps the rows on screen, also when it fails.
   const fetchFiles = useCallback(async () => {
-    setLoading(true)
+    const scope = getOfflineCacheScope()
     try {
       const data = await listFiles(undefined, false, { starred: true })
+      scopeRef.current = scope
       setFiles(data)
     } catch (err) {
       console.error('[Starred] Failed to load starred files:', err)
       showToast({ icon: 'x', title: 'Failed to load starred files', danger: true })
-      setFiles([])
     } finally {
       setLoading(false)
     }
@@ -63,9 +70,14 @@ export function Starred() {
 
   useEffect(() => { fetchFiles() }, [fetchFiles])
 
+  // For the next visit.
+  useEffect(() => {
+    if (scopeRef.current) keepRows('starred', files, scopeRef.current)
+  }, [files])
+
   // Task 2493: a bulk trash or delete is one event per row; refetch once per burst.
   useCoalescedWsEvent(
-    ['file.starred', 'file.trashed', 'file.deleted'],
+    ['file.starred', 'file.trashed', 'file.deleted', 'file.restored', 'file.uploaded', 'file.renamed', 'version.restored'],
     500,
     useCallback(() => { fetchFiles() }, [fetchFiles]),
   )
@@ -75,7 +87,7 @@ export function Starred() {
   useSelfHealRefetch(fetchFiles)
 
   function displayName(file: DriveFile): string {
-    return decryptedNames[file.id] ?? file.name_encrypted
+    return decryptedNames[file.id] ?? 'Encrypted file' // pending or unreadable: never the sealed text
   }
 
   async function handleToggleStar(fileId: string) {
@@ -107,7 +119,7 @@ export function Starred() {
         { masterKey: getMasterKey() },
       )
     } catch (err) {
-      showToast({ icon: 'download', title: 'Download failed', description: err instanceof Error ? err.message : 'Could not decrypt the file.', danger: true })
+      showToast({ icon: 'download', title: 'Download failed', description: userFriendlyError(err), danger: true })
     }
   }
 
@@ -328,22 +340,15 @@ export function Starred() {
         }}
       />
 
-      {previewFile && (() => {
-        const previewIdx = files.findIndex((f) => f.id === previewFile.id)
-        const hasPrev = previewIdx > 0
-        const hasNext = previewIdx < files.length - 1
-        return (
-          <FilePreview
-            file={previewFile}
-            decryptedName={decryptedNames[previewFile.id] ?? undefined}
-            onClose={closePreview}
-            hasPrev={hasPrev}
-            hasNext={hasNext}
-            onPrev={hasPrev ? () => openPreview(files[previewIdx - 1]) : undefined}
-            onNext={hasNext ? () => openPreview(files[previewIdx + 1]) : undefined}
-          />
-        )
-      })()}
+      {previewFile && (
+        <FilePreview
+          file={freshPreviewFile(previewFile, files)}
+          decryptedName={decryptedNames[previewFile.id] ?? undefined}
+          onClose={closePreview}
+          onVersionRestored={fetchFiles}
+          {...besidePreview(files, previewFile, openPreview)}
+        />
+      )}
     </DriveLayout>
   )
 }

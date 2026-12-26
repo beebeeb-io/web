@@ -218,3 +218,94 @@ describe('1700: start() coverage', () => {
     expect(client.isCoverageComplete()).toBe(true)
   })
 })
+
+describe('1700: a first list load that fails', () => {
+  test('tries again by itself: the list is there and one stream is open', async () => {
+    let snapshotCalls = 0
+    snapshotImpl = async () => {
+      snapshotCalls += 1
+      if (snapshotCalls === 1) throw new Error('offline')
+      return { seq_id: 3, nodes: [node(FILE_ID)] }
+    }
+    const client = new SyncClient()
+    const errors: string[] = []
+    client.subscribe((event) => {
+      if (event.type === 'error' && event.error) errors.push(event.error.message)
+    })
+    await expect(client.start()).rejects.toThrow('offline')
+    expect(errors).toEqual(['offline'])
+    expect(client.getStatus()).toBe('reconnecting')
+    expect(FakeEventSource.instances).toHaveLength(0)
+
+    // The first retry waits 1.5s.
+    await waitFor(() => FakeEventSource.instances.length > 0, 'stream opened', 4000)
+    expect(snapshotCalls).toBe(2)
+    expect(client.getChildren(null).map((n) => n.id)).toEqual([FILE_ID])
+    expect(client.isCoverageComplete()).toBe(true)
+    expect(FakeEventSource.instances).toHaveLength(1)
+    client.stop()
+  }, 6000)
+
+  test('stop() before the retry: no further try and no stream', async () => {
+    let snapshotCalls = 0
+    snapshotImpl = async () => {
+      snapshotCalls += 1
+      throw new Error('offline')
+    }
+    const client = new SyncClient()
+    await expect(client.start()).rejects.toThrow('offline')
+    client.stop()
+    await new Promise((r) => setTimeout(r, 1800))
+    expect(snapshotCalls).toBe(1)
+    expect(FakeEventSource.instances).toHaveLength(0)
+    expect(client.getStatus()).toBe('idle')
+  })
+
+  test('stop() while the list is loading: no stream opens afterwards', async () => {
+    let answer: (snap: SyncSnapshot) => void = () => {}
+    snapshotImpl = () => new Promise<SyncSnapshot>((resolve) => { answer = resolve })
+    const client = new SyncClient()
+    const started = client.start().catch(() => {})
+    client.stop()
+    answer({ seq_id: 1, nodes: [node(FILE_ID)] })
+    await started
+    await new Promise((r) => setTimeout(r, 20))
+    expect(FakeEventSource.instances).toHaveLength(0)
+  })
+})
+
+describe('1700: children per folder', () => {
+  test('stay right after create, move, delete and a snapshot that drops a node', async () => {
+    const FOLDER_ID = 'cccccccc-3333-4333-8333-cccccccccccc'
+    const ids = (parentId: string | null) => client.getChildren(parentId).map((n) => n.id).sort()
+    snapshotImpl = async () => ({ seq_id: 1, nodes: [node(FOLDER_ID, { is_folder: true })] })
+    const client = new SyncClient()
+    await client.start()
+    expect(ids(null)).toEqual([FOLDER_ID])
+
+    client.ingestStreamFrame(
+      JSON.stringify(op(2, 'file_create', { id: FILE_ID, name_encrypted: 'x', parent_id: null, size_bytes: 1 })),
+    )
+    client.ingestStreamFrame(
+      JSON.stringify(op(3, 'file_create', { id: OTHER_ID, name_encrypted: 'y', parent_id: FOLDER_ID, size_bytes: 1 })),
+    )
+    expect(ids(null)).toEqual([FILE_ID, FOLDER_ID])
+    expect(ids(FOLDER_ID)).toEqual([OTHER_ID])
+
+    client.ingestStreamFrame(JSON.stringify(op(4, 'file_move', { id: FILE_ID, new_parent_id: FOLDER_ID })))
+    expect(ids(null)).toEqual([FOLDER_ID])
+    expect(ids(FOLDER_ID)).toEqual([FILE_ID, OTHER_ID])
+
+    client.ingestStreamFrame(JSON.stringify(op(5, 'file_delete', { id: OTHER_ID })))
+    expect(ids(FOLDER_ID)).toEqual([FILE_ID])
+
+    // An op for a node nobody knows asks for a snapshot; that one no longer
+    // holds FILE_ID.
+    snapshotImpl = async () => ({ seq_id: 6, nodes: [node(FOLDER_ID, { is_folder: true })] })
+    client.ingestStreamFrame(JSON.stringify(op(6, 'file_restore', { id: OTHER_ID })))
+    await waitFor(() => client.getNode(FILE_ID) === undefined, 'node dropped by the snapshot')
+    expect(ids(FOLDER_ID)).toEqual([])
+    expect(ids(null)).toEqual([FOLDER_ID])
+    client.stop()
+  })
+})

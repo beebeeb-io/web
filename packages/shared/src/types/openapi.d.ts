@@ -517,6 +517,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/google/account-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The account's mark, given to Google before buying. */
+        get: operations["google_account_token"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/google/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Google's real-time developer notifications, pushed by Pub/Sub. No session: the OIDC token in
+         *     `Authorization` is the proof. Any status outside 2xx makes Pub/Sub send the message again.
+         */
+        post: operations["google_notifications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/billing/google/purchases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Hand in a Google Play purchase: the server asks Google, writes the plan and acknowledges it. */
+        post: operations["google_purchases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/invoices": {
         parameters: {
             query?: never;
@@ -817,6 +871,29 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["check_conflict"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/client-dates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["client_dates"];
+        put?: never;
+        /**
+         * Works with `BB_PHOTO_DATES_MOVE` off too: an app also uses it to put back a day that an older
+         *     app dropped from the record.
+         * @description The Backups rules (`files::protected`, LD-0113) ask for no proof here: this call changes no name
+         *     a person sees, moves nothing and deletes nothing. For the same reason there is no `file_rename`
+         *     op, no audit row, no notice and no mail.
+         */
+        post: operations["hand_over_client_dates"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1910,8 +1987,6 @@ export interface components {
              * @description Whole days since the request, as of this response.
              */
             days_pending: number;
-            /** @description Download link, only for a `ready` export with an unexpired token. */
-            download_url?: string | null;
             expires_at?: string | null;
             /** Format: int32 */
             file_count?: number | null;
@@ -2280,6 +2355,17 @@ export interface components {
             size: number;
             skipped?: boolean | null;
         };
+        /** @description One file and the date an app sent with it. */
+        ClientDateRow: {
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            name_encrypted: string;
+        };
+        /** @description Files that still carry a date an app sent. */
+        ClientDatesResponse: {
+            rows: components["schemas"]["ClientDateRow"][];
+        };
         /** @description A completed legacy upload (`POST /files/{id}/upload/complete`). */
         CompleteUploadResponse: {
             /** Format: int32 */
@@ -2304,6 +2390,8 @@ export interface components {
              *     (`cli_device_approval`); absent = the ordinary `password_step_up`.
              */
             purpose?: string | null;
+            /** @description The sign-in request the `device_approval` token is for (bound at mint, epic account-signin). */
+            request_id?: string | null;
         };
         /** @description Single-use step-up confirmation token. */
         ConfirmationResponse: {
@@ -2321,8 +2409,26 @@ export interface components {
             id: string;
             name_encrypted: string;
         };
+        /** @description The key of a folder that a member makes in a shared folder (`POST /files/folder`). */
+        CreateFolderKey: {
+            /** @description Base64 of the new folder's key, sealed under the shared folder's key. */
+            encrypted_file_key: string;
+            /** @description `"l7"` when the key is tied to its folder; omit it for the older format, which a converted folder refuses. */
+            format?: string | null;
+            /**
+             * Format: uuid
+             * @description The shared folder that holds the parent, and in which the caller may add.
+             */
+            shared_folder_id: string;
+        };
         /** @description Create an encrypted folder. */
         CreateFolderRequest: {
+            /**
+             * Format: uuid
+             * @description The id for the new folder, chosen by the client; omit it to let the server choose.
+             */
+            folder_id?: string | null;
+            folder_key?: null | components["schemas"]["CreateFolderKey"];
             /** @description AES-256-GCM encrypted folder name (JSON-serialised `EncryptedBlob`). */
             name_encrypted: string;
             /**
@@ -2337,6 +2443,8 @@ export interface components {
             /** Format: uuid */
             id: string;
             is_folder: boolean;
+            /** @description `true` when the request's `folder_key` was stored with the folder; left out otherwise. */
+            key_stored?: boolean;
             name_encrypted: string;
         };
         /** @description `POST /shares/invites` answers either with the created invite or this 429. */
@@ -2550,7 +2658,15 @@ export interface components {
             system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
+            /** @description Always `null`: the picture is fetched with `GET /files/{id}/thumbnail`, and `thumbnail_bytes` says how large it is. */
             thumbnail_encrypted?: string | null;
+            /**
+             * Format: int32
+             * @description The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).
+             *     Lower than the file's own version: the new picture is still to come. Absent when the file has none or when it
+             *     is not known; a file at version 1 only has pictures of version 1.
+             */
+            thumbnail_version?: number | null;
             /** Format: int64 */
             total_bytes?: number | null;
             trashed_at?: string | null;
@@ -2750,6 +2866,61 @@ export interface components {
         GetFolderLinkResponse: components["schemas"]["FolderLinkGatedResponse"] | components["schemas"]["FolderLinkResponse"];
         /** @description `GET /shares/{token}` — four possible bodies, discriminated by their keys. */
         GetShareResponse: components["schemas"]["ShareMaxOpensResponse"] | components["schemas"]["SharePassphraseGate"] | components["schemas"]["SharedFileResponse"] | components["schemas"]["BundleManifestPage"];
+        /** @description The account's mark for a Google Play purchase. */
+        GoogleAccountTokenResponse: {
+            /**
+             * Format: uuid
+             * @description Given to Google as `obfuscatedAccountId` before buying.
+             */
+            account_token: string;
+        };
+        /** @description Body of `POST /billing/google/purchases`. */
+        GooglePurchaseRequest: {
+            /** @description The product the app bought. It only picks the package; what was bought is what Google says. */
+            product_id: string;
+            /** @description Google's purchase token: 1 to 2048 visible ASCII characters. */
+            purchase_token: string;
+        };
+        /** @description The plan after a Google Play purchase was handed in. */
+        GooglePurchaseResponse: {
+            expires_at?: string | null;
+            period: string;
+            plan: string;
+            /** @description `google_play`. */
+            source: string;
+        };
+        /** @description A Pub/Sub push body. Unknown fields are ignored. */
+        GooglePushBody: {
+            message: components["schemas"]["GooglePushMessage"];
+            subscription?: string | null;
+        };
+        /** @description The Pub/Sub message inside a push. */
+        GooglePushMessage: {
+            /** @description Base64 of Google's developer notification (JSON). */
+            data: string;
+            messageId?: string | null;
+            publishTime?: string | null;
+        };
+        /** @description One file whose date is in its record now. */
+        HandOverClientDate: {
+            /** Format: uuid */
+            id: string;
+            /** @description The name record sealed again, with the date in it. Omit it when the record needs no change. */
+            name_encrypted?: string | null;
+            /** @description SHA-256, in hex, of the `name_encrypted` the app read. A file whose name is another one by now is skipped. */
+            was: string;
+        };
+        /** @description Dates handed over to the encrypted name record. */
+        HandOverClientDatesRequest: {
+            /** @description 1 to 200 files, each id once. */
+            rows: components["schemas"]["HandOverClientDate"][];
+        };
+        /** @description Result of handing dates over. */
+        HandOverClientDatesResponse: {
+            done: string[];
+            /** @description Changed since the app read it, unfinished, a folder, or not the caller's. */
+            skipped: string[];
+        };
         /** @description An invite waiting in the recipient's inbox. */
         IncomingInvite: {
             approved_at?: string | null;
@@ -2824,6 +2995,13 @@ export interface components {
             system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
+            /**
+             * Format: int32
+             * @description The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).
+             *     Lower than the file's own version: the new picture is still to come. Absent when the file has none or when it
+             *     is not known; a file at version 1 only has pictures of version 1.
+             */
+            thumbnail_version?: number | null;
             updated_at: string;
             uploaded_at: string;
             /** Format: uuid */
@@ -2978,7 +3156,15 @@ export interface components {
             system_role?: string | null;
             /** Format: int32 */
             thumbnail_bytes?: number | null;
+            /** @description Always `null`: the picture is fetched with `GET /files/{id}/thumbnail`, and `thumbnail_bytes` says how large it is. */
             thumbnail_encrypted?: string | null;
+            /**
+             * Format: int32
+             * @description The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).
+             *     Lower than the file's own version: the new picture is still to come. Absent when the file has none or when it
+             *     is not known; a file at version 1 only has pictures of version 1.
+             */
+            thumbnail_version?: number | null;
             updated_at: string;
             uploaded_at: string;
             /** Format: uuid */
@@ -2998,6 +3184,14 @@ export interface components {
             /** @description Server-issued secret proving this hardware identity was seen before. */
             hardware_identity_secret?: string | null;
             password: string;
+        };
+        /** @description Sign out. No body at all is a sign-out too. */
+        LogoutRequest: {
+            /**
+             * @description Nobody signs out: the app was locked, or goes on with a new session. The installs of this session stay, silent, until the
+             *     same `install_id` registers again.
+             */
+            keep_installs?: boolean;
         };
         /** @description Authenticated user profile. */
         MeResponse: {
@@ -3060,6 +3254,13 @@ export interface components {
             storage_location: components["schemas"]["StorageLocation"];
             /** Format: int32 */
             thumbnail_bytes?: number | null;
+            /**
+             * Format: int32
+             * @description The version of the file its small picture was made from (the medium one, which `has_thumbnail` speaks of).
+             *     Lower than the file's own version: the new picture is still to come. Absent when the file has none or when it
+             *     is not known; a file at version 1 only has pictures of version 1.
+             */
+            thumbnail_version?: number | null;
             updated_at: string;
             uploaded_at: string;
         };
@@ -3706,6 +3907,11 @@ export interface components {
             plan: string;
             /** Format: int64 */
             quota_bytes: number;
+            /**
+             * @description Additive, always present. RFC 3339 time the account becomes read-only, while a payment
+             *     on the web is open and everything still works; `null` otherwise.
+             */
+            read_only_at?: string | null;
             status: string;
             /** Format: int64 */
             used_bytes: number;
@@ -4411,7 +4617,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["LogoutRequest"];
+            };
+        };
         responses: {
             /** @description Logged out */
             200: {
@@ -4923,6 +5133,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
+            /** @description An impersonated session, or a Personal Access Token for a session that holds an app install */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Session not found */
             404: {
                 headers: {
@@ -5169,6 +5388,205 @@ export interface operations {
             };
             /** @description Not authenticated */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    google_account_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mark */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoogleAccountTokenResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `store_not_available`: this server takes no Google Play purchases */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    google_notifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GooglePushBody"];
+            };
+        };
+        responses: {
+            /** @description Accepted; also a verified message the server does not use */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or refused OIDC token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `store_not_available` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Body over 64 KB */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The message could not be stored */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Google's signing keys could not be fetched */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    google_purchases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GooglePurchaseRequest"];
+            };
+        };
+        responses: {
+            /** @description The plan the purchase gives */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GooglePurchaseResponse"];
+                };
+            };
+            /** @description `invalid_store_purchase` or `unknown_store_product` */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `store_account_mismatch` or `store_transaction_owned` (with `owner_email_masked` when the owner is known), or `sandbox_purchase_not_allowed` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `store_not_available` */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `store_purchase_pending` (not paid yet), `store_transaction_conflict` (hand it in again) or `managed_on_web` */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Too many requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Google could not be asked; the server keeps the purchase and tries again */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5869,6 +6287,98 @@ export interface operations {
             };
         };
     };
+    client_dates: {
+        parameters: {
+            query?: {
+                /** @description The last id of the page before; omit it for the first page */
+                after?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's own files that still carry a date an app sent, by id, at most 200. A page may be shorter than that; only an empty one is the end */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClientDatesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    hand_over_client_dates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HandOverClientDatesRequest"];
+            };
+        };
+        responses: {
+            /** @description `done`: the date of the server is the moment of the upload now, and the new name is stored. `skipped`: nothing changed, because the name is not the one the app read, something else is changing the file at this moment, or the file is not the caller's; read it again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HandOverClientDatesResponse"];
+                };
+            };
+            /** @description No row, more than 200, an id twice, or a `name_encrypted` that is not a sealed name; nothing changed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The account is frozen */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `client_upgrade_required`: this app may not store a new name, as for `PATCH /files/{id}`; nothing changed */
+            426: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     file_count: {
         parameters: {
             query?: never;
@@ -5902,7 +6412,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Folder created */
+            /** @description Folder created. The same create sent again after a lost answer (same `folder_id`, parent and sealed name, folder not in the trash) gives the folder that was made then; nothing is made twice */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -5911,7 +6421,7 @@ export interface operations {
                     "application/json": components["schemas"]["CreateFolderResponse"];
                 };
             };
-            /** @description Invalid request */
+            /** @description Invalid request; also a `folder_key` without `parent_id`, for a folder of the caller's own, or for a shared folder that does not hold the parent */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -5920,8 +6430,26 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed */
+            /** @description `shared_write_unsupported`: the parent folder is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed. Also when the caller may not add to the shared folder */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The parent, or the shared folder of `folder_key`, does not exist for the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description `parent_trashed`: the parent is in the trash. `id_taken`: `folder_id` is the id of something else, make a new one. With `folder_key` also `upgrade_required` (the shared folder takes `format: "l7"` only) or `share_busy` (try again). No folder was made */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -6175,7 +6703,7 @@ export interface operations {
                     "application/json": components["schemas"]["RegionStrictUnavailable"];
                 };
             };
-            /** @description Quota exceeded */
+            /** @description `quota_exceeded`, with `limit_bytes` and `used_bytes`; in somebody else's folder it is the owner's storage that is full, and the answer has a `message` in place of the two numbers */
             413: {
                 headers: {
                     [name: string]: unknown;
@@ -6556,6 +7084,8 @@ export interface operations {
             query?: {
                 /** @description The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant. */
                 preview_sealed?: string;
+                /** @description The version of the file this picture was made from. Without it the server only knows for a file that never had another version. */
+                version_number?: number;
             };
             header?: never;
             path: {
@@ -6637,6 +7167,8 @@ export interface operations {
             query?: {
                 /** @description The photo's BlurHash sealed on the device: exactly 124 base64url characters. Stored with the medium variant. */
                 preview_sealed?: string;
+                /** @description The version of the file this picture was made from. Without it the server only knows for a file that never had another version. */
+                version_number?: number;
             };
             header?: never;
             path: {
@@ -8210,7 +8742,7 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateShareResponse"];
                 };
             };
-            /** @description Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), or a folder link (folder_link) */
+            /** @description Expiry outside 1..=87600 hours (invalid_expiry), an empty passphrase (empty_passphrase), a folder link (folder_link), or an ended link that would be one more than the free tier's 50 active links */
             400: {
                 headers: {
                     [name: string]: unknown;

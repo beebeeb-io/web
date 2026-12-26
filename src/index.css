@@ -61,6 +61,16 @@ body {
   }
 }
 
+/* Safari on a phone zooms the page in on a field with text under 16px, and stays there. */
+@media (pointer: coarse) {
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']),
+  textarea,
+  select {
+    font-size: 16px;
+    min-width: 0; /* larger letters, but never wider than the room in a row */
+  }
+}
+
 @keyframes slide-in-right {
   from { transform: translateX(100%); }
   to   { transform: translateX(0); }

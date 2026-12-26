@@ -218,7 +218,7 @@ describe('2326 review2 P3-3: an invite for a request row is refused before creat
   })
 
   test('the dialog checks the row BEFORE it creates the invite', () => {
-    const dialog = read('../src/components/share-dialog.tsx')
+    const dialog = read('../src/components/share-invite-form.tsx')
     const guard = dialog.indexOf('assertShareableRow(file)')
     const invite = dialog.indexOf('await createInvite(fileId, recipientEmail)')
     expect(guard).toBeGreaterThan(0)

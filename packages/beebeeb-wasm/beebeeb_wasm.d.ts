@@ -1,6 +1,59 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/** When a photo or video was taken: one of `ms` and `local`, or neither when only `moov` is there. */
+export interface TakenDayFound {
+    /** The moment, in milliseconds since 1970 in UTC. */
+    ms?: number;
+    /** What the clock said, without a zone: "2025-06-15T15:06:40". Read it in the zone of this device. */
+    local?: string;
+    /** A video: its day stands in its `moov` box, for `takenDayFromMoov`. `ms` or `local` is then what the name says. */
+    moov?: true;
+}
+
+
+
+/** `id`: a lower-case UUID (`recordsNewId`). `body`: the product's own bytes, `null` for a record deleted here. `sync`: bytes of core, empty for a new row; store them unchanged. They hold readable copies of what was sent without an answer and of the last body this device and the account agreed on, also while `body` is `null`: protect them exactly like `body` (same encryption, never in a log). */
+export type RecordRow = { id: string; body: Uint8Array | null; sync: Uint8Array };
+
+/** `body` is JSON text. Send it with the session of the run's account, and `confirmToken` as `X-Confirm-Token`. Another account is signed in by now, or nobody: do not send it, drop the run. Look every time, also after a `wait`. */
+export type RecordsRequest = { method: string; path: string; body?: string; needsSession: boolean; confirmToken?: string };
+
+/** Write all of it in one transaction. `state` `null`: remove the state. `gone`: deleted on the account and not here, with the last body; take them out of the rows and keep them in the Trash of this device for a while. */
+export type RecordsCommit = { state: Uint8Array | null; put: RecordRow[]; remove: string[]; gone: RecordRow[] };
+
+/** Emptying the account: store `state` first, then send `request`, while the account of that state is the one signed in. */
+export type RecordsWipe = { request: RecordsRequest; state: Uint8Array };
+
+export type RecordsOutcome =
+| { kind: "upToDate" | "signedOut" | "emptied" | "limitReached" | "keyChanged" | "offline" }
+| { kind: "readOnly" | "refused" | "trouble"; code: string }
+| { kind: "emptiedElsewhere"; missing: number };
+
+export type RecordsReport = {
+    outcome: RecordsOutcome;
+    added: number;
+    changed: number;
+    removed: number;
+    merged: number;
+    sent: number;
+    waiting: number;
+    unreadable: number;
+    needsUpdate: number;
+};
+
+/** `ids` `null`: all rows of this account and product. */
+export type RecordsStep =
+| { kind: "send"; request: RecordsRequest }
+| { kind: "store"; ids: string[] | null }
+| { kind: "wait"; seconds: number }
+| { kind: "done"; report: RecordsReport };
+
+/** Bytes in which nothing of either side is lost; `null` or a throw: "cannot". Called inside `commit`: do not call the run from here. */
+export type RecordsMerge = (id: string, base: Uint8Array | null, mine: Uint8Array, theirs: Uint8Array) => Uint8Array | null;
+
+
+
 export type DirectVerdict =
 | { kind: "api_for_file" }
 | { kind: "restart" }
@@ -30,7 +83,13 @@ export class AccountFlow {
      * required when that policy declares a breach check (sign-up's gate).
      */
     changePassword(current: string, new_password: string, recovery_check_b64: string, x25519_public_b64: string, onboarding_status: number, onboarding_body: string, breach_check?: WasmBreachCheck | null): any;
-    deleteAccount(password: string, code?: string | null): any;
+    /**
+     * `storeRenewalKnown`: true after the error `store_renewal_unconfirmed`, when the person was
+     * told that their plan renews through a store and goes on. Leave it out otherwise.
+     * It gets past that refusal; others can follow. When the code is asked for after it, call
+     * this again with the code and still true.
+     */
+    deleteAccount(password: string, code?: string | null, storeRenewalKnown?: boolean | null): any;
     deleteCancel(link_token: string): any;
     deleteConfirm(link_token: string): any;
     constructor();
@@ -153,10 +212,30 @@ export class ClientMetaKey {
 }
 
 /**
+ * One call at a time. `masterKey` is the 32-byte account key; `nowMs` is `Date.now()`.
+ */
+export class KeyEntryFlow {
+    free(): void;
+    [Symbol.dispose](): void;
+    abandon(): void;
+    constructor();
+    resume(status: number | null | undefined, body_text: string): any;
+    reveal(master_key: Uint8Array): any;
+    status(master_key: Uint8Array, now_ms: number): any;
+    /**
+     * `draft`: the bytes of `WasmSignupCeremony.keyEntryDraft`.
+     */
+    storeDraft(master_key: Uint8Array, draft: Uint8Array, now_ms: number): any;
+    storeWords(master_key: Uint8Array, words: string, email: string, api_base: string, user_id: string, now_ms: number): any;
+}
+
+/**
  * `new PhraseRecovery(policyStatus, policyBody, email, phrase)`; `start()` then
  * `onStartResponse`, `evaluate`, `breachRequest` / `onBreachResponse`, `setPassword` (a request),
  * `onRegisterResponse` (a request), `onFinalizeResponse` (`{kind: "signed_in", sessionToken,
- * masterKey}` or `{kind: "sign_in_required"}`).
+ * masterKey}` or `{kind: "sign_in_required"}`). A caller that sends the `capabilities` of that request
+ * as `X-Beebeeb-Capabilities` also gets `{kind: "second_factor"}` for an account with two-factor on, and
+ * goes on with `verifyRequest(code)` / `onVerifyResponse`.
  */
 export class PhraseRecovery {
     free(): void;
@@ -166,13 +245,54 @@ export class PhraseRecovery {
     constructor(policy_status: number, policy_body: string, email: string, phrase: string);
     onBreachResponse(status: number | null | undefined, body: string): any;
     /**
-     * The last step; the object is spent afterwards.
+     * The object is spent after `signed_in` and `sign_in_required`.
      */
     onFinalizeResponse(status: number, body: string, retry_after_secs?: number | null): any;
     onRegisterResponse(status: number, body: string, retry_after_secs?: number | null): any;
     onStartResponse(status: number, body: string, retry_after_secs?: number | null): void;
+    /**
+     * `{kind: "signed_in", sessionToken, masterKey}`; throws `wrong_code` and stays ready for the next
+     * code. `partial_token_expired` and `account_deleted` end the recovery.
+     */
+    onVerifyResponse(status: number, body: string, retry_after_secs?: number | null): any;
     setPassword(password: string, confirmation: string): any;
     start(): any;
+    /**
+     * The request for a 6-digit authenticator or 8-digit backup code.
+     */
+    verifyRequest(code: string): any;
+}
+
+/**
+ * One run: `next()`, do what it says, tell it how that went, until `{kind: "done"}`. `beebeeb-records/README.md` has
+ * the loop. `free()` it afterwards; it may be dropped at any moment.
+ */
+export class RecordsRun {
+    free(): void;
+    [Symbol.dispose](): void;
+    answer(status: number, body: string, retry_after_secs?: number | null): void;
+    /**
+     * Synchronous: call it inside the transaction, with the state and the rows read in that transaction. Throws
+     * `superseded` when another run took over: abort the transaction and drop this run.
+     */
+    commit(state: Uint8Array | null | undefined, rows: RecordRow[]): RecordsCommit;
+    /**
+     * No answer: no internet, a timeout.
+     */
+    failed(): void;
+    /**
+     * `deviceId` is a random UUID kept on this device; `state` is what the app stored, nothing before the first run.
+     * A state of another account or product is refused (`other_account`).
+     */
+    constructor(account_id: string, product: string, device_id: string, master_key: Uint8Array, merge: RecordsMerge, state?: Uint8Array | null);
+    /**
+     * What to do now; the same step again until it is answered.
+     */
+    next(): RecordsStep;
+    /**
+     * The transaction of the last `commit` succeeded.
+     */
+    stored(): void;
 }
 
 /**
@@ -288,6 +408,71 @@ export class SignupFlow {
 }
 
 /**
+ * The account master key, opaque, for at most ten minutes.
+ */
+export class WasmAccountKey {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Answer `POST …/{id}/proof/start` for one sign-in request (`KeyProofBinding::Approval`).
+     */
+    answerApprovalKeyProof(nonce: Uint8Array, server_public: Uint8Array, request_id: Uint8Array, account_id: Uint8Array): Uint8Array;
+    /**
+     * Answer a session key proof (`KeyProofBinding::Session`).
+     */
+    answerSessionKeyProof(nonce: Uint8Array, server_public: Uint8Array, session_id: Uint8Array, account_id: Uint8Array): Uint8Array;
+    /**
+     * Open the passkey copy (the escrow blob) with the passkey's PRF output
+     * (`passkeyPrfEvalInput` as `prf.eval.first`). Throws `passkey_did_not_open`.
+     */
+    static fromPasskey(prf_output: Uint8Array, blob: Uint8Array): WasmAccountKey;
+    /**
+     * Open the password copy (`GET /api/v1/auth/password-wrap`) with the password the person
+     * just signed in with and the account id (the lowercase user id). Throws
+     * `password_copy_did_not_open` for a wrong password, another account or an edited copy, and
+     * `password_copy_unavailable` when Argon2id could not run (memory).
+     */
+    static fromPasswordCopy(wrap: Uint8Array, password: string, account_id: string): WasmAccountKey;
+    /**
+     * Open the key from the 12 words. Throws `invalid_phrase`.
+     */
+    static fromPhrase(phrase: string): WasmAccountKey;
+    /**
+     * Milliseconds this handle may still be used (0 once expired).
+     */
+    msLeft(): number;
+    /**
+     * The keys of the app named by `slug` for `account_id`, as a `WasmProductKeys` handle. The
+     * master key is inside it only when `withDrive` is true; without it `driveKey()` throws
+     * `drive_not_asked`. Throws `bad_input` for a slug that cannot name an app or an empty or
+     * over-long account id, and `account_key_expired` when this handle is past its ten minutes.
+     */
+    productKeys(slug: string, account_id: string, with_drive: boolean): WasmProductKeys;
+    /**
+     * The recovery check of this key, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     */
+    recoveryCheck(): string;
+    /**
+     * The X25519 public key for user-to-user sharing, base64 (standard, with padding), as
+     * `AccountFlow.changePassword` and `AccountFlow.changeEmail` take it.
+     */
+    sharingPublicKey(): string;
+    /**
+     * Seal a passkey copy of this key under a passkey's PRF output (32 bytes): the escrow blob
+     * `nonce(12) || ciphertext(32) || tag(16)`, for `POST /api/v1/auth/vault-key-escrow`. Throws
+     * `invalid_input` for a PRF output that is not 32 bytes.
+     */
+    toPasskeyCopy(prf_output: Uint8Array): Uint8Array;
+    /**
+     * Seal a fresh password copy (93 bytes) for `PUT /api/v1/auth/password-wrap`, so the next
+     * sign-in needs only the password.
+     */
+    toPasswordCopy(password: string, account_id: string): Uint8Array;
+}
+
+/**
  * Account key material stays opaque after device approval. It can answer a
  * proof but has no byte getter.
  */
@@ -295,8 +480,86 @@ export class WasmAccountKeyMaterial {
     private constructor();
     free(): void;
     [Symbol.dispose](): void;
+    answerApprovalKeyProof(nonce: Uint8Array, server_public: Uint8Array, request_id: Uint8Array, account_id: Uint8Array): Uint8Array;
     answerRecoveryKeyProof(nonce: Uint8Array, server_public: Uint8Array, canonical_email: Uint8Array): Uint8Array;
     answerSessionKeyProof(nonce: Uint8Array, server_public: Uint8Array, session_id: Uint8Array, account_id: Uint8Array): Uint8Array;
+}
+
+/**
+ * The approver's side. `WasmApproval.fromScan(text)`, `fromTyped(code)` or
+ * `fromAuthorizeUrl(url)`, then `start()` and `onResponse(...)` until `approved` or `ended`.
+ *
+ * Between `approve()` and its answer it holds a copy of the account key, for no longer than the
+ * `WasmAccountKey` it came from: the first call after those ten minutes wipes it. `cancel()`
+ * wipes it at once.
+ */
+export class WasmApproval {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Approve with the account key (after the review and the device's own user check). The key
+     * stays in the handle; free it once approved. This object holds a copy until the answer to
+     * this request is in: `cancel()` when none comes.
+     */
+    approve(key: WasmAccountKey, account_id: string): any;
+    /**
+     * Approve a Station request (no key moves) with an `X-Confirm-Token` of purpose
+     * `device_approval` and the name the owner gives the device.
+     */
+    approveWithoutKey(confirm_token: string, name?: string | null): any;
+    /**
+     * Wipe the copy of the account key at once and go back to the review (`approve` or `deny`
+     * again). Call it when the request of `approve` could not be sent or got no answer, and when
+     * the person leaves or hides the page or signs out. Without a key in hand it changes nothing.
+     */
+    cancel(): void;
+    /**
+     * Deny: `"refused"` (the person said no) or `"wrong_code"`. May be called again until its
+     * answer is in.
+     */
+    deny(reason: string): any;
+    /**
+     * The facts of the request, once looked up (`undefined` before).
+     */
+    facts(): any;
+    /**
+     * The account page's own address (`/authorize?request=…#…`), on the new device.
+     */
+    static fromAuthorizeUrl(url: string): WasmApproval;
+    /**
+     * The text the in-app scanner read.
+     */
+    static fromScan(scanned: string): WasmApproval;
+    /**
+     * A typed code: 12 characters, or a Station code of 8. Throws `invalid_input` for anything else.
+     */
+    static fromTyped(typed: string): WasmApproval;
+    /**
+     * `{kind: "send", request}`, `{kind: "wait_for_device", secs}` (then `poll()`),
+     * `{kind: "review", facts}`, `{kind: "approved", redirectTo?}` or
+     * `{kind: "ended", reason, redirectTo?}`. After a denial, and after `product_off` (the account
+     * does not have the app's product), `redirectTo` takes the browser back to the app that asked.
+     * Throws `account_key_expired` when the key of `approve` is past its ten minutes: open it and
+     * approve again. Any other error but `request_not_found` and `already_handled` leaves the approval
+     * where the person can go on: while a typed code is checked, `poll()` again; after `approve`,
+     * `approve` or `deny` again (`wrong_state`: the approval was sent already and this object is
+     * done); after `deny` the refusal may not be stored, `deny` again. An error on the look-up
+     * ends this object: begin a new one with the same QR or code, because nothing was guessed yet.
+     * `protocol` ends it too; once the look-up was answered, a typed code is used up then and the new
+     * device has to show another.
+     */
+    onResponse(status: number, body: string, retry_after_secs?: number | null): any;
+    /**
+     * Ask again while a typed code is checked: after `wait_for_device`, an error or no answer. Never
+     * type the code again for that: it would count as a second guess and end the request. After a wrong
+     * code this is the refusal once more, until the server has it.
+     */
+    poll(): any;
+    /**
+     * The lookup request (once).
+     */
+    start(): any;
 }
 
 /**
@@ -868,7 +1131,19 @@ export class WasmNewDeviceLink {
      * own session id and public key; the attempt consumes it.
      */
     open(approver_public: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array): WasmAccountKeyMaterial;
+    /**
+     * Scan and redirect paths: open the approval relayed for this link
+     * (`handoff.approver_key`, `nonce`, `ciphertext`). One attempt: it
+     * consumes the link. Returns the opaque account key.
+     */
+    openScanned(approver_key: Uint8Array, nonce: Uint8Array, ciphertext: Uint8Array): WasmAccountKey;
     publicFields(): any;
+    /**
+     * The v3 QR text (`beebeeb-link:v3:`): show it as the QR, or put it after
+     * `#` in a same-device redirect. It holds the scan secret: **never send it
+     * to the server** and never log it. The handoff id is `session_id`.
+     */
+    qrPayloadV3(): string;
     typedCode(): string;
 }
 
@@ -892,6 +1167,43 @@ export class WasmNewItemId {
      * The resume tag to persist with the upload session (32 bytes).
      */
     readonly tag: Uint8Array;
+}
+
+/**
+ * The keys of one app for one account: the product key, the records key and, only with
+ * `withDrive`, the master key. Wiped on `free()` and drop. No `Debug`.
+ */
+export class WasmProductKeys {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The 32-byte master key, for Drive's own functions. Throws `drive_not_asked` when the handle
+     * was made without `withDrive`: the master key is not inside it.
+     */
+    driveKey(): Uint8Array;
+    /**
+     * Open a blob made by `seal` for this `slug` and `accountId` with the same 32-byte `sealKey`.
+     * `withDrive` is read from inside the blob. Throws `keys_did_not_open` for another seal key,
+     * slug, account or version, or for changed or shortened bytes.
+     */
+    static open(sealed: Uint8Array, seal_key: Uint8Array, slug: string, account_id: string): WasmProductKeys;
+    /**
+     * The 32-byte product key of this app, the same in every app of that slug
+     * (`beebeeb_core::product_keys::derive_product_key_for`).
+     */
+    productKey(): Uint8Array;
+    /**
+     * The 32-byte key that seals this app's encrypted records
+     * (`beebeeb_core::product_keys::derive_records_key`).
+     */
+    recordsKey(): Uint8Array;
+    /**
+     * Seal these keys under a 32-byte `sealKey` the host keeps apart from the blob: AES-256-GCM
+     * with a random nonce, bound to this app's slug, its account id and the format version.
+     * Throws `invalid_input` for a seal key that is not 32 bytes.
+     */
+    seal(seal_key: Uint8Array): Uint8Array;
 }
 
 /**
@@ -933,6 +1245,31 @@ export class WasmRequestContentReader {
      * The file id every frame of this row must be bound to.
      */
     readonly fileId: string;
+}
+
+/**
+ * v3 scan path, approver side: the text the in-app scanner read from
+ * the new device's screen, or the text after `#` of a same-device redirect.
+ * Look the request up with `handoffId`, show `deviceName` (never the
+ * relay's), then `seal` once. The scan secret stays inside.
+ */
+export class WasmScannedLink {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * Throws `not_a_device_link_qr` for anything but a v3 device-link QR.
+     */
+    constructor(scanned: string);
+    /**
+     * Seal the account key to the relayed key (the lookup's `handoff_key`)
+     * after checking it and the relayed `device_name` against the scan.
+     * Throws `device_name_changed` or `device_key_changed` before anything is
+     * sealed (deny the request). Returns `{ approver_key, nonce, ciphertext }`
+     * for `approve`. One seal: it consumes the scanned link either way.
+     */
+    seal(key: WasmAccountKey, relayed_public: Uint8Array, relayed_device_name: string): any;
+    readonly deviceName: string;
+    readonly handoffId: Uint8Array;
 }
 
 /**
@@ -1003,6 +1340,64 @@ export class WasmSearchIndex {
 }
 
 /**
+ * The new device's side. `new WasmSignIn(clientId, deviceName, deviceKind, version, redirectUri?,
+ * accountOrigin?)`, `start()`, `onStarted(...)` (what to show), then `poll()` / `onToken(...)` until
+ * `{kind: "done"}` or `{kind: "ended", reason}`; with a redirect, `finishRedirect(callbackUrl)`.
+ *
+ * `deviceKind` is `web`, `extension`, `desktop`, `ios`, `android`, `cli` or `app`.
+ * `accountOrigin` is where the account page is (`https://<host>[:port]`, `http` only on this device
+ * itself); without it the public one. It is a setting of the app: `onStarted` throws `protocol` for
+ * an `authorizeUrl` or a `verificationUri` on any other page.
+ */
+export class WasmSignIn {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * The browser came back to the redirect address: the request to send, then `onToken`. For a
+     * refusal that is an ordinary poll, whose answer ends the sign-in with `denied`. Throws
+     * `invalid_input` for a callback that is not this sign-in's or came twice; the sign-in goes on.
+     */
+    finishRedirect(callback_url: string): any;
+    constructor(client_id: string, device_name: string, device_kind: string, version: string, redirect_uri?: string | null, account_origin?: string | null);
+    /**
+     * `{qrText, typedCode, authorizeUrl?, verificationUri, expiresIn, interval}`. Show the QR and
+     * the code, to type at `verificationUri` (always `/device` on the account page); open
+     * `authorizeUrl` for a same-device sign-in. Never log any of them.
+     */
+    onStarted(status: number, body: string, retry_after_secs?: number | null): any;
+    /**
+     * `{kind: "waiting", secs}`, `{kind: "done", sessionToken?, sessionId, accountId, email}` (then
+     * `takeAccountKey()`) or `{kind: "ended", reason}` (`denied`, `wrong_code`, `product_off`,
+     * `expired`, `failed`).
+     */
+    onToken(status: number, body: string, retry_after_secs?: number | null): any;
+    /**
+     * The next `POST /oauth/token`.
+     */
+    poll(): any;
+    /**
+     * Open a blob from `suspend`: the flow as it was, ready for `finishRedirect`. Throws `invalid_input` for a
+     * wrong key or a changed blob.
+     */
+    static resume(blob: string, seal_key: Uint8Array): WasmSignIn;
+    /**
+     * The `POST /oauth/device_authorization` request (once).
+     */
+    start(): any;
+    /**
+     * Seal this redirect sign-in for the trip to the account page (it started with a redirect address and
+     * `onStarted` ran): one opaque string, opened only with the same 32-byte `sealKey` the host keeps
+     * apart from it. Never the password or the account key.
+     */
+    suspend(seal_key: Uint8Array): string;
+    /**
+     * The account key the sign-in brought, once, as an opaque handle (ten minutes): seal it
+     * for this device straight away.
+     */
+    takeAccountKey(): WasmAccountKey;
+}
+
+/**
  * A presigned storage link as the `fetch` step carries it: a bearer capability until it expires. It
  * is an object, not a string, so that `console.log`, `String(url)`, a template literal and
  * `JSON.stringify(step)` can never show it: all of them give the redacted form (scheme and host).
@@ -1051,7 +1446,9 @@ export class WasmSignupCeremony {
     /**
      * The server accepted `register-finish`. Returns the 32-byte master key as
      * `Uint8Array`; the caller owns it and must wipe it when done (the same
-     * contract as `generate_recovery_phrase`). The ceremony wipes the rest.
+     * contract as `generate_recovery_phrase`). The ceremony wipes the password and keeps the
+     * confirmed words, unreadable, for `keyEntryDraft`: until that is called, or `abandon` or
+     * `free`. A page that makes no key entry calls `abandon` right after this.
      * The only Rust-side copy of the key is a `Zeroizing` temporary that is
      * wiped as soon as the bytes have been copied into the JS array.
      */
@@ -1108,6 +1505,12 @@ export class WasmSignupCeremony {
      * `{ upload, x25519_public, recovery_check }` (all `Uint8Array`).
      */
     finishRegistration(server_message: Uint8Array): any;
+    /**
+     * The new account's key entry, sealed, for `KeyEntryFlow.storeDraft`. Given once, after
+     * `accountCreated`; `undefined` before that and on every later call. It holds no readable
+     * word. `nowMs` is `Date.now()`.
+     */
+    keyEntryDraft(email: string, api_base: string, user_id: string, now_ms: number): Uint8Array | undefined;
     /**
      * `min_length` = `policy.password.min_length`; `email_verification_required`
      * = the document lists a required `verify_email_code`; `verify_word_count`
@@ -1215,6 +1618,10 @@ export class WasmTypedApproval {
      * `confirm` succeeded.
      */
     seal(master_key: Uint8Array): any;
+    /**
+     * `seal` with the opaque account key: the account page never holds raw key bytes.
+     */
+    sealWithAccountKey(key: WasmAccountKey): any;
     readonly deviceName: string;
     /**
      * The message to relay under role `approver`.
@@ -1262,6 +1669,14 @@ export class WasmWriteTarget {
     readonly versionCounter: number | undefined;
     readonly versionId: Uint8Array | undefined;
 }
+
+/**
+ * Put the day a photo was taken (milliseconds since 1970, UTC) into a sealed
+ * name that has none; every other field stays. A name that has a day comes back
+ * unchanged. Throws on a name that was never sealed, one this key does not open
+ * and a day outside the years 1900 to 2200.
+ */
+export function addNameDay(file_key: Uint8Array, name_encrypted: string, taken_ms: number): string;
 
 export function answerSessionKeyProof(master_key: Uint8Array, nonce: Uint8Array, server_public: Uint8Array, session_id: Uint8Array, account_id: Uint8Array): Uint8Array;
 
@@ -1462,6 +1877,11 @@ export function backupStopWords(reason: string, device: string, folder: string):
 export function buildShareLink(app_url: string, token: string, key: string, route?: string | null): string;
 
 /**
+ * The request for the public plan catalog: `{method, path, body, needsSession}`.
+ */
+export function catalogRequest(): any;
+
+/**
  * Check one server-provided name (a single component, never a path).
  *
  * `portable` selects the strict cross-platform rule set (what a pulled tree or
@@ -1636,11 +2056,28 @@ export function decrypt_note(file_key: Uint8Array, note_encrypted: string): stri
 export function decrypt_thumbnail(file_key: Uint8Array, frame: Uint8Array): Uint8Array;
 
 /**
+ * The built-in catalog, as JSON.
+ */
+export function defaultCatalog(): string;
+
+/**
  * Stretch a folder-link passphrase (Argon2id over the canonical NFC form,
  * token-bound salt). Refuses an empty passphrase. Pass the result to
  * `combineFolderLinkKey`; never send it to the server.
  */
 export function deriveFolderLinkPassphraseStretch(passphrase: string, token: string): Uint8Array;
+
+/**
+ * The 32-byte key of the product `slug`, from which that product derives its own keys. The same key as in the apps.
+ * Not the key of its records: that is `deriveRecordsKey`.
+ */
+export function deriveProductKey(masterKey: Uint8Array, slug: string): Uint8Array;
+
+/**
+ * The 32-byte key that seals the records of the product `slug`: `RecordsKey::from_bytes` of `beebeeb-records` in the
+ * product's own module. A page that uses `RecordsRun` of this module does not need it.
+ */
+export function deriveRecordsKey(masterKey: Uint8Array, slug: string): Uint8Array;
 
 /**
  * Derive one bucket key of a shared folder's encrypted search index (task
@@ -1731,8 +2168,8 @@ export function encodeMetadataEnvelope(nonce: Uint8Array, ciphertext: Uint8Array
 
 /**
  * Rename through the item key alone (shared-folder members): open the current
- * name with `file_key`, then seal the new name carrying its chunk format and
- * version commitment. A legacy name stays a plain seal.
+ * name with `file_key`, then seal the new name carrying its chunk format,
+ * version commitment and its day. A legacy name stays a plain seal.
  */
 export function encryptNameCarryingVersion(file_key: Uint8Array, filename: string, mime_type: string | null | undefined, current_name_encrypted: string): string;
 
@@ -1982,6 +2419,11 @@ export function newOwnerItemId(master_key: Uint8Array): WasmNewItemId;
 export function normalizeEmail(raw: string): string;
 
 /**
+ * Merge a catalog with the store's products (see the uniffi `offers_merge`). Returns Offers JSON.
+ */
+export function offersMerge(catalog_json: string, source: string, app: string, store_products_json: string): string;
+
+/**
  * Finish OPAQUE client login. Returns `{ message: Uint8Array, session_key: Uint8Array, export_key: Uint8Array }`.
  *
  * Normal login accepts only the current KSF version (1). A server-supplied
@@ -2031,6 +2473,17 @@ export function openLegacyChildKey(folder_key: Uint8Array, wrapped: Uint8Array):
  * unproven candidate never reaches JS. Attack B (task 2255) is a named residual.
  */
 export function openLegacyInviteOwnerCopy(master_key: Uint8Array, folder_id: string, legacy_copy: Uint8Array, rows: any): Uint8Array | undefined;
+
+/**
+ * Open the list of days of this account. Throws when it is not this account's list or was changed: make it again.
+ */
+export function openPhotoDays(masterKey: Uint8Array, accountId: string, sealed: Uint8Array): Uint8Array;
+
+/**
+ * Open a `preview_sealed` text and return the BlurHash. Throws when it is not
+ * this file's preview: show none.
+ */
+export function openPhotoPreview(file_key: Uint8Array, file_id: string, preview_sealed: string): string;
 
 /**
  * Open a sealed request upload (owner decrypt path). Recovers the content key.
@@ -2095,6 +2548,11 @@ export function pacedUntilMs(start_ms: number, wire_bytes: number, kbps: number)
  * buckets exactly.
  */
 export function pairsAllowed(discovery: any, direction: string, pairs: any): boolean;
+
+/**
+ * The catalog JSON from the answer to `catalogRequest`.
+ */
+export function parseCatalog(status: number, body: string): string;
 
 /**
  * Decode a discovery body (`GET /api/v1/transfer/capabilities`). Returns
@@ -2221,6 +2679,52 @@ export function previewableBatchFor(names: string[], platform: string): Uint8Arr
 export function rateLimitWaitMs(streak: number, retry_after_seconds: any, jitter_permille: number): number;
 
 /**
+ * After the answer to `recordsWipeRequest`, over all rows. `sendAgain`: everything of this device goes up again with
+ * the next run; otherwise as `recordsStartOver`. `resync_required`: another device was first and nothing was removed;
+ * start a run.
+ */
+export function recordsAfterWipe(account_id: string, product: string, master_key: Uint8Array, state: Uint8Array | null | undefined, rows: RecordRow[], status: number, body: string, send_again: boolean): RecordsCommit;
+
+/**
+ * The person's answer to `emptiedElsewhere`, over all rows. `sendAgain` false: remove here what was removed there (own
+ * unsent changes stay).
+ */
+export function recordsAnswerEmptied(state: Uint8Array | null | undefined, rows: RecordRow[], send_again: boolean): RecordsCommit;
+
+/**
+ * Whether `records.changed` with this revision tells this device something new. A revision that is no whole number a
+ * JS number can hold exactly throws `bad_input`.
+ */
+export function recordsBehind(state: Uint8Array | null | undefined, revision: number): boolean;
+
+/**
+ * The longest body a record can have.
+ */
+export function recordsMaxBodyBytes(): number;
+
+/**
+ * The id of a new record. Never use the id of a deleted record again.
+ */
+export function recordsNewId(): string;
+
+/**
+ * The account does not have this row as it is now.
+ */
+export function recordsRowWaiting(row: RecordRow): boolean;
+
+/**
+ * Forget the account and keep every body.
+ */
+export function recordsStartOver(rows: RecordRow[]): RecordsCommit;
+
+/**
+ * Remove everything of this product from the account, as the last complete run saw it. The token comes from the step-up.
+ * Store the state first, then send the request. `bad_state`: no complete run yet. `sendAgain` is the same here and in
+ * `recordsAfterWipe`.
+ */
+export function recordsWipeRequest(product: string, state: Uint8Array | null | undefined, send_again: boolean, confirm_token: string): RecordsWipe;
+
+/**
  * Recover the derived key from the 12 words of a master key.
  * Returns the 32-byte master key as `Uint8Array`.
  */
@@ -2244,7 +2748,7 @@ export function redactUrl(url: string): string;
  * authenticate content chunk 0 (`firstChunkFrame`) and is refused without one.
  *
  * Returns `{ key: Uint8Array, contentKey: Uint8Array | null, origin: string,
- * name: {name?, mimeType?, plaintext?, chunkFormat}, writeTarget:
+ * name: {name?, mimeType?, plaintext?, chunkFormat, takenMs?}, writeTarget:
  * WasmWriteTarget | null }`. `origin` is "derived", "derived_binary",
  * "derived_upper_repair", "owner_wrap" or "folder_wrap". `contentKey` is set
  * only for an SF-0002 split row (name and content under different
@@ -2261,8 +2765,9 @@ export function resolveOwnedKey(master_key: Uint8Array, item_id: string, kind: n
  * chunkFormat, seal, renameTarget}`. `content` is a decrypt-only
  * `WasmRequestContentReader` for the row's content key; no raw key reaches JS,
  * so a request-row result offers no sealing path. The seal is `"bound"` or
- * `"unbound"` (§15), and `renameTarget` is `{origin, pin}` or null when the
- * name is upper-repair (read-only). Renames go through `sealRequestRename`.
+ * `"unbound"` (§15), and `renameTarget` is `{origin, pin, versionId,
+ * versionCounter, takenMs?}` or null when the name is upper-repair (read-only).
+ * Renames go through `sealRequestRename`.
  *
  * `request_wrap_context` is the context the owner wrapped the request private
  * key under: empty for every request created so far (the server mints the
@@ -2365,6 +2870,19 @@ export function sealDeviceLink(master_key: Uint8Array, scanned_qr: string, relay
 export function sealFolderActorName(folder_key: Uint8Array, shared_folder_id: string, name: string): string;
 
 /**
+ * Seal the list of days of this account, to keep it in the browser. At most 16 MB.
+ */
+export function sealPhotoDays(masterKey: Uint8Array, accountId: string, plaintext: Uint8Array): Uint8Array;
+
+/**
+ * Seal a file's BlurHash into the text for `preview_sealed`: always 124
+ * base64url characters. `fileKey` is the 32-byte key the thumbnail is sealed
+ * with, `fileId` the server's id (lowercase). Throws when `blurhash` is not a
+ * BlurHash of at most 64 characters: upload the thumbnail without a preview.
+ */
+export function sealPhotoPreview(file_key: Uint8Array, file_id: string, blurhash: string): string;
+
+/**
  * Seal a request-row rename under the section 15 string-convention key derived
  * from `item_id`, keeping the row's recorded `pin` (`chunkFormat` from
  * `resolveRequestRow`). This is the only sealing path a request-row result
@@ -2379,13 +2897,15 @@ export function sealFolderActorName(folder_key: Uint8Array, shared_folder_id: st
  * - a pin of 0 on a v2 row drops the recorded 2, turns frame-0 detection back
  *   on, and lets a server serve the uploader's old no-AAD name blob under `C`
  *   as a one-frame v1 file.
+ *
+ * `taken_ms` is `renameTarget.takenMs`; without it the new name has no day.
  */
-export function sealRequestRename(master_key: Uint8Array, item_id: string, pin: number, filename: string, mime_type?: string | null): string;
+export function sealRequestRename(master_key: Uint8Array, item_id: string, pin: number, filename: string, mime_type?: string | null, taken_ms?: number | null): string;
 
 /**
- * Protected request-row rename preserving the resolver's version fields.
+ * Protected request-row rename preserving the resolver's version fields and day.
  */
-export function sealRequestRenameWithVersion(master_key: Uint8Array, item_id: string, pin: number, version_id: Uint8Array, version_counter: number, filename: string, mime_type?: string | null): string;
+export function sealRequestRenameWithVersion(master_key: Uint8Array, item_id: string, pin: number, version_id: Uint8Array, version_counter: number, filename: string, mime_type?: string | null, taken_ms?: number | null): string;
 
 /**
  * Seal a content key to a request's public key (anonymous uploader path).
@@ -2483,6 +3003,17 @@ export function storagePutTotalMs(len: number): number;
  * Format a byte count as a human-readable SI string (e.g. "5.0 TB").
  */
 export function storage_format_si(bytes: bigint): string;
+
+/**
+ * The day in the first 262,144 bytes of a file, else in its name; `undefined` when neither has one. `nowMs` is
+ * `Date.now()`: a day after tomorrow is no day.
+ */
+export function takenDayFromHead(head: Uint8Array, name: string, nowMs: number): TakenDayFound | undefined;
+
+/**
+ * The day in the `moov` box of a video, given from the box's own header on; `undefined` when it has none.
+ */
+export function takenDayFromMoov(moov: Uint8Array, nowMs: number): TakenDayFound | undefined;
 
 /**
  * Where `bytes` falls against one variant's budgets: `"target"` (at or below
@@ -2658,13 +3189,17 @@ export interface InitOutput {
     readonly __wbg_authsignin_free: (a: number, b: number) => void;
     readonly __wbg_authstepup_free: (a: number, b: number) => void;
     readonly __wbg_clientmetakey_free: (a: number, b: number) => void;
+    readonly __wbg_keyentryflow_free: (a: number, b: number) => void;
     readonly __wbg_phraserecovery_free: (a: number, b: number) => void;
+    readonly __wbg_recordsrun_free: (a: number, b: number) => void;
     readonly __wbg_sharecreatelink_free: (a: number, b: number) => void;
     readonly __wbg_sharecreaterequest_free: (a: number, b: number) => void;
     readonly __wbg_sharefolderinvite_free: (a: number, b: number) => void;
     readonly __wbg_sharememberinvite_free: (a: number, b: number) => void;
     readonly __wbg_signupflow_free: (a: number, b: number) => void;
+    readonly __wbg_wasmaccountkey_free: (a: number, b: number) => void;
     readonly __wbg_wasmaccountkeymaterial_free: (a: number, b: number) => void;
+    readonly __wbg_wasmapproval_free: (a: number, b: number) => void;
     readonly __wbg_wasmarchiveextraction_free: (a: number, b: number) => void;
     readonly __wbg_wasmarchivesession_free: (a: number, b: number) => void;
     readonly __wbg_wasmbreachcheck_free: (a: number, b: number) => void;
@@ -2676,9 +3211,12 @@ export interface InitOutput {
     readonly __wbg_wasmextractionplan_free: (a: number, b: number) => void;
     readonly __wbg_wasmnewdevicelink_free: (a: number, b: number) => void;
     readonly __wbg_wasmnewitemid_free: (a: number, b: number) => void;
+    readonly __wbg_wasmproductkeys_free: (a: number, b: number) => void;
     readonly __wbg_wasmrequestcontentreader_free: (a: number, b: number) => void;
+    readonly __wbg_wasmscannedlink_free: (a: number, b: number) => void;
     readonly __wbg_wasmsearchindex_free: (a: number, b: number) => void;
     readonly __wbg_wasmsignedurl_free: (a: number, b: number) => void;
+    readonly __wbg_wasmsignin_free: (a: number, b: number) => void;
     readonly __wbg_wasmsignupceremony_free: (a: number, b: number) => void;
     readonly __wbg_wasmstoragebody_free: (a: number, b: number) => void;
     readonly __wbg_wasmtypedapproval_free: (a: number, b: number) => void;
@@ -2687,7 +3225,7 @@ export interface InitOutput {
     readonly accountflow_abandon: (a: number) => void;
     readonly accountflow_changeEmail: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly accountflow_changePassword: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
-    readonly accountflow_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly accountflow_deleteAccount: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly accountflow_deleteCancel: (a: number, b: number, c: number, d: number) => void;
     readonly accountflow_deleteConfirm: (a: number, b: number, c: number, d: number) => void;
     readonly accountflow_new: () => number;
@@ -2702,6 +3240,7 @@ export interface InitOutput {
     readonly accountflow_totpSetup: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly accountflow_verifyEmail: (a: number, b: number, c: number, d: number) => void;
     readonly accountflow_verifyPassword: (a: number, b: number, c: number, d: number) => void;
+    readonly addNameDay: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly answerSessionKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly apiDescriptor: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly archiveCountLabel: (a: number, b: bigint) => void;
@@ -2748,6 +3287,7 @@ export interface InitOutput {
     readonly backupStopV2: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly backupStopWords: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly buildShareLink: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly catalogRequest: (a: number) => void;
     readonly checkPathComponent: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly checkStorageBody: (a: number, b: number, c: number) => void;
     readonly checkStorageGet: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -2772,7 +3312,10 @@ export interface InitOutput {
     readonly decrypt_names: (a: number, b: number, c: number, d: number) => void;
     readonly decrypt_note: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly decrypt_thumbnail: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly defaultCatalog: (a: number) => void;
     readonly deriveFolderLinkPassphraseStretch: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly deriveProductKey: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly deriveRecordsKey: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly deriveSharedFolderIndexKey: (a: number, b: number, c: number, d: number) => void;
     readonly derive_file_key: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly derive_master_key: (a: number, b: number, c: number, d: number, e: number) => void;
@@ -2814,11 +3357,19 @@ export interface InitOutput {
     readonly isForeignItemId: (a: number, b: number, c: number) => void;
     readonly is_previewable: (a: number, b: number) => number;
     readonly is_previewable_by_extension: (a: number, b: number) => number;
+    readonly keyentryflow_abandon: (a: number) => void;
+    readonly keyentryflow_new: () => number;
+    readonly keyentryflow_resume: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_reveal: (a: number, b: number, c: number, d: number) => void;
+    readonly keyentryflow_status: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly keyentryflow_storeDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly keyentryflow_storeWords: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
     readonly maxInFlightBytes: (a: number, b: number, c: number) => void;
     readonly mintGuestItemId: (a: number) => void;
     readonly newForeignItemId: (a: number, b: number, c: number) => void;
     readonly newOwnerItemId: (a: number, b: number, c: number) => void;
     readonly normalizeEmail: (a: number, b: number, c: number) => void;
+    readonly offersMerge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly opaque_login_finish: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly opaque_login_start: (a: number, b: number, c: number) => void;
     readonly opaque_registration_finish: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
@@ -2826,11 +3377,14 @@ export interface InitOutput {
     readonly openFolderActorName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly openLegacyChildKey: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly openLegacyInviteOwnerCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly openPhotoDays: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly openPhotoPreview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly open_request_upload: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly ownerFileKeyForContent: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly ownerFileKeyForName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly pacedUntilMs: (a: number, b: number, c: number, d: number) => void;
     readonly pairsAllowed: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly parseCatalog: (a: number, b: number, c: number, d: number) => void;
     readonly parseDirectDiscovery: (a: number, b: number, c: number) => void;
     readonly parseRetryAfter: (a: number, b: number) => number;
     readonly parseShareLink: (a: number, b: number, c: number) => void;
@@ -2847,8 +3401,10 @@ export interface InitOutput {
     readonly phraserecovery_onFinalizeResponse: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly phraserecovery_onRegisterResponse: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly phraserecovery_onStartResponse: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly phraserecovery_onVerifyResponse: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly phraserecovery_setPassword: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly phraserecovery_start: (a: number, b: number) => void;
+    readonly phraserecovery_verifyRequest: (a: number, b: number, c: number, d: number) => void;
     readonly pinnedRetryDecision: (a: number, b: number, c: number, d: number) => void;
     readonly plan_base_storage_bytes: (a: number, b: number) => bigint;
     readonly plan_can_add_storage: (a: number, b: number) => number;
@@ -2858,6 +3414,20 @@ export interface InitOutput {
     readonly plan_monthly_cost_cents: (a: number, b: number, c: bigint, d: bigint) => bigint;
     readonly previewableBatchFor: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly rateLimitWaitMs: (a: number, b: number, c: number, d: number) => void;
+    readonly recordsAfterWipe: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number) => void;
+    readonly recordsAnswerEmptied: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly recordsBehind: (a: number, b: number, c: number, d: number) => void;
+    readonly recordsMaxBodyBytes: () => number;
+    readonly recordsNewId: (a: number) => void;
+    readonly recordsRowWaiting: (a: number, b: number) => void;
+    readonly recordsStartOver: (a: number, b: number) => void;
+    readonly recordsWipeRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly recordsrun_answer: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly recordsrun_commit: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly recordsrun_failed: (a: number, b: number) => void;
+    readonly recordsrun_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => void;
+    readonly recordsrun_next: (a: number, b: number) => void;
+    readonly recordsrun_stored: (a: number, b: number) => void;
     readonly recover_from_phrase: (a: number, b: number, c: number) => void;
     readonly recoveryUnknownWordPositions: (a: number, b: number, c: number) => void;
     readonly redactUrl: (a: number, b: number, c: number) => void;
@@ -2874,8 +3444,10 @@ export interface InitOutput {
     readonly scrubText: (a: number, b: number, c: number) => void;
     readonly sealDeviceLink: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => void;
     readonly sealFolderActorName: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
-    readonly sealRequestRename: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
-    readonly sealRequestRenameWithVersion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
+    readonly sealPhotoDays: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly sealPhotoPreview: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly sealRequestRename: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number) => void;
+    readonly sealRequestRenameWithVersion: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number, n: number, o: number) => void;
     readonly seal_to_request: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly searchIndexSyncPlan: (a: number, b: number, c: number, d: number) => void;
     readonly shareApproveFileInviteRequest: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
@@ -2925,6 +3497,8 @@ export interface InitOutput {
     readonly storageGetTotalMs: (a: number, b: number) => void;
     readonly storagePutTotalMs: (a: number, b: number) => void;
     readonly storage_format_si: (a: number, b: bigint) => void;
+    readonly takenDayFromHead: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly takenDayFromMoov: (a: number, b: number, c: number, d: number) => void;
     readonly thumbnailBudget: (a: number, b: number, c: number, d: number) => void;
     readonly thumbnailFormat: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly thumbnailPolicy: (a: number, b: number, c: number) => void;
@@ -2942,8 +3516,31 @@ export interface InitOutput {
     readonly unwrapLinkOwnerToken: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly unwrapOwnerFileKey: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly unwrap_request_private: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly wasmaccountkey_answerApprovalKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly wasmaccountkey_answerSessionKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly wasmaccountkey_fromPasskey: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmaccountkey_fromPasswordCopy: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly wasmaccountkey_fromPhrase: (a: number, b: number, c: number) => void;
+    readonly wasmaccountkey_msLeft: (a: number) => number;
+    readonly wasmaccountkey_productKeys: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly wasmaccountkey_recoveryCheck: (a: number, b: number) => void;
+    readonly wasmaccountkey_sharingPublicKey: (a: number, b: number) => void;
+    readonly wasmaccountkey_toPasskeyCopy: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmaccountkey_toPasswordCopy: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmaccountkeymaterial_answerApprovalKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
     readonly wasmaccountkeymaterial_answerRecoveryKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly wasmaccountkeymaterial_answerSessionKeyProof: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => void;
+    readonly wasmapproval_approve: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmapproval_approveWithoutKey: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmapproval_cancel: (a: number) => void;
+    readonly wasmapproval_deny: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmapproval_facts: (a: number, b: number) => void;
+    readonly wasmapproval_fromAuthorizeUrl: (a: number, b: number, c: number) => void;
+    readonly wasmapproval_fromScan: (a: number, b: number, c: number) => void;
+    readonly wasmapproval_fromTyped: (a: number, b: number, c: number) => void;
+    readonly wasmapproval_onResponse: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmapproval_poll: (a: number, b: number) => void;
+    readonly wasmapproval_start: (a: number, b: number) => void;
     readonly wasmarchiveextraction_cancel: (a: number) => void;
     readonly wasmarchiveextraction_folderCreated: (a: number, b: number, c: number, d: number) => void;
     readonly wasmarchiveextraction_folderNameTaken: (a: number, b: number) => void;
@@ -3022,14 +3619,25 @@ export interface InitOutput {
     readonly wasmnewdevicelink_answerTypedCode: (a: number, b: number, c: number, d: number) => void;
     readonly wasmnewdevicelink_new: (a: number, b: number, c: number, d: number, e: number) => void;
     readonly wasmnewdevicelink_open: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
+    readonly wasmnewdevicelink_openScanned: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => void;
     readonly wasmnewdevicelink_publicFields: (a: number, b: number) => void;
+    readonly wasmnewdevicelink_qrPayloadV3: (a: number, b: number) => void;
     readonly wasmnewdevicelink_typedCode: (a: number, b: number) => void;
     readonly wasmnewitemid_idText: (a: number, b: number) => void;
     readonly wasmnewitemid_tag: (a: number, b: number) => void;
+    readonly wasmproductkeys_driveKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_open: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly wasmproductkeys_productKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_recordsKey: (a: number, b: number) => void;
+    readonly wasmproductkeys_seal: (a: number, b: number, c: number, d: number) => void;
     readonly wasmrequestcontentreader_chunkFormat: (a: number) => number;
     readonly wasmrequestcontentreader_decryptor: (a: number) => number;
     readonly wasmrequestcontentreader_fileId: (a: number, b: number) => void;
     readonly wasmrequestcontentreader_openFrame: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
+    readonly wasmscannedlink_deviceName: (a: number, b: number) => void;
+    readonly wasmscannedlink_handoffId: (a: number, b: number) => void;
+    readonly wasmscannedlink_new: (a: number, b: number, c: number) => void;
+    readonly wasmscannedlink_seal: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmsearchindex_build: (a: number, b: number, c: number) => void;
     readonly wasmsearchindex_encryptBuckets: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsearchindex_encryptBucketsWithFolderKey: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
@@ -3045,6 +3653,15 @@ export interface InitOutput {
     readonly wasmsearchindex_upsert: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmsignedurl_raw: (a: number, b: number) => void;
     readonly wasmsignedurl_redacted: (a: number, b: number) => void;
+    readonly wasmsignin_finishRedirect: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsignin_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number, l: number, m: number) => void;
+    readonly wasmsignin_onStarted: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmsignin_onToken: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly wasmsignin_poll: (a: number, b: number) => void;
+    readonly wasmsignin_resume: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly wasmsignin_start: (a: number, b: number) => void;
+    readonly wasmsignin_suspend: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsignin_takeAccountKey: (a: number, b: number) => void;
     readonly wasmsignupceremony_abandon: (a: number) => void;
     readonly wasmsignupceremony_accountCreated: (a: number, b: number) => void;
     readonly wasmsignupceremony_acknowledgePhrase: (a: number, b: number) => void;
@@ -3058,6 +3675,7 @@ export interface InitOutput {
     readonly wasmsignupceremony_emailTicketInvalidated: (a: number) => void;
     readonly wasmsignupceremony_emailVerified: (a: number) => void;
     readonly wasmsignupceremony_finishRegistration: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmsignupceremony_keyEntryDraft: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => void;
     readonly wasmsignupceremony_new: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly wasmsignupceremony_pendingSteps: (a: number, b: number) => void;
     readonly wasmsignupceremony_phrase: (a: number, b: number) => void;
@@ -3074,6 +3692,7 @@ export interface InitOutput {
     readonly wasmtypedapproval_message: (a: number, b: number) => void;
     readonly wasmtypedapproval_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
     readonly wasmtypedapproval_seal: (a: number, b: number, c: number, d: number) => void;
+    readonly wasmtypedapproval_sealWithAccountKey: (a: number, b: number, c: number) => void;
     readonly wasmtypedreceiver_message: (a: number, b: number) => void;
     readonly wasmtypedreceiver_open: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
     readonly wasmwritetarget_itemId: (a: number, b: number) => void;

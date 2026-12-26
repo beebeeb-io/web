@@ -4,6 +4,7 @@ import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { getInviteActivity, type InviteActivity } from '../lib/api'
 import { formatDateTime } from '../lib/dates'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface ShareActivityProps {
   open: boolean
@@ -28,14 +29,16 @@ export function ShareActivity({ open, inviteId, onClose }: ShareActivityProps) {
   useEffect(() => {
     if (!open || !inviteId) return
 
+    let cancelled = false
     setLoading(true)
     setError(null)
     setActivity(null)
 
     getInviteActivity(inviteId)
-      .then((data) => setActivity(data))
-      .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load activity'))
-      .finally(() => setLoading(false))
+      .then((data) => { if (!cancelled) setActivity(data) })
+      .catch((err) => { if (!cancelled) setError(userFriendlyError(err)) })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
   }, [open, inviteId])
 
   if (!open) return null

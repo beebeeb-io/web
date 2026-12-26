@@ -57,9 +57,14 @@ function fileOf(row: Row, nameEncrypted = row.nameEncrypted): DriveFile {
   return { id: row.itemId, name_encrypted: nameEncrypted, is_folder: false } as unknown as DriveFile
 }
 
-function harness() {
+/** `onServer` is the row as the server has it now; without it the server gives no answer. */
+function harness(onServer?: DriveFile) {
   const patches: Array<{ id: string; body: { name_encrypted?: string } }> = []
   const deps: RenameDeps = {
+    getFile: async () => {
+      if (!onServer) throw new Error('no answer')
+      return onServer
+    },
     resolveWriteTarget: (a) => ops.resolveWriteTarget(a),
     sealRenameName: (id, cur, name, mime) => ops.sealRenameName(id, cur, name, mime),
     sealRenameNameWithKey: (k, cur, name, mime) => ops.sealRenameNameWithKey(k, cur, name, mime),
@@ -73,9 +78,9 @@ function harness() {
   return { deps, patches }
 }
 
-async function rename(row: Row, file: DriveFile, newName: string, deps: RenameDeps) {
+async function rename(row: Row, file: DriveFile | undefined, newName: string, deps: RenameDeps) {
   await renameOwnerRow({
-    fileId: file.id,
+    fileId: row.itemId,
     file,
     viewerId: null,
     getFileKey: async () => row.fileKey,
@@ -99,6 +104,23 @@ describe('renameOwnerRow carries the version commitment', () => {
     expect(meta.pin).toBe(2)
     expect(meta.versionId).toBe(row.versionId)
     expect(meta.versionCounter).toBe(1)
+  })
+
+  test('the new name is sealed from the record the server has now, not from an older one on the page', async () => {
+    const row = protectedRow()
+    const older = fileOf(row, wasm.encrypt_name_for(row.fileKey, 'cli.bin', MIME, 0))
+    const { deps, patches } = harness(fileOf(row))
+    await rename(row, older, 'renamed.bin', deps)
+    const meta = content.readNameMetadata(row.fileKey, patches[0].body.name_encrypted as string)
+    expect(meta.name).toBe('renamed.bin')
+    expect(meta.versionId).toBe(row.versionId)
+  })
+
+  test('a row the page does not list needs an answer from the server', async () => {
+    const row = protectedRow()
+    const { deps, patches } = harness()
+    await expect(rename(row, undefined, 'x.bin', deps)).rejects.toThrow('no answer')
+    expect(patches).toHaveLength(0)
   })
 
   test('a legacy name stays a plain seal', async () => {

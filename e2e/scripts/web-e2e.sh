@@ -138,6 +138,7 @@ export BB_TEST_PILOT_KEY="${BB_TEST_PILOT_KEY:-$BB_PILOT_SIGNUP_KEY}"
 
 # BB_KEY_COPY_DATES: from which dates the server stores copies of the master key (new accounts, every account).
 # Both past here, so the passkey specs can make one; set it empty for a server that stores none.
+# BB_VERSION_METADATA: on, as in production; set it empty for a run without.
 
 # Task 1037 — no free signups. Forwarded to the isolated API (all default
 # empty = the debug defaults: plan gate OFF, Mollie not configured):
@@ -378,6 +379,7 @@ SQL
     BEEBEEB_PWNED_CORPUS_PATH="$PWNED_CORPUS_DB" \
     BB_RATE_LIMIT_DISABLED=1 \
     BB_KEY_COPY_DATES="${BB_KEY_COPY_DATES-2020-01-01,2020-01-01}" \
+    BB_VERSION_METADATA="${BB_VERSION_METADATA-1}" \
     APP_URL="http://localhost:$VITE_PORT" API_URL="http://localhost:$API_PORT" \
     WEBAUTHN_RP_ID=localhost WEBAUTHN_RP_ORIGIN="http://localhost:$VITE_PORT" \
     BB_REQUIRE_PILOT_KEY="$BB_REQUIRE_PILOT_KEY" \

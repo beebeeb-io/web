@@ -47,6 +47,9 @@ const banners: DriveBannersProps = {
   pendingSharesDismissed: true,
   onDismissPendingShares: () => {},
   onViewPendingShares: () => {},
+  closedForOthersCount: 0,
+  onShareClosed: () => {},
+  onDismissClosed: () => {},
   folderSuggestion: null,
   suggestionCreating: false,
   isRoot: true,
@@ -73,6 +76,15 @@ describe('DriveTopBar', () => {
 describe('DriveBanners', () => {
   test('draws nothing when there is nothing to say', () => {
     expect(html(<DriveBanners {...banners} />)).toBe('')
+  })
+
+  test('items the others cannot open yet draw one bar with Share and Not now', () => {
+    const one = html(<DriveBanners {...banners} closedForOthersCount={1} />)
+    expect(one).toContain('1 item in this folder can&#x27;t be opened by the others yet.')
+    expect(one).toContain('Share')
+    expect(one).toContain('aria-label="Not now"')
+    const more = html(<DriveBanners {...banners} closedForOthersCount={3} />)
+    expect(more).toContain('3 items in this folder can&#x27;t be opened by the others yet.')
   })
 
   test('a load error draws the retry banner', () => {

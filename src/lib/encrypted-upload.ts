@@ -1,10 +1,10 @@
 // Encrypts and uploads one file, reporting honest progress and shared-folder context.
 import { WorkQueue } from './work-queue'
-import { expectedUserHeaders } from '@beebeeb/shared'
+import { expectedUserHeaders, getAuthStamp } from '@beebeeb/shared'
 // ─── Encrypted chunked upload ──────────────────────
-// Encrypts and uploads one chunk at a time. That keeps browser memory bounded
-// to one plaintext chunk plus one encrypted chunk, even when the server returns
-// a larger storage-v2 chunk plan.
+// Encrypts one chunk at a time, in order, and has a few sealed ones on their way
+// at once (`putsAtOnce`). That keeps browser memory bounded to those plus one
+// plaintext chunk, even when the server returns a larger storage-v2 chunk plan.
 //
 // Supports resumable uploads: v1 uploads reconcile uploaded chunks through
 // server status, while v2 uploads reuse the stored upload session and rely on
@@ -32,13 +32,17 @@ import {
   readVersionCommitment,
   sealVersionName,
   sealNewItemVersionName,
+  addNameDay,
   wrapFolderChild,
   wrapOwnerFileKey,
   createTargetEncryptor,
   type ContentPin,
 } from './crypto'
 import type { StreamingEncryptor } from './crypto-stream-encrypt'
-import { abandonUpload, ApiError, initUpload, uploadChunk, completeUpload, getUploadStatus } from './api'
+import { abandonUpload, ApiError, getFile, initUpload, uploadChunk, completeUpload, getUploadStatus, uploadSessionIsOpen } from './api'
+import { markCustodySeen } from './custody-memory'
+import { isUpgradeRequired } from './folder-upgrade'
+import { newUploadSessionId } from './upload-init-body'
 import { isServerChangedItemIdError } from './item-id-echo'
 import { lookupOwnRow } from './stored-row'
 import { withNetworkRetry } from './net-retry'
@@ -52,6 +56,7 @@ import {
   recordedCountry,
   planResume,
   PausedVersionRefusedError,
+  FileChangedElsewhereError,
   initOverOwnSession,
   type ResumePlan,
   type UploadState,
@@ -62,6 +67,7 @@ import { runWithSessionReinit, isUploadSessionGone, UploadRestartFailedError } f
 import { ownedItem } from './owned-item'
 import { holdUpload } from './running-uploads'
 import type { ReplacedVersion } from './sent-upload'
+import { takenDayOf } from './taken-day'
 
 /**
  * Legacy fallback — only used when WASM plan_chunks is unavailable.
@@ -99,7 +105,7 @@ export interface UploadProgress {
  */
 export interface SharedFolderUploadContext {
   folderKey: Uint8Array
-  /** L7b: the shared folder's wrap format, from its custody record. */
+  /** L7b: the shared folder's wrap format, from its custody record. Goes to `l7` when the folder is converted meanwhile. */
   format: import('./folder-share-crypto').FolderWrapFormat
   sharedFolderId: string
   inviteId: string
@@ -133,8 +139,16 @@ interface EncryptedUploadOptions {
   baseVersionNumber?: number
   /** With `replaceOf`: the version the person agreed to replace. Kept with a paused upload, so a resume can compare. */
   replaces?: ReplacedVersion
-  /** Called for every session this upload opens, before its first chunk. */
-  onSession?: (session: { sessionId: string; versionId: string }) => void
+  /**
+   * Called twice for every session this upload opens: with the id it proposes, before the init, and
+   * with the server's ids once it answered, before the first chunk.
+   */
+  onSession?: (session: { sessionId: string; versionId?: string }) => void
+  /**
+   * The person sees a card of this upload that can be cancelled, so it goes on
+   * by itself after a dropped line instead of failing after a few seconds.
+   */
+  patient?: boolean
 }
 
 /**
@@ -153,7 +167,19 @@ class SessionRestartRequired extends Error {
 export const UNVERIFIED_REPLACE_COPY =
   "We couldn't verify this file's encrypted details, so it was not replaced."
 
-const uploadAdmission = new WorkQueue(2)
+/** This many files go up at the same time. */
+export const UPLOADS_AT_ONCE = 4
+const uploadAdmission = new WorkQueue(UPLOADS_AT_ONCE)
+
+/** Of those at most two large ones, so small files never wait for hours behind them. */
+const LARGE_FILE_BYTES = 32 * 1024 * 1024
+const largeAdmission = new WorkQueue(2)
+
+/** Making the previews opens whole photos in memory: never more than two at a time. */
+const previewWork = new WorkQueue(2)
+
+/** How many sealed pieces of one file are on their way at the same time: four of 4 MiB, two of 32 MiB. */
+const putsAtOnce = (chunkBytes: number) => Math.max(2, Math.min(4, Math.floor((48 * 1024 * 1024) / chunkBytes)))
 
 /**
  * A fresh id for an upload that may not reuse the id it found: minted in core
@@ -167,18 +193,38 @@ const mintFileId = async (masterKey: Uint8Array, sharedFolder: SharedFolderUploa
 /** Core's answer for an item id; an id it does not know as one (an old record) is not foreign. */
 const isForeignId = (id: string): Promise<boolean> => ownedItem.isForeign(id).catch(() => false)
 
+/** File id -> sessions of failed uploads of this tab that the server could not be asked about. The next start of that file asks again. */
+const leftOpen = new Map<string, Set<string>>()
+
+function rememberLeftOpen(fileId: string, sessionId: string): void {
+  leftOpen.set(fileId, (leftOpen.get(fileId) ?? new Set<string>()).add(sessionId))
+}
+
+/** True when one of these sessions is still open. No answer is no proof; that one is asked again at the next start. */
+async function anyStillOpen(fileId: string, sessionIds: string[]): Promise<boolean> {
+  for (const id of sessionIds) {
+    try {
+      if (await uploadSessionIsOpen(id)) return true
+    } catch {
+      rememberLeftOpen(fileId, id)
+    }
+  }
+  return false
+}
+
 /** All upload entry points share admission, including retries and folder uploads. */
 export function encryptedUpload(...args: Parameters<typeof uploadFile>): ReturnType<typeof uploadFile> {
   const owner = expectedUserHeaders()['X-Beebeeb-Expected-User']
   const release = holdUpload(args[1])
-  return uploadAdmission.run(() => {
+  const admitted = () => uploadAdmission.run(() => {
     // Folder uploads may have no signal. Never let queued keys/file bytes adopt
     // another account's session, or start after the resident vault key is cleared.
     if (expectedUserHeaders()['X-Beebeeb-Expected-User'] !== owner) {
       throw new DOMException('Upload account changed while queued', 'AbortError')
     }
     return uploadFile(...args)
-  }, args[8]).finally(release)
+  }, args[8])
+  return (args[0].size > LARGE_FILE_BYTES ? largeAdmission.run(admitted, args[8]) : admitted()).finally(release)
 }
 
 /** The keys an upload derived, plus what to free when it ends (the held write target, a sealed encryptor). */
@@ -217,6 +263,9 @@ async function uploadFileWith(
 ): Promise<DriveFile> {
   // Whose upload this is: the record that lets it be picked up again is only for them.
   const userId = expectedUserHeaders()['X-Beebeeb-Expected-User']
+  // Null at sign-up: the welcome file goes up before the account is set.
+  const account = getAuthStamp().userId
+  const patient = options.patient === true
   // SF-0002: a repaired read-only row is never replaced or given a new
   // version. A NEW upload (fresh id) is unaffected: only a marked id throws.
   assertOwnerRepairWritable(fileId)
@@ -233,6 +282,8 @@ async function uploadFileWith(
 
   const mimeType = file.type || null
   const metadataPlain = JSON.stringify({ name: file.name, mime_type: mimeType })
+  // The day a photo or video was taken goes along in its sealed name.
+  const takenMs = await takenDayOf(file)
   // Detect media at upload time — MIME types are encrypted so the server cannot
   // infer this itself. is_media is stored unencrypted so the /files/media endpoint
   // can return all media files without decrypting anything.
@@ -357,6 +408,8 @@ async function uploadFileWith(
   let serverFileId = fileId
   let skipChunks = new Set<number>()
   let uploadSessionId: string | null = null
+  /** The session this call opened itself. One from a stored record can be running in another tab. */
+  let ownSession: string | null = null
   let objectVersionId: string | null = null
   let chunkBytes = fallbackPlan.chunk_size_bytes
   let totalChunks = fallbackChunkCount
@@ -376,7 +429,7 @@ async function uploadFileWith(
     // encrypts {"name":"filename","mime_type":"image/jpeg"}. Both formats are
     // handled by decryptFileMetadata() on the read side.
     const encName = await encryptFilename(key, metadataPlain)
-    return await serializeEncryptedBlob(encName.nonce, encName.ciphertext)
+    return addNameDay(key, await serializeEncryptedBlob(encName.nonce, encName.ciphertext), takenMs)
   }
 
   /**
@@ -403,7 +456,7 @@ async function uploadFileWith(
       folderWrap: wrap,
     })
     try {
-      return await sealVersionName(opened.itemId, plainName, file.name, mime, versionId, versionCounter)
+      return await sealVersionName(opened.itemId, plainName, file.name, mime, versionId, versionCounter, takenMs)
     } finally {
       await releaseWriteTarget(opened.handle)
     }
@@ -447,14 +500,15 @@ async function uploadFileWith(
         if (target && replaceName !== null) {
           const current = await readVersionCommitment(target.itemId, replaceName)
           const c = await enc.versionCommitment(current ? current.versionCounter : null)
-          name = await sealVersionName(target.itemId, replaceName, file.name, mime, c.versionId, c.versionCounter)
+          name = await sealVersionName(target.itemId, replaceName, file.name, mime, c.versionId, c.versionCounter, takenMs)
         } else if (newItemId && foreignNew && sharedFolderContext) {
           const c = await enc.versionCommitment(null)
           name = await sealForeignNewName(newItemId.idText, sharedFolderContext, mime, c.versionId, c.versionCounter)
         } else if (newItemId) {
           const c = await enc.versionCommitment(null)
           const pin = (await enc.format()) === 2 ? 2 : 0
-          name = await sealNewItemVersionName(masterKey, newItemId, file.name, mime, pin, c.versionId, c.versionCounter)
+          const sealed = await sealNewItemVersionName(masterKey, newItemId, file.name, mime, pin, c.versionId, c.versionCounter)
+          name = await addNameDay(activeFileKey, sealed, takenMs)
         }
       }
       prepared = { enc, frame0, chunkBytes: chunk, name }
@@ -465,7 +519,14 @@ async function uploadFileWith(
     }
   }
 
-  async function startUpload(requestedFileId: string = serverFileId): Promise<void> {
+  /** A cancelled upload sends nothing more and never starts again; nor does one whose account is no longer the one signed in. */
+  function throwIfCancelled(): void {
+    if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError')
+    if (account !== null && getAuthStamp().userId !== account) throw new DOMException('Upload account changed', 'AbortError')
+  }
+
+  /** `again`: the one restart after an init that found this upload's own earlier session. */
+  async function startUpload(requestedFileId: string = serverFileId, again = false): Promise<void> {
     const sealed = await prepareWrite()
     // `signal` MUST reach the actual `fetch()` call, not just `withNetworkRetry`
     // (task 1571 web PR #106, Codex P1) — otherwise a discard-during-save
@@ -481,22 +542,31 @@ async function uploadFileWith(
     // a name, a pin or a resume record can be sealed under it. A server
     // dedup/replace-by-name answer is that abort too, never a silent replace.
     const sharedWrite = await isSharedWrite()
+    // One id for this init and every network repeat of it: when the first did arrive and only its
+    // answer was lost, the repeat gets a 409 and this id tells whether the open session is ours.
+    const proposed = newUploadSessionId()
+    options.onSession?.({ sessionId: proposed })
     let init: Awaited<ReturnType<typeof initUpload>>
     try {
-      init = await withNetworkRetry(() => initUpload({
-        file_id: requestedFileId,
-        name_encrypted: sealed.name ?? nameEncrypted,
-        ...(sealed.name !== null ? { version_metadata_encrypted: sealed.name } : {}),
-        size_bytes: file.size,
-        chunk_count: fallbackChunkCount,
-        parent_id: parentId ?? null,
-        is_media: isMedia,
-        conflict_created: options.conflictCreated ?? false,
-        ...(options.replaceOf && options.baseVersionNumber !== undefined
-          ? { base_version_number: options.baseVersionNumber }
-          : {}),
-      }, signal, sharedWrite), signal)
+      init = await withNetworkRetry(() => {
+        throwIfCancelled()
+        return initUpload({
+          file_id: requestedFileId,
+          name_encrypted: sealed.name ?? nameEncrypted,
+          ...(sealed.name !== null ? { version_metadata_encrypted: sealed.name } : {}),
+          size_bytes: file.size,
+          chunk_count: fallbackChunkCount,
+          parent_id: parentId ?? null,
+          is_media: isMedia,
+          conflict_created: options.conflictCreated ?? false,
+          ...(options.replaceOf && options.baseVersionNumber !== undefined
+            ? { base_version_number: options.baseVersionNumber }
+            : {}),
+          upload_session_id: proposed,
+        }, signal, sharedWrite)
+      }, signal, { patient })
     } catch (err) {
+      if (err instanceof ApiError && err.status === 0) rememberLeftOpen(requestedFileId, proposed)
       // The session the init may have opened is abandoned under the id this
       // client REQUESTED, never the echoed one, and only for a create: its id
       // was minted for this upload, so no other upload can hold it. A replace's
@@ -505,9 +575,40 @@ async function uploadFileWith(
       if (isServerChangedItemIdError(err) && isCreate()) {
         await abandonUpload(requestedFileId).catch(() => {})
       }
+      // Somebody who may only add gets a 403 for a row that is there already: this upload's own start, whose answer was lost.
+      if (!again && sharedWrite && isCreate() && err instanceof ApiError && err.status === 403 && err.code !== 'shared_write_unsupported') {
+        throwIfCancelled()
+        // The question makes the server end this member's own session; the answer itself is not needed.
+        await uploadSessionIsOpen(proposed).catch(() => false)
+        throwIfCancelled()
+        return startUpload(requestedFileId, true)
+      }
+      if (!(err instanceof ApiError && err.status === 409 && /already in progress/i.test(err.message))) throw err
+      if (!again) {
+        throwIfCancelled()
+        // The abandon is file-wide: only when the open session is proven to be the one proposed here, or one
+        // an earlier failed upload of this tab left open.
+        const ours = await anyStillOpen(requestedFileId, [proposed, ...(leftOpen.get(requestedFileId) ?? [])])
+        throwIfCancelled()
+        if (ours) {
+          // Until the abandon is answered the session may still be open: the next start asks about it again.
+          rememberLeftOpen(requestedFileId, proposed)
+          await abandonUpload(requestedFileId)
+          leftOpen.delete(requestedFileId)
+          throwIfCancelled()
+          return startUpload(requestedFileId, true)
+        }
+        // In somebody else's folder the question itself made the server end the session when it was
+        // ours, and the abandon is the owner's alone. A file that is busy elsewhere answers 409 again.
+        if (sharedWrite) return startUpload(requestedFileId, true)
+      }
+      if (err.details?.upload_session_id === undefined && err.details?.lease_expired === undefined) {
+        throw new FileChangedElsewhereError()
+      }
       throw err
     }
     serverFileId = init.file_id
+    leftOpen.delete(requestedFileId)
     totalChunks = init.chunk_count
     // Task 2062: both protocols answer with the pool's country at init.
     country = fileStorageCountry(init)
@@ -517,6 +618,7 @@ async function uploadFileWith(
     if (init.protocol !== 'v2') return
 
     uploadSessionId = init.upload_session_id
+    ownSession = init.upload_session_id
     objectVersionId = init.object_version_id
     options.onSession?.({ sessionId: init.upload_session_id, versionId: init.object_version_id })
     chunkBytes = init.chunk_size_bytes
@@ -581,9 +683,9 @@ async function uploadFileWith(
       }
     }
   } else {
-    // Check IndexedDB for a matching fingerprint
+    // Check IndexedDB for a matching fingerprint. A browser that can't read it has nothing to go on from.
     fingerprint = await computeFingerprint(file)
-    const existing = await findByFingerprint(fingerprint, userId)
+    const existing = await findByFingerprint(fingerprint, userId).catch(() => null)
 
     if (
       existing &&
@@ -719,6 +821,7 @@ async function uploadFileWith(
     nameEncrypted = await encryptMetadata(activeFileKey)
   }
 
+  /** Best effort: a full disk or a browser without storage only means that a reload can't offer this upload again. */
   async function persistResumeState(): Promise<void> {
     const pin = pinForCurrentFile()
     await saveUploadState({
@@ -742,7 +845,7 @@ async function uploadFileWith(
       selfMinted: true,
       parentId: parentId ?? null,
       createdAt: Date.now(),
-    })
+    }).catch(() => {})
   }
 
   /**
@@ -785,6 +888,7 @@ async function uploadFileWith(
    * offer and can be retried (Codex P2, web#170).
    */
   async function restartInFreshSession(): Promise<void> {
+    throwIfCancelled()
     let staleRecordId: string | null = null
     // The user resumed a stored session of ours that a v2 writer cannot continue, and nothing seals
     // without the commitment: a replace (its record pins its own row) restarts as a version of the row
@@ -827,6 +931,7 @@ async function uploadFileWith(
   // Transfers every chunk against the CURRENT session and completes it. Run
   // again from chunk 0 (with a fresh encryptor) after a re-init.
   async function transferAndComplete(): Promise<DriveFile> {
+    throwIfCancelled()
     // The key goes first, on every attempt: a file that lands in a shared folder is one its people can open.
     if (sharedFolderContext) {
       await addSharedFolderKey(sharedFolderContext, serverFileId, false, activeFileKey, signal).catch((err: unknown) => {
@@ -937,30 +1042,57 @@ async function uploadFileWith(
         await persistResumeState()
       }
 
-      // Upload chunks sequentially so large web chunks never overlap in memory:
-      // only one plaintext slice + one ciphertext frame are alive per iteration.
-      //
       // Push EVERY chunk in order so the encryptor's nonce/index/count stay in
       // lockstep with finish()'s integrity guard — INCLUDING chunks the server
       // already has on resume: we still push them to advance the stream, we just
-      // don't re-PUT them.
-      for (let i = 0; i < totalChunks; i++) {
-        if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError')
-
-        const start = i * chunkBytes
-        const end = Math.min(start + chunkBytes, file.size)
-        const buffer = i === 0 && frame0 ? new ArrayBuffer(0) : await file.slice(start, end).arrayBuffer()
-        // pushChunk transfers the plaintext into the worker (zero-copy) and
-        // returns the full wire frame (nonce || ciphertext || tag) to PUT directly.
-        const frame = i === 0 && frame0 ? frame0 : await enc.pushChunk(new Uint8Array(buffer))
-
-        if (skipChunks.has(i)) continue // already uploaded — pushed for alignment only
-
-        await withNetworkRetry(() => uploadChunk(serverFileId, i, frame, uploadSessionId, signal, sharedWrite), signal)
-        reportProgress()
+      // don't re-PUT them. A sealed chunk may arrive in any order and more than
+      // once, so a few are on their way at the same time; the next one is only
+      // read when there is room, which bounds the memory.
+      const lanes = uploadSessionId ? putsAtOnce(chunkBytes) : 1
+      const onTheWay = new Set<Promise<void>>()
+      const failed: { err: unknown }[] = []
+      const stop = new AbortController()
+      const stopAll = () => stop.abort()
+      const fail = (err: unknown) => {
+        // The first one says what went wrong; the others end with it.
+        failed.push({ err })
+        stopAll()
       }
+      signal?.addEventListener('abort', stopAll, { once: true })
+      try {
+        for (let i = 0; i < totalChunks; i++) {
+          while (onTheWay.size >= lanes) await Promise.race(onTheWay)
+          if (failed.length > 0) break
+          throwIfCancelled()
 
-      if (signal?.aborted) throw new DOMException('Upload cancelled', 'AbortError')
+          const start = i * chunkBytes
+          const end = Math.min(start + chunkBytes, file.size)
+          const buffer = i === 0 && frame0 ? new ArrayBuffer(0) : await file.slice(start, end).arrayBuffer()
+          // pushChunk transfers the plaintext into the worker (zero-copy) and
+          // returns the full wire frame (nonce || ciphertext || tag) to PUT directly.
+          const frame = i === 0 && frame0 ? frame0 : await enc.pushChunk(new Uint8Array(buffer))
+
+          if (skipChunks.has(i)) continue // already uploaded — pushed for alignment only
+
+          const put: Promise<void> = withNetworkRetry(() => {
+            throwIfCancelled()
+            return uploadChunk(serverFileId, i, frame, uploadSessionId, stop.signal, sharedWrite)
+          }, stop.signal, { patient, busy: true })
+            .then(reportProgress)
+            .catch(fail)
+            .finally(() => { onTheWay.delete(put) })
+          onTheWay.add(put)
+        }
+      } catch (err) {
+        fail(err)
+      } finally {
+        // Nothing of this attempt is still on its way when it ends, so what follows sees a settled session.
+        await Promise.all(onTheWay)
+        signal?.removeEventListener('abort', stopAll)
+      }
+      if (failed.length > 0) throw failed[0].err
+
+      throwIfCancelled()
 
       // Integrity guard: confirms all planned chunks were emitted and the
       // ciphertext total matches before we tell the server the upload is done.
@@ -981,7 +1113,16 @@ async function uploadFileWith(
     // the Drive resume banner offers this file again and first asks the server
     // whether it arrived, as a Retry of the card does. Nothing is abandoned
     // (the upload may have committed).
-    return completeUpload(serverFileId, uploadSessionId, versionName, sharedWrite)
+    const complete = () => {
+      throwIfCancelled()
+      return completeUpload(serverFileId, uploadSessionId, versionName, sharedWrite)
+    }
+    // Without a session (the older route) a second one is not known to be harmless.
+    if (!uploadSessionId) return complete()
+    const completed = await withNetworkRetry(complete, signal, { patient, busy: true })
+    // The first one did arrive and only its answer was lost: this answer names the file and nothing else of it.
+    if (!(completed as { already_completed?: boolean }).already_completed) return completed
+    return getFile(serverFileId).catch(() => completed)
   }
 
   // ── Upload chunks + complete ──────────────────────
@@ -1005,19 +1146,33 @@ async function uploadFileWith(
   // failure abandons it (best effort, the original error still surfaces) so the retry starts clean.
   // Not for: a cancel (the caller abandons that, see 1571), an answer naming another id (the upload may
   // have committed, see the `complete` note above), or a session the server already swept.
+  // Nor for a session taken from a stored record: another tab can be running it.
   const abandonOwnSessionOnFailure = async (err: unknown): Promise<void> => {
     // No session of ours open (a restart whose init was refused leaves it null): the open one is another device's.
-    if (uploadSessionId === null) return
+    if (uploadSessionId === null || uploadSessionId !== ownSession) return
     if (signal?.aborted || (err as { name?: string } | null)?.name === 'AbortError') return
     if (isServerChangedItemIdError(err) || err instanceof UploadRestartFailedError || isUploadSessionGone(err)) return
-    await abandonUpload(serverFileId).catch(() => {})
+    // The abandon is file-wide, so it is only sent while this session is the open one: a `complete` that
+    // did arrive closed it, and the file can be taking another device's version by now.
+    const own = uploadSessionId
+    if (await anyStillOpen(serverFileId, [own])) {
+      await abandonUpload(serverFileId).then(
+        () => { leftOpen.delete(serverFileId) },
+        () => rememberLeftOpen(serverFileId, own),
+      )
+    }
   }
 
   const fileMeta = await runWithSessionReinit({
     attempt: transferObeyingResumeRule,
     hasSession: () => uploadSessionId !== null,
-    dropResumeEntry: () => removeUploadState(serverFileId),
+    // Throws before there is a promise: the caller only ignores a removal that failed.
+    dropResumeEntry: () => {
+      throwIfCancelled()
+      return removeUploadState(serverFileId)
+    },
     reinit: async () => {
+      throwIfCancelled()
       const requested = serverFileId
       uploadSessionId = null
       objectVersionId = null
@@ -1034,13 +1189,65 @@ async function uploadFileWith(
     throw err
   })
 
-  // Clean up IndexedDB state on success
-  await removeUploadState(serverFileId)
+  // Clean up IndexedDB state on success. The file is in, whatever this browser does with its record.
+  await removeUploadState(serverFileId).catch(() => {})
 
   await uploadThumbnails(serverFileId, file, activeFileKey)
 
   onProgress?.({ stage: 'Done', progress: 100 })
   return fileMeta
+}
+
+/**
+ * An item's key, sealed under the shared folder's key in the format of `ctx`: bound to (shared root, this
+ * item, its kind) for a custody folder (L7), the legacy invite format only for an invite-only folder (L7b).
+ */
+export async function sealSharedFolderKey(
+  ctx: SharedFolderUploadContext,
+  itemId: string,
+  isFolder: boolean,
+  key: Uint8Array,
+): Promise<string> {
+  const { sealFolderChild } = await import('./folder-share-crypto')
+  return sealFolderChild(ctx.format, ctx.folderKey, { rootId: ctx.sharedFolderId, itemId, isFolder }, key)
+}
+
+/** Whether the folder has a custody record now. A lookup that fails is no answer, and throws. */
+async function hasCustodyRecord(folderId: string, signal?: AbortSignal): Promise<boolean> {
+  const { noCustodyRecord } = await import('./folder-share-crypto')
+  const { getSharedFolder } = await import('./api')
+  try {
+    await withNetworkRetry(() => getSharedFolder(folderId), signal)
+    return true
+  } catch (err) {
+    if (noCustodyRecord(err)) return false
+    throw err
+  }
+}
+
+/**
+ * Runs `send`, which seals a key in the format of the context it is handed and sends it. The owner's app may
+ * convert the folder to L7 at any moment: the server then refuses the legacy format, and with a custody record
+ * there `ctx` goes to L7 and `send` runs once more, under the same folder key (a conversion keeps it). An L7
+ * context never goes back. `send` gets a copy, so another upload that converts `ctx` meanwhile can't change
+ * the format between sealing and sending.
+ */
+export async function sendInFolderFormat<T>(
+  ctx: SharedFolderUploadContext,
+  send: (ctx: SharedFolderUploadContext) => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  const current = { ...ctx }
+  try {
+    return await send(current)
+  } catch (err) {
+    if (current.format !== 'legacy_invite' || !isUpgradeRequired(err)) throw err
+    if (!(await hasCustodyRecord(ctx.sharedFolderId, signal))) throw err
+  }
+  // L7d: recorded before the key is used.
+  markCustodySeen(ctx.sharedFolderId)
+  ctx.format = 'l7'
+  return send({ ...ctx })
 }
 
 /**
@@ -1054,32 +1261,33 @@ export async function addSharedFolderKey(
   key: Uint8Array,
   signal?: AbortSignal,
 ): Promise<void> {
-  const { sealFolderChild, folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
+  const { folderKeyId, wireWrapFormat } = await import('./folder-share-crypto')
   const { addFolderKeys } = await import('./api')
-  // Bound to (shared root, this item, its kind) for a custody folder (L7); the
-  // legacy invite format only for a flag-off invite-only folder (L7b).
-  const encryptedKey = await sealFolderChild(
-    ctx.format, ctx.folderKey, { rootId: ctx.sharedFolderId, itemId, isFolder }, key,
-  )
   const keyId = await folderKeyId(ctx.folderKey)
-  await withNetworkRetry(
-    () => addFolderKeys(ctx.inviteId, [{ file_id: itemId, encrypted_file_key: encryptedKey }], keyId, wireWrapFormat(ctx.format)),
-    signal,
-  )
+  await sendInFolderFormat(ctx, async (current) => {
+    const encryptedKey = await sealSharedFolderKey(current, itemId, isFolder, key)
+    await withNetworkRetry(
+      () => addFolderKeys(ctx.inviteId, [{ file_id: itemId, encrypted_file_key: encryptedKey }], keyId, wireWrapFormat(current.format)),
+      signal,
+    )
+  }, signal)
 }
 
 /** Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort. */
 export async function uploadThumbnails(fileId: string, file: File, fileKey: Uint8Array): Promise<void> {
   try {
-    const { generateThumbnail, encryptAndUploadThumbnail, generateLargeThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
-    const thumbBlob = await generateThumbnail(file)
-    const largeThumbPromise = generateLargeThumbnail(file).then(async (largeBlob) => {
-      if (largeBlob) await encryptAndUploadLargeThumbnail(fileId, largeBlob, fileKey)
-    }).catch(() => {})
-    if (thumbBlob) {
-      await encryptAndUploadThumbnail(fileId, thumbBlob, fileKey)
-    }
-    await largeThumbPromise
+    const { isImageType, generateThumbnail, encryptAndUploadThumbnail, generateLargeThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
+    if (!isImageType(file.type)) return
+    await previewWork.run(async () => {
+      const thumbBlob = await generateThumbnail(file)
+      const largeThumbPromise = generateLargeThumbnail(file).then(async (largeBlob) => {
+        if (largeBlob) await encryptAndUploadLargeThumbnail(fileId, largeBlob, fileKey)
+      }).catch(() => {})
+      if (thumbBlob) {
+        await encryptAndUploadThumbnail(fileId, thumbBlob, fileKey)
+      }
+      await largeThumbPromise
+    })
   } catch {
     // Thumbnail generation is best-effort
   }

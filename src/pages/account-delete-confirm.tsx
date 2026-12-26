@@ -43,6 +43,7 @@ export type DeleteConfirmView =
   /** The dates are null when the server did not say them. */
   | { kind: 'scheduled'; shredAfter: string | null; cancelUntil: string | null; storeRenews?: Store[]; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
+  | { kind: 'on-hold' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
   /** No token in the address: a reload after it was read, or a cut-off link. */
   | { kind: 'no-token' }
@@ -147,6 +148,7 @@ export function viewAfterCheck(view: DeleteConfirmView, check: DeleteLinkCheck):
 export function viewAfterConfirm(result: DeleteConfirmResult, unsure: boolean): DeleteConfirmView {
   switch (result.kind) {
     case 'subscription':
+    case 'on-hold':
       return result
     case 'scheduled':
       return { ...result, keep: 'idle', unsure: false }
@@ -232,6 +234,8 @@ export function deleteConfirmAnnouncement(
         : ''
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
+    case 'on-hold':
+      return 'Nothing changed. Your account is on hold.'
     case 'invalid':
       if (view.keep !== 'idle') return ''
       return `${USED_TITLE}. ${view.unsure ? UNSURE : 'Nothing changed just now.'}`
@@ -373,13 +377,26 @@ function content(
         ),
       }
 
+    case 'on-hold':
+      return {
+        title: 'Your account is on hold',
+        body: (
+          <>
+            <p>
+              While your account is on hold it can't be deleted. Nothing changed. Questions? Write to support@beebeeb.io.
+            </p>
+            <p>The link keeps working until the time in our email.</p>
+          </>
+        ),
+      }
+
     case 'invalid':
       return {
         title: USED_TITLE,
         body: (
           <>
             <p>
-              It was already used, a newer link replaced it, or the time in the email has passed.{' '}
+              It was already used, a newer link replaced it, the request was stopped in the app, or the time in the email has passed.{' '}
               {(view.keep === 'idle' || view.keep === 'working') && (view.unsure ? UNSURE : 'Nothing changed just now.')}
             </p>
             {view.keep !== 'invalid' && (

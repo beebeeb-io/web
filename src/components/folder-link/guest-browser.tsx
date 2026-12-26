@@ -1,30 +1,25 @@
 // The guest folder-link browser: breadcrumb plus grid/list of entries.
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Breadcrumb } from '../breadcrumb'
 import { EncryptionStatus } from '../encryption-status'
 import { FILE_STATUS_BAR } from '../file-browser-row'
 import { Icon } from '../icons'
-import { fetchAllFolderItems, fetchFolderThumbnail } from '../../lib/folder-link-public'
-import { decryptThumbnailBlob } from '../../lib/thumbnail'
+import { FOLDER_LINK_MAX_LIMIT } from '../../lib/folder-link-public'
 import { decryptFileMetadata } from '../../lib/crypto'
 import { openChildKey } from '../../lib/folder-share-crypto'
-import type { FolderAccessLevel, Proof } from '../../lib/folder-link-types'
+import type { FolderAccessLevel, Proof, PublicFolderPage } from '../../lib/folder-link-types'
 import { GuestGrid } from './guest-grid'
 import { GuestPreview } from './guest-preview'
 import { GuestList } from './guest-list'
 import { collectGuestZipEntries, downloadGuestZip } from '../../lib/guest-zip'
-import { isSearchTerm, searchGuestFolder, type GuestSearchResult } from '../../lib/guest-search'
-import {
-  loadSharedIndex,
-  SEARCH_INDEX_MAX_ENTRIES,
-  type SharedSearchIndex,
-} from '../../lib/shared-folder-index'
-import { publicIndexTransport } from '../../lib/shared-folder-index-shards'
+import { isSearchTerm } from '../../lib/guest-search'
+import { SEARCH_INDEX_MAX_ENTRIES } from '../../lib/shared-folder-index'
 import { GuestSearch, GuestSearchNoResults } from './guest-search'
+import { useGuestThumbnails } from './use-guest-thumbnails'
 import {
   GUEST_SORT_OPTIONS,
-  describeGuestItem,
+  isNodeClickable,
   popCrumb,
   pushCrumb,
   readGuestSort,
@@ -56,6 +51,8 @@ export function GuestBrowser(props: {
   rootName?: string
   /** The root's own name key wrapped under the folder key (see PublicFolderRoot). */
   rootWrappedKey?: string | null
+  /** The root's first page, when it was asked for together with the link. */
+  firstPage?: Promise<PublicFolderPage | null> | null
   onOpenFile: (node: GuestNode) => void
   onPreview: (node: GuestNode) => void
   refreshKey?: number
@@ -73,20 +70,16 @@ export function GuestBrowser(props: {
     rootId: props.rootId,
     parentId,
     proof: props.proof,
+    firstPage: props.firstPage,
     refreshKey: props.refreshKey,
     onNames: props.onNames,
   })
   const [view, setView] = useState<GuestViewMode>(readGuestView)
   const [sort, setSort] = useState<GuestSortKey>(readGuestSort)
-  const [thumbnails, setThumbnails] = useState<Map<string, string>>(new Map())
-  const [previewIndex, setPreviewIndex] = useState<number | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
   const [zipBusy, setZipBusy] = useState(false)
   const [zipMessage, setZipMessage] = useState<string | null>(null)
-  const [index, setIndex] = useState<SharedSearchIndex | null>(null)
-  const [indexCount, setIndexCount] = useState(0)
   const [term, setTerm] = useState('')
-  const [results, setResults] = useState<GuestSearchResult | null>(null)
-  const [searchBusy, setSearchBusy] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -121,154 +114,63 @@ export function GuestBrowser(props: {
     }
   }, [props.rootName, props.rootWrappedKey, props.folderKey, props.rootId])
 
-  useEffect(() => {
-    let live = true
-    const urls: string[] = []
-    const wanted = listing.nodes.filter(
-      (node) => node.item.has_thumbnail && node.fileKey !== null,
-    )
-    void Promise.all(
-      wanted.map(async (node) => {
-        try {
-          const encrypted = await fetchFolderThumbnail(
-            props.token,
-            node.item.id,
-            props.proof,
-            'small',
-          )
-          if (!encrypted || !node.fileKey) return null
-          const plain = await decryptThumbnailBlob(encrypted, node.fileKey)
-          const url = URL.createObjectURL(new Blob([plain]))
-          urls.push(url)
-          return [node.item.id, url] as const
-        } catch {
-          return null
-        }
-      }),
-    ).then((pairs) => {
-      if (!live) return
-      const next = new Map<string, string>()
-      for (const pair of pairs) if (pair) next.set(pair[0], pair[1])
-      setThumbnails(next)
-    })
-    return () => {
-      live = false
-      for (const url of urls) URL.revokeObjectURL(url)
-    }
-  }, [listing.nodes, props.token, props.proof])
-
   const sorted = useMemo(() => sortGuestNodes(listing.nodes, sort), [listing.nodes, sort])
+  const { thumbnails, watch } = useGuestThumbnails({
+    token: props.token,
+    proof: props.proof,
+    parentId,
+    nodes: listing.nodes,
+  })
 
   const onLocationChange = props.onLocationChange
   useEffect(() => {
     onLocationChange?.(parentId)
   }, [parentId, onLocationChange])
 
-  // The shared index is loaded once per link; search stays read-only on it.
+  // A term looks through every name of this folder. The names are already open
+  // in this browser; pages that are not here yet come in while the guest looks.
+  const searching = isSearchTerm(term)
+  const { hasMore, loadMore } = listing
+  const beyondSearch = hasMore && listing.nodes.length >= SEARCH_INDEX_MAX_ENTRIES
+  const reading = listing.loading || listing.loadingMore
+  const searchOn = searching && hasMore && !beyondSearch && !listing.error
   useEffect(() => {
-    let live = true
-    let loaded: SharedSearchIndex | null = null
-    void loadSharedIndex({
-      transport: publicIndexTransport(props.token, props.proof),
-      folderKey: props.folderKey,
-    })
-      .then((result) => {
-        loaded = result.index
-        if (!live) return
-        setIndex(result.index)
-        setIndexCount(result.fileCount)
-      })
-      .catch(() => undefined)
-    return () => {
-      live = false
-      loaded?.dispose()
-    }
-  }, [props.token, props.folderKey, props.proof?.proof])
-
-  // An index with no entries has never been written for this folder; the
-  // listing walk is the honest source (and is bounded inside the searcher).
-  const usableIndex = indexCount > 0 ? index : null
-
-  // A term filters the folder body. The index answers when it loaded; the
-  // listing walk is the bounded fallback inside `searchGuestFolder`.
-  useEffect(() => {
-    if (!isSearchTerm(term)) {
-      setResults(null)
-      setSearchBusy(false)
-      return
-    }
-    let live = true
-    setSearchBusy(true)
-    void searchGuestFolder({
-      term,
-      index: usableIndex,
-      folderKey: props.folderKey,
-      entryCount: indexCount,
-      listAll: async () => {
-        const items = await fetchAllFolderItems(
-          props.token,
-          parentId,
-          props.proof,
-          SEARCH_INDEX_MAX_ENTRIES + 1,
-        )
-        const rows: { fileId: string; name: string }[] = []
-        for (const item of items) {
-          if (item.is_folder) continue
-          const node = await describeGuestItem(item, props.folderKey, props.rootId)
-          if (node.name !== null) rows.push({ fileId: item.id, name: node.name })
-        }
-        return rows
-      },
-    })
-      .then((result) => {
-        if (live) setResults(result)
-      })
-      .catch(() => {
-        if (live) setResults(null)
-      })
-      .finally(() => {
-        if (live) setSearchBusy(false)
-      })
-    return () => {
-      live = false
-    }
-  }, [term, index, indexCount, props.token, props.folderKey, props.proof?.proof, parentId])
-
-  const searchIds = useMemo(() => {
-    if (!results) return null
-    return results.mode === 'index'
-      ? new Set(results.ids)
-      : new Set(results.names.map((row) => row.fileId))
-  }, [results])
+    if (searchOn && !reading) loadMore(FOLDER_LINK_MAX_LIMIT)
+  }, [searchOn, reading, loadMore])
+  const searchBusy = searching && (listing.loading || searchOn)
 
   const visible = useMemo(() => {
-    if (!searchIds) return sorted
-    return sorted.filter((node) => searchIds.has(node.item.id))
-  }, [sorted, searchIds])
-
-  const searching = isSearchTerm(term)
+    const needle = term.trim().toLowerCase()
+    return needle === '' ? sorted : sorted.filter((node) => node.name?.toLowerCase().includes(needle))
+  }, [sorted, term])
 
   const changeView = (next: GuestViewMode) => {
     setView(next)
     writeGuestView(next)
   }
 
-  const openFolder = (id: string) => {
-    const node = listing.nodes.find((row) => row.item.id === id)
-    setStack((current) => pushCrumb(current, { id, name: node?.name ?? 'Folder' }))
-  }
+  // The search box is of one folder: another one starts with an empty box.
+  const openFolder = useCallback((id: string, name: string | null) => {
+    setStack((current) => pushCrumb(current, { id, name: name ?? 'Folder' }))
+    setTerm('')
+  }, [])
 
   const navigate = (index: number) => {
     setStack((current) => popCrumb(current, index))
+    setTerm('')
   }
 
-  const openPreview = (node: GuestNode) => {
-    const index = visible.findIndex((row) => row.item.id === node.item.id)
-    setPreviewIndex(index >= 0 ? index : null)
-    props.onPreview(node)
-  }
+  const onPreview = props.onPreview
+  const openPreview = useCallback((node: GuestNode) => {
+    setPreviewId(node.item.id)
+    onPreview(node)
+  }, [onPreview])
 
-  const previewNode = previewIndex === null ? null : visible[previewIndex] ?? null
+  // Previous and next walk over the files, also while the list around them changes.
+  const viewable = useMemo(() => visible.filter((node) => !node.item.is_folder && isNodeClickable(node)), [visible])
+  const previewAt = previewId === null ? -1 : viewable.findIndex((node) => node.item.id === previewId)
+  const previewNode = viewable[previewAt] ?? null
+  const showFile = (at: number) => setPreviewId(viewable[at]?.item.id ?? previewId)
 
   const empty = !listing.loading && listing.nodes.length === 0 && !listing.error
   const hasFiles = listing.nodes.some((node) => !node.item.is_folder)
@@ -322,7 +224,12 @@ export function GuestBrowser(props: {
             <Breadcrumb items={stack} onNavigate={navigate} />
           </div>
           <div className="min-w-0 flex-1 basis-full md:max-w-[260px] md:basis-[220px]">
-            <GuestSearch onQuery={setTerm} partial={results?.partial ?? false} busy={searchBusy} />
+            <GuestSearch
+              key={parentId ?? 'root'}
+              onQuery={setTerm}
+              partial={searching && beyondSearch}
+              busy={searchBusy}
+            />
           </div>
           <div className="flex items-center gap-2">
             <select
@@ -359,9 +266,9 @@ export function GuestBrowser(props: {
           </div>
         </div>
 
-        {listing.error ? (
+        {listing.error && itemCount === 0 ? (
           <p role="alert" className="px-5 py-10 text-center text-[13px] text-ink-3">
-            This link isn&apos;t available.
+            {listing.error}
           </p>
         ) : empty ? (
           <GuestEmpty level={props.level} />
@@ -372,14 +279,20 @@ export function GuestBrowser(props: {
             Decrypting folder…
           </p>
         ) : view === 'grid' ? (
-          <GuestGrid nodes={visible} onOpenFolder={openFolder} onPreview={openPreview} thumbnails={thumbnails} />
+          <GuestGrid nodes={visible} onOpenFolder={openFolder} onPreview={openPreview} thumbnails={thumbnails} watch={watch} />
         ) : (
-          <GuestList nodes={visible} onOpenFolder={openFolder} onPreview={openPreview} thumbnails={thumbnails} />
+          <GuestList nodes={visible} onOpenFolder={openFolder} onPreview={openPreview} thumbnails={thumbnails} watch={watch} />
         )}
 
-        {listing.hasMore ? (
+        {listing.error && itemCount > 0 ? (
+          <p role="alert" className="border-t border-line px-5 pt-3 text-center text-[13px] text-ink-3">
+            {listing.error}
+          </p>
+        ) : null}
+
+        {hasMore ? (
           <div className="border-t border-line px-3 py-3 text-center">
-            <BBButton size="sm" onClick={listing.loadMore} className="min-h-11 md:min-h-8">
+            <BBButton size="sm" onClick={() => loadMore()} className="min-h-11 md:min-h-8">
               Load more
             </BBButton>
           </div>
@@ -388,7 +301,7 @@ export function GuestBrowser(props: {
         <div className={FILE_STATUS_BAR}>
           <span className="font-mono">
             {itemCount} item{itemCount === 1 ? '' : 's'}
-            {listing.hasMore ? '+' : ''}
+            {hasMore ? '+' : ''}
           </span>
           <span>·</span>
           <EncryptionStatus />
@@ -396,22 +309,19 @@ export function GuestBrowser(props: {
       </section>
 
       {previewNode ? (
-        <GuestPreview
-          token={props.token}
-          node={previewNode}
-          proof={props.proof}
-          onClose={() => setPreviewIndex(null)}
-          onPrev={() =>
-            setPreviewIndex((index) => (index === null ? null : Math.max(0, index - 1)))
-          }
-          onNext={() =>
-            setPreviewIndex((index) =>
-              index === null ? null : Math.min(visible.length - 1, index + 1),
-            )
-          }
-          hasPrev={previewIndex !== null && previewIndex > 0}
-          hasNext={previewIndex !== null && previewIndex < visible.length - 1}
-        />
+        // Over the window itself: the list behind it can be scrolled a long way down.
+        <div className="fixed inset-0 z-30">
+          <GuestPreview
+            token={props.token}
+            node={previewNode}
+            proof={props.proof}
+            onClose={() => setPreviewId(null)}
+            onPrev={() => showFile(previewAt - 1)}
+            onNext={() => showFile(previewAt + 1)}
+            hasPrev={previewAt > 0}
+            hasNext={previewAt < viewable.length - 1}
+          />
+        </div>
       ) : null}
     </div>
   )

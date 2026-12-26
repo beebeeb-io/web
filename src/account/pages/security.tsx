@@ -1,7 +1,10 @@
 // /security: two-step sign-in on and off, passkeys (list and remove), recent sign-ins.
 // The two-step flow follows Drive's settings (pages/settings/security.tsx TotpSection): setup ->
 // enable with a code; off with a code; "set up again" with a code or a password step-up.
+// With the server's switch on, password and email are changed on this account's own pages and
+// the app names are "Drive and Pass"; with it off, the page is as it was.
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from 'react-router-dom'
 import QRCode from 'qrcode'
 import { ApiError, BBButton, BBChip, BBInput, Icon, type MySignIn, type PasskeyInfo } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
@@ -9,7 +12,8 @@ import { PASSKEY_SIGNS_IN_ONLY } from '../../lib/passkey-errors'
 import { deletePasskey, disableTwoStep, enableTwoStep, getMySignIns, listPasskeys, setupTwoStep } from '../api'
 import { PasswordStepUp } from '../password-step-up'
 import { useSession } from '../session'
-import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner } from '../shell'
+import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner, useSignInSwitch } from '../shell'
+import { SIGN_INS_HINT, SIGN_INS_OFF } from '../../lib/activity-words'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 
 /* ── Two-step sign-in ─────────────────────────────────────────────── */
@@ -17,6 +21,7 @@ import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 type Step = 'idle' | 'setup' | 'backup'
 
 function TwoStepRow() {
+  const switchOn = useSignInSwitch() === 'on'
   const { showToast } = useToast()
   const { user, refresh } = useSession()
   const enabled = !!user?.totp_enabled
@@ -120,7 +125,12 @@ function TwoStepRow() {
 
   const copyBackupCodes = async () => {
     const text = backupCodes.map((c, i) => `${String(i + 1).padStart(2, '0')}. ${c}`).join('\n')
-    await navigator.clipboard.writeText(`Beebeeb backup codes\n\n${text}\n\nEach code works once.`)
+    try {
+      await navigator.clipboard.writeText(`Beebeeb backup codes\n\n${text}\n\nEach code works once.`)
+    } catch {
+      showToast({ icon: 'x', title: 'Could not copy the codes', description: 'Write them down, or select and copy them yourself.', danger: true })
+      return
+    }
     setTimeout(() => { navigator.clipboard.writeText('').catch(() => {}) }, 60000)
     showToast({ icon: 'check', title: 'Backup codes copied' })
   }
@@ -226,7 +236,11 @@ function TwoStepRow() {
   return (
     <Row
       label="Two-factor authentication"
-      hint="After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive or Station with your password."
+      hint={
+        switchOn
+          ? 'After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive and Pass with your password.'
+          : 'After your password, also ask for a code from an authenticator app. Asked whenever you sign in to Drive or Station with your password.'
+      }
     >
       {enabled ? (
         <div className="flex flex-col gap-2 max-w-[420px]">
@@ -293,6 +307,7 @@ function TwoStepRow() {
 /* ── Passkeys ─────────────────────────────────────────────────────── */
 
 function PasskeysRow() {
+  const switchOn = useSignInSwitch() === 'on'
   const { showToast } = useToast()
   const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null | 'error'>(null)
   const [removing, setRemoving] = useState<string | null>(null)
@@ -315,7 +330,16 @@ function PasskeysRow() {
   return (
     <Row
       label="Passkeys"
-      hint={<>Sign in to Drive with your device's fingerprint or face instead of a password. Add new ones <a href={`${DRIVE_URL}/settings/security`} className="text-amber-deep hover:underline">in Drive</a>.</>}
+      hint={
+        switchOn ? (
+          <>
+            Sign in to Drive and Pass with your device's fingerprint or face instead of a password. Add or remove
+            them on the <Link to="/passkeys" className="text-amber-deep hover:underline">passkeys page</Link>.
+          </>
+        ) : (
+          <>Sign in to Drive with your device's fingerprint or face instead of a password. Add new ones <a href={`${DRIVE_URL}/settings/security`} className="text-amber-deep hover:underline">in Drive</a>.</>
+        )
+      }
     >
       {passkeys === null ? (
         <Spinner />
@@ -379,7 +403,7 @@ function SignInsRow() {
   }, [])
 
   return (
-    <Row label="Recent sign-ins" hint="Your last 10 sign-ins, kept only when activity tracking is on.">
+    <Row label="Recent sign-ins" hint={SIGN_INS_HINT}>
       <div className="max-w-[640px] w-full">
         {state === 'loading' ? (
           <Spinner />
@@ -389,7 +413,7 @@ function SignInsRow() {
           <div className="flex items-start gap-2.5 p-3 rounded-md bg-paper-2 border border-line">
             <Icon name="eye-off" size={13} className="text-ink-3 shrink-0 mt-0.5" />
             <p className="text-[12.5px] text-ink-2 leading-relaxed">
-              Activity tracking is off, so we keep no sign-in history. You can turn it on in{' '}
+              {SIGN_INS_OFF}{' '}
               <a href={`${DRIVE_URL}/settings/privacy`} className="text-amber-deep hover:underline">Drive's privacy settings</a>.
             </p>
           </div>
@@ -421,17 +445,33 @@ function SignInsRow() {
 }
 
 export function Security() {
+  const switchOn = useSignInSwitch() === 'on'
   return (
     <AccountShell>
       <PageHeader title="Security" subtitle="How you sign in to Beebeeb, and the sign-ins we have seen." />
       <TwoStepRow />
       <PasskeysRow />
       <SignInsRow />
-      <Row label="Password" hint="Your password also unlocks your encryption keys, so you change it in Drive.">
-        <a href={`${DRIVE_URL}/settings/security`} className="inline-flex">
-          <BBButton size="sm" type="button">Change password in Drive</BBButton>
-        </a>
-      </Row>
+      {switchOn ? (
+        <>
+          <Row label="Password" hint="Your password also unlocks your encryption keys. Change it here for your whole account.">
+            <Link to="/password" className="inline-flex">
+              <BBButton size="sm" type="button">Change password</BBButton>
+            </Link>
+          </Row>
+          <Row label="Email" hint="The address you sign in with and where account mail goes.">
+            <Link to="/email" className="inline-flex">
+              <BBButton size="sm" type="button">Change email</BBButton>
+            </Link>
+          </Row>
+        </>
+      ) : (
+        <Row label="Password" hint="Your password also unlocks your encryption keys, so you change it in Drive.">
+          <a href={`${DRIVE_URL}/settings/security`} className="inline-flex">
+            <BBButton size="sm" type="button">Change password in Drive</BBButton>
+          </a>
+        </Row>
+      )}
     </AccountShell>
   )
 }

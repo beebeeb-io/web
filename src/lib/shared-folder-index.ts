@@ -23,6 +23,7 @@ import {
 } from './crypto'
 import type { IndexTransport, ShardCoord, ShardRef } from './shared-folder-index-shards'
 import { IndexVersionConflictError } from './shared-folder-index-shards'
+import { fewAtOnce } from './share-few'
 import {
   filterIndexRowsForSharing,
   type IndexCandidateRow,
@@ -33,6 +34,9 @@ export const SEARCH_INDEX_MAX_ENTRIES = 20_000
 
 /** Default bucket count — MUST match core's `DEFAULT_NUM_SHARDS`. */
 export const SHARED_INDEX_NUM_SHARDS = 64
+
+/** Pages of the index that are fetched together. */
+const SHARDS_AT_ONCE = 8
 
 /** Retries per dirty bucket after a version conflict. */
 export const INDEX_CONFLICT_RETRIES = 3
@@ -145,14 +149,13 @@ export async function loadSharedIndex(
 
   let skippedPages = 0
   const shards: CoreEncryptedShard[] = []
-  for (const ref of manifest) {
-    const blob = await args.transport.getShard({ bucket: ref.bucket, page: ref.page }).catch(() => null)
-    if (!blob) {
-      skippedPages += 1
-      continue
-    }
-    shards.push({ bucket: ref.bucket, page: ref.page, blob })
-  }
+  const blobs = await fewAtOnce(manifest, SHARDS_AT_ONCE, (ref) =>
+    args.transport.getShard({ bucket: ref.bucket, page: ref.page }).catch(() => null),
+  )
+  blobs.forEach((blob, n) => {
+    if (blob) shards.push({ bucket: manifest[n].bucket, page: manifest[n].page, blob })
+    else skippedPages += 1
+  })
 
   let proxy: SearchIndexProxy
   try {
@@ -166,7 +169,8 @@ export async function loadSharedIndex(
       try {
         // A page is only readable if core can open it together with the rest;
         // probing it alone is the cheapest test available without a new export.
-        await sharedSearchIndexFromShards(args.folderKey, [shard], numShards)
+        const probe = await sharedSearchIndexFromShards(args.folderKey, [shard], numShards)
+        void probe.dispose()
         readable.push(shard)
       } catch {
         skippedPages += 1

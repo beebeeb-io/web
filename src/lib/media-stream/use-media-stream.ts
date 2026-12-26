@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DriveFile } from '../api'
 import { openFileMetadata } from '../encrypted-download'
+import { getExtension } from '../preview-load-policy'
 import type { ContentKey } from '../request-row'
 import { apiChunkSource, realClock, type ChunkFrameSource } from './source'
 import { openStreamSession, type StreamSession } from './session'
@@ -23,6 +24,7 @@ import { createStreamBridge, type BridgeEnv, type PortLike, type StreamBridge } 
 import {
   choosePreviewPath,
   mediaStreamKillSwitch,
+  streamTypeOf,
   type MediaKind,
   type PreviewPath,
 } from './path'
@@ -47,6 +49,8 @@ import {
 
 const STALLED_AFTER_MS = 15_000
 const MEDIA_ERR_NETWORK = 2
+/** `HTMLMediaElement.HAVE_METADATA`. */
+const HAVE_METADATA = 1
 
 export interface UseMediaStreamArgs {
   file: DriveFile
@@ -105,7 +109,8 @@ function canPlayTypeFor(mediaKind: MediaKind, mime: string | null): string {
   if (!mime) return 'maybe'
   try {
     const el = document.createElement(mediaKind === 'video' ? 'video' : 'audio')
-    return el.canPlayType(mime)
+    // Chromium plays QuickTime's tracks but only answers for them as MP4.
+    return el.canPlayType(mime) || (mime === 'video/quicktime' ? el.canPlayType('video/mp4') : '')
   } catch {
     return 'maybe'
   }
@@ -231,6 +236,8 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
   const rangesServedRef = useRef(false)
   const pendingRestoreRef = useRef<{ time: number; paused: boolean } | null>(null)
   const lastPullPartRef = useRef<number | null>(null)
+  /** The type the open session's responses carry (a recovery registers it again). */
+  const streamTypeRef = useRef('')
 
   const setElement = useCallback((el: HTMLMediaElement | null) => {
     elementRef.current = el
@@ -302,7 +309,7 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
       bridgeRef.current?.close()
       bridgeRef.current = createStreamBridge({
         id,
-        mime: mime ?? '',
+        mime: streamTypeRef.current,
         size: session.totalSize,
         read: (reqId, offset, max) => {
           // B7: the buffering pill names the chunk the player is waiting on.
@@ -313,6 +320,7 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
           }
           return session.read(reqId, offset, max)
         },
+        cancel: (reqId) => session.cancel?.(reqId),
         env,
         onOpenRange: () => {
           rangesServedRef.current = true
@@ -325,13 +333,15 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
       })
       return true
     },
-    [dispatch, makeEnv, mime, updatePerFile],
+    [dispatch, makeEnv, updatePerFile],
   )
 
   const mediaStateRef = useRef<MediaState | null>(null)
   useEffect(() => {
     mediaStateRef.current = mediaState
   }, [mediaState])
+  const mimeRef = useRef(mime)
+  mimeRef.current = mime
 
   /** §2.1: re-register a fresh port, re-set src, at most 2 per 60 s. */
   const recoverNetwork = useCallback(() => {
@@ -393,6 +403,7 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
         }
         session = opened
         sessionRef.current = opened
+        streamTypeRef.current = streamTypeOf([mimeRef.current, meta.mimeType], getExtension(meta.name ?? ''))
         setMediaState(createMediaState(opened.chunkCount))
         opened.onEvent((event) => {
           setMediaState((prev) => {
@@ -507,7 +518,10 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
         if (!restore.paused) void el.play().catch(() => {})
       }
     }
+    let handledError: MediaError | null = null
     const onError = () => {
+      if (el.error && el.error === handledError) return
+      handledError = el.error
       clearStall()
       if (el.error?.code === MEDIA_ERR_NETWORK && sessionRef.current) {
         recoverNetwork()
@@ -541,6 +555,11 @@ export function useMediaStream(args: UseMediaStreamArgs): MediaStreamHandle {
     el.addEventListener('ended', onEnded)
     el.addEventListener('loadedmetadata', onLoadedMetadata)
     el.addEventListener('error', onError)
+    // The element starts loading at commit, before this effect: what it already
+    // passed is read from the element itself.
+    onLoadStart()
+    if (el.readyState >= HAVE_METADATA) onLoadedMetadata()
+    if (el.error) onError()
     return () => {
       clearStall()
       watchdog.dispose()

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 
@@ -8,17 +8,53 @@ import { mockModuleScoped } from './helpers/scoped-module-mock'
 const calls: { handle: number; op: string; args: unknown[] }[] = []
 let reply: { ok: true; value: null } | { ok: false; code: string; message: string } = { ok: true, value: null }
 
-await mockModuleScoped('../src/lib/crypto/service', import.meta.dir, {
-  withProxy: async (fn: (p: unknown) => unknown) =>
-    fn({
-      ceremonyCall: async (handle: number, op: string, args: unknown[]) => {
-        calls.push({ handle, op, args })
-        return reply
-      },
-    }),
+/** What reached a worker, in order: `shared:` through withProxy, `own:` through the sign-up's own one. */
+const log: string[] = []
+let failNew = false
+let failDispose = false
+
+const fakeProxy = (via: 'shared' | 'own') => ({
+  ceremonyCall: async (handle: number, op: string, args: unknown[]) => {
+    log.push(`${via}:ceremonyCall`)
+    calls.push({ handle, op, args })
+    return reply
+  },
+  ceremonyNew: async () => {
+    log.push(`${via}:ceremonyNew`)
+    if (failNew) throw new Error('no ceremony')
+    return 11
+  },
+  ceremonyDispose: async (handle: number) => {
+    log.push(`${via}:ceremonyDispose:${handle}`)
+    if (failDispose) throw new Error('no dispose')
+  },
+  breachCheckNew: async () => {
+    log.push(`${via}:breachCheckNew`)
+    return { handle: 21, prefix: 'ABCDE' }
+  },
+  breachCheckEvaluate: async (handle: number) => {
+    log.push(`${via}:breachCheckEvaluate:${handle}`)
+    return { ok: true, value: { kind: 'clean', count: 0, allows_proceeding: true, check_failed: false } }
+  },
+  breachCheckDispose: async (handle: number) => {
+    log.push(`${via}:breachCheckDispose:${handle}`)
+  },
 })
 
-const { CeremonyProxy, CeremonyError } = await import('../src/lib/crypto/ceremony')
+await mockModuleScoped('../src/lib/crypto/service', import.meta.dir, {
+  withProxy: async (fn: (p: unknown) => unknown) => fn(fakeProxy('shared')),
+  startOwnWorker: async () => {
+    log.push('start')
+    return {
+      run: async (fn: (p: unknown) => unknown) => fn(fakeProxy('own')),
+      stop: () => {
+        log.push('stop')
+      },
+    }
+  },
+})
+
+const { CeremonyProxy, CeremonyError, createSignupCeremony } = await import('../src/lib/crypto/ceremony')
 const { adoptPhraseMessage, adoptTypedPhrase, spreadPastedPhrase } = await import(
   '../src/components/onboarding/signup-flow'
 )
@@ -37,6 +73,60 @@ describe('adoptPhrase routes to the worker', () => {
     const src = readFileSync(new URL('../src/workers/crypto.worker.ts', import.meta.url), 'utf8')
     expect(src).toContain("adoptPhrase: { args: [phrase: string]; result: null }")
     expect(src).toContain("case 'adoptPhrase': c.adoptPhrase(a[0] as string); return null")
+  })
+})
+
+describe('a sign-up keeps to one worker of its own', () => {
+  const config = {
+    minLength: 12,
+    emailVerificationRequired: true,
+    verifyWordCount: 3,
+    breachCheckRequired: true,
+    breachFailOpen: true,
+  }
+  beforeEach(() => {
+    log.length = 0
+    failNew = false
+    failDispose = false
+    reply = { ok: true, value: null }
+  })
+
+  test('createSignupCeremony makes the ceremony there and later calls go there too', async () => {
+    const ceremony = await createSignupCeremony(config)
+    await ceremony.emailVerified()
+    expect(log).toEqual(['start', 'own:ceremonyNew', 'own:ceremonyCall'])
+  })
+
+  test('dispose frees the ceremony and then stops the worker, once', async () => {
+    const ceremony = await createSignupCeremony(config)
+    log.length = 0
+    await ceremony.dispose()
+    await ceremony.dispose()
+    expect(log).toEqual(['own:ceremonyDispose:11', 'stop'])
+  })
+
+  test('the worker also stops when freeing the ceremony fails', async () => {
+    const ceremony = await createSignupCeremony(config)
+    log.length = 0
+    failDispose = true
+    await ceremony.dispose()
+    expect(log).toEqual(['own:ceremonyDispose:11', 'stop'])
+  })
+
+  test('a ceremony that cannot be made stops the worker and throws on', async () => {
+    failNew = true
+    await expect(createSignupCeremony(config)).rejects.toThrow('no ceremony')
+    expect(log).toEqual(['start', 'own:ceremonyNew', 'stop'])
+  })
+
+  test('the breach check lives in the same worker', async () => {
+    const ceremony = await createSignupCeremony(config)
+    log.length = 0
+    const breach = await ceremony.breachCheck('a long password')
+    expect(breach.prefix).toBe('ABCDE')
+    await breach.evaluate('ABCDE', '', true)
+    await breach.dispose()
+    expect(log).toEqual(['own:breachCheckNew', 'own:breachCheckEvaluate:21', 'own:breachCheckDispose:21'])
   })
 })
 

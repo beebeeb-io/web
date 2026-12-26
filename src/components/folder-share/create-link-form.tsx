@@ -40,7 +40,8 @@ export const EXPIRY_OPTIONS: { label: string; hours: number | null }[] = [
   { label: '30 days', hours: 24 * 30 },
 ]
 
-const GB = 1024 * 1024 * 1024
+/** Decimal, as sizes are shown everywhere: a cap of 5 GB reads back as 5 GB. */
+const GB = 1_000_000_000
 
 export const CAP_OPTIONS: { label: string; bytes: number | null }[] = [
   { label: 'No cap', bytes: null },
@@ -69,7 +70,11 @@ export interface CreateLinkFormProps {
   folderId: string
   masterKey: Uint8Array
   linkCount: number
-  onCreated: (link: CreatedFolderLink) => void
+  /** `chosen` is what was asked for, so the new row shows it without reading the list again. */
+  onCreated: (
+    link: CreatedFolderLink,
+    chosen: { label: string | null; expiresAt: string | null; capBytes: number | null },
+  ) => void
 }
 
 export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: CreateLinkFormProps) {
@@ -83,11 +88,12 @@ export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: Cr
     setBusy(true)
     setError(null)
     try {
+      const label = form.label.trim() ? form.label.trim() : null
       const created = await createFolderLinkWithKeys({
         folderId,
         masterKey,
         accessLevel: form.level,
-        label: form.label.trim() ? form.label.trim() : null,
+        label,
         expiresInHours: form.expiryHours,
         capBytes: form.capBytes,
         // Exactly as typed (normalised to NFC in createFolderLinkWithKeys);
@@ -96,7 +102,11 @@ export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: Cr
         maxOpens: null,
       })
       setForm(EMPTY_CREATE_FORM)
-      onCreated(created)
+      onCreated(created, {
+        label,
+        expiresAt: form.expiryHours === null ? null : new Date(Date.now() + form.expiryHours * 3_600_000).toISOString(),
+        capBytes: form.capBytes,
+      })
     } catch (e) {
       setError(createLinkErrorMessage(e))
     } finally {

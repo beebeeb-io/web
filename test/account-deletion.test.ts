@@ -2,12 +2,13 @@
 import { describe, expect, test } from 'bun:test'
 import { ApiError, registerErrorNotifier } from '@beebeeb/shared'
 import { cancelAccountDeletion, getAccountDeletion } from '../src/lib/api-account'
-import { alreadyScheduledText, createDeletionStore, keepRefusal, LOOK_EVERY_MS, parseDeletion, scheduledText } from '../src/lib/account-deletion'
+import { alreadyScheduledText, createDeletionStore, keepRefusal, LOOK_EVERY_MS, parseDeletion, parseRequested, scheduledText } from '../src/lib/account-deletion'
 import { formatDay } from '../src/lib/coupon'
 import { formatDue } from '../src/lib/erase-request'
 
 const BODY = { state: 'scheduled', shred_after: '2027-01-21T14:05:00Z', cancel_until: '2027-01-21T13:05:00Z' }
 const SCHEDULED = { shredAfter: BODY.shred_after, cancelUntil: BODY.cancel_until }
+const REQUESTED = { state: 'requested', link_expires_at: '2026-12-26T10:00:00Z' }
 const BEFORE = Date.parse('2027-01-10T00:00:00Z')
 
 describe('reading it', () => {
@@ -34,6 +35,53 @@ describe('reading it', () => {
     }
     expect(await store.refresh('a')).toBeUndefined()
     expect(store.get('a')).toEqual(SCHEDULED)
+  })
+
+  test('a link that is out is read only with the date until which it works', () => {
+    expect(parseRequested(REQUESTED)).toEqual({ linkExpiresAt: REQUESTED.link_expires_at })
+    for (const other of [null, {}, BODY, { state: 'none' }, { state: 'requested' }, { ...REQUESTED, link_expires_at: 'soon' }, { ...REQUESTED, state: 'scheduled' }]) {
+      expect(parseRequested(other)).toBeNull()
+    }
+  })
+
+  test('only a clear yes puts it on hold', () => {
+    expect(parseDeletion({ ...BODY, on_hold: true })).toEqual({ ...SCHEDULED, onHold: true })
+    for (const other of [false, null, 'true', 1]) expect(parseDeletion({ ...BODY, on_hold: other })).toEqual(SCHEDULED)
+  })
+
+  test('a request belongs to one account, a failed read keeps it, and the same answer stays the same object', async () => {
+    let answer: () => Promise<unknown> = async () => REQUESTED
+    const store = createDeletionStore(() => answer())
+    expect(await store.refresh('a')).toBeNull()
+    const requested = store.getRequested('a')
+    expect(requested).toEqual({ linkExpiresAt: REQUESTED.link_expires_at })
+    expect(store.getRequested('b')).toBeNull()
+    expect(store.getRequested(undefined)).toBeNull()
+    await store.refresh('a')
+    expect(store.getRequested('a')).toBe(requested)
+    answer = async () => {
+      throw new TypeError('network')
+    }
+    expect(await store.refresh('a')).toBeUndefined()
+    expect(store.getRequested('a')).toBe(requested)
+    answer = async () => BODY
+    const scheduled = await store.refresh('a')
+    expect(scheduled).toEqual(SCHEDULED)
+    expect(store.getRequested('a')).toBeNull()
+    const shown = store.get('a')
+    await store.refresh('a')
+    expect(store.get('a')).toBe(shown)
+  })
+
+  test('a keep clears what was scheduled and what was asked for', async () => {
+    let body: unknown = BODY
+    const store = createDeletionStore(async () => body)
+    for (body of [BODY, REQUESTED]) {
+      await store.refresh('a')
+      store.kept('a')
+      expect(store.get('a')).toBeNull()
+      expect(store.getRequested('a')).toBeNull()
+    }
   })
 
   test('the notice waits a minute after every read, also one that failed, and per account', async () => {
@@ -134,4 +182,15 @@ test('well past the day, the texts say it has not happened and what to do', () =
     expect(text).toContain('subscription with us')
     expect(text).not.toContain('Apple')
   }
+})
+
+test('on hold, the texts say that nothing is deleted for now, also well past the day', () => {
+  const held = { ...SCHEDULED, onHold: true as const }
+  const rest = 'account is scheduled for deletion, but we have put it on hold, so nothing is deleted for now. Questions? Write to support@beebeeb.io.'
+  const keep = ' You can still keep your account.'
+  expect(scheduledText(held, BEFORE)).toBe(`Your ${rest}${keep}`)
+  expect(alreadyScheduledText(held, BEFORE)).toBe(`You do not have to ask again: your ${rest}${keep}`)
+  const late = Date.parse(SCHEDULED.shredAfter) + 3 * 60 * 60 * 1000
+  expect(scheduledText(held, late)).toBe(`Your ${rest}`)
+  expect(alreadyScheduledText(held, late)).toBe(`You do not have to ask again: your ${rest}`)
 })

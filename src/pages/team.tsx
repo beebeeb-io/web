@@ -184,12 +184,13 @@ function InviteDialog({
           />
 
           <div>
-            <label className="block text-xs font-medium text-ink-2 mb-1.5">Role</label>
-            <div className="flex gap-2">
+            <div id="invite-role-label" className="block text-xs font-medium text-ink-2 mb-1.5">Role</div>
+            <div role="group" aria-labelledby="invite-role-label" className="flex gap-2">
               {(['member', 'admin', 'viewer'] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
+                  aria-pressed={role === r}
                   onClick={() => setRole(r)}
                   className={`px-3 py-1.5 rounded-md text-xs font-medium border cursor-pointer transition-colors ${
                     role === r
@@ -463,6 +464,7 @@ export function Team() {
               <div>
                 {canManage && m.role !== 'owner' && m.id !== user?.user_id ? (
                   <select
+                    aria-label={`Role of ${m.email}`}
                     value={m.role}
                     onChange={(e) => handleRoleChange(m.id, e.target.value)}
                     className="text-xs bg-paper border border-line rounded-md px-2 py-1 cursor-pointer outline-none focus:border-amber-deep"

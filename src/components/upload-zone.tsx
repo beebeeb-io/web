@@ -11,10 +11,11 @@ export interface FolderFile {
   relativePath: string
 }
 
-/** What a drop held: its files, and the paths this browser could not read. */
+/** What a drop held: its files, the paths this browser could not read, and the folders with nothing in them. */
 export interface DroppedFolderFiles {
   folderFiles: FolderFile[]
   unreadable: string[]
+  emptyFolders: string[]
 }
 
 const entryPath = (entry: FileSystemEntry) => entry.fullPath.replace(/^\//, '')
@@ -29,6 +30,8 @@ async function readFolder(entry: FileSystemDirectoryEntry, into: DroppedFolderFi
       if (part.length === 0) break
       children.push(...part)
     }
+    // A folder that holds only folders is made with its deepest one.
+    if (children.length === 0) into.emptyFolders.push(entryPath(entry))
   } catch {
     // What was read before the error still counts; the folder itself is named.
     into.unreadable.push(entryPath(entry))
@@ -37,16 +40,17 @@ async function readFolder(entry: FileSystemDirectoryEntry, into: DroppedFolderFi
 }
 
 async function readEntriesInto(entries: FileSystemEntry[], into: DroppedFolderFiles): Promise<void> {
-  for (const entry of entries) {
+  // The files of a folder are asked for together; one that can't be read is null.
+  const files = entries.map((entry) => (entry.isFile
+    ? new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)).catch(() => null)
+    : null))
+  for (const [i, entry] of entries.entries()) {
     if (entry.isDirectory) {
       await readFolder(entry as FileSystemDirectoryEntry, into)
     } else if (entry.isFile) {
-      try {
-        const file = await new Promise<File>((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject))
-        into.folderFiles.push({ file, relativePath: entryPath(entry) })
-      } catch {
-        into.unreadable.push(entryPath(entry))
-      }
+      const file = await files[i]
+      if (file) into.folderFiles.push({ file, relativePath: entryPath(entry) })
+      else into.unreadable.push(entryPath(entry))
     }
   }
 }
@@ -58,7 +62,7 @@ export async function extractDroppedItems(dataTransfer: DataTransfer): Promise<D
     .filter((e): e is FileSystemEntry => e != null)
   if (!entries.some((e) => e.isDirectory)) return null
 
-  const dropped: DroppedFolderFiles = { folderFiles: [], unreadable: [] }
+  const dropped: DroppedFolderFiles = { folderFiles: [], unreadable: [], emptyFolders: [] }
   await readEntriesInto(entries, dropped)
   return dropped
 }
@@ -68,7 +72,7 @@ export async function extractDroppedItems(dataTransfer: DataTransfer): Promise<D
 interface UploadZoneProps {
   onFiles: (files: File[]) => void
   /** Also called when nothing in the dropped folder could be read, or it was empty. */
-  onFolderFiles?: (folderFiles: FolderFile[], unreadable: string[]) => void
+  onFolderFiles?: (folderFiles: FolderFile[], unreadable: string[], emptyFolders: string[]) => void
   children: ReactNode
 }
 
@@ -125,7 +129,7 @@ export function UploadZone({ onFiles, onFolderFiles, children }: UploadZoneProps
       if (onFolderFiles) {
         const result = await extractDroppedItems(e.dataTransfer)
         if (result) {
-          onFolderFiles(result.folderFiles, result.unreadable)
+          onFolderFiles(result.folderFiles, result.unreadable, result.emptyFolders)
           return
         }
       }

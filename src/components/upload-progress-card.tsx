@@ -9,6 +9,7 @@
  *
  * Spec 024 §4.
  */
+import { memo, useEffect, useRef, useState } from 'react'
 import type { UploadItem } from './upload-progress'
 import { Icon } from '@beebeeb/shared'
 
@@ -217,22 +218,31 @@ interface UploadCardsProps {
   onRetry: (id: string) => void
 }
 
+/** With hundreds of files only the cards that moved are drawn again. */
+const StillCard = memo(UploadCard)
+
 /**
  * Renders all active (non-Done) upload cards stacked together.
  * Returns null when there's nothing to show.
  */
 export function UploadCards({ uploads, onCancel, onRetry }: UploadCardsProps) {
+  // The page makes new handlers at every render; the cards get one that calls the newest.
+  const newest = useRef({ onCancel, onRetry })
+  useEffect(() => { newest.current = { onCancel, onRetry } }, [onCancel, onRetry])
+  const [cancel] = useState(() => (id: string) => newest.current.onCancel(id))
+  const [retry] = useState(() => (id: string) => newest.current.onRetry(id))
+
   const active = uploads.filter(u => u.stage !== 'Done')
   if (active.length === 0) return null
 
   return (
     <div className="border-b border-line">
       {active.map(upload => (
-        <UploadCard
+        <StillCard
           key={upload.id}
           upload={upload}
-          onCancel={onCancel}
-          onRetry={onRetry}
+          onCancel={cancel}
+          onRetry={retry}
         />
       ))}
     </div>

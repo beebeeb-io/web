@@ -92,6 +92,7 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
       next_cursor: start + size < rows.length ? String(start + size) : null,
     }
   },
+  listFolderLinks: async () => [],
   adoptOwnerFileKey: async (fileId: string, wrapped: string) => {
     adoptCalls.push({ fileId, wrapped })
     const row = files.get(fileId)

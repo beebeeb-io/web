@@ -65,11 +65,12 @@ export function NewFolderDialog({ open, onClose, onCreate, existingNames = [], n
         </div>
 
         <div className="px-xl py-lg">
-          <label className="block text-xs font-medium text-ink-2 mb-1.5">
+          <label htmlFor="new-folder-name" className="block text-xs font-medium text-ink-2 mb-1.5">
             Folder name
           </label>
           <div className="flex items-center gap-2 border rounded-md bg-paper px-3 py-2 border-line focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
             <input
+              id="new-folder-name"
               ref={inputRef}
               value={name}
               onChange={(e) => setName(e.target.value)}

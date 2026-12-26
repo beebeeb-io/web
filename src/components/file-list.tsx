@@ -1,13 +1,14 @@
 // The drive file list: rows, selection, and per-row actions.
-import { useState, useEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, type ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from './icons'
-import { FileRow, type FileRowProps } from './file-list/file-row'
+import { FileRow, type FileRowHandlers, type FileRowProps } from './file-list/file-row'
 import { FileListHeader } from './file-list/file-list-header'
-import { displayNameFrom, useDecryptedNames } from './file-list/use-decrypted-names'
+import { displayNameFrom, useDecryptedNames, type DecryptedNames } from './file-list/use-decrypted-names'
 import { useFileThumbnails } from './file-list/use-file-thumbnails'
-import { backupsDepth, backupsRootFirst, isProtectedBackupsRoot } from '../lib/backups-root'
+import { folderPlace, forgetFolderPlace, rememberFolderPlace } from './file-list/folder-places'
+import { backupsDepth, isProtectedBackupsRoot } from '../lib/backups-root'
 import { useOptionalSync } from '../lib/sync-context'
 import { needsOwnership, classifyItemIds, isForeignItemById } from '../lib/owner-adoption'
 import { ContextMenu } from './context-menu'
@@ -21,19 +22,20 @@ import { onDecrypted } from '../lib/decrypt-events'
 import { isPreviewable } from '../lib/preview'
 import {
   clearPendingSelectTimer,
+  endsAnotherDoubleClick,
   handleRowClick as resolveRowClick,
   handleRowInteractionCapture,
   handleRowDoubleClick as resolveRowDoubleClick,
 } from '../lib/pending-select-timer'
 import { modKey } from '../hooks/use-keyboard-shortcuts'
-import { timeAgo } from '../lib/format'
-import { setPreference } from '../lib/api'
+import { ensureWasm, isWasmReady, timeAgo } from '../lib/format'
+import { cachedName } from '../lib/name-cache'
 import { useDriveData } from '../lib/drive-data-context'
 import { SharePopover } from './share-popover'
 import { useToast } from './toast'
 import { getFolderColorDot, FOLDER_COLORS } from '../lib/folder-colors'
 import type { DriveFile, MyShare } from '../lib/api'
-import { SORT_KEY_PREFIX, SORT_OPTIONS, typeGroupRank, type SortKey } from './file-list-sort'
+import { readSortKey, SORT_KEY_PREFIX, sortFiles, type SortKey } from './file-list-sort'
 
 
 // ─── Helpers ─────────────────────────────────────────
@@ -54,6 +56,71 @@ function dateGroup(dateStr: string): string {
   if (fileDay >= yesterday) return 'Yesterday'
   if (fileDay >= weekAgo) return 'This week'
   return 'Earlier'
+}
+
+/** The default for "no rows": one object, so a render without them is the same render. */
+const NO_IDS: Set<string> = new Set<string>()
+
+/**
+ * The names of exactly these rows. A name this tab opened before is there at
+ * once, so a folder does not first show without names and then in another order.
+ */
+function namesOf(files: DriveFile[], opened: DecryptedNames): DecryptedNames {
+  const names: DecryptedNames = {}
+  for (const file of files) {
+    const name = cachedName(file.id, file.name_encrypted)?.name ?? opened[file.id]
+    if (name !== undefined) names[file.id] = name
+  }
+  return names
+}
+
+function sameNames(a: DecryptedNames, b: DecryptedNames): boolean {
+  const ids = Object.keys(b)
+  return Object.keys(a).length === ids.length && ids.every((id) => a[id] === b[id])
+}
+
+type RowHandlerFactory = (file: DriveFile, rowIndex: number, name: string | null) => FileRowHandlers
+
+/** Handlers of one row that look up the list's latest ones when they are used. */
+function latestRowHandlers(
+  latest: { readonly current: RowHandlerFactory },
+  file: DriveFile,
+  rowIndex: number,
+  name: string | null,
+): FileRowHandlers {
+  const now = () => latest.current(file, rowIndex, name)
+  return {
+    onDragStart: (e) => now().onDragStart(e),
+    onDragEnd: () => now().onDragEnd(),
+    onDragOver: (e) => now().onDragOver(e),
+    onDragLeave: (e) => now().onDragLeave(e),
+    onDrop: (e) => now().onDrop(e),
+    onInteractionCapture: () => now().onInteractionCapture(),
+    onClick: (e) => now().onClick(e),
+    onDoubleClick: (e) => now().onDoubleClick(e),
+    onContextMenu: (e) => now().onContextMenu(e),
+    onKeyDown: (e) => now().onKeyDown(e),
+    onCheckboxClick: (e) => now().onCheckboxClick(e),
+    onToggleStar: (e) => now().onToggleStar(e),
+    onShowTrustDetails: (e) => now().onShowTrustDetails(e),
+    onOpenShare: (e) => now().onOpenShare(e),
+    onOpenMenu: (e) => now().onOpenMenu(e),
+    setThumbRef: (el) => now().setThumbRef(el),
+  }
+}
+
+/** The placeholder rows, only for a wait that is long enough to notice. */
+function LoadingRows() {
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), 300)
+    return () => clearTimeout(timer)
+  }, [])
+  return (
+    <div aria-busy="true" aria-label="Loading files">
+      {shown && Array.from({ length: 8 }, (_, i) => <FileRowSkeleton key={i} />)}
+    </div>
+  )
 }
 
 // ─── Props ───────────────────────────────────────────
@@ -167,9 +234,9 @@ export function FileList({
   onBulkShare,
   onBulkDownload,
   bulkZipProgress = null,
-  trashingIds = new Set<string>(),
+  trashingIds = NO_IDS,
   starPulseId = null,
-  recentlyUploadedIds = new Set<string>(),
+  recentlyUploadedIds = NO_IDS,
   externalDecryptedNames,
   onShowTrustDetails,
   uploadCards,
@@ -206,47 +273,33 @@ export function FileList({
   // Falls back to the old global key for a smooth migration.
   const sortLsKey = `${SORT_KEY_PREFIX}${parentId ?? 'root'}`
 
-  const [sortKey, setSortKey] = useState<SortKey>(() => {
+  // Another folder has its own order from its first frame on. Only a choice is
+  // written down: a folder that was only opened leaves nothing behind.
+  const [storedSort, setStoredSort] = useState(() => ({ lsKey: sortLsKey, key: readSortKey(sortLsKey) }))
+  let sort = storedSort
+  if (sort.lsKey !== sortLsKey) {
+    sort = { lsKey: sortLsKey, key: readSortKey(sortLsKey) }
+    setStoredSort(sort)
+  }
+  const sortKey = sort.key
+  function changeSort(key: SortKey) {
+    setStoredSort({ lsKey: sortLsKey, key })
     try {
-      // Try per-folder key first, then fall back to old global key
-      const raw = localStorage.getItem(sortLsKey) ?? localStorage.getItem('bb_drive_sort')
-      if (raw) {
-        const parsed = JSON.parse(raw) as { key?: string }
-        if (parsed.key && SORT_OPTIONS.some((o) => o.key === parsed.key)) {
-          return parsed.key as SortKey
-        }
-      }
-    } catch { /* fall through */ }
-    return 'name-asc'
-  })
+      localStorage.setItem(sortLsKey, JSON.stringify({ key }))
+    } catch { /* ignore */ }
+  }
   const [sortMenuOpen, setSortMenuOpen] = useState(false)
 
-  // Re-read from localStorage when the folder changes (parentId changed)
-  const prevSortLsKeyRef = useRef(sortLsKey)
-  useEffect(() => {
-    if (prevSortLsKeyRef.current === sortLsKey) return
-    prevSortLsKeyRef.current = sortLsKey
-    try {
-      const raw = localStorage.getItem(sortLsKey) ?? localStorage.getItem('bb_drive_sort')
-      if (raw) {
-        const parsed = JSON.parse(raw) as { key?: string }
-        if (parsed.key && SORT_OPTIONS.some((o) => o.key === parsed.key)) {
-          setSortKey(parsed.key as SortKey)
-          return
-        }
-      }
-    } catch { /* ignore */ }
-    setSortKey('name-asc')
-  }, [sortLsKey])
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(sortLsKey, JSON.stringify({ key: sortKey }))
-    } catch { /* ignore */ }
-  }, [sortKey, sortLsKey])
-
   // ─── Decrypted names ───────────────────────────────
-  const decryptedNames = useDecryptedNames(files, externalDecryptedNames)
+  const openedNames = useDecryptedNames(files, externalDecryptedNames)
+  const lastNamesRef = useRef<DecryptedNames>({})
+  const decryptedNames = useMemo(() => {
+    if (externalDecryptedNames !== undefined) return externalDecryptedNames
+    const names = isUnlocked ? namesOf(files, openedNames) : {}
+    // The same names are the same object: nothing below is sorted or drawn again for them.
+    if (!sameNames(lastNamesRef.current, names)) lastNamesRef.current = names
+    return lastNamesRef.current
+  }, [files, openedNames, isUnlocked, externalDecryptedNames])
 
   useEffect(() => {
     onDecryptedNamesChange?.(decryptedNames)
@@ -255,7 +308,23 @@ export function FileList({
   const displayName = (file: DriveFile) => displayNameFrom(decryptedNames, file)
 
   // ─── Thumbnails ────────────────────────────────────
-  const { thumbnails, setThumbRef } = useFileThumbnails(isUnlocked)
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
+  const { thumbnails, setThumbRef } = useFileThumbnails(isUnlocked, scrollContainerRef)
+
+  // ─── Texts that age ────────────────────────────────
+  // Rows are drawn again only when they change, so "3m ago" needs a beat of its
+  // own; the size labels need one when core's formatter comes after the rows.
+  const [age, setAge] = useState(0)
+  useEffect(() => {
+    let left = false
+    const grow = () => { if (!left) setAge((n) => n + 1) }
+    if (!isWasmReady()) void ensureWasm().then(grow)
+    const timer = setInterval(grow, 60_000)
+    return () => {
+      left = true
+      clearInterval(timer)
+    }
+  }, [])
 
   // ─── Selection ─────────────────────────────────────
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set<string>())
@@ -326,6 +395,22 @@ export function FileList({
     lastClickedIdRef.current = null
   }, [updateSelection])
 
+  // A selection belongs to the rows on screen: another folder begins without
+  // one, and a row that left is no longer counted or acted on.
+  const selectionFolderRef = useRef(parentId)
+  useLayoutEffect(() => {
+    if (selectionFolderRef.current === parentId) return
+    selectionFolderRef.current = parentId
+    lastClickedIdRef.current = null
+    if (selectedIds.size > 0) updateSelection(new Set<string>())
+  }, [parentId, selectedIds, updateSelection])
+  useLayoutEffect(() => {
+    if (loading || selectedIds.size === 0) return
+    const listed = new Set(files.map((f) => f.id))
+    const kept = [...selectedIds].filter((id) => listed.has(id))
+    if (kept.length < selectedIds.size) updateSelection(new Set(kept))
+  }, [files, loading, selectedIds, updateSelection])
+
   // ─── Decryption pulse ──────────────────────────────
   // When a file in the list is decrypted (preview/download), briefly pulse
   // the lock chip to show "something secure happened locally".
@@ -344,50 +429,50 @@ export function FileList({
   }, [])
 
   // ─── Pinned folders (from shared DriveDataContext) ────────────────────────
-  const { pinnedFolderIds: contextPinnedIds } = useDriveData()
-  const pinnedFolderIds = new Set(contextPinnedIds)
+  const { pinnedFolderIds: contextPinnedIds, changePins } = useDriveData()
+  const pinnedFolderIds = useMemo(() => new Set(contextPinnedIds), [contextPinnedIds])
 
   const MAX_PINS = 10
 
   async function handleTogglePin(folderId: string) {
-    const current = contextPinnedIds
-    const isPinning = !current.includes(folderId)
-    if (isPinning && current.length >= MAX_PINS) {
-      showToast({
-        icon: 'bell',
-        title: 'Pin limit reached',
-        description: 'Remove a pin first to add a new one.',
-      })
-      return
+    // What the person chose is what the screen showed, not what the saved list turns out to hold.
+    const pin = !contextPinnedIds.includes(folderId)
+    let full = false
+    const saved = await changePins((ids) => {
+      if (!pin) return ids.filter((id) => id !== folderId)
+      if (ids.includes(folderId)) return ids
+      full = ids.length >= MAX_PINS
+      return full ? ids : [...ids, folderId]
+    })
+    if (full) {
+      showToast({ icon: 'bell', title: 'Pin limit reached', description: 'Remove a pin first to add a new one.' })
+    } else if (!saved) {
+      showToast({ icon: 'x', title: 'Could not change the pinned folders', description: 'Check your connection and try again.', danger: true })
     }
-    const newIds = isPinning
-      ? [...current, folderId]
-      : current.filter(id => id !== folderId)
-    await setPreference('pinned_folders', { folder_ids: newIds }).catch(() => {})
     window.dispatchEvent(new Event('beebeeb:pins-changed'))
   }
 
   // ─── Folder color labels ───────────────────────────
-  // Map of folderId → hex dot color. Initialized lazily from localStorage when
-  // files load. Updated immediately on user color selection without page reload.
-  const [folderColors, setFolderColors] = useState<Record<string, string | null>>({})
+  // folderId → hex dot colour, read from localStorage for the rows on screen and
+  // read again when the list changes. A colour picked here shows at once.
+  const folderColors = useMemo(() => new Map<string, string | null>(), [files])
+  const [, redraw] = useState(0)
 
-  useEffect(() => {
-    if (files.length === 0) return
-    const initial: Record<string, string | null> = {}
-    for (const file of files) {
-      if (file.is_folder) {
-        initial[file.id] = getFolderColorDot(file.id)
-      }
+  function folderColorOf(folderId: string): string | null {
+    let dot = folderColors.get(folderId)
+    if (dot === undefined) {
+      dot = getFolderColorDot(folderId)
+      folderColors.set(folderId, dot)
     }
-    setFolderColors(initial)
-  }, [files])
+    return dot
+  }
 
   function handleFolderColorChange(folderId: string, colorName: string | null) {
     const dot = colorName
       ? (FOLDER_COLORS.find((c) => c.name === colorName)?.dot ?? null)
       : null
-    setFolderColors((prev) => ({ ...prev, [folderId]: dot }))
+    folderColors.set(folderId, dot)
+    redraw((n) => n + 1)
     // Notify quick-access and other listeners so they can re-read localStorage
     window.dispatchEvent(new CustomEvent('beebeeb:folder-color-changed', { detail: { folderId } }))
   }
@@ -488,48 +573,11 @@ export function FileList({
   }
 
   // ─── Sort ──────────────────────────────────────────
-  // safeName(): like displayName() but returns '' while decryption is pending,
-  // so sort comparators never receive null.
-  function safeName(file: DriveFile): string {
-    return displayName(file) ?? ''
-  }
-
-  const sortedFiles = useMemo(() => {
-    if (!sortable) return files
-    return [...files].sort((a, b) => {
-      // LD-0113: the Backups root stays on top in every sort.
-      const backupsFirst = backupsRootFirst(a, b)
-      if (backupsFirst !== 0) return backupsFirst
-      // starred-first: starred items come before non-starred across the board
-      if (sortKey === 'starred-first') {
-        const starA = a.is_starred ? 0 : 1
-        const starB = b.is_starred ? 0 : 1
-        if (starA !== starB) return starA - starB
-        // Within same star group: folders first, then name
-        if (a.is_folder && !b.is_folder) return -1
-        if (!a.is_folder && b.is_folder) return 1
-        return safeName(a).localeCompare(safeName(b))
-      }
-      // type-asc: grouped by meaningful category (image, video, doc, …), no folder pinning override
-      if (sortKey === 'type-asc') {
-        const ra = typeGroupRank(a, safeName(a))
-        const rb = typeGroupRank(b, safeName(b))
-        if (ra !== rb) return ra - rb
-        return safeName(a).localeCompare(safeName(b))
-      }
-      // All other sorts: folders always come first
-      if (a.is_folder && !b.is_folder) return -1
-      if (!a.is_folder && b.is_folder) return 1
-      switch (sortKey) {
-        case 'name-asc':      return safeName(a).localeCompare(safeName(b))
-        case 'name-desc':     return safeName(b).localeCompare(safeName(a))
-        case 'modified-desc': return new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
-        case 'modified-asc':  return new Date(a.updated_at).getTime() - new Date(b.updated_at).getTime()
-        case 'size-desc':     return b.size_bytes - a.size_bytes
-        case 'size-asc':      return a.size_bytes - b.size_bytes
-      }
-    })
-  }, [files, sortable, sortKey, decryptedNames])
+  // A name counts as '' while decryption is pending, so the order never sees null.
+  const sortedFiles = useMemo(
+    () => (sortable ? sortFiles(files, sortKey, (file) => displayNameFrom(decryptedNames, file) ?? '') : files),
+    [files, sortable, sortKey, decryptedNames],
+  )
 
   const allSelected = sortedFiles.length > 0 && selectedIds.size === sortedFiles.length
   const someSelected = selectedIds.size > 0 && selectedIds.size < sortedFiles.length
@@ -537,7 +585,7 @@ export function FileList({
   // T5.5: ask core for the id class of every listed row once per id. The F
   // marker then reads this client's answer (`isForeignItemById`), never the
   // server-supplied attribution columns.
-  const foreignClassKey = sortedFiles.map((f) => f.id).join(',')
+  const foreignClassKey = useMemo(() => files.map((f) => f.id).join(','), [files])
   const [foreignClassTick, setForeignClassTick] = useState(0)
   useEffect(() => {
     if (!foreignClassKey) return
@@ -554,6 +602,7 @@ export function FileList({
   // this wrapper only resolves the shift-range candidacy (which needs
   // sortedFiles/selectedIds) and wires each outcome to its real side effect.
   function handleRowClick(file: DriveFile, e: React.MouseEvent) {
+    if (endsAnotherDoubleClick(file.id, e.detail)) return
     let isShiftRange = false
     let rangeIds: string[] = []
     let rangeStart = 0
@@ -585,7 +634,7 @@ export function FileList({
           updateSelection(next)
         },
         toggleSelect: () => toggleSelection(file.id),
-        navigateFolder: () => onNavigateFolder?.(file),
+        navigateFolder: () => openFolder(file),
         preview: () => onFileAction?.('preview', file),
         // Debounced (see pendingSelectTimerRef's doc comment above): a bare
         // synchronous onSelectFile here mounts FileDetailsPanel's full-viewport
@@ -633,20 +682,19 @@ export function FileList({
   }, [selectable, sortedFiles, selectedIds, updateSelection, clearSelection])
 
   // ─── Date grouping ─────────────────────────────────
-  const grouped: { label: string; files: DriveFile[] }[] | null = showDateGroups
-    ? (() => {
-        const order = ['Today', 'Yesterday', 'This week', 'Earlier']
-        const groups: Record<string, DriveFile[]> = {}
-        for (const file of sortedFiles) {
-          const label = dateGroup(file.updated_at)
-          if (!groups[label]) groups[label] = []
-          groups[label].push(file)
-        }
-        return order
-          .filter((label) => groups[label]?.length ?? 0 > 0)
-          .map((label) => ({ label, files: groups[label] }))
-      })()
-    : null
+  const grouped: { label: string; files: DriveFile[] }[] | null = useMemo(() => {
+    if (!showDateGroups) return null
+    const order = ['Today', 'Yesterday', 'This week', 'Earlier']
+    const groups: Record<string, DriveFile[]> = {}
+    for (const file of sortedFiles) {
+      const label = dateGroup(file.updated_at)
+      if (!groups[label]) groups[label] = []
+      groups[label].push(file)
+    }
+    return order
+      .filter((label) => groups[label]?.length ?? 0 > 0)
+      .map((label) => ({ label, files: groups[label] }))
+  }, [showDateGroups, sortedFiles])
 
   // ─── Virtualization ────────────────────────────────
   // Window the file rows so 10k+ files render at 60fps. Only visible rows + a
@@ -684,8 +732,6 @@ export function FileList({
     return map
   }, [virtualItems])
 
-  const scrollContainerRef = useRef<HTMLDivElement | null>(null)
-
   // Rough estimate from the row's styling: py-[11px] (22px vertical padding) +
   // ~50px content (name, type/badge subline, AES line). measureElement
   // refines this per-row once mounted, so the estimate only affects initial
@@ -693,17 +739,44 @@ export function FileList({
   const ROW_HEIGHT_ESTIMATE = 72
   const HEADER_HEIGHT_ESTIMATE = 32
 
+  // Stable keys so re-orderings (sort changes) don't remount unrelated rows, and
+  // one function per list: a new one makes the virtualizer measure every row again.
+  const getItemKey = useCallback((i: number) => {
+    const item = virtualItems[i]
+    return item?.kind === 'header' ? `header:${item.label}` : `row:${item?.file.id ?? i}`
+  }, [virtualItems])
+
   const rowVirtualizer = useVirtualizer({
     count: virtualItems.length,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: (i) => virtualItems[i]?.kind === 'header' ? HEADER_HEIGHT_ESTIMATE : ROW_HEIGHT_ESTIMATE,
     overscan: 8,
-    // Stable keys so re-orderings (sort changes) don't remount unrelated rows.
-    getItemKey: (i) => {
-      const item = virtualItems[i]
-      return item?.kind === 'header' ? `header:${item.label}` : `row:${item.file.id}`
-    },
+    getItemKey,
   })
+
+  // ─── Place in the folder ───────────────────────────
+  // Back and the path bar return to the rows the person left; a folder opened
+  // from the list starts at its top. Set before the first frame of the folder.
+  const folderKey = parentId === undefined ? null : parentId ?? 'root'
+  const placedFolderRef = useRef<string | null>(null)
+  const rowsShown = !loading && sortedFiles.length > 0
+  useLayoutEffect(() => {
+    const el = scrollContainerRef.current
+    if (!el || folderKey === null || placedFolderRef.current === folderKey) return
+    placedFolderRef.current = null
+    if (!rowsShown) return
+    placedFolderRef.current = folderKey
+    const top = folderPlace(folderKey)
+    if (el.scrollTop === top && (rowVirtualizer.scrollOffset ?? 0) === top) return
+    el.scrollTop = top
+    rowVirtualizer.scrollOffset = el.scrollTop
+    redraw((n) => n + 1)
+  }, [folderKey, rowsShown, rowVirtualizer])
+
+  function openFolder(folder: DriveFile) {
+    forgetFolderPlace(folder.id)
+    onNavigateFolder?.(folder)
+  }
 
   // Focus the row at the given sortedFiles index. With virtualization the
   // target row may not be in the DOM yet — scroll the virtualizer to it first,
@@ -795,7 +868,7 @@ export function FileList({
       thumbnail: {
         enabled: !!(file.has_thumbnail && isUnlocked),
         url: thumbnails[file.id],
-        folderColor: folderColors[file.id] ?? null,
+        folderColor: file.is_folder ? folderColorOf(file.id) : null,
         viewerCount: folderViewerCounts?.[file.id],
       },
       inlineRename: {
@@ -807,138 +880,146 @@ export function FileList({
         cancel: () => setInlineRenameId(null),
       },
       renderActions,
-      handlers: {
-        onDragStart: (e) => handleDragStart(e, file),
-        onDragEnd: handleDragEnd,
-        onDragOver: (e) => handleDragOver(e, file),
-        onDragLeave: (e) => handleDragLeave(e, file.id),
-        onDrop: (e) => { void handleDrop(e, file) },
-        // Capture phase: runs before ANY nested control's onClick (checkbox,
-        // star, share badges, lock, row actions, rename input — all of which
-        // stopPropagation and so never reach the row's onClick), clearing a
-        // debounced select-timer armed by an earlier non-previewable click.
-        // See handleRowInteractionCapture in pending-select-timer.ts.
-        onInteractionCapture: () => handleRowInteractionCapture(pendingSelectTimerRef),
-        onClick: (e) => handleRowClick(file, e),
-        onDoubleClick: (e) => {
-          e.stopPropagation()
-          // A real dblclick DID land on this row (both native clicks reached
-          // it) — cancel the debounced onSelectFile from the first click (of
-          // THIS row or any other) so the details panel doesn't ALSO pop
-          // open right after this fires. See pending-select-timer.ts.
-          resolveRowDoubleClick(
-            pendingSelectTimerRef,
-            { isFolder: file.is_folder, isPreviewable: isPreviewable(file.mime_type, decryptedNames[file.id]) },
-            {
-              navigateFolder: () => onNavigateFolder?.(file),
-              preview: () => onFileAction?.('preview', file),
-              cannotPreviewToast: () => showToast({
-                icon: 'file',
-                title: "This file type can't be previewed",
-                description: 'Use Open to download it.',
-              }),
-            },
-          )
-        },
-        onContextMenu: (e) => {
-          e.preventDefault()
-          // A right-click is a new action too — don't let a stale debounced
-          // select pop a details panel over the context menu it opens.
-          handleRowInteractionCapture(pendingSelectTimerRef)
-          setCtxMenu({
-            open: true,
-            x: e.clientX,
-            y: e.clientY,
-            fileId: file.id,
-            fileName: name ?? 'Encrypted file',
-            isFolder: file.is_folder,
-            versionNumber: file.version_number ?? 1,
-            isStarred: file.is_starred ?? false,
-            mimeType: file.mime_type ?? null,
-          })
-        },
-        onKeyDown: (e) => {
-          // Keyboard activation of ANY row must not let a stale debounced
-          // select-timer from an earlier mouse click (on this row or a
-          // different one) fire afterward — see pending-select-timer.ts.
-          clearPendingSelectTimer(pendingSelectTimerRef)
-          // Enter: open folder or preview file
-          if (e.key === 'Enter') {
-            e.preventDefault()
-            if (file.is_folder) onNavigateFolder?.(file)
-            else onFileAction?.('open', file)
-          }
-          // Space: toggle selection
-          else if (e.key === ' ') {
-            e.preventDefault()
-            toggleSelection(file.id)
-          }
-          // Context menu key or Shift+F10: open context menu at element position
-          else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
-            e.preventDefault()
-            const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-            setCtxMenu({
-              open: true,
-              x: rect.left + 8,
-              y: rect.bottom + 2,
-              fileId: file.id,
-              fileName: name ?? 'Encrypted file',
-              isFolder: file.is_folder,
-              versionNumber: file.version_number ?? 1,
-              isStarred: file.is_starred ?? false,
-              mimeType: file.mime_type ?? null,
-            })
-          }
-          // Delete / Backspace: trash the focused file (single-file keyboard delete).
-          // stopPropagation prevents the global useKeyboardShortcuts handler from
-          // also firing onTrashSelected for the bulk-selection set.
-          else if (e.key === 'Delete' || e.key === 'Backspace') {
-            e.preventDefault()
-            e.stopPropagation()
-            onFileAction?.('trash', file)
-          }
-          // Arrow keys: move focus to adjacent rows + scroll into view.
-          // With virtualization, adjacent rows may not be in the DOM (only
-          // visible + overscan are mounted), so we navigate by row index and
-          // ask the virtualizer to scroll the target into view, then focus it
-          // after it mounts.
-          else if (e.key === 'ArrowDown') {
-            e.preventDefault()
-            focusRowAtIndex(rowIndex + 1)
-          }
-          else if (e.key === 'ArrowUp') {
-            e.preventDefault()
-            focusRowAtIndex(rowIndex - 1)
-          }
-        },
-        onCheckboxClick: (e) => { if (selectable) handleCheckboxClick(file.id, e) },
-        onToggleStar: (e) => { e.stopPropagation(); onToggleStar?.(file.id) },
-        onShowTrustDetails: (e) => { e.stopPropagation(); onShowTrustDetails?.(file) },
-        onOpenShare: (e) => {
-          e.stopPropagation()
-          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-          setSharePopover({ fileId: file.id, anchorRect: rect })
-        },
-        onOpenMenu: (e) => {
-          e.stopPropagation()
-          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-          setCtxMenu({
-            open: true,
-            x: rect.left,
-            y: rect.bottom + 4,
-            fileId: file.id,
-            fileName: name ?? 'Encrypted file',
-            isFolder: file.is_folder,
-            versionNumber: file.version_number ?? 1,
-            isStarred: file.is_starred ?? false,
-            mimeType: file.mime_type ?? null,
-          })
-        },
-        setThumbRef: (el) => setThumbRef(file.id, el),
-      },
+      age,
+      handlers: latestRowHandlers(rowHandlersRef, file, rowIndex, name),
     }
   }
 
+  // Everything a row can be asked to do, with the list as it is in this render.
+  // A row reaches these through the ref, so one that did not change is not drawn
+  // again when the selection, the order or a dialog does.
+  const rowHandlers = (file: DriveFile, rowIndex: number, name: string | null): FileRowHandlers => ({
+    onDragStart: (e) => handleDragStart(e, file),
+    onDragEnd: handleDragEnd,
+    onDragOver: (e) => handleDragOver(e, file),
+    onDragLeave: (e) => handleDragLeave(e, file.id),
+    onDrop: (e) => { void handleDrop(e, file) },
+    // Capture phase: runs before ANY nested control's onClick (checkbox,
+    // star, share badges, lock, row actions, rename input — all of which
+    // stopPropagation and so never reach the row's onClick), clearing a
+    // debounced select-timer armed by an earlier non-previewable click.
+    // See handleRowInteractionCapture in pending-select-timer.ts.
+    onInteractionCapture: () => handleRowInteractionCapture(pendingSelectTimerRef),
+    onClick: (e) => handleRowClick(file, e),
+    onDoubleClick: (e) => {
+      e.stopPropagation()
+      if (endsAnotherDoubleClick(file.id, e.detail)) return
+      // A real dblclick DID land on this row (both native clicks reached
+      // it) — cancel the debounced onSelectFile from the first click (of
+      // THIS row or any other) so the details panel doesn't ALSO pop
+      // open right after this fires. See pending-select-timer.ts.
+      resolveRowDoubleClick(
+        pendingSelectTimerRef,
+        { isFolder: file.is_folder, isPreviewable: isPreviewable(file.mime_type, decryptedNames[file.id]) },
+        {
+          navigateFolder: () => openFolder(file),
+          preview: () => onFileAction?.('preview', file),
+          cannotPreviewToast: () => showToast({
+            icon: 'file',
+            title: "This file type can't be previewed",
+            description: 'Use Open to download it.',
+          }),
+        },
+      )
+    },
+    onContextMenu: (e) => {
+      e.preventDefault()
+      // A right-click is a new action too — don't let a stale debounced
+      // select pop a details panel over the context menu it opens.
+      handleRowInteractionCapture(pendingSelectTimerRef)
+      setCtxMenu({
+        open: true,
+        x: e.clientX,
+        y: e.clientY,
+        fileId: file.id,
+        fileName: name ?? 'Encrypted file',
+        isFolder: file.is_folder,
+        versionNumber: file.version_number ?? 1,
+        isStarred: file.is_starred ?? false,
+        mimeType: file.mime_type ?? null,
+      })
+    },
+    onKeyDown: (e) => {
+      // Keyboard activation of ANY row must not let a stale debounced
+      // select-timer from an earlier mouse click (on this row or a
+      // different one) fire afterward — see pending-select-timer.ts.
+      clearPendingSelectTimer(pendingSelectTimerRef)
+      // Enter: open folder or preview file
+      if (e.key === 'Enter') {
+        e.preventDefault()
+        if (file.is_folder) openFolder(file)
+        else onFileAction?.('open', file)
+      }
+      // Space: toggle selection
+      else if (e.key === ' ') {
+        e.preventDefault()
+        toggleSelection(file.id)
+      }
+      // Context menu key or Shift+F10: open context menu at element position
+      else if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+        e.preventDefault()
+        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+        setCtxMenu({
+          open: true,
+          x: rect.left + 8,
+          y: rect.bottom + 2,
+          fileId: file.id,
+          fileName: name ?? 'Encrypted file',
+          isFolder: file.is_folder,
+          versionNumber: file.version_number ?? 1,
+          isStarred: file.is_starred ?? false,
+          mimeType: file.mime_type ?? null,
+        })
+      }
+      // Delete / Backspace: trash the focused file (single-file keyboard delete).
+      // stopPropagation prevents the global useKeyboardShortcuts handler from
+      // also firing onTrashSelected for the bulk-selection set.
+      else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        e.stopPropagation()
+        onFileAction?.('trash', file)
+      }
+      // Arrow keys: move focus to adjacent rows + scroll into view.
+      // With virtualization, adjacent rows may not be in the DOM (only
+      // visible + overscan are mounted), so we navigate by row index and
+      // ask the virtualizer to scroll the target into view, then focus it
+      // after it mounts.
+      else if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        focusRowAtIndex(rowIndex + 1)
+      }
+      else if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        focusRowAtIndex(rowIndex - 1)
+      }
+    },
+    onCheckboxClick: (e) => { if (selectable) handleCheckboxClick(file.id, e) },
+    onToggleStar: (e) => { e.stopPropagation(); onToggleStar?.(file.id) },
+    onShowTrustDetails: (e) => { e.stopPropagation(); onShowTrustDetails?.(file) },
+    onOpenShare: (e) => {
+      e.stopPropagation()
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+      setSharePopover({ fileId: file.id, anchorRect: rect })
+    },
+    onOpenMenu: (e) => {
+      e.stopPropagation()
+      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+      setCtxMenu({
+        open: true,
+        x: rect.left,
+        y: rect.bottom + 4,
+        fileId: file.id,
+        fileName: name ?? 'Encrypted file',
+        isFolder: file.is_folder,
+        versionNumber: file.version_number ?? 1,
+        isStarred: file.is_starred ?? false,
+        mimeType: file.mime_type ?? null,
+      })
+    },
+    setThumbRef: (el) => setThumbRef(file, el),
+  })
+  const rowHandlersRef = useRef(rowHandlers)
+  rowHandlersRef.current = rowHandlers
 
   const hasBulkBar = selectable && (onBulkTrash ?? onBulkMove ?? onBulkShare ?? onBulkDownload)
 
@@ -949,10 +1030,10 @@ export function FileList({
         sortMenuOpen={sortMenuOpen}
         onToggleSortMenu={() => setSortMenuOpen((v) => !v)}
         onCloseSortMenu={() => setSortMenuOpen(false)}
-        onSelectSort={(key) => { setSortKey(key); setSortMenuOpen(false) }}
-        onToggleNameSort={() => setSortKey((k) => k === 'name-asc' ? 'name-desc' : 'name-asc')}
-        onToggleSizeSort={() => setSortKey((k) => k === 'size-desc' ? 'size-asc' : 'size-desc')}
-        onToggleModifiedSort={() => setSortKey((k) => k === 'modified-desc' ? 'modified-asc' : 'modified-desc')}
+        onSelectSort={(key) => { changeSort(key); setSortMenuOpen(false) }}
+        onToggleNameSort={() => changeSort(sortKey === 'name-asc' ? 'name-desc' : 'name-asc')}
+        onToggleSizeSort={() => changeSort(sortKey === 'size-desc' ? 'size-asc' : 'size-desc')}
+        onToggleModifiedSort={() => changeSort(sortKey === 'modified-desc' ? 'modified-asc' : 'modified-desc')}
         selectable={selectable}
         totalCount={sortedFiles.length}
         allSelected={allSelected}
@@ -972,6 +1053,9 @@ export function FileList({
         role="rowgroup"
         aria-label="Files and folders"
         className="flex-1 overflow-y-auto min-h-0"
+        onScroll={(e) => {
+          if (folderKey !== null && placedFolderRef.current === folderKey) rememberFolderPlace(folderKey, e.currentTarget.scrollTop)
+        }}
         onClick={(e) => {
           if (e.target === e.currentTarget && selectedIds.size > 0) clearSelection()
         }}
@@ -979,7 +1063,7 @@ export function FileList({
         {/* Inline upload cards — rendered at top of scroll area (spec 024 §4) */}
         {uploadCards}
         {loading ? (
-          <div aria-busy="true" aria-label="Loading files">{Array.from({ length: 8 }, (_, i) => <FileRowSkeleton key={i} />)}</div>
+          <LoadingRows />
         ) : sortedFiles.length === 0 ? (
           emptyState
         ) : (
@@ -1055,8 +1139,8 @@ export function FileList({
                 className="text-paper/80 hover:text-paper hover:bg-white/10 gap-1.5"
                 onClick={async () => {
                   const ids = Array.from(selectedIds)
-                  await onBulkTrash(ids)
                   clearSelection()
+                  await onBulkTrash(ids)
                 }}
               >
                 <Icon name="trash" size={13} /> Move to Trash
@@ -1118,7 +1202,7 @@ export function FileList({
         isStarred={ctxMenu.isStarred}
         isPinned={pinnedFolderIds.has(ctxMenu.fileId)}
         hasVersions={!ctxMenu.isFolder}
-        isProtected={files.some((f) => f.id === ctxMenu.fileId && isProtectedBackupsRoot(f))}
+        isProtected={ctxMenu.open && files.some((f) => f.id === ctxMenu.fileId && isProtectedBackupsRoot(f))}
         inBackups={!!syncCtx && ctxMenu.open && (backupsDepth(ctxMenu.fileId, syncCtx.getNode) ?? 0) >= 1}
         onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
         onAction={(action, fileId) => {

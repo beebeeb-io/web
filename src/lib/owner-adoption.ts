@@ -18,7 +18,7 @@ import {
   unwrapOwnerFileKey as coreUnwrapOwnerFileKey,
   wrapOwnerFileKey as coreWrapOwnerFileKey,
 } from './crypto'
-import { adoptOwnerFileKey, ApiError, getFile, getSentInvites, getSharedFolder, type ShareInvite, type SharedFolderInfo } from './api'
+import { adoptOwnerFileKey, ApiError, getFile, getSentInvites, getSharedFolder, listFolderLinks, type ShareInvite, type SharedFolderInfo } from './api'
 import { listSharedFolderKeys } from './api-folder-links'
 import { collectAllChildItems } from './folder-share-crypto'
 import { assertNeverSawCustody, assertNoSeenAncestor, markCustodySeen } from './custody-memory'
@@ -134,11 +134,26 @@ async function sentInvites(): Promise<ShareInvite[]> {
   return value
 }
 
+const linksCache = new Map<string, Timed<boolean>>()
+
+/** Does the folder have a link that was not ended? Re-read after the same window; a failure is not kept. */
+async function hasLiveLink(folderId: string): Promise<boolean> {
+  const cached = fresh(linksCache.get(folderId), () => false)
+  if (cached) {
+    try { return await cached } catch { /* stale: refetch below */ }
+  }
+  const value = listFolderLinks(folderId).then((links) => links.some((link) => link.revoked_at === null))
+  linksCache.set(folderId, { at: Date.now(), value })
+  value.catch(() => { if (linksCache.get(folderId)?.value === value) linksCache.delete(folderId) })
+  return value
+}
+
 /** Drop cached custody answers, e.g. right after this client shared a folder. */
 export function forgetSharedFolderCustody(folderId?: string): void {
   if (folderId) custodyCache.delete(folderId)
   else custodyCache.clear()
   sentInvitesCache = null
+  linksCache.clear()
 }
 
 /**
@@ -157,6 +172,7 @@ export function clearSharedFolderLookups(): void {
   parentCache.clear()
   ownerCopyCache.clear()
   sentInvitesCache = null
+  linksCache.clear()
   // rv-web198c P3: the adoption bookkeeping is per account too.
   adoptedThisSession.clear()
 }
@@ -181,6 +197,8 @@ export interface AdoptableFile {
  * is core's answer for one id.
  */
 export async function itemIsForeign(itemId: string): Promise<boolean> {
+  if (foreignIds.has(itemId)) return true
+  if (ownerIds.has(itemId)) return false
   return ownedItem.isForeign(itemId)
 }
 
@@ -194,14 +212,15 @@ const ownerIds = new Set<string>()
 
 /** Ask core for these ids' class and remember it. Non-canonical ids are skipped. */
 export async function classifyItemIds(ids: Iterable<string>): Promise<void> {
-  for (const id of ids) {
-    if (foreignIds.has(id) || ownerIds.has(id)) continue
+  // Asked together: the port makes one worker trip of them.
+  await Promise.all(Array.from(new Set(ids), async (id) => {
+    if (foreignIds.has(id) || ownerIds.has(id)) return
     try {
       ;(await ownedItem.isForeign(id)) ? foreignIds.add(id) : ownerIds.add(id)
     } catch {
       /* not a canonical id: never an F item, and never displayed as one */
     }
-  }
+  }))
 }
 
 /** Sync view of `classifyItemIds`' answer; false until the id has been classified. */
@@ -477,6 +496,18 @@ export async function foreignRowKey(args: {
     })
     if (opened.kind === 'ok') return opened.fileKey
   }
+  // Added while another folder above it was the shared one: its key is in that folder's list.
+  for (const other of file.parent_id ? await rootsAbove(file.parent_id, false) : []) {
+    if (other === root) continue
+    const opened = await openOwnerFile({
+      masterKey,
+      folderId: other,
+      file,
+      keyIndexPromise: keyIndexFor(other, file.id),
+      labelFor: async () => null,
+    })
+    if (opened.kind === 'ok') return opened.fileKey
+  }
   // A row of the sync tree does not say whether the owner has a copy of the key; the file's own row does.
   if (file.owner_wrapped_file_key !== undefined) return null
   const copy = await ownerCopyOf(file.id)
@@ -527,19 +558,43 @@ async function isSharedRoot(folderId: string, strict: boolean): Promise<boolean>
   }
 }
 
-/** The nearest shared root at or above `folderId`, or null. */
-async function rootFromFolder(folderId: string, strict = false): Promise<string | null> {
+/** Every folder at or above `folderId` that is shared or was (its record stays), the nearest first. */
+async function rootsAbove(folderId: string, strict: boolean): Promise<string[]> {
+  const found: string[] = []
   let cursor: string | null = folderId
   for (let depth = 0; depth < MAX_ROOT_WALK && cursor; depth++) {
-    if (await isSharedRoot(cursor, strict)) return cursor
+    try {
+      if (await isSharedRoot(cursor, strict)) found.push(cursor)
+    } catch (err) {
+      if (found.length === 0) throw err
+      break
+    }
     try {
       cursor = await parentOf(cursor)
     } catch (err) {
-      if (strict && !(err instanceof ApiError && err.status === 404)) throw err
-      return null
+      if (strict && found.length === 0 && !(err instanceof ApiError && err.status === 404)) throw err
+      break
     }
   }
-  return null
+  return found
+}
+
+/**
+ * The shared root at or above `folderId`, or null: the one that is shared now,
+ * else the nearest one with a record.
+ */
+async function rootFromFolder(folderId: string, strict = false): Promise<string | null> {
+  const found = await rootsAbove(folderId, strict)
+  if (found.length < 2) return found[0] ?? null
+  // The server refuses a share inside a share: at most one of these is shared now.
+  for (const id of found) {
+    try {
+      if (activeFolderInvites(await sentInvites(), id).length > 0 || (await hasLiveLink(id))) return id
+    } catch (err) {
+      if (strict) throw err
+    }
+  }
+  return found[0]
 }
 
 /**
@@ -676,9 +731,27 @@ export async function adoptForeignTreeBeforeMove(args: {
   // Pass 2 — every F item is known and under the cap, so adopt.
   const failed: string[] = []
   let adopted = 0
+  const otherLists = new Map<string, Map<string, string>>()
   for (const item of targets) {
     const { row } = item
-    const wrapped = index.get(item.id)
+    let from = rootId
+    let wrapped = index.get(item.id)
+    if (!wrapped && row?.parent_id) {
+      // Added while another folder above it was the shared one: its key is in that folder's list.
+      for (const other of await rootsAbove(row.parent_id, false).catch(() => [] as string[])) {
+        if (other === rootId) continue
+        let list = otherLists.get(other)
+        if (!list) {
+          list = await keysUnderRoot(other).catch(() => new Map<string, string>())
+          otherLists.set(other, list)
+        }
+        wrapped = list.get(item.id)
+        if (wrapped) {
+          from = other
+          break
+        }
+      }
+    }
     if (!wrapped) {
       failed.push(item.id)
       continue
@@ -686,7 +759,7 @@ export async function adoptForeignTreeBeforeMove(args: {
     try {
       const res = await adoptGuestFile({
         masterKey,
-        folderId: rootId,
+        folderId: from,
         file: { id: item.id, parent_id: row?.parent_id ?? null, is_folder: item.isFolder, name_encrypted: row?.name_encrypted },
         encryptedFileKeyB64: wrapped,
       })

@@ -106,25 +106,25 @@ export function accessEntries(
  */
 export async function loadItemAccess(fileId: string): Promise<FileAccessEntry[] | null> {
   try {
-    const [place, invites, folderLinks] = await Promise.all([
-      (async () => {
-        const item = await getFile(fileId)
-        const ancestors: string[] = []
+    const own = getFile(fileId)
+    const [item, ancestors, shares, invites, folderLinks] = await Promise.all([
+      own,
+      own.then(async (item) => {
+        const above: string[] = []
         let parent = item.parent_id
         while (parent) {
-          if (ancestors.length >= MAX_DEPTH) throw new Error('folder path too deep')
-          ancestors.push(parent)
+          if (above.length >= MAX_DEPTH) throw new Error('folder path too deep')
+          above.push(parent)
           parent = (await getFile(parent)).parent_id
         }
-        return { item, ancestors }
-      })(),
+        return above
+      }),
+      own.then((item) => (item.share_count ? getSharesForFile(item.id) : [])),
       getSentInvites(),
       // Strict read: a failed flag read must not look like "no folder links".
       sharedFoldersEnabledForWrite().then((on) => (on ? listFolderLinks() : [])),
     ])
-    const { item, ancestors } = place
     if (typeof item.share_count !== 'number') return null
-    const shares = item.share_count > 0 ? await getSharesForFile(item.id) : []
     return accessEntries(
       { id: item.id, shareCount: item.share_count, shares, isTrashed: item.is_trashed },
       ancestors,

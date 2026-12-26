@@ -26,6 +26,9 @@
  *   5. The server forwards the encrypted payload to the device over its
  *      WebSocket and notifies the account owner.
  *
+ * "This isn't me" tells the waiting device no (POST /api/v1/auth/cli-deny) and
+ * ends its code; it needs no confirmation, because it gives nothing away.
+ *
  * Security notes:
  * - AES-256-GCM encryption with ephemeral P-256 ECDH; the AES key is derived
  *   from the ECDH shared secret via HKDF-SHA256(info="beebeeb-cli-auth-v1").
@@ -49,6 +52,7 @@ import { ApiError, revokeAccountSession } from '../lib/api'
 import { toBase64 } from '../lib/crypto'
 import { StepUpAuth } from '../components/step-up-auth'
 import {
+  deniedText,
   describeAge,
   describeClient,
   describePlace,
@@ -57,7 +61,7 @@ import {
   normalizeTypedCode,
   type CliRequestFacts,
 } from '../lib/cli-auth-code'
-import { authorizeCliRelay, lookupCliRequest, mintCliSession } from '../lib/cli-auth-api'
+import { authorizeCliRelay, denyCliRequest, lookupCliRequest, mintCliSession } from '../lib/cli-auth-api'
 
 // ─── States ───────────────────────────────────────────────────────────────────
 
@@ -67,7 +71,9 @@ type PageState =
   | { kind: 'review'; code: string; cliEcdhPublicB64: string; request: CliRequestFacts | null }
   | { kind: 'authorizing' }
   | { kind: 'success' }
-  | { kind: 'error'; message: string }
+  | { kind: 'denying' }          // telling the device no
+  | { kind: 'denied'; code: string; text: string; again: boolean }
+  | { kind: 'error'; message: string; title?: string }
 
 const EXPIRED_OR_USED =
   'This code has expired or has already been used. Run the sign-in on your device again to get a fresh one.'
@@ -165,6 +171,11 @@ function describeApprovalError(err: unknown): string {
   return err instanceof Error ? err.message : 'Authorization failed. Run the sign-in on your device again.'
 }
 
+/** No answer to the relay, or one that settles nothing: the device may have what we sent. */
+function isUnclear(err: unknown): boolean {
+  return !(err instanceof ApiError) || err.status === 0 || err.status >= 500
+}
+
 // ─── Small pieces ─────────────────────────────────────────────────────────────
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
@@ -248,6 +259,19 @@ export function CliAuth() {
     }
   }
 
+  /** "This isn't me": tell the device no, then say what came of it. */
+  async function handleDeny(code: string) {
+    setStepUpOpen(false)
+    setApprovalProblem(null)
+    setState({ kind: 'denying' })
+    try {
+      await denyCliRequest(code)
+      setState({ kind: 'denied', code, ...deniedText(null) })
+    } catch (err) {
+      setState({ kind: 'denied', code, ...deniedText(err instanceof ApiError ? err.status : 0) })
+    }
+  }
+
   /** Runs ONLY after the step-up (password or passkey) has succeeded. */
   async function performApproval(confirmationToken: string) {
     setStepUpOpen(false)
@@ -261,6 +285,7 @@ export function CliAuth() {
       // step-up token; the browser's own token is never put in the payload.
       const cliSession = await mintCliSession(review.code, confirmationToken)
 
+      let sending = false
       try {
         const payload = JSON.stringify({
           session_token: cliSession.session_token,
@@ -268,11 +293,21 @@ export function CliAuth() {
           email: user.email,
         })
         const encrypted = await ecdhEncryptPayload(review.cliEcdhPublicB64, payload)
+        sending = true
         await authorizeCliRelay({ user_code: review.code, ...encrypted })
       } catch (err) {
-        // The device never received the new session — don't leave it live in
-        // the account. Best effort: the error below is what the user sees.
+        // Don't leave the new session live in the account. Best effort: the
+        // error below is what the user sees.
         void revokeAccountSession(cliSession.session_id).catch(() => {})
+        if (sending && isUnclear(err)) {
+          setState({
+            kind: 'error',
+            title: 'We do not know whether the device was approved',
+            message:
+              'We did not get a clear answer. Look under Settings → Security → Devices & sessions, and sign out the device you do not want.',
+          })
+          return
+        }
         throw err
       }
 
@@ -455,7 +490,11 @@ export function CliAuth() {
                 )}
 
                 <div className="flex gap-2">
-                  <BBButton size="md" className="flex-1 justify-center whitespace-nowrap" onClick={startOver}>
+                  <BBButton
+                    size="md"
+                    className="flex-1 justify-center whitespace-nowrap"
+                    onClick={() => void handleDeny(state.code)}
+                  >
                     This isn&apos;t me
                   </BBButton>
                   <BBButton
@@ -497,7 +536,8 @@ export function CliAuth() {
                   You can close this tab and return to it.
                 </p>
                 <p className="mt-4 font-mono text-[11px] text-ink-3">
-                  It has its own session, shown as “CLI (bb)” under Settings → Security → Devices &amp; sessions.
+                  It has its own session under Settings → Security → Devices &amp; sessions: the command-line tool is called
+                  “CLI (bb)”, an app has the name of its device.
                   This browser stays signed in.
                 </p>
                 <p className="mt-3 text-[12px] text-ink-3">
@@ -511,12 +551,44 @@ export function CliAuth() {
             </>
           )}
 
+          {/* ── Telling the device no ── */}
+          {state.kind === 'denying' && <Spinner label="Telling the device no…" />}
+
+          {/* ── Denied ── */}
+          {state.kind === 'denied' && (
+            <>
+              <div className="px-6 py-4 border-b border-line flex items-center gap-2.5">
+                <Icon name="x" size={14} className="text-red-text" />
+                <span className="text-sm font-semibold text-ink">Nothing was approved</span>
+              </div>
+              <div className="p-6">
+                <p className="text-sm text-ink-2 leading-relaxed mb-3">{state.text}</p>
+                <p className="text-sm text-ink-2 leading-relaxed mb-4">
+                  Did somebody ask you to type that code? Then don&apos;t type another one from them.
+                </p>
+                {state.again && (
+                  <BBButton
+                    variant="amber"
+                    size="md"
+                    className="w-full justify-center mb-2"
+                    onClick={() => void handleDeny(state.code)}
+                  >
+                    Try again
+                  </BBButton>
+                )}
+                <BBButton variant="default" size="md" className="w-full justify-center" onClick={startOver}>
+                  Done
+                </BBButton>
+              </div>
+            </>
+          )}
+
           {/* ── Error ── */}
           {state.kind === 'error' && (
             <>
               <div className="px-6 py-4 border-b border-line flex items-center gap-2.5">
                 <Icon name="x" size={14} className="text-red-text" />
-                <span className="text-sm font-semibold text-ink">Nothing was approved</span>
+                <span className="text-sm font-semibold text-ink">{state.title ?? 'Nothing was approved'}</span>
               </div>
               <div className="p-6">
                 <p className="text-sm text-ink-2 leading-relaxed mb-4">{state.message}</p>

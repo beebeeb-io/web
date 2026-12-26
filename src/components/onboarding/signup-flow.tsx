@@ -458,7 +458,7 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
     try {
       const bc = policy.password.breachCheck
       if (bc) {
-        breach = await ports.ceremony.breach(password)
+        breach = await ports.ceremony.breach(ceremony, password)
         await runBreachCheck(ports, breach, bc)
       }
       await ceremony.setPassword(password, confirmation, breach)

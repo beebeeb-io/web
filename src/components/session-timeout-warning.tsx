@@ -2,8 +2,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { getMe, listSessions, logout as apiLogout } from '../lib/api'
+import { getMe, listSessions } from '../lib/api'
+import { useAuth } from '../lib/auth-context'
 import { useFocusTrap } from '../hooks/use-focus-trap'
+import { maySignOut } from '../hooks/use-leave-warning'
 import { useNavigate } from 'react-router-dom'
 
 // How many ms before expiry to show the warning dialog.
@@ -41,6 +43,7 @@ export function SessionTimeoutWarning() {
   const [open, setOpen] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(0)
   const navigate = useNavigate()
+  const { logout } = useAuth()
 
   // Refs so timers can always read the latest values without stale closures.
   const warnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -51,17 +54,22 @@ export function SessionTimeoutWarning() {
 
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
 
-  // Clear all timers.
-  const clearAll = useCallback(() => {
+  // Clear the timers of one expiry. The liveness ping goes on beside them.
+  const clearExpiry = useCallback(() => {
     if (warnTimerRef.current) clearTimeout(warnTimerRef.current)
     if (expireTimerRef.current) clearTimeout(expireTimerRef.current)
     if (countdownTimerRef.current) clearInterval(countdownTimerRef.current)
-    if (livenessTimerRef.current) clearInterval(livenessTimerRef.current)
     warnTimerRef.current = null
     expireTimerRef.current = null
     countdownTimerRef.current = null
-    livenessTimerRef.current = null
   }, [])
+
+  // Clear all timers.
+  const clearAll = useCallback(() => {
+    clearExpiry()
+    if (livenessTimerRef.current) clearInterval(livenessTimerRef.current)
+    livenessTimerRef.current = null
+  }, [clearExpiry])
 
   // Start countdown ticker and the hard-expiry timer from the stored expiresAt.
   const startCountdown = useCallback((expiresAt: Date) => {
@@ -89,7 +97,7 @@ export function SessionTimeoutWarning() {
 
   // Schedule the warning dialog and expiry redirect from a known expiry time.
   const scheduleFromExpiry = useCallback((expiresAt: Date) => {
-    clearAll()
+    clearExpiry()
     expiresAtRef.current = expiresAt
 
     const now = Date.now()
@@ -107,7 +115,11 @@ export function SessionTimeoutWarning() {
       // Less than 5 minutes left — show warning immediately.
       setOpen(true)
       startCountdown(expiresAt)
-    } else if (msUntilWarn <= MAX_TIMEOUT_MS) {
+      return
+    }
+    // The session was extended while the dialog was open: nothing expires now.
+    setOpen(false)
+    if (msUntilWarn <= MAX_TIMEOUT_MS) {
       // Warn time is within the safe setTimeout range — schedule it.
       warnTimerRef.current = setTimeout(() => {
         setOpen(true)
@@ -116,7 +128,7 @@ export function SessionTimeoutWarning() {
     }
     // else: expiry is > ~24.8 days out; the 30-min liveness ping will
     // reschedule before we need to show a warning.
-  }, [clearAll, navigate, startCountdown])
+  }, [clearExpiry, navigate, startCountdown])
 
   // Fetch the current session's expiry from the server and schedule timers.
   const fetchAndSchedule = useCallback(async () => {
@@ -169,14 +181,15 @@ export function SessionTimeoutWarning() {
   }, [fetchAndSchedule])
 
   const handleLogout = useCallback(async () => {
+    if (!maySignOut()) return
     setOpen(false)
     clearAll()
     try {
-      await apiLogout()
+      await logout()
     } finally {
       navigate('/login', { replace: true })
     }
-  }, [clearAll, navigate])
+  }, [clearAll, logout, navigate])
 
   if (!open) return null
 

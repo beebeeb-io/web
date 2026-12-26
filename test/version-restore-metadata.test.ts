@@ -25,6 +25,7 @@ let sealArgs: unknown[] | null = null
 let resolveError: Error | null = null
 let resolved: unknown[] = []
 let released: number[] = []
+let restoreError: { status: number; code: string } | null = null
 let listed: Array<{ id: string; version_number: number; version_metadata_encrypted?: string | null }> = []
 
 const real = await mockModuleScoped('../src/lib/crypto', import.meta.dir, (r) => ({
@@ -60,6 +61,7 @@ beforeEach(() => {
   sealArgs = null
   resolved = []
   released = []
+  restoreError = null
   listed = [
     { id: 'v-cur', version_number: 3, version_metadata_encrypted: 'meta-cur' },
     { id: 'v-1', version_number: 1, version_metadata_encrypted: 'meta-1' },
@@ -75,6 +77,10 @@ beforeEach(() => {
     const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.endsWith(`/files/${FILE}`)) return json({ id: FILE, is_folder: false, name_encrypted: 'n-fresh', download_version: { object_version_id: 'ov1' } })
     if (url.endsWith('/versions')) return json({ file_id: FILE, current_version: 3, versions: listed })
+    if (url.endsWith('/restore') && restoreError) {
+      const { status, code } = restoreError
+      return new Response(JSON.stringify({ error: code, code }), { status, headers: { 'Content-Type': 'application/json' } })
+    }
     if (url.endsWith('/restore')) return json({ message: 'ok', version_number: 4 })
     return new Response('{}', { status: 404 })
   }) as typeof fetch
@@ -83,7 +89,7 @@ afterEach(() => {
   globalThis.fetch = realFetch
 })
 
-const { restoreOwnerVersion } = await import('../src/lib/owner-write-guard')
+const { ownerWriteRefusal, REQUEST_RESTORE_REFUSED, restoreOwnerVersion } = await import('../src/lib/owner-write-guard')
 
 const file = { id: FILE, is_folder: false, name_encrypted: 'n-cur', size_bytes: 1, chunk_count: 1 } as never
 const version = { id: 'v-1', size_bytes: 1, chunk_count: 1 }
@@ -101,6 +107,11 @@ describe('restoreOwnerVersion: version commitment', () => {
     expect(posts[0]!.headers['content-type']).toContain('application/json')
     expect(sealArgs).toEqual([9, 'a.txt', 'text/plain', 'meta-1', ['meta-cur', 'meta-1']])
     expect(released).toEqual([9])
+  })
+
+  test('the name is sealed from the record the server holds now, not from the row of the page', async () => {
+    await restoreOwnerVersion(args)
+    expect(resolved).toEqual([expect.objectContaining({ nameEncrypted: 'n-fresh', ownerWrap: null })])
   })
 
   test('a fully legacy file posts no body', async () => {
@@ -143,5 +154,30 @@ describe('restoreOwnerVersion: version commitment', () => {
     }
     await expect(restoreOwnerVersion({ ...args, getFileKeyForFile })).rejects.toThrow('no key')
     expect(restoreCalls()).toHaveLength(0)
+  })
+})
+
+describe('restoreOwnerVersion: a file that came in through a file request', () => {
+  const requestFile = {
+    ...(file as object),
+    file_request_id: 'request-1',
+    sender_ephemeral_pubkey: 'pub',
+    wrapped_content_key: 'wrapped',
+  } as never
+
+  test('version_metadata_required gives the sentence for a request file', async () => {
+    restoreError = { status: 400, code: 'version_metadata_required' }
+    const err = await restoreOwnerVersion({ ...args, file: requestFile }).catch((e: unknown) => e)
+    expect((err as Error).message).toBe(REQUEST_RESTORE_REFUSED)
+    expect(ownerWriteRefusal(err)).toBe(REQUEST_RESTORE_REFUSED)
+    expect(restoreCalls()).toHaveLength(1)
+    expect(restoreCalls()[0]!.body).toBeNull()
+  })
+
+  test('every other refusal goes on unchanged', async () => {
+    restoreError = { status: 404, code: 'not_found' }
+    const err = await restoreOwnerVersion({ ...args, file: requestFile }).catch((e: unknown) => e)
+    expect(err).toMatchObject({ status: 404, code: 'not_found' })
+    expect(ownerWriteRefusal(err)).toBeNull()
   })
 })

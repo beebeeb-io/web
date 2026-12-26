@@ -127,7 +127,9 @@ export async function createFolderLinkViaUi(
     await dialog.getByPlaceholder('For the design team').fill(options.label)
   }
   if (options.level) {
-    await dialog.getByLabel('Access').selectOption(options.level)
+    // The window has two: the one of the invitation, and the one of the link, which can be only to view.
+    const access = dialog.getByLabel('Access').filter({ has: page.locator('option[value="view"]') })
+    await access.selectOption(options.level)
   }
   if (options.passphrase) {
     await dialog.getByLabel('Passphrase (optional)').fill(options.passphrase)

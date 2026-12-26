@@ -77,6 +77,7 @@ export async function openFileMetadata(
           pin: toContentPin(fileKey.chunkFormat),
           versionId: null,
           versionCounter: null,
+          takenMs: null,
         },
       },
     }
@@ -551,7 +552,25 @@ async function openDownloadTarget(
 }
 
 
-/** Read the whole body, decrypt it in memory, and trigger the browser save. */
+/** Hands a file that is in memory to the browser's own save. */
+export function saveBlobAs(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  // Not at once: Safari only starts to read the file after the click has ended.
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
+/**
+ * For a browser that can't stream to disk: gather the decrypted file in a Blob
+ * and trigger the browser save. Every part is decrypted as it arrives and goes
+ * into a Blob of its own, which the browser can keep outside the page's memory;
+ * nothing is saved before the last one is checked.
+ */
 async function saveTargetAsBlob(
   target: DownloadTarget,
   fileKey: ContentKey,
@@ -579,32 +598,43 @@ async function saveTargetAsBlob(
     )
   }
 
-  const encryptedBlob = await res.arrayBuffer()
-  const encryptedBytes = new Uint8Array(encryptedBlob)
+  const parts: Blob[] = []
+  if (direct) {
+    // These bytes are the file itself already.
+    parts.push(await res.blob())
+  } else if (res.body && res.headers.get('Content-Length') !== null) {
+    await pipeDecryptedChunks(
+      res.body,
+      fileKey,
+      meta.content,
+      target.chunkCount,
+      plaintextSize,
+      target.chunkSize,
+      opts?.signal,
+      async (part) => {
+        parts.push(new Blob([part as BlobPart]))
+        part.fill(0)
+      },
+      (written) => opts?.onProgress?.(written, plaintextSize),
+      opts?.masterKey,
+    )
+  } else {
+    // Without a length the legacy size rule needs the whole body first.
+    parts.push(new Blob([await decryptEncryptedBytes(
+      fileKey,
+      meta.content,
+      new Uint8Array(await res.arrayBuffer()),
+      target.chunkCount,
+      sizeBytes,
+      target.chunkSize,
+      opts?.masterKey,
+    ) as BlobPart]))
+  }
 
-  const decrypted = direct ? encryptedBytes : await decryptEncryptedBytes(
-    fileKey,
-    meta.content,
-    encryptedBytes,
-    target.chunkCount,
-    sizeBytes,
-    target.chunkSize,
-    opts?.masterKey,
-  )
-
-  // Fire a single progress event after decryption so observers still see
-  // completion when the SW path was unavailable.
-  opts?.onProgress?.(decrypted.length, decrypted.length)
-
-  const blob = new Blob([decrypted as BlobPart], { type: mime })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = target.filename
-  document.body.appendChild(link)
-  link.click()
-  document.body.removeChild(link)
-  URL.revokeObjectURL(url)
+  const blob = new Blob(parts, { type: mime })
+  // One last progress event, so observers see completion on every path.
+  opts?.onProgress?.(blob.size, blob.size)
+  saveBlobAs(blob, target.filename)
 }
 
 /**

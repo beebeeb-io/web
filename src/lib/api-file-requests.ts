@@ -118,7 +118,9 @@ export async function hideFileRequest(id: string): Promise<void> {
  */
 export async function getFileRequestPublic(token: string): Promise<FileRequestPublic> {
   // The sender's page reads the counters to see what arrived: never a cached answer.
-  const res = await fetch(`${getApiUrl()}/api/v1/r/${encodeURIComponent(token)}`, { cache: 'no-store' })
+  const res = await fetch(`${getApiUrl()}/api/v1/r/${encodeURIComponent(token)}`, { cache: 'no-store' }).catch(() => {
+    throw new ApiError('Check your connection and try again.', 0)
+  })
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: 'Not found' })) as Record<string, unknown>
     throw new ApiError(

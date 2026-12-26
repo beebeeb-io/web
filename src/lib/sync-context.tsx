@@ -57,6 +57,9 @@ interface SyncContextValue {
   ) => Promise<{ accepted: boolean; reason?: string }>
 }
 
+/** Changes from the stream redraw the list at most once per this many ms. */
+const STREAM_REDRAW_MS = 250
+
 const SyncContext = createContext<SyncContextValue | null>(null)
 
 export function SyncProvider({ children }: { children: ReactNode }) {
@@ -93,17 +96,39 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     setTreeComplete(false)
     setError(null)
 
+    // A burst of changes from elsewhere is drawn once per STREAM_REDRAW_MS;
+    // what this person does is drawn at once.
+    let lastRaise = -Infinity
+    let raiseTimer: ReturnType<typeof setTimeout> | null = null
+    const raiseNow = () => {
+      if (raiseTimer) {
+        clearTimeout(raiseTimer)
+        raiseTimer = null
+      }
+      lastRaise = performance.now()
+      setTreeVersion((n) => n + 1)
+    }
+    const raiseForStream = () => {
+      if (raiseTimer) return
+      const wait = lastRaise + STREAM_REDRAW_MS - performance.now()
+      if (wait <= 0) raiseNow()
+      else raiseTimer = setTimeout(raiseNow, wait)
+    }
+
     const unsubscribe = client.subscribe((event) => {
       if (event.type === 'status' && event.status) {
         setStatus(event.status)
       } else if (event.type === 'snapshot') {
         setReady(true)
         setLoading(false)
-        setTreeVersion((n) => n + 1)
+        setError(null)
+        raiseNow()
       } else if (event.type === 'coverage') {
         setTreeComplete(!!event.complete)
+      } else if (event.type === 'op' && event.op) {
+        raiseForStream()
       } else if (event.type === 'op' || event.type === 'tree') {
-        setTreeVersion((n) => n + 1)
+        raiseNow()
       } else if (event.type === 'error' && event.error) {
         setError(event.error)
       }
@@ -112,6 +137,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     client
       .start()
       .then(() => {
+        if (clientRef.current !== client) return
         // Snapshot/catch-up complete — for catch-up the snapshot event
         // doesn't fire, so flip ready here too.
         setReady(true)
@@ -119,14 +145,16 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         setLoading(false)
       })
       .catch((err) => {
-        // Sync engine couldn't start — likely the server doesn't yet
-        // expose the sync endpoints. The app falls back to legacy listing.
+        if (clientRef.current !== client) return
+        // The first list load failed: the app falls back to legacy listing
+        // while the client keeps trying. Its 'snapshot' event clears this.
         setError(err instanceof Error ? err : new Error(String(err)))
         setLoading(false)
       })
 
     return () => {
       unsubscribe()
+      if (raiseTimer) clearTimeout(raiseTimer)
       client.stop()
       clientRef.current = null
     }

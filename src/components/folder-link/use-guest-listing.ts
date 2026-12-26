@@ -3,11 +3,14 @@
  * needs. Kept out of the component so paging, sorting and persistence can be
  * asserted without a DOM.
  */
-import { useCallback, useEffect, useState } from 'react'
-import { listFolderItems } from '../../lib/folder-link-public'
-import type { Proof, PublicFolderItem } from '../../lib/folder-link-types'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError } from '../../lib/api'
+import { FOLDER_LINK_MAX_LIMIT, listFolderItems } from '../../lib/folder-link-public'
+import type { Proof, PublicFolderItem, PublicFolderPage } from '../../lib/folder-link-types'
 import { openChildKey } from '../../lib/folder-share-crypto'
 import { decryptFileMetadata } from '../../lib/crypto'
+import { withNetworkRetry } from '../../lib/net-retry'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 
 export interface GuestNode {
   item: PublicFolderItem
@@ -19,9 +22,19 @@ export interface GuestNode {
 export interface GuestListing {
   nodes: GuestNode[]
   loading: boolean
-  error: 'not_available' | null
+  loadingMore: boolean
+  /** Why the last read failed, as a sentence. The rows on screen stay, unless the folder is gone. */
+  error: string | null
   hasMore: boolean
-  loadMore: () => void
+  loadMore: (limit?: number) => void
+}
+
+/** The folder, or the link itself, is not there any more. */
+export const GUEST_NOT_AVAILABLE = "This link isn't available."
+
+/** A 404 is an answer about the folder; anything else is about this one request. */
+export function guestListError(err: unknown): string {
+  return err instanceof ApiError && err.status === 404 ? GUEST_NOT_AVAILABLE : userFriendlyError(err)
 }
 
 export const GUEST_VIEW_KEY = 'beebeeb.folderLink.view'
@@ -118,6 +131,17 @@ export async function describeGuestItem(
   }
 }
 
+function sameRow(a: PublicFolderItem, b: PublicFolderItem): boolean {
+  return (
+    a.name_encrypted === b.name_encrypted &&
+    a.wrapped_file_key === b.wrapped_file_key &&
+    a.version_number === b.version_number &&
+    a.has_thumbnail === b.has_thumbnail &&
+    a.size_bytes === b.size_bytes &&
+    a.updated_at === b.updated_at
+  )
+}
+
 export interface Crumb {
   id: string | null
   name: string
@@ -136,14 +160,21 @@ export async function fetchGuestPage(args: {
   cursor?: string | null
   limit: number
   proof: Proof | null
+  /** This very page, when it was already asked for. */
+  early?: Promise<PublicFolderPage | null> | null
+  /** Rows of an earlier read: one that did not change is not opened again. */
+  known?: ReadonlyMap<string, GuestNode>
 }): Promise<{ nodes: GuestNode[]; nextCursor: string | null }> {
-  const page = await listFolderItems(
+  const page = (await args.early) ?? (await listFolderItems(
     args.token,
     { parentId: args.parentId, cursor: args.cursor, limit: args.limit },
     args.proof,
-  )
+  ))
   const nodes = await Promise.all(
-    page.items.map((item) => describeGuestItem(item, args.folderKey, args.rootId)),
+    page.items.map((item) => {
+      const before = args.known?.get(item.id)
+      return before && sameRow(before.item, item) ? before : describeGuestItem(item, args.folderKey, args.rootId)
+    }),
   )
   return { nodes, nextCursor: page.next_cursor }
 }
@@ -162,6 +193,15 @@ export function popCrumb(stack: Crumb[], index: number): Crumb[] {
   return stack.slice(0, Math.max(1, index + 1))
 }
 
+/** The rows on screen and the folder they are of. */
+interface Rows {
+  place: string
+  nodes: GuestNode[]
+  cursor: string | null
+}
+
+const NO_ROWS: GuestNode[] = []
+
 export function useGuestListing(args: {
   token: string
   folderKey: Uint8Array
@@ -169,7 +209,9 @@ export function useGuestListing(args: {
   parentId: string | null
   proof: Proof | null
   pageSize?: number
-  /** Bumped by the page after an upload to re-read the first page. */
+  /** The root's first page, when the page asked for it together with the link. */
+  firstPage?: Promise<PublicFolderPage | null> | null
+  /** Bumped by the page after an upload to read the list again. */
   refreshKey?: number
   /**
    * Reports the names visible in the current folder so the upload engine can
@@ -178,40 +220,72 @@ export function useGuestListing(args: {
   onNames?: (parentId: string | null, names: string[]) => void
 }): GuestListing {
   const pageSize = args.pageSize ?? 200
-  const [nodes, setNodes] = useState<GuestNode[]>([])
-  const [cursor, setCursor] = useState<string | null>(null)
+  const place = `${args.token}/${args.parentId ?? ''}`
+  const [rows, setRows] = useState<Rows>({ place: '', nodes: NO_ROWS, cursor: null })
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<'not_available' | null>(null)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  /** Moves on with every folder and every re-read: an answer for an older one is dropped. */
+  const run = useRef(0)
+  const firstPage = useRef(args.firstPage ?? null)
+  const onScreen = useRef(rows)
+  onScreen.current = rows
+
+  // Rows of another folder never show under this one.
+  const here = rows.place === place
+  const nodes = here ? rows.nodes : NO_ROWS
+  const cursor = here ? rows.cursor : null
+
+  // A failed read keeps the rows, unless the folder itself is gone.
+  const fail = useCallback((err: unknown) => {
+    const reason = guestListError(err)
+    setRows((current) =>
+      current.place === place && reason !== GUEST_NOT_AVAILABLE ? current : { place, nodes: NO_ROWS, cursor: null },
+    )
+    setError(reason)
+  }, [place])
 
   useEffect(() => {
-    let live = true
-    setNodes([])
-    setCursor(null)
-    setError(null)
-    setLoading(true)
-    void fetchGuestPage({
+    const mine = ++run.current
+    // The same folder read again (after an upload) keeps its rows until the new
+    // ones are here, and reads as far as the guest had it open.
+    const before = onScreen.current.place === place ? onScreen.current : null
+    const known = new Map(before?.nodes.map((node) => [node.item.id, node] as const))
+    const asFarAs = known.size > 0 && before?.cursor === null ? Infinity : known.size
+    const early = args.parentId === null ? firstPage.current : null
+    firstPage.current = null
+    const read = {
       token: args.token,
       folderKey: args.folderKey,
       rootId: args.rootId,
       parentId: args.parentId,
-      limit: pageSize,
+      limit: Math.min(FOLDER_LINK_MAX_LIMIT, Math.max(pageSize, known.size)),
       proof: args.proof,
-    })
-      .then((page) => {
-        if (!live) return
-        setNodes(page.nodes)
-        setCursor(page.nextCursor)
-      })
-      .catch(() => {
-        if (live) setError('not_available')
-      })
-      .finally(() => {
-        if (live) setLoading(false)
-      })
-    return () => {
-      live = false
+      known,
     }
-  }, [args.token, args.folderKey, args.rootId, args.parentId, args.proof?.proof, pageSize, args.refreshKey])
+    setError(null)
+    setLoading(true)
+    setLoadingMore(false)
+    void (async () => {
+      try {
+        let page = await withNetworkRetry(() => fetchGuestPage({ ...read, early }))
+        let all = page.nodes
+        while (page.nextCursor && all.length < asFarAs && run.current === mine) {
+          const next = page.nextCursor
+          page = await withNetworkRetry(() => fetchGuestPage({ ...read, cursor: next }))
+          all = appendGuestNodes(all, page.nodes)
+        }
+        if (run.current === mine) setRows({ place, nodes: all, cursor: page.nextCursor })
+      } catch (err) {
+        if (run.current === mine) fail(err)
+      } finally {
+        if (run.current === mine) setLoading(false)
+      }
+    })()
+  }, [place, args.token, args.folderKey, args.rootId, args.parentId, args.proof?.proof, pageSize, args.refreshKey, fail])
+
+  // A list that is gone takes no more answers.
+  useEffect(() => () => { run.current += 1 }, [])
 
   useEffect(() => {
     if (!args.onNames || nodes.length === 0) return
@@ -219,29 +293,40 @@ export function useGuestListing(args: {
     args.onNames(args.parentId, names)
   }, [nodes, args.parentId, args.onNames])
 
-  const [loadingMore, setLoadingMore] = useState(false)
-  const loadMore = useCallback(() => {
-    if (!cursor || loadingMore) return
+  const loadMore = useCallback((limit: number = pageSize) => {
+    if (!cursor || loading || loadingMore) return
+    const mine = run.current
     setLoadingMore(true)
-    void fetchGuestPage({
+    setError(null)
+    void withNetworkRetry(() => fetchGuestPage({
       token: args.token,
       folderKey: args.folderKey,
       rootId: args.rootId,
       parentId: args.parentId,
       cursor,
-      limit: pageSize,
+      limit,
       proof: args.proof,
-    })
+    }))
       .then((page) => {
-        // A paging failure keeps the rows already shown.
-        setNodes((current) => appendGuestNodes(current, page.nodes))
-        setCursor(page.nextCursor)
+        if (run.current !== mine) return
+        setRows((current) => ({ place, nodes: appendGuestNodes(current.nodes, page.nodes), cursor: page.nextCursor }))
       })
-      .catch(() => setError('not_available'))
-      .finally(() => setLoadingMore(false))
-  }, [args.token, args.folderKey, args.rootId, args.parentId, args.proof, cursor, loadingMore, pageSize])
+      .catch((err) => {
+        if (run.current === mine) fail(err)
+      })
+      .finally(() => {
+        if (run.current === mine) setLoadingMore(false)
+      })
+  }, [place, args.token, args.folderKey, args.rootId, args.parentId, args.proof, cursor, loading, loadingMore, pageSize, fail])
 
-  return { nodes, loading, error, hasMore: cursor !== null, loadMore }
+  return {
+    nodes,
+    loading: loading || !here,
+    loadingMore,
+    error: here ? error : null,
+    hasMore: cursor !== null,
+    loadMore,
+  }
 }
 
 /** A row whose name could not be decrypted stays visible but cannot be opened. */

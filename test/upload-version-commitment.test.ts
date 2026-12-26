@@ -129,6 +129,8 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
   },
   addFolderKeys: async () => ({}),
   getUploadStatus: async () => ({ uploaded_chunks: [] }),
+  // The session proposed by the refused start was never opened.
+  uploadSessionIsOpen: async () => false,
   abandonUpload: async () => {
     cap.events.push('abandon')
     return {}

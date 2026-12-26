@@ -25,7 +25,7 @@ import {
 } from './crypto'
 import { FolderNotAvailableError, resolveFolderLink } from './folder-link-public'
 import { extractShareKeyToken } from './share-key'
-import type { FolderAccessLevel, Proof } from './folder-link-types'
+import type { FolderAccessLevel, Proof, PublicFolderRoot } from './folder-link-types'
 import { buildFullShareLink } from './share-full-link'
 import { normalizeLinkPassphrase } from './link-passphrase'
 
@@ -193,36 +193,40 @@ export type FolderKeyResult =
  *
  * `passphraseStretch` is the Argon2id output when the page has just verified a
  * passphrase. A passphrase link without a proof reports `passphrase_required`
- * before any key work, and an expired proof is cleared here.
+ * before any key work, and an expired proof is cleared here. `known` is the
+ * link's own answer when the page already has it, so it is not asked twice.
  */
 export async function resolveGuestFolderKey(
   token: string,
   proof: Proof | null,
   passphraseStretch: Uint8Array | null = null,
+  known: PublicFolderRoot | null = null,
 ): Promise<FolderKeyResult> {
   const kc = readLinkKeyFragment(globalThis.location?.hash ?? '')
   if (!kc) return { kind: 'not_available' }
 
-  let effectiveProof = proof
-  if (proof && proof.expiresAt < Date.now()) {
-    try {
-      sessionStorage.removeItem(`beebeeb.folderLink.proof.${token}`)
-    } catch {
-      // ignore
+  let root = known
+  if (!root) {
+    let effectiveProof = proof
+    if (proof && proof.expiresAt < Date.now()) {
+      try {
+        sessionStorage.removeItem(`beebeeb.folderLink.proof.${token}`)
+      } catch {
+        // ignore
+      }
+      effectiveProof = null
     }
-    effectiveProof = null
-  }
 
-  let resolved: Awaited<ReturnType<typeof resolveFolderLink>>
-  try {
-    resolved = await resolveFolderLink(token, effectiveProof)
-  } catch (err) {
-    if (err instanceof FolderNotAvailableError) return { kind: 'not_available' }
-    throw err
+    let resolved: Awaited<ReturnType<typeof resolveFolderLink>>
+    try {
+      resolved = await resolveFolderLink(token, effectiveProof)
+    } catch (err) {
+      if (err instanceof FolderNotAvailableError) return { kind: 'not_available' }
+      throw err
+    }
+    if (resolved.kind === 'passphrase_required') return { kind: 'passphrase_required' }
+    root = resolved.root
   }
-  if (resolved.kind === 'passphrase_required') return { kind: 'passphrase_required' }
-
-  const root = resolved.root
   // A reload intentionally re-prompts: the opened key lives only in page memory.
   try { sessionStorage.removeItem('beebeeb.folderLink.key.' + token) } catch { /* unavailable */ }
   if (root.passphrase_protected && !passphraseStretch) return { kind: 'passphrase_required' }

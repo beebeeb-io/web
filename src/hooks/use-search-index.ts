@@ -9,7 +9,7 @@
 
 export {
   useSearchIndex,
-  type NodeNameResolver,
+  type NodeNamesResolver,
   type SearchIndexEntry,
   type SearchIndexContextValue,
 } from '../lib/search-index-context'

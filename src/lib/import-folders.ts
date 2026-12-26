@@ -27,7 +27,8 @@
  * (no other client holds it). createOwnerFolder itself already retries a
  * dropped connection under that id.
  */
-import { createOwnerFolder } from './owner-upload-key'
+import { getAuthStamp } from '@beebeeb/shared'
+import { createOwnerFolder, type UnpublishedNotice } from './owner-upload-key'
 import { ownedItem, type NewItemIdHandle } from './owned-item'
 import { deriveFileKey, encryptFilename, serializeEncryptedBlob, zeroize } from './crypto'
 import { encryptedUpload } from './encrypted-upload'
@@ -55,6 +56,8 @@ export interface ImportFolderTreeOptions {
   rootParentId?: string
   /** Where the user was when they dropped this tree; an import has none and publishes nothing. */
   anchor?: DropAnchor
+  /** Told when the people in a shared folder can't open a folder made here yet. */
+  say?: (notice: UnpublishedNotice) => void
   /** Makes one folder; the owner's own create by default. */
   createFolder?: typeof createOwnerFolder
   /** Seals a folder's name; the plain file-name form by default. */
@@ -111,6 +114,7 @@ export function createImportFolderTree(
           masterKey: master(),
           newItemId,
           anchor: options.anchor,
+          say: options.say,
         })
         options.onFolderCreated?.({ id: folder.id, path: key, name, parentId })
         return folder.id
@@ -169,6 +173,7 @@ export async function importFileInto(args: {
   onStatus: (status: 'downloading' | 'encrypting' | 'uploading') => void
   onBytes: (bytes: number) => void
 }): Promise<void> {
+  const account = getAuthStamp().userId
   const parentId = await args.folders.ensure(args.parentPath)
   args.onStatus('downloading')
   const blob = await args.download(args.signal)
@@ -181,6 +186,8 @@ export async function importFileInto(args: {
   const fileId = newItemId.idText
   const fileKey = await deriveFileKey(args.masterKey, fileId)
   try {
+    // The download can take minutes: an import goes on only for the account it was started for.
+    if (getAuthStamp().userId !== account) throw new DOMException('Import account changed', 'AbortError')
     args.onStatus('uploading')
     const file = new File([blob], args.name, { type: blob.type || 'application/octet-stream' })
     await encryptedUpload(file, fileId, fileKey, args.masterKey, parentId, (p) => {

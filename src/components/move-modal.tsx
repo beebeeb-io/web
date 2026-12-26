@@ -4,12 +4,14 @@ import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { listFiles, type DriveFile } from '../lib/api'
+import { listAllFiles, type DriveFile } from '../lib/api'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../lib/new-folder'
 import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
 import { encryptFilename } from '../lib/crypto'
-import { readRowName } from '../lib/row-name'
+import { cachedName } from '../lib/name-cache'
+import { readNames } from '../lib/read-names'
+import { sharedRootFor } from '../lib/owner-adoption'
 import { isSharedRootById, pickerFolderLabel } from '../lib/display-markers'
 
 interface MoveModalProps {
@@ -53,16 +55,21 @@ export function MoveModal({
   const searchRef = useRef<HTMLInputElement>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
 
-  /** Get the display name for a folder (decrypted if available, raw otherwise). */
+  /** The name of a folder; empty for the moment it is still being opened, never its sealed text. */
   function displayName(folder: FolderNode): string {
-    return decryptedNames[folder.id] ?? folder.name
+    return decryptedNames[folder.id] ?? cachedName(folder.id, folder.row.name_encrypted)?.name ?? ''
   }
 
   // Fetch folders for the current directory
+  const listingRef = useRef(0)
   const fetchFolders = useCallback(async (parentId?: string) => {
+    // Another folder can be opened before this answer comes: only the last one is shown.
+    const listing = ++listingRef.current
     setLoading(true)
     try {
-      const files = await listFiles(parentId, false)
+      // Every page: a folder further down is a destination too.
+      const files = await listAllFiles(parentId, { trashed: false })
+      if (listing !== listingRef.current) return
       const folderFiles = files.filter((f) => f.is_folder)
       setFolders(
         folderFiles.map((f) => ({
@@ -75,10 +82,11 @@ export function MoveModal({
         })),
       )
     } catch (err) {
+      if (listing !== listingRef.current) return
       console.error('[MoveModal] Failed to load folders:', err)
       setFolders([])
     } finally {
-      setLoading(false)
+      if (listing === listingRef.current) setLoading(false)
     }
   }, [])
 
@@ -97,10 +105,8 @@ export function MoveModal({
     let cancelled = false
     async function decryptAll() {
       const names: Record<string, string> = {}
-      for (const folder of folders) {
-        if (cancelled) return
-        names[folder.id] = (await readRowName(folder.row, getFileKeyForFile).catch(() => null)) ?? 'Encrypted file'
-      }
+      const read = await readNames(folders.map((folder) => folder.row), (row) => getFileKeyForFile(row))
+      for (const folder of folders) names[folder.id] = read.get(folder.id)?.name ?? 'Encrypted file'
       if (!cancelled) setDecryptedNames((prev) => ({ ...prev, ...names }))
     }
     decryptAll()
@@ -157,17 +163,21 @@ export function MoveModal({
     }
   }
 
-  const handleConfirm = (actionMode: 'move' | 'copy') => {
+  const handleConfirm = async (actionMode: 'move' | 'copy') => {
     const destinationId = selectedId ?? breadcrumbs[breadcrumbs.length - 1]?.id ?? null
     // L15 (b)3: the shared root this picker actually showed for the chosen
     // destination — the selected row or any folder on the current breadcrumb
     // trail. Its absence is an answer too: nothing is sealed under a guess.
-    const pickerRootId =
-      [selectedId, ...breadcrumbs.map((crumb) => crumb.id).reverse()].find(
-        (id): id is string => !!id && isSharedRootById(id),
-      ) ?? null
-    onConfirm(destinationId, actionMode, pickerRootId)
+    const shown = [selectedId, ...breadcrumbs.map((crumb) => crumb.id).reverse()].filter(
+      (id): id is string => !!id && isSharedRootById(id),
+    )
+    // Closed before the question below, so that a second press or Cancel can't cross it.
     onClose()
+    // More than one: the one that is shared now, not one that only was.
+    const now = destinationId && shown.length > 1
+      ? await sharedRootFor(destinationId, destinationId).catch(() => null)
+      : null
+    onConfirm(destinationId, actionMode, now && shown.includes(now) ? now : (shown[0] ?? null))
   }
 
   const filteredFolders = search
@@ -356,7 +366,7 @@ export function MoveModal({
             <BBButton
               size="sm"
               variant="amber"
-              onClick={() => handleConfirm('move')}
+              onClick={() => void handleConfirm('move')}
             >
               Move here
             </BBButton>

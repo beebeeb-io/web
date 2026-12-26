@@ -103,6 +103,7 @@ export function TwoFactorPrompt({
         <div className="flex items-center gap-2 mb-4">
           <button
             type="button"
+            aria-label="Back"
             className="text-ink-3 hover:text-ink transition-colors cursor-pointer"
             onClick={() => {
               setUseBackup(false)
@@ -122,6 +123,7 @@ export function TwoFactorPrompt({
           <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 mb-3 focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
             <input
               type="text"
+              aria-label="Backup code"
               value={backupCode}
               onChange={(e) => {
                 setBackupCode(e.target.value)
@@ -165,6 +167,7 @@ export function TwoFactorPrompt({
           autoComplete="one-time-code"
           name="totp-code"
           id="totp-code"
+          data-testid="totp-input"
           value={code}
           onChange={handleChange}
           onKeyDown={(e) => { if (e.key === 'Enter' && code.length === 6) void doSubmit(code) }}
@@ -203,8 +206,10 @@ export function TwoFactorPrompt({
         {onCancel && (
           <button
             type="button"
-            className="text-xs text-ink-3 hover:text-ink cursor-pointer transition-colors"
+            className="text-xs text-ink-3 hover:text-ink cursor-pointer transition-colors disabled:opacity-45 disabled:cursor-default disabled:hover:text-ink-3"
             onClick={onCancel}
+            // A code that is on its way can still sign in: there is nothing to cancel until the answer is in.
+            disabled={submitting}
           >
             Cancel
           </button>

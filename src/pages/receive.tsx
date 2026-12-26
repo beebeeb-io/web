@@ -36,6 +36,7 @@ import { BBLogo } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import {
+  ApiError,
   ackTransfer,
   downloadTransferBlob,
   getTransferStatus,
@@ -54,6 +55,8 @@ import { formatBinarySize as formatBytes } from '../lib/format'
 import { useKeys } from '../lib/key-context'
 import { encryptedUpload } from '../lib/encrypted-upload'
 import { ownedItem } from '../lib/owned-item'
+import { withNetworkRetry } from '../lib/net-retry'
+import { isDroppedLine, saveBlob } from '../lib/share-content'
 import { userFriendlyError } from '../lib/user-friendly-error'
 import { formatDateTime } from '../lib/dates'
 
@@ -69,12 +72,25 @@ type Phase =
 const POLL_INTERVAL_MS = 2_000
 
 /**
- * Compute SHA-256 of a Blob. Returns lowercase hex string.
+ * The file as the server keeps it until it is picked up; a line that drops
+ * while it comes in is tried again.
+ */
+function fetchBlob(sessionId: string, token: string): Promise<Blob> {
+  return withNetworkRetry(async () => {
+    try {
+      return await downloadTransferBlob(sessionId, token)
+    } catch (err) {
+      throw isDroppedLine(err) ? new ApiError('Check your connection and try again.', 0) : err
+    }
+  })
+}
+
+/**
+ * Compute SHA-256 of the file's bytes. Returns lowercase hex string.
  * Uses Web Crypto API — available in all modern browsers.
  */
-async function sha256Hex(blob: Blob): Promise<string> {
-  const arrayBuf = await blob.arrayBuffer()
-  const hashBuf = await crypto.subtle.digest('SHA-256', arrayBuf)
+async function sha256Hex(bytes: Uint8Array): Promise<string> {
+  const hashBuf = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
   return Array.from(new Uint8Array(hashBuf))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('')
@@ -99,6 +115,8 @@ export function Receive() {
 
   const [phase, setPhase] = useState<Phase>('idle')
   const [errorText, setErrorText] = useState<string | null>(null)
+  /** The line dropped while the file came in: the code is used, but this session can still fetch it. */
+  const [canGoOn, setCanGoOn] = useState(false)
   const [codeInput, setCodeInput] = useState(initialCode)
 
   const [sessionId, setSessionId] = useState<string | null>(null)
@@ -130,6 +148,8 @@ export function Receive() {
     if (code.length !== 6) return
     setPhase('joining')
     setErrorText(null)
+    setCanGoOn(false)
+    fileNameHintRef.current = null
     try {
       // Generate a real ephemeral X25519 keypair; keep the private half in a
       // ref (never rendered) and send the public half as receiver_pk.
@@ -171,8 +191,10 @@ export function Receive() {
   useEffect(() => {
     if (phase !== 'verifying' || !sessionId || !downloadToken) return
     let stopped = false
+    let asking = false
     const tick = async () => {
-      if (stopped || activeSessionRef.current !== sessionId) return
+      if (stopped || asking || activeSessionRef.current !== sessionId) return
+      asking = true
       try {
         const status = await getTransferStatus(sessionId, downloadToken)
         if (stopped) return
@@ -188,8 +210,11 @@ export function Receive() {
         if (status.status === 'ready' || (status.blob_size != null && status.blob_size > 0)) {
           setPhase('receiving')
         }
-      } catch {
-        // Ignore transient network errors; next tick will retry.
+      } catch (err) {
+        // Ran out and was cleaned up. Anything else is asked again at the next tick.
+        if (!stopped && err instanceof ApiError && err.status === 404) setPhase('cancelled')
+      } finally {
+        asking = false
       }
     }
     const id = setInterval(tick, POLL_INTERVAL_MS)
@@ -209,7 +234,7 @@ export function Receive() {
         const transferKey = transferKeyRef.current
         if (!transferKey) throw new Error('Transfer key not derived')
 
-        const ciphertextBlob = await downloadTransferBlob(sessionId, downloadToken)
+        const ciphertextBlob = await fetchBlob(sessionId, downloadToken)
         if (cancelled) return
 
         // Decrypt the blob under the agreed transfer key → the TRUE plaintext.
@@ -236,16 +261,19 @@ export function Receive() {
         }
         setSavedFilename(filename)
 
-        // Compute SHA-256 of the DECRYPTED bytes for the transfer receipt.
-        const hash = await sha256Hex(plainBlob)
+        // SHA-256 of the DECRYPTED bytes for the transfer receipt, which
+        // appears once it is there: saving does not wait for it.
         const timestamp = new Date().toISOString()
-        setProofData({
-          fileName: filename,
-          fileSizeBytes: plainBlob.size,
-          sha256Hash: hash,
-          sessionId,
-          timestamp,
-        })
+        sha256Hex(plaintext).then(
+          (sha256Hash) => setProofData({
+            fileName: filename,
+            fileSizeBytes: plainBlob.size,
+            sha256Hash,
+            sessionId,
+            timestamp,
+          }),
+          () => {},
+        )
 
         // ACK so the server drops the blob. Best-effort — server's expiry
         // sweep cleans up after 24h regardless.
@@ -255,6 +283,7 @@ export function Receive() {
       } catch (err) {
         if (cancelled) return
         setErrorText(userFriendlyError(err))
+        setCanGoOn(err instanceof ApiError && (err.status === 0 || err.status >= 500))
         setPhase('error')
       }
     })()
@@ -262,15 +291,7 @@ export function Receive() {
   }, [phase, sessionId, downloadToken])
 
   const handleSave = useCallback(() => {
-    if (!savedBlob) return
-    const url = URL.createObjectURL(savedBlob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = savedFilename
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    if (savedBlob) saveBlob(savedBlob, savedFilename)
   }, [savedBlob, savedFilename])
 
   const handleSaveToVault = useCallback(async () => {
@@ -291,9 +312,7 @@ export function Receive() {
       await encryptedUpload(file, fileId, fileKey, getMasterKey(), undefined, undefined, undefined, undefined, undefined, { newItemId })
       setVaultSavePhase('saved')
     } catch (err) {
-      setVaultSaveError(
-        err instanceof Error ? err.message : 'Upload failed. Please try again.',
-      )
+      setVaultSaveError(userFriendlyError(err))
       setVaultSavePhase('error')
     }
   }, [savedBlob, savedFilename, user, isUnlocked, getFileKey, getMasterKey])
@@ -365,7 +384,7 @@ export function Receive() {
               title="Transfer failed"
               message={errorText ?? 'Please try again.'}
               onReset={() => {
-                setPhase('idle')
+                setPhase(canGoOn ? 'receiving' : 'idle')
                 setErrorText(null)
               }}
             />
@@ -499,15 +518,10 @@ function TransferReceipt({ proof }: { proof: ProofData }) {
   }
 
   const handleDownloadText = () => {
-    const blob = new Blob([proofJson], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `beebeeb-receipt-${proof.sessionId.slice(0, 8)}.json`
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    saveBlob(
+      new Blob([proofJson], { type: 'application/json' }),
+      `beebeeb-receipt-${proof.sessionId.slice(0, 8)}.json`,
+    )
   }
 
   const handlePrint = () => {

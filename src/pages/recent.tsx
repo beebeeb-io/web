@@ -1,15 +1,16 @@
 // The /recent route: recently changed files.
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import { FileList } from '../components/file-list'
 import { FileDetailsPanel, type FileDetailsMeta } from '../components/file-details-panel'
 import { FilePreview } from '../components/preview/file-preview'
+import { besidePreview } from '../components/preview/preview-pictures'
 import { ShareDialog } from '../components/share-dialog'
 import { MoveModal } from '../components/move-modal'
 import { RenameDialog } from '../components/rename-dialog'
-import { useFilePreview } from '../hooks/use-file-preview'
+import { freshPreviewFile, useFilePreview } from '../hooks/use-file-preview'
 import { useToast } from '../components/toast'
 import { useKeys } from '../lib/key-context'
 import { readFileMetadata } from '../lib/crypto'
@@ -24,6 +25,8 @@ import {
   deleteFile,
   type DriveFile,
 } from '../lib/api'
+import { keepRows, lastRows } from '../lib/last-visit'
+import { getOfflineCacheScope } from '../lib/offline-cache'
 import { useCoalescedWsEvent } from '../lib/ws-context'
 import { useSync } from '../lib/sync-context'
 import { useSelfHealRefetch } from '../hooks/use-self-heal-refetch'
@@ -40,8 +43,11 @@ export function Recent() {
   const navigate = useNavigate()
   const { previewFile, openPreview, closePreview } = useFilePreview()
 
-  const [files, setFiles] = useState<DriveFile[]>([])
-  const [loading, setLoading] = useState(true)
+  const [before] = useState(() => lastRows('recent'))
+  const [files, setFiles] = useState<DriveFile[]>(before ?? [])
+  const [loading, setLoading] = useState(!before)
+  /** The account and the unlocking that `files` belongs to; null until they were read. */
+  const scopeRef = useRef(before && getOfflineCacheScope())
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string | null>>({})
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
 
@@ -50,18 +56,19 @@ export function Recent() {
   const [moveFileId, setMoveFileId] = useState<string | null>(null)
   const [renameFileId, setRenameFileId] = useState<string | null>(null)
 
+  // `loading` covers the first load only: a refetch keeps the rows on screen, also when it fails.
   const fetchFiles = useCallback(async () => {
-    setLoading(true)
+    const scope = getOfflineCacheScope()
     try {
       const [liveFiles, trashedFiles] = await Promise.all([
         listFiles(undefined, false, { recent: true, limit: RECENT_LIMIT }),
         listFiles(undefined, true, { recent: true, limit: RECENT_LIMIT }),
       ])
+      scopeRef.current = scope
       setFiles(mergeRecentlyChangedFiles(liveFiles, trashedFiles, RECENT_LIMIT))
     } catch (err) {
       console.error('[Recent] Failed to load recent files:', err)
       showToast({ icon: 'x', title: 'Failed to load recent files', danger: true })
-      setFiles([])
     } finally {
       setLoading(false)
     }
@@ -69,9 +76,14 @@ export function Recent() {
 
   useEffect(() => { fetchFiles() }, [fetchFiles])
 
+  // For the next visit.
+  useEffect(() => {
+    if (scopeRef.current) keepRows('recent', files, scopeRef.current)
+  }, [files])
+
   // Task 2493: a bulk delete or move is one event per row; refetch once per burst.
   useCoalescedWsEvent(
-    ['file.created', 'file.uploaded', 'file.deleted', 'file.trashed', 'file.renamed', 'file.moved', 'version.restored'],
+    ['file.created', 'file.uploaded', 'file.deleted', 'file.trashed', 'file.restored', 'file.renamed', 'file.moved', 'file.starred', 'version.restored'],
     500,
     useCallback(() => { fetchFiles() }, [fetchFiles]),
   )
@@ -101,7 +113,7 @@ export function Recent() {
         { masterKey: getMasterKey() },
       )
     } catch (err) {
-      showToast({ icon: 'download', title: 'Download failed', description: err instanceof Error ? err.message : 'Could not decrypt the file.', danger: true })
+      showToast({ icon: 'download', title: 'Download failed', description: userFriendlyError(err), danger: true })
     }
   }
 
@@ -362,22 +374,15 @@ export function Recent() {
         }}
       />
 
-      {previewFile && (() => {
-        const previewIdx = files.findIndex((f) => f.id === previewFile.id)
-        const hasPrev = previewIdx > 0
-        const hasNext = previewIdx < files.length - 1
-        return (
-          <FilePreview
-            file={previewFile}
-            decryptedName={decryptedNames[previewFile.id] ?? undefined}
-            onClose={closePreview}
-            hasPrev={hasPrev}
-            hasNext={hasNext}
-            onPrev={hasPrev ? () => openPreview(files[previewIdx - 1]) : undefined}
-            onNext={hasNext ? () => openPreview(files[previewIdx + 1]) : undefined}
-          />
-        )
-      })()}
+      {previewFile && (
+        <FilePreview
+          file={freshPreviewFile(previewFile, files)}
+          decryptedName={decryptedNames[previewFile.id] ?? undefined}
+          onClose={closePreview}
+          onVersionRestored={fetchFiles}
+          {...besidePreview(files, previewFile, openPreview)}
+        />
+      )}
     </DriveLayout>
   )
 }

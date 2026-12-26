@@ -11,15 +11,16 @@ import { ActivityTrackingSettings } from '../../components/settings/activity-tra
  *   5. Your Rights  — plain-language GDPR summary
  */
 
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
 import {
-  BBButton, BBToggle, getTelemetryConsent, setTelemetryConsent, isTelemetryConfigured,
+  BBButton, BBToggle, getTelemetryConsent, setTelemetryConsent, isTelemetryConfigured, request,
 } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { useAuth } from '../../lib/auth-context'
+import { known, knownEpoch, readKnown, remember, useKnown } from '../../lib/account-known'
 import { DELETE_AFTER_CONFIRM } from '../../lib/account-delete-link'
 import { useFrozen } from '../../hooks/use-frozen'
 import {
@@ -29,6 +30,8 @@ import {
 import {
   freezeAccount,
   unfreezeAccount,
+  getApiUrl,
+  getDataExportStatus,
   getToken,
   requestDataExport,
   ApiError,
@@ -106,14 +109,75 @@ function Card({
 
 // ── 1. Data export card ───────────────────────────────────────────────────────
 
+const EXPORT_KEY = 'data-export'
+const DAY_MS = 24 * 60 * 60 * 1000
+
+type DataExport = DataExportStatus & { created_at?: string }
+
+const onItsWay = (status: string | undefined) => status === 'pending' || status === 'processing'
+
+/** True while the server refuses another request: one a day. */
+function isFromToday(e: DataExport): boolean {
+  return e.created_at !== undefined && Date.now() - new Date(e.created_at).getTime() < DAY_MS
+}
+
+/** The export to show, also one that was asked for on another visit or device: on its way or ready, else one that just failed. */
+async function readExport(): Promise<DataExport | null> {
+  const { exports } = await request<{ exports: DataExport[] }>('/api/v1/me/data-export')
+  const shown =
+    exports.find((e) => onItsWay(e.status) || e.status === 'ready') ??
+    exports.slice(0, 1).find((e) => e.status === 'failed' && isFromToday(e))
+  if (!shown) return null
+  const url = shown.download_url
+  return url && !url.startsWith('http') ? { ...shown, download_url: `${getApiUrl()}${url}` } : shown
+}
+
+const FIRST_LOOK_MS = 3_000
+const LAST_LOOK_MS = 30_000
+
+/** Follows an export that is on its way until it is ready or failed, less often the longer it takes. */
+function useFollowExport(id: string | undefined, status: string | undefined) {
+  useEffect(() => {
+    if (!id || !onItsWay(status)) return
+    let wait = FIRST_LOOK_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let stopped = false
+    const look = async () => {
+      if (!document.hidden) {
+        const epoch = knownEpoch()
+        const now = await getDataExportStatus(id).catch(() => null)
+        if (stopped) return
+        // The new status starts this anew, or ends it.
+        if (now && now.status !== status) {
+          remember(epoch, EXPORT_KEY, { ...known<DataExport>(EXPORT_KEY), ...now })
+          return
+        }
+      }
+      wait = Math.min(wait * 1.5, LAST_LOOK_MS)
+      timer = setTimeout(look, wait)
+    }
+    timer = setTimeout(look, wait)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [id, status])
+}
+
 function DataExportCard() {
   const { showToast } = useToast()
-  const [exportStatus, setExportStatus] = useState<DataExportStatus | null>(null)
+  const { value } = useKnown(EXPORT_KEY, readExport)
+  const [dismissed, setDismissed] = useState<string | null>(null)
+  const [asking, setAsking] = useState(false)
+  const exportStatus = value && value.status !== 'expired' && value.export_id !== dismissed ? value : null
+  useFollowExport(exportStatus?.export_id, exportStatus?.status)
 
   const handleExport = useCallback(async () => {
+    setAsking(true)
+    const epoch = knownEpoch()
     try {
       const result = await requestDataExport()
-      setExportStatus(result)
+      remember<DataExport>(epoch, EXPORT_KEY, { ...result, created_at: new Date().toISOString() })
     } catch (err) {
       // Session expired mid-export → capture the intent so login resumes back
       // here instead of stranding the user at "/" (GDPR Art. 20, task 0720).
@@ -123,7 +187,14 @@ function DataExportCard() {
         markPendingExport()
         return
       }
+      // One is on its way already (another device, or an answer that was lost): show that one.
+      if (err instanceof ApiError && err.status === 409) {
+        const running = await readKnown(EXPORT_KEY, readExport, 0).catch(() => null)
+        if (running && running.status !== 'failed') return
+      }
       showToast({ icon: 'x', title: 'Export request failed', danger: true })
+    } finally {
+      setAsking(false)
     }
   }, [showToast])
 
@@ -195,13 +266,14 @@ function DataExportCard() {
           </div>
         ) : null}
 
-        {/* Request button */}
-        {!status && (
+        {/* Request button: also next to a finished export once a new one may be asked for */}
+        {(!exportStatus || (status === 'ready' && !isFromToday(exportStatus))) && (
           <div>
             <BBButton
               variant="default"
               size="md"
               onClick={() => void handleExport()}
+              disabled={asking}
               className="gap-1.5"
             >
               <Icon name="download" size={13} />
@@ -215,7 +287,7 @@ function DataExportCard() {
           <BBButton
             variant="ghost"
             size="sm"
-            onClick={() => { setExportStatus(null) }}
+            onClick={() => setDismissed(exportStatus?.export_id ?? null)}
           >
             Try again
           </BBButton>
@@ -292,7 +364,8 @@ function RestrictProcessingCard() {
     setLoading(true)
     try {
       await freezeAccount()
-      await refreshUser()
+      // It is frozen from here on, whatever happens to reading the account again.
+      await refreshUser().catch(() => {})
       showToast({ icon: 'shield', title: 'Account frozen', description: 'Processing suspended. Unfreeze anytime.' })
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
@@ -309,7 +382,7 @@ function RestrictProcessingCard() {
     setLoading(true)
     try {
       await unfreezeAccount()
-      await refreshUser()
+      await refreshUser().catch(() => {})
       showToast({ icon: 'check', title: 'Account unfrozen', description: 'Processing resumed.' })
     } catch (err) {
       if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {

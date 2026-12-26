@@ -1,9 +1,12 @@
 // The video preview player with frame-fit handling.
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { UnsupportedPreview } from './unsupported-preview'
 
 interface VideoPreviewProps {
   /** A whole-file blob (the non-streaming paths). */
   blob?: Blob
+  /** Names the download card when this browser cannot play the blob. */
+  filename?: string
   /** LD-0001 PR-B: a `/sw-stream/<id>` URL from the streaming session. */
   src?: string
   /** The hook wires the element's events and its network-error recovery. */
@@ -66,26 +69,31 @@ export function getVideoFrameFit({
   }
 }
 
-export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProps) {
+export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [url, setUrl] = useState<string | null>(null)
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  // Streaming: the session's URL IS the source, from the first render on: the
+  // hook wires the element in the same commit, and a URL set in an effect here
+  // would mount the element after that.
+  const url = src ?? blobUrl
+  const [failed, setFailed] = useState(false)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 })
   const [videoSize, setVideoSize] = useState<{ width: number; height: number } | null>(null)
 
+  const setVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el
+    onElement?.(el)
+  }, [onElement])
+
   useEffect(() => {
-    // Streaming: the session's URL IS the source; re-setting it (a recovered
-    // network error) must not reset the player's own state, which the hook
-    // restores from the element.
-    if (src) {
-      setUrl(src)
-      return
-    }
-    if (!blob) {
-      setUrl(null)
+    // A stream's new URL (a recovered network error) must not reset the
+    // player's own state, which the hook restores from the element.
+    if (src || !blob) {
+      setBlobUrl(null)
       return
     }
     const objectUrl = URL.createObjectURL(blob)
@@ -93,7 +101,8 @@ export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProp
     setDuration(0)
     setPlaying(false)
     setVideoSize(null)
-    setUrl(objectUrl)
+    setFailed(false)
+    setBlobUrl(objectUrl)
     return () => URL.revokeObjectURL(objectUrl)
   }, [blob, src])
 
@@ -132,7 +141,8 @@ export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProp
     const video = videoRef.current
     if (!video) return
     if (video.paused) {
-      video.play()
+      // A refused or interrupted start also arrives as the element's own event.
+      video.play().catch(() => {})
     } else {
       video.pause()
     }
@@ -156,6 +166,7 @@ export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProp
   }
 
   if (!url) return null
+  if (failed && blob && filename) return <UnsupportedPreview blob={blob} filename={filename} />
 
   return (
     <div ref={containerRef} className="flex h-full w-full items-center justify-center">
@@ -171,10 +182,7 @@ export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProp
         }}
       >
         <video
-          ref={(el) => {
-            videoRef.current = el
-            onElement?.(el)
-          }}
+          ref={setVideo}
           src={url}
           preload={src ? 'metadata' : undefined}
           className="h-full w-full object-contain"
@@ -182,6 +190,9 @@ export function VideoPreview({ blob, src, onElement, overlay }: VideoPreviewProp
           onPause={() => setPlaying(false)}
           onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
           onLoadedMetadata={handleLoadedMetadata}
+          onError={() => {
+            if (!src) setFailed(true) // streaming: the hook decides
+          }}
           onClick={togglePlay}
         />
 

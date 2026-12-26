@@ -7,7 +7,7 @@
 // export its resize rule (`resize_for_thumbnail` is platform-native), so the
 // same rule is kept in `fitWithin` below and pinned by the resize cases of the
 // thumbnail vector.
-import init, { thumbnailBudget, thumbnailFormat, thumbnailPolicy } from 'beebeeb-wasm'
+import { thumbnailBudget, thumbnailFormat, thumbnailPolicy } from 'beebeeb-wasm'
 
 export type ThumbnailVariant = 'small' | 'medium' | 'large'
 export type ThumbnailPlatform =
@@ -36,29 +36,7 @@ export interface ThumbnailPolicy {
   steps: ThumbnailStep[]
 }
 
-let wasmReady = false
-let wasmInitPromise: Promise<void> | null = null
-
-/** Initialise the wasm module once. Never rejects; retries on the next call. */
-export function ensureThumbnailWasm(): Promise<void> {
-  if (wasmReady) return Promise.resolve()
-  wasmInitPromise ??= init().then(
-    () => {
-      wasmReady = true
-    },
-    (error: unknown) => {
-      wasmInitPromise = null
-      throw error
-    },
-  )
-  return wasmInitPromise
-}
-
-export function isThumbnailWasmReady(): boolean {
-  return wasmReady
-}
-
-void ensureThumbnailWasm().catch(() => {})
+export { startPageWasm as ensureThumbnailWasm } from './page-wasm'
 
 interface RawPolicy {
   variant: string

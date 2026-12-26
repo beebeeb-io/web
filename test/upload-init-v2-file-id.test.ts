@@ -43,6 +43,11 @@ describe('buildUploadInitV2Body() — v2 upload init carries file_id', () => {
     expect('base_version_number' in buildUploadInitV2Body({ ...base, file_id: 'abc' })).toBe(false)
   })
 
+  test('sends the proposed session id only when there is one', () => {
+    expect(buildUploadInitV2Body({ ...base, file_id: 'abc', upload_session_id: 's1' }).upload_session_id).toBe('s1')
+    expect('upload_session_id' in buildUploadInitV2Body({ ...base, file_id: 'abc' })).toBe(false)
+  })
+
   test('keeps the rest of the v2 contract unchanged', () => {
     const body = buildUploadInitV2Body({ ...base, file_id: 'abc', is_media: true, conflict_created: true, parent_id: 'p1' })
     expect(body).toEqual({

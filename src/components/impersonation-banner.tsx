@@ -31,7 +31,7 @@ export function ImpersonationBanner() {
       <span className="opacity-90">Session expires in 15 minutes</span>
       <span className="mx-1 opacity-60">·</span>
       <button
-        onClick={stopImpersonation}
+        onClick={() => void stopImpersonation()}
         className="underline hover:no-underline font-semibold cursor-pointer"
       >
         Exit support view

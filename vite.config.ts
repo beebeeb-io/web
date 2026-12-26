@@ -1,10 +1,14 @@
 // The Vite build config: wasm preload/emission, aliases, and the dev proxy.
+import { createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { storageSource } from './src/lib/direct/allowlist'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import wasm from 'vite-plugin-wasm'
 import pkg from './package.json' with { type: 'json' }
+
+const sha384 = (bytes: string | Uint8Array) => `sha384-${createHash('sha384').update(bytes).digest('base64')}`
 
 /**
  * Inject a `<link rel="preload" as="fetch" type="application/wasm" crossorigin>`
@@ -13,11 +17,23 @@ import pkg from './package.json' with { type: 'json' }
  * `crypto.worker.ts` calls `fetch(wasmUrl, { integrity })` the bytes are
  * already in the HTTP cache. Integrity verification still runs at runtime —
  * preload only warms the cache, it does not bypass SRI.
+ *
+ * The hash it checks against is written into the worker here, so the worker asks
+ * for the wasm at once instead of asking for `wasm-sri.json` first. A build whose
+ * wasm is not the file that was hashed stops.
  */
 export function preloadWasmPlugin(): Plugin {
+  const integrity = sha384(readFileSync(new URL('./packages/beebeeb-wasm/beebeeb_wasm_bg.wasm', import.meta.url)))
   return {
     name: 'beebeeb-preload-wasm',
     apply: 'build',
+    config: () => ({ define: { __CORE_WASM_INTEGRITY__: JSON.stringify(integrity) } }),
+    generateBundle(_options, bundle) {
+      for (const [name, item] of Object.entries(bundle)) {
+        if (item.type !== 'asset' || !/^assets\/beebeeb_wasm_bg.*\.wasm$/.test(name)) continue
+        if (sha384(item.source) !== integrity) this.error(`${name} is not the wasm the worker checks for`)
+      }
+    },
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
@@ -25,9 +41,25 @@ export function preloadWasmPlugin(): Plugin {
           /^assets\/beebeeb_wasm_bg.*\.wasm$/.test(name),
         )
         if (!wasmAsset) return html
-        const tag = `<link rel="preload" as="fetch" type="application/wasm" crossorigin href="/${wasmAsset}">`
+        // After the script and the styles: the first page is drawn without it.
+        const tag = `<link rel="preload" as="fetch" type="application/wasm" crossorigin fetchpriority="low" href="/${wasmAsset}">`
         return html.replace('</head>', `    ${tag}\n  </head>`)
       },
+    },
+  }
+}
+
+/**
+ * The connection to the API is made while the script is still on its way: the first question (who is
+ * signed in) then goes out at once.
+ */
+export function preconnectApiPlugin(apiUrl: string): Plugin {
+  return {
+    name: 'beebeeb-preconnect-api',
+    apply: 'build',
+    transformIndexHtml(html) {
+      const origin = new URL(apiUrl).origin
+      return html.replace('<title>', `<link rel="preconnect" href="${origin}" crossorigin="use-credentials">\n    <title>`)
     },
   }
 }
@@ -149,7 +181,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   const apiUrl = env.VITE_API_URL || 'http://localhost:3001'
   return {
-    plugins: [react(), tailwindcss(), wasm(), preloadWasmPlugin(), devCspPlugin(apiUrl), officeIsolationHeadersPlugin()],
+    plugins: [react(), tailwindcss(), wasm(), preloadWasmPlugin(), preconnectApiPlugin(env.VITE_API_URL || 'https://api.beebeeb.io'), devCspPlugin(apiUrl), officeIsolationHeadersPlugin()],
     worker: {
       format: 'es',
       plugins: () => [wasm()],

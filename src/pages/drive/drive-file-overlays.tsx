@@ -8,6 +8,7 @@ import { MoveModal } from '../../components/move-modal'
 import { RenameDialog } from '../../components/rename-dialog'
 import { VersionHistory } from '../../components/version-history'
 import { FilePreview } from '../../components/preview/file-preview'
+import { besidePreview } from '../../components/preview/preview-pictures'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { TrustFile } from '../../components/trust-details-panel'
 import type { DriveFile, MyShare } from '../../lib/api'
@@ -140,26 +141,18 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
       />
 
       {/* Full-screen file preview overlay */}
-      {previewFile && (() => {
-        const previewIdx = files.findIndex((f) => f.id === previewFile.id)
-        const hasPrev = previewIdx > 0
-        const hasNext = previewIdx < files.length - 1
-        return (
-          <FilePreview
-            file={freshPreviewFile(previewFile, files)}
-            decryptedName={externalDecryptedNames[previewFile.id] ?? undefined}
-            onClose={onClosePreview}
-            onVersionRestored={onVersionRestored}
-            startInEditMode={previewEditFileId === previewFile.id}
-            folderId={currentParentId ?? undefined}
-            onDelete={onDeletePreview}
-            hasPrev={hasPrev}
-            hasNext={hasNext}
-            onPrev={hasPrev ? () => onOpenPreview(files[previewIdx - 1]) : undefined}
-            onNext={hasNext ? () => onOpenPreview(files[previewIdx + 1]) : undefined}
-          />
-        )
-      })()}
+      {previewFile && (
+        <FilePreview
+          file={freshPreviewFile(previewFile, files)}
+          decryptedName={externalDecryptedNames[previewFile.id] ?? undefined}
+          onClose={onClosePreview}
+          onVersionRestored={onVersionRestored}
+          startInEditMode={previewEditFileId === previewFile.id}
+          folderId={currentParentId ?? undefined}
+          onDelete={onDeletePreview}
+          {...besidePreview(files, previewFile, onOpenPreview)}
+        />
+      )}
 
       <TrustDetailsPanel
         open={trustFileId !== null}

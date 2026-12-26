@@ -41,6 +41,11 @@ export class SearchIndexProxy {
     return withProxy((p) => p.searchIndexRemove(this.#handle, fileId))
   }
 
+  /** Many entries in one trip. Returns the buckets that changed. */
+  async apply(upserts: Array<{ id: string; name: string }>, removes: string[]): Promise<number[]> {
+    return withProxy((p) => p.searchIndexApply(this.#handle, upserts, removes))
+  }
+
   /** Query the index; returns matching file_ids. */
   async query(term: string): Promise<string[]> {
     return withProxy((p) => p.searchIndexQuery(this.#handle, term))

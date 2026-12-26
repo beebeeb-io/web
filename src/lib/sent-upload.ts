@@ -12,8 +12,9 @@ export interface SentUpload {
   fileId: string
   /** The id was minted for this attempt, so no other upload can hold it. */
   isNew: boolean
+  /** The session this attempt proposed, and then the one the server answered with. */
   sessionId?: string
-  /** The object version this attempt writes. */
+  /** The object version this attempt writes. Known once the server answered. */
   versionId?: string
 }
 
@@ -25,11 +26,12 @@ const hasStatus = (err: unknown, ...statuses: number[]) =>
 /**
  * Ends what is left of an attempt that has settled. The server's abandon is
  * file-wide: it is only sent while OUR session is the open one, so an upload
- * from another device or tab is never ended. Without a known session only an id
- * minted for this attempt is ended.
+ * from another device or tab is never ended. A new file whose start got no
+ * answer is ended by its id, which was minted for this attempt.
  */
 export async function endSentUpload(sent: SentUpload): Promise<void> {
-  const open = sent.sessionId ? await uploadSessionIsOpen(sent.sessionId) : sent.isNew
+  const known = !!sent.sessionId && (!!sent.versionId || !sent.isNew)
+  const open = known ? await uploadSessionIsOpen(sent.sessionId!) : sent.isNew
   try {
     if (open) await abandonUpload(sent.fileId)
   } catch (err) {

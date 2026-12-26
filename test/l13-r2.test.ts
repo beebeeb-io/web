@@ -848,6 +848,13 @@ describe('F7: a paused upload into a folder shared with this user carries that f
     })
   })
 
+  test('two invites for the same folder, listed newest first: the context of the newest', async () => {
+    const { resolveParentUploadContext } = await import('../src/lib/shared-parent-context')
+    const { calls, ports: p } = ports({ getIncomingInvites: async () => [{ ...invite, id: 'new' }, { ...invite, id: 'old' }] })
+    expect(await resolveParentUploadContext('shared-sub', MK, p as never)).toMatchObject({ context: { inviteId: 'new' } })
+    expect(calls).toContain('keys:new')
+  })
+
   test('the user\'s own folder, no parent, or no folder shared with this user: the owner path', async () => {
     const { resolveParentUploadContext } = await import('../src/lib/shared-parent-context')
     expect(await resolveParentUploadContext('own-folder', MK, ports().ports as never)).toEqual({ kind: 'own' })

@@ -1,5 +1,6 @@
 // The crypto facade: named re-exports of the key, chunk, and folder-link primitives.
 import * as Comlink from 'comlink'
+import type { TakenDayFound } from 'beebeeb-wasm'
 import type { ContentPin, DecryptSummary, PinnedMetadata } from './content-crypto'
 import type { ContentKey, RequestRenameTarget } from './request-row'
 import type { WorkerWriteTarget } from '../workers/crypto-owned-item'
@@ -13,7 +14,7 @@ export { FILE_REQUEST_EMPTY_ID, derivePublicFromPrivate, generateRequestKeypair,
 export type { RequestKeypair } from './crypto/file-requests'
 export { decryptTransferBlob, deriveTransferSession, sessionIdToBytes, transferDecrypt, transferDeriveKey, transferDeriveSasBytes, transferEncrypt, transferGenerateKeypair, transferSasToWords } from './crypto/transfers'
 export { CHUNK_SIZE, chunkFile, fromBase64, toBase64, x25519SharedSecret, zeroize } from './crypto/helpers'
-export { BreachCheckProxy, CeremonyError, CeremonyProxy, createBreachCheck, createSignupCeremony, evaluatePasswordCore } from './crypto/ceremony'
+export { BreachCheckProxy, CeremonyError, CeremonyProxy, createSignupCeremony, evaluatePasswordCore } from './crypto/ceremony'
 export type { BreachVerdict, CeremonyConfig, PasswordEvaluation } from './crypto/ceremony'
 export { CryptoError, cryptoErrorKindOf, withCryptoError } from './crypto/errors'
 export type { CryptoErrorKind } from './crypto/errors'
@@ -93,6 +94,18 @@ export async function deriveSharedFolderIndexKey(
   bucket: number,
 ): Promise<Uint8Array> {
   return withProxy((p) => p.deriveSharedFolderIndexKey(folderKey, bucket))
+}
+
+// ─── The index of Photos (photo-days-store.ts) ──────
+
+/** Seal the packed index for one account, to keep it in this browser. */
+export async function sealPhotoDays(masterKey: Uint8Array, accountId: string, plaintext: Uint8Array): Promise<Uint8Array> {
+  return withProxy((p) => p.sealPhotoDays(masterKey, accountId, plaintext))
+}
+
+/** Open it again. Throws when it is another account's, or was changed: it is made again then. */
+export async function openPhotoDays(masterKey: Uint8Array, accountId: string, sealed: Uint8Array): Promise<Uint8Array> {
+  return withProxy((p) => p.openPhotoDays(masterKey, accountId, sealed))
 }
 
 // ─── File content, metadata pins and notes (core 1908, task 1943) ───────────
@@ -184,8 +197,32 @@ export async function resumeItemIdWorker(
   return withProxy((p) => p.resumeItemId(masterKey, itemId, tag))
 }
 
+let classAsk: { ids: string[]; answers: Promise<Array<boolean | null>> } | null = null
+
+/** Throws for a text that is not a canonical id. The calls of one moment (all rows of a list) are one trip. */
 export async function isForeignItemIdWorker(itemId: string): Promise<boolean> {
-  return withProxy((p) => p.isForeignItemId(itemId))
+  if (!classAsk) {
+    const ids: string[] = []
+    const answers = Promise.resolve().then(() => {
+      classAsk = null
+      return withProxy((p) => p.areForeignItemIds(ids))
+    })
+    classAsk = { ids, answers }
+  }
+  const { ids, answers } = classAsk
+  const at = ids.push(itemId) - 1
+  const foreign = (await answers)[at]
+  if (typeof foreign !== 'boolean') throw new Error('not a canonical item id')
+  return foreign
+}
+
+/** The names of many rows of the account itself in one trip; a row that is left out is asked for by itself. */
+export async function readOwnNamesWorker(
+  masterKey: Uint8Array,
+  rows: Array<{ id: string; kind: number; nameEncrypted: string }>,
+): Promise<Array<{ id: string; name: string; mimeType: string | null; takenMs: number | null }>> {
+  if (rows.length === 0) return []
+  return withProxy((p) => p.readOwnNames(masterKey, rows))
 }
 
 export interface ResolveOwnedItemArgs {
@@ -254,7 +291,10 @@ export function sealRenameNameWithKey(
   return sealing((p) => p.sealRenameNameWithKey(fileKey, currentNameEncrypted, newName, mime))
 }
 
-/** Replace and restore: seal the new version id (24 hex chars) under `versionCounter`. */
+/**
+ * Replace and restore: seal the new version id (24 hex chars) under `versionCounter`. A file keeps its own day; one
+ * without a day takes `takenMs`, the day of the new content.
+ */
 export function sealVersionName(
   itemId: string,
   currentNameEncrypted: string,
@@ -262,8 +302,30 @@ export function sealVersionName(
   mime: string | undefined,
   versionId: string,
   versionCounter: number,
+  takenMs: number | null = null,
 ): Promise<string> {
-  return sealing((p) => p.sealVersionName(itemId, currentNameEncrypted, newName, mime, versionId, versionCounter))
+  return sealing((p) =>
+    p.sealVersionName(itemId, currentNameEncrypted, newName, mime, versionId, versionCounter, takenMs),
+  )
+}
+
+/**
+ * Put the day a photo or video was taken (milliseconds since 1970, UTC) into a sealed name that has none. A name that
+ * has one comes back as it was, and so does one it can't be added to: a day never stops an upload.
+ */
+export async function addNameDay(fileKey: Uint8Array, nameEncrypted: string, takenMs: number | null): Promise<string> {
+  if (takenMs === null) return nameEncrypted
+  return withProxy((p) => p.addNameDay(fileKey, nameEncrypted, takenMs)).catch(() => nameEncrypted)
+}
+
+/** The day in the first bytes of a photo, else in its name (`taken-day.ts`). `head` goes to the worker: don't use it again. */
+export function takenDayFromHead(head: Uint8Array, name: string, nowMs: number): Promise<TakenDayFound | undefined> {
+  return withProxy((p) => p.takenDayFromHead(Comlink.transfer(head, [head.buffer]), name, nowMs))
+}
+
+/** The day in the `moov` box of a video, from the box's own header on. `moov` goes to the worker: don't use it again. */
+export function takenDayFromMoov(moov: Uint8Array, nowMs: number): Promise<TakenDayFound | undefined> {
+  return withProxy((p) => p.takenDayFromMoov(Comlink.transfer(moov, [moov.buffer]), nowMs))
 }
 
 /** The commitment of a sealed name, or null for a legacy name. Throws VersionUnreadableError when it does not open. */
@@ -411,8 +473,10 @@ export async function sealRequestRenameWorker(
   mimeType: string | null = null,
   /** The row's version commitment (readVersionCommitment); a protected row is sealed carrying it. */
   version: { versionId: string; versionCounter: number } | null = null,
+  /** The row's day (`renameTarget.takenMs`); without it the new name has none. */
+  takenMs: number | null = null,
 ): Promise<string> {
-  return sealing((p) => p.sealRequestRename(masterKey, itemId, pin, filename, mimeType, version))
+  return sealing((p) => p.sealRequestRename(masterKey, itemId, pin, filename, mimeType, version, takenMs))
 }
 
 /** L12: mint a guest (F-class) item id from core. Needs no master key. */
@@ -666,7 +730,7 @@ export async function encryptFileMetadata(
  */
 export async function decryptManyNames(
   items: Array<{ id: string; fileKey: Uint8Array; nameEncrypted: string }>,
-): Promise<Array<{ id: string; name?: string; mimeType?: string; error?: string }>> {
+): Promise<Array<{ id: string; name?: string; mimeType?: string; takenMs?: number; error?: string }>> {
   if (items.length === 0) return []
   return withProxy((p) => p.decryptManyNames(items))
 }
@@ -696,11 +760,7 @@ export async function decryptFileMetadata(
     const meta = await readNameMetadata(fileKey, nameEncrypted)
     return { name: meta.name, mimeType: meta.mimeType }
   } catch (err) {
-    console.warn('[crypto] decryptFileMetadata failed', {
-      nameEncryptedPrefix: nameEncrypted.slice(0, 60),
-      keyLength: fileKey.length,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    console.warn('[crypto] a name could not be read', err instanceof Error ? err.message : String(err))
     return { name: 'Encrypted file', mimeType: null }
   }
 }

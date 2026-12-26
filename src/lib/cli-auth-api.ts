@@ -1,10 +1,11 @@
 /**
  * API calls behind the /cli-auth approval page (task 1734).
  *
- * The lookup and the session mint go through the shared `request()` client;
+ * The lookup and the refusal go through the shared `request()` client,
+ * the session mint through `postConfirmedOnce`;
  * the relay (`authorizeCliRelay`) does its own fetch with the same headers, for
- * the reason given there. All three carry the session cookie, the
- * writer-provenance headers and — on the two mutating calls —
+ * the reason given there. All of them carry the session cookie, the
+ * writer-provenance headers and — on the mutating calls —
  * `X-Beebeeb-Expected-User` (server task 1554: refuses a request whose
  * resident key belongs to a different account than the session). None of them
  * needs the raw session token, so this page no longer asks
@@ -13,6 +14,7 @@
 
 import { ApiError, expectedUserHeaders, getApiUrl, getToken, provenanceHeaders } from '@beebeeb/shared'
 import { request } from './api'
+import { postConfirmedOnce } from './erase-request-transport'
 import { readRelayResponse } from './cli-auth-relay'
 import type { CliRequestFacts } from './cli-auth-code'
 
@@ -33,20 +35,26 @@ export async function lookupCliRequest(code: string): Promise<CliPubkeyLookup> {
 /**
  * Mint the device its OWN session and claim the code. The server refuses
  * without a fresh single-use step-up token (`confirmation_required`), so this
- * is only reachable after the person re-proved their password or passkey.
+ * is only reachable after the person re-proved their password or passkey. Sent
+ * once: the token is spent by the first try, so a repeat would only be refused.
  */
 export async function mintCliSession(
   code: string,
   confirmationToken: string,
 ): Promise<{ session_id: string; session_token: string; expires_at: string }> {
-  return request<{ session_id: string; session_token: string; expires_at: string }>(
-    '/api/v1/auth/cli-session',
-    {
-      method: 'POST',
-      headers: { 'X-Confirm-Token': confirmationToken },
-      body: JSON.stringify({ user_code: code }),
-    },
-  )
+  const minted = await postConfirmedOnce('/api/v1/auth/cli-session', { user_code: code }, confirmationToken)
+  return minted as { session_id: string; session_token: string; expires_at: string }
+}
+
+/**
+ * Tell the waiting device no. The server ends the code, so nothing can be
+ * approved under it any more. 404 = nothing left to refuse (expired or used).
+ */
+export async function denyCliRequest(code: string): Promise<void> {
+  await request<{ denied: boolean }>('/api/v1/auth/cli-deny', {
+    method: 'POST',
+    body: JSON.stringify({ user_code: code }),
+  })
 }
 
 export interface CliAuthorizeBody {

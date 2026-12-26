@@ -14,6 +14,7 @@ import { formatSize } from '../../lib/format-size'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import {
   HEIC_IMAGE_EXTS,
+  HEIC_IMAGE_MIMES,
   IMAGE_EXTENSIONS_SET,
   RAW_IMAGE_EXTS,
   RAW_IMAGE_MIMES,
@@ -30,7 +31,13 @@ import {
   UNSUPPORTED_TYPE_COPY,
 } from './file-preview-cards'
 import { createTransferThrottle } from '../../lib/progress-throttle'
-import { fetchAndDecryptLargeThumbnail, fetchAndDecryptThumbnail } from '../../lib/thumbnail'
+import {
+  fetchAndDecryptLargeThumbnail,
+  fetchAndDecryptThumbnail,
+  listedPictureBytes,
+  openLargePicture,
+  openThumbnail,
+} from '../../lib/thumbnail'
 import { PreviewChrome } from './preview-chrome'
 import { InfoRail, CONTENT_CIPHER_LABEL } from './info-rail'
 import { VersionScrubber } from './version-scrubber'
@@ -39,6 +46,8 @@ import { AudioPreview } from './audio-preview'
 import { useMediaStream } from '../../lib/media-stream/use-media-stream'
 import { DOWNLOAD_CARD_COPY, mediaKindFor } from '../../lib/media-stream/path'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, pickRenderer, type ImageControlProps } from './pick-renderer'
+import type { StandIn } from './image-preview'
+import { preparePictures, standInFrom } from './preview-pictures'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../toast'
@@ -69,6 +78,8 @@ interface FilePreviewProps {
   onNext?: () => void
   hasPrev?: boolean
   hasNext?: boolean
+  /** The files those callbacks go to, the likeliest first: their pictures are fetched once this file is there. */
+  neighbours?: DriveFile[]
   /** Open straight into the text editor once the file is known editable —
    *  set for a file just created from Drive's "+ New" menu (task 1582). */
   startInEditMode?: boolean
@@ -78,6 +89,25 @@ interface FilePreviewProps {
   onDelete?: (file: DriveFile) => void | Promise<void>
 }
 
+/** A file this soon after the one before it is only passed: what it needs is fetched when it stays. */
+const PASSING_MS = 400
+const STAYS_MS = 150
+/** The longest side of a photo from a phone, for the place that its small picture takes. */
+const CAMERA_PX = 4000
+
+/** Which pictures made from a file it can start with; null when it is no photo. */
+function startOf(name: string, mime: string | null): 'picture' | 'heic' | 'raw' | null {
+  const ext = getExtension(name)
+  // A HEIC opens with its large picture; the small one only stands in until
+  // the original is decoded. A camera RAW always reads the original: its
+  // camera details are in there.
+  if (HEIC_IMAGE_EXTS.has(ext) || HEIC_IMAGE_MIMES.has(mime ?? '')) return 'heic'
+  if (RAW_IMAGE_EXTS.has(ext) || RAW_IMAGE_MIMES.has(mime ?? '')) return 'raw'
+  // TIFF starts with a picture too, however large the file is: `pickRenderer`
+  // gives it to its decoder only once `blobIsOriginal` is true, so a WebP
+  // never reaches utif2 (task 1574).
+  return mime?.startsWith('image/') || IMAGE_EXTENSIONS_SET.has(ext) ? 'picture' : null
+}
 
 /**
  * Whether the preview should ask the server for the version list. Drive rows
@@ -89,7 +119,7 @@ export function shouldFetchVersions(file: { version_number?: number | null }): b
   return file.version_number == null || file.version_number > 1
 }
 
-export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, startInEditMode, folderId, onDelete }: FilePreviewProps) {
+export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, neighbours, startInEditMode, folderId, onDelete }: FilePreviewProps) {
   const { getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   // SF-0002: the row's name or a version was sealed under the iOS Files-app
   // convention, so it is openable/downloadable but not writable in place.
@@ -117,9 +147,12 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   const [transfer, setTransfer] = useState<TransferProgress | null>(null)
   /** Set when this load was skipped because the media is over the 2 GiB cap. */
   const [capCopy, setCapCopy] = useState<string | null>(null)
-  const [localDecryptedName, setLocalDecryptedName] = useState<string | null>(null)
-  /** MIME type extracted from encrypted metadata (null for legacy files) */
-  const [localMimeType, setLocalMimeType] = useState<string | null>(null)
+  /** The small picture of a photo, until the picture or the file it opens with takes its place. */
+  const [standIn, setStandIn] = useState<StandIn | null>(null)
+  /** The file whose pictures this browser can't show; it is read itself. */
+  const [unreadableId, setUnreadableId] = useState<string | null>(null)
+  /** Name and MIME type from the encrypted metadata (no MIME type for legacy files), and the file they are of. */
+  const [localMeta, setLocalMeta] = useState<{ of: string; name: string; mimeType: string | null } | null>(null)
 
   // Image zoom + rotation state — reset on each new file
   const [zoom, setZoom] = useState(1)
@@ -129,11 +162,18 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // non-RAW file and reset on each new file below.
   const [rawExifInfo, setRawExifInfo] = useState<RawExifInfo | null>(null)
   const prevFileIdRef = useRef<string | null>(null)
+  /** When this file came, and whether the one before it had only just come. */
+  const cameRef = useRef({ at: -Infinity, passing: false })
   useEffect(() => {
     if (prevFileIdRef.current !== file.id) {
+      const now = performance.now()
+      cameRef.current = { at: now, passing: now - cameRef.current.at < PASSING_MS }
       setZoom(1)
       setRotation(0)
       setRawExifInfo(null)
+      // The versions of the file before this one are not this one's.
+      setVersions(null)
+      setSelectedVersionId(null)
       // Navigating to a different file (prev/next) always leaves edit mode —
       // there is no cross-file unsaved draft to guard here since a plain
       // navigation only happens when nothing was dirty (the close/nav guard
@@ -246,13 +286,14 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   }, [sharedFile, getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, file, folderId])
 
   // Display name: use prop, then locally decrypted, then raw
-  const name = decryptedNameProp ?? localDecryptedName ?? file.name_encrypted
+  const localMetaNow = localMeta?.of === file.id ? localMeta : null
+  const name = decryptedNameProp ?? localMetaNow?.name ?? file.name_encrypted
 
   // Decrypt filename (and MIME type if present in encrypted metadata)
   // decryptFileMetadata handles both legacy (bare filename) and new
-  // ({ name, mime_type }) formats. Result sets both localDecryptedName
-  // and localMimeType so the renderer can infer format even when
-  // file.mime_type is null (ZK uploads from commit 85310c5+).
+  // ({ name, mime_type }) formats. The result holds both, so the renderer
+  // can infer format even when file.mime_type is null (ZK uploads from
+  // commit 85310c5+).
   useEffect(() => {
     if (decryptedNameProp || !isUnlocked) return
     let cancelled = false
@@ -262,10 +303,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         const { name, mimeType } = resolvedName !== null
           ? { name: resolvedName, mimeType: resolvedMime }
           : await decryptFileMetadata(nameKey as Uint8Array, file.name_encrypted)
-        if (!cancelled) {
-          setLocalDecryptedName(name)
-          setLocalMimeType(mimeType)
-        }
+        if (!cancelled) setLocalMeta({ of: file.id, name, mimeType })
       } catch {
         // Decryption failed — leave name/mime as null
       }
@@ -282,7 +320,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       return
     }
     let cancelled = false
-    listVersions(file.id)
+    const ask = () => listVersions(file.id)
       .then((res) => {
         if (cancelled) return
         setVersions(res.versions)
@@ -291,19 +329,25 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       .catch(() => {
         if (!cancelled) setVersions(null)
       })
-    return () => { cancelled = true }
+    const later = cameRef.current.passing ? setTimeout(ask, STAYS_MS) : undefined
+    if (later === undefined) void ask()
+    return () => {
+      cancelled = true
+      clearTimeout(later)
+    }
   }, [file.id, file.version_number, isUnlocked])
 
   // Effective MIME: prefer server value (legacy), then encrypted metadata, then null
-  const effectiveMime = file.mime_type ?? localMimeType
+  const effectiveMime = file.mime_type ?? localMetaNow?.mimeType ?? null
 
   // C6 (round 3): the load below is keyed on the content identity only (file
   // id, version, unlock state, chunk count, size). The name, the MIME, the
   // file object and the key resolver are read at the start of each load
   // through this ref, so the name resolving, or a parent re-render with a new
   // file object, never restarts a download (progress used to jump back to 0).
-  const loadInputsRef = useRef({ file, name, effectiveMime, resolveFileKey })
-  loadInputsRef.current = { file, name, effectiveMime, resolveFileKey }
+  const nameIsKnown = decryptedNameProp !== undefined || localMetaNow !== null
+  const loadInputsRef = useRef({ file, name, nameIsKnown, effectiveMime, resolveFileKey })
+  loadInputsRef.current = { file, name, nameIsKnown, effectiveMime, resolveFileKey }
 
   /** The streaming reader's key resolver: the same lookup, key only. A request
    *  row has no raw key: its content source reaches the worker as-is and every
@@ -327,14 +371,18 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     resolveFileKey: resolveStreamKey,
   })
 
+  const picturesUnreadable = unreadableId === file.id
+
   // Load + decrypt content for the current selection (null = live version).
   // For images viewing the current version, try large thumbnail first to avoid
-  // downloading the full original (spec 031 — thumbnail-first viewing).
+  // downloading the full original (spec 031 — thumbnail-first viewing). Until
+  // it is there the small one of the lists stands in.
   useEffect(() => {
-    const { file, name, effectiveMime, resolveFileKey } = loadInputsRef.current
+    const { file, resolveFileKey } = loadInputsRef.current
     let cancelled = false
     setBlob(null)
     setBlobIsOriginal(false)
+    setStandIn(null)
     setError(null)
     setTransfer(null)
     setCapCopy(null)
@@ -351,23 +399,39 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     }
 
     const abort = new AbortController()
+    const hasPictures = selectedVersionId === null && !picturesUnreadable
+    const listed = listedPictureBytes(file)
 
-    const imageExt = getExtension(name)
-    // TIFF stays IN the thumbnail-first fast-path eligibility (task 1574
-    // gate, Codex review round 2, 2026-09-27 — this was briefly excluded in
-    // round 1's fix, which traded the round-1 bug for a worse one: ANY TIFF
-    // with a thumbnail then had to fully download+decrypt the original,
-    // however large, before ever rendering anything, defeating the whole
-    // point of thumbnail-first for exactly the files it matters most for
-    // — large studio/professional TIFFs, the ones most likely to come from
-    // a CLI/desktop/mobile client that generates thumbnails). The actual
-    // fix for round 1's bug (a WebP thumbnail reaching utif2, which rejects
-    // non-TIFF bytes) lives in `pickRenderer`'s TIFF branch instead: it only
-    // routes to `TiffPreview` once `blobIsOriginal` is true, so a
-    // still-thumbnail blob renders via the generic image branch (a plain
-    // `<img>` decodes WebP natively) until the real original has loaded.
-    const isImageFile =
-      effectiveMime?.startsWith('image/') || IMAGE_EXTENSIONS_SET.has(imageExt) || HEIC_IMAGE_EXTS.has(imageExt)
+    /** True once something of this file is on screen: what comes then takes its place without fading in again. */
+    let onScreen = false
+    function show(next: Blob, isOriginal: boolean) {
+      if (cancelled) return
+      setBlob(next)
+      setBlobIsOriginal(isOriginal)
+      if (!onScreen) setRenderKey((k) => k + 1)
+      onScreen = true
+    }
+    async function showStandIn(url: string | null, photoPx?: number) {
+      const found = url && !onScreen ? await standInFrom(url, file, photoPx) : null
+      if (!found || cancelled || onScreen) return
+      setStandIn(found)
+      setRenderKey((k) => k + 1)
+      onScreen = true
+    }
+
+    // What this tab has open already needs no key and no request.
+    const known = loadInputsRef.current
+    const knownStart = hasPictures && known.nameIsKnown ? startOf(known.name, known.effectiveMime) : null
+    if (knownStart) {
+      const large = knownStart === 'raw' ? undefined : openLargePicture(file)
+      if (large) {
+        show(large, false)
+        return () => { cancelled = true }
+      }
+      // The small picture of a photo without a large one is not a stand-in but what it opens with.
+      const small = knownStart !== 'picture' || file.has_large_thumbnail ? openThumbnail(file.id, listed) : undefined
+      if (small) void showStandIn(small, knownStart === 'heic' ? CAMERA_PX : undefined)
+    }
 
     // One React update per 150 ms at most, plus every phase change and the
     // final event (item 12): a fast transfer used to re-render the preview on
@@ -381,41 +445,54 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
 
     async function loadAndDecrypt() {
       try {
-        const { key: fileKey, nameKey, ownerDerived } = await resolveFileKey()
+        // Only passed on the way to another file: nothing is fetched for it.
+        if (cameRef.current.passing) {
+          await new Promise((resolve) => setTimeout(resolve, STAYS_MS))
+          if (cancelled) return
+          cameRef.current.passing = false
+        }
+        const resolved = await resolveFileKey()
+        const { key: fileKey, nameKey, ownerDerived } = resolved
+
+        // The name says which kind of file it is; opened before the list had read it, it is read here.
+        let { name, effectiveMime } = loadInputsRef.current
+        if (!loadInputsRef.current.nameIsKnown && !cancelled) {
+          const meta = resolved.name !== null || !nameKey
+            ? resolved
+            : await decryptFileMetadata(nameKey, file.name_encrypted).catch(() => null)
+          name = meta?.name ?? name
+          effectiveMime ??= meta?.mimeType ?? null
+        }
 
         // Thumbnail-first path for images (current version only)
-        if (isImageFile && selectedVersionId === null) {
+        const start = hasPictures ? startOf(name, effectiveMime) : null
+        if (start && !cancelled && fileKey instanceof Uint8Array) {
+          const fetchSmall = () =>
+            fetchAndDecryptThumbnail(file.id, fileKey, { listed, signal: abort.signal })
           // Only request the large variant when the server says it exists.
           // Mobile/CLI/legacy uploads have only a medium thumbnail, so an
           // unconditional /thumbnail/large request would waste a guaranteed-404.
           // The medium fallback below is a reachable sibling: it runs whenever
           // the large fetch is skipped (no large variant) OR fails.
-          if (fileKey instanceof Uint8Array && file.has_large_thumbnail) {
-            const largeThumbnailUrl = await fetchAndDecryptLargeThumbnail(file.id, fileKey)
-            if (largeThumbnailUrl && !cancelled) {
-              const thumbRes = await fetch(largeThumbnailUrl)
-              if (thumbRes.ok) {
-                const thumbBlob = await thumbRes.blob()
-                if (!cancelled) {
-                  setBlob(thumbBlob)
-                  setRenderKey((k) => k + 1)
-                  return
-                }
-              }
-            }
+          const large = start !== 'raw' && file.has_large_thumbnail
+            ? fetchAndDecryptLargeThumbnail(file, fileKey, abort.signal)
+            : null
+          if (file.has_thumbnail && (large || start !== 'picture')) {
+            void fetchSmall().then((url) => showStandIn(url, start === 'heic' ? CAMERA_PX : undefined))
+          }
+          const picture = await large
+          if (picture) {
+            show(picture, false)
+            return
           }
           // Large skipped or failed — try medium thumbnail
-          if (!cancelled && fileKey instanceof Uint8Array) {
-            const mediumThumbnailUrl = await fetchAndDecryptThumbnail(file.id, fileKey)
+          if (start === 'picture' && file.has_thumbnail !== false && !cancelled) {
+            const mediumThumbnailUrl = await fetchSmall()
             if (mediumThumbnailUrl && !cancelled) {
               const thumbRes = await fetch(mediumThumbnailUrl)
               if (thumbRes.ok) {
-                const thumbBlob = await thumbRes.blob()
-                if (!cancelled) {
-                  setBlob(thumbBlob)
-                  setRenderKey((k) => k + 1)
-                  return
-                }
+                show(await thumbRes.blob(), false)
+                return
               }
             }
           }
@@ -478,11 +555,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             },
           )
         }
-        if (!cancelled) {
-          setBlob(plaintext)
-          setBlobIsOriginal(true)
-          setRenderKey((k) => k + 1)
-        }
+        show(plaintext, true)
       } finally {
         if (!cancelled) setVersionLoading(false)
       }
@@ -539,7 +612,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     }
     // `versions` is intentionally NOT a dependency — see versionsRef above.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- C6: keyed on content identity; inputs via loadInputsRef
-  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile])
+  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile, picturesUnreadable])
 
   const handleRestore = useCallback(async () => {
     if (selectedVersionId === null) return
@@ -736,7 +809,19 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   }
 
   const imageControls: ImageControlProps | undefined = isImage
-    ? { zoom, rotation, onZoomChange: setZoom, onClose, onPrev, onNext, hasPrev, hasNext, onRawInfo: setRawExifInfo }
+    ? {
+        standIn,
+        onUndecodable: () => setUnreadableId(file.id),
+        zoom,
+        rotation,
+        onZoomChange: setZoom,
+        onClose,
+        onPrev,
+        onNext,
+        hasPrev,
+        hasNext,
+        onRawInfo: setRawExifInfo,
+      }
     : undefined
 
   // LD-0001 PR-B: a streaming session renders the media element against
@@ -747,10 +832,22 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     ) : stream.src && mediaKind === 'audio' ? (
       <AudioPreview src={stream.src} filename={name} onElement={stream.setElement} />
     ) : null
-  const renderer = blob
+  const standsIn = isImage && !blob && !error && !capCopy && standIn !== null
+  const renderer = blob || standsIn
     ? pickRenderer(effectiveMime, blob, name, imageControls, blobIsOriginal)
     : streamRenderer
   const canPreview = renderer !== null
+
+  // The pictures of the files next to this one, once this one is on screen.
+  const isThere = blob !== null || streamRenderer !== null
+  const neighbourIds = neighbours?.map((f) => f.id).join()
+  useEffect(() => {
+    if (!isThere || !isUnlocked || !neighbours) return
+    const abort = new AbortController()
+    void preparePictures(neighbours.filter((f) => !needsOwnership(f, user?.user_id)), getFileKeyForFile, abort.signal)
+    return () => abort.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a list that was read again holds the same files
+  }, [isThere, isUnlocked, neighbourIds])
 
   function saveBlob(data: Blob) {
     const url = URL.createObjectURL(data)
@@ -934,12 +1031,12 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       // about the DUPLICATE FILENAME/ROW, not about collapsing these two
       // distinct actions into one).
       onClose={requestClose}
-      decrypted={!!blob}
-      onDownload={!editing && blob ? handleDownload : undefined}
+      decrypted={!!blob || standsIn}
+      onDownload={!editing && (blob || standsIn) ? handleDownload : undefined}
       isStarred={file.is_starred}
-      onZoomIn={isImage && blob ? handleZoomIn : undefined}
-      onZoomOut={isImage && blob ? handleZoomOut : undefined}
-      onRotate={isImage && blob ? handleRotate : undefined}
+      onZoomIn={isImage && (blob || standsIn) ? handleZoomIn : undefined}
+      onZoomOut={isImage && (blob || standsIn) ? handleZoomOut : undefined}
+      onRotate={isImage && (blob || standsIn) ? handleRotate : undefined}
       onEdit={
         ownerReadOnly
           ? undefined
@@ -988,7 +1085,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       }
     >
       {/* Loading state — honest whole-file progress (LD-0001 PR-C) */}
-      {!blob && !error && !capCopy && !streamRenderer && !stream.errorCopy && stream.path !== 'download-card' && stream.path !== 'unsupported' && (
+      {!renderer && !blob && !error && !capCopy && !stream.errorCopy && stream.path !== 'download-card' && stream.path !== 'unsupported' && (
         <PreviewProgress transfer={transfer} />
       )}
 
@@ -1072,8 +1169,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         <ReadOnlyEditorNotice editability={editability} onDownload={handleDownload} />
       )}
 
-      {/* Actual preview — keyed on renderKey so each blob swap (initial
-          load, version switch) triggers a fresh fade-in animation. */}
+      {/* Actual preview — keyed on renderKey so each file and version fades in
+          once; the picture that follows a stand-in only takes its place. */}
       {!editing && renderer && !suppressRendererForNotice && (
         <div key={renderKey} className="decrypt-fade-in flex h-full w-full items-center justify-center">
           {renderer}

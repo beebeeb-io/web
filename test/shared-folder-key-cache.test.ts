@@ -24,3 +24,18 @@ test('A5 failed requests are evicted so a later lookup recovers', async () => {
   expect((await cache.forFile('root', 'file')).get('file')).toBe('wrap')
   expect(calls).toBe(2)
 })
+
+test('after clear() the key index is loaded again and gives the wrap of now', async () => {
+  let wrap = 'older'
+  let calls = 0
+  const cache = createSharedFolderKeyCache(async () => {
+    calls++
+    return new Map([['file', wrap]])
+  })
+  expect((await cache.forFile('root', 'file')).get('file')).toBe('older')
+  wrap = 'new'
+  expect((await cache.forFile('root', 'file')).get('file')).toBe('older')
+  cache.clear()
+  expect((await cache.forFile('root', 'file')).get('file')).toBe('new')
+  expect(calls).toBe(2)
+})

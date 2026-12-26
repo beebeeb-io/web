@@ -6,10 +6,10 @@ import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-d
 import type { FolderSuggestion } from './drive-banners'
 import { attemptsOf, type PendingUpload } from './use-drive-uploads'
 import { forgetSentUpload } from '../../lib/sent-upload'
+import { releaseFailed } from '../../lib/running-uploads'
 import type { UploadItem } from '../../components/upload-progress'
 import type { NewDocumentType } from '../../lib/new-document'
 import type { useKeys } from '../../lib/key-context'
-import { isRequestContentSource } from '../../lib/request-row'
 import type { useSearchIndex } from '../../hooks/use-search-index'
 import type { useDriveData } from '../../lib/drive-data-context'
 import type { useSync } from '../../lib/sync-context'
@@ -26,8 +26,10 @@ import { blankDocumentBytes } from '../../lib/office/blank-documents'
 import { FEATURE_OFFICE_EDITOR } from '../../lib/flags'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { isBackupsRoot as isBackupsRootPure, isProtectedBackupsRoot, isStepUpRequired } from '../../lib/backups-root'
-import { decryptFileMetadata, encryptFileMetadata, serializeEncryptedBlob } from '../../lib/crypto'
+import { encryptFileMetadata, serializeEncryptedBlob } from '../../lib/crypto'
+import { readNames } from '../../lib/read-names'
 import { encryptedUpload } from '../../lib/encrypted-upload'
+import { nameCacheEpoch, rememberName } from '../../lib/name-cache'
 import { deleteFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
 import { noteDriveFolderClick, publishDeferredOnAnchoredSite } from '../../lib/drive-anchors'
 import { dropAnchor, dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
@@ -111,6 +113,8 @@ export function useDriveCommands(params: DriveCommandsParams) {
   }
 
   async function handleCreateFolder(name: string) {
+    const epoch = nameCacheEpoch()
+    const folder = currentParentId ?? null
     try {
       // The name is sealed under the key of an id minted for this folder
       // before anything is sent; with the vault locked nothing is sent
@@ -125,6 +129,12 @@ export function useDriveCommands(params: DriveCommandsParams) {
         seal: encryptFileMetadata,
         say: showToast,
       })
+
+      // The new folder is in the list at once, with its name; the listing comes behind it.
+      rememberName(epoch, result.id, result.name_encrypted, { name, mimeType: null, takenMs: null })
+      if (lastResolvedFolderRef.current === folder) {
+        setFiles((prev) => (prev.some((f) => f.id === result.id) ? prev : [...prev, result]))
+      }
 
       const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')
       indexFile(result.id, {
@@ -193,19 +203,9 @@ export function useDriveCommands(params: DriveCommandsParams) {
         // only ever sees encrypted names.
         const siblings = await listAllFiles(currentParentId ?? undefined)
         const wanted = foldName(name)
-        for (const f of siblings) {
-          let sibling: string | null = null
-          try {
-            const key = await getFileKeyForFile(f)
-            sibling = isRequestContentSource(key)
-              ? (key.name ?? null)
-              : (await decryptFileMetadata(key, f.name_encrypted)).name
-          } catch {
-            sibling = null // undecryptable: cannot clash with a name we can see
-          }
-          if (sibling && foldName(sibling) === wanted) {
-            throw new NewDocumentNameClashError(name)
-          }
+        // One that can't be read now cannot clash with a name we can see.
+        for (const { name: sibling } of (await readNames(siblings, (f) => getFileKeyForFile(f))).values()) {
+          if (foldName(sibling) === wanted) throw new NewDocumentNameClashError(name)
         }
         const bytes = await blankDocumentBytes(type)
         const file = new File([bytes as BlobPart], name, { type: type.mimeType })
@@ -389,7 +389,8 @@ export function useDriveCommands(params: DriveCommandsParams) {
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
-        fetchFiles()
+        // The row stays away until the new list is there without it.
+        await fetchFiles()
       } catch (err) {
         // A backup device or category folder: confirm the password, then try once more.
         if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => performSingleTrash(file, token))
@@ -451,7 +452,14 @@ export function useDriveCommands(params: DriveCommandsParams) {
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       const upload = uploadFilesRef.current.get(uploadId)
       const attempts = upload ? attemptsOf(upload) : []
-      if (attempts.length > 0) void Promise.all(attempts.map(forgetSentUpload)).then(() => fetchFiles())
+      if (attempts.length > 0) {
+        void Promise.all(attempts.map(forgetSentUpload)).then(() => {
+          releaseFailed(uploadId)
+          return fetchFiles()
+        })
+      } else {
+        releaseFailed(uploadId)
+      }
     }
     uploadFilesRef.current.delete(uploadId)
   }
@@ -564,23 +572,25 @@ export function useDriveCommands(params: DriveCommandsParams) {
   }
 
   async function handleToggleStar(fileId: string) {
+    // The star answers the click at once, and goes back when the server refused.
+    const before = files.find((f) => f.id === fileId)?.is_starred ?? false
+    const show = (starred: boolean) =>
+      setFiles((prev) => prev.map((f) => (f.id === fileId ? { ...f, is_starred: starred } : f)))
+    show(!before)
     try {
       const result = await toggleStar(fileId)
       // Mirror into the sync tree too: the drive re-derives its rows from the
       // tree on every tree change (refreshFromSync), so a star recorded only
       // in `files` is reverted by the next re-derive (task 1577).
       sync.setNodeStarred(fileId, result.is_starred)
-      setFiles((prev) =>
-        prev.map((f) =>
-          f.id === fileId ? { ...f, is_starred: result.is_starred } : f,
-        ),
-      )
+      show(result.is_starred)
       // Trigger star pulse animation
       setStarPulseId(fileId)
       setTimeout(() => setStarPulseId(null), 400)
       // Notify the sidebar starred section to refresh
       window.dispatchEvent(new Event('beebeeb:star-changed'))
     } catch (err) {
+      show(before)
       showToast({
         icon: 'star',
         title: 'Failed to update star',

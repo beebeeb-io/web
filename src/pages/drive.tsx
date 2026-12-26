@@ -1,5 +1,5 @@
 // The /drive route: composes the drive hooks and views into the file browser.
-import {useState, useEffect, useCallback, useMemo, useRef} from 'react'
+import {useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef} from 'react'
 import {useLocation, useNavigate} from 'react-router-dom'
 
 import {DriveLayout} from '../components/drive-layout'
@@ -26,6 +26,8 @@ import {FirstFiles} from '../components/onboarding/first-files'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
 import {useDriveFiles} from './drive/use-drive-files'
+import {ShareDialog} from '../components/share-dialog'
+import {useClosedForOthers} from '../lib/closed-for-others'
 
 import { BACKUPS_READ_ONLY, BACKUPS_ROOT_REFUSAL, BACKUPS_STEP_UP, backupsDepth, isProtectedBackupsRoot } from '../lib/backups-root'
 import { ConfirmPasswordModal } from '../components/confirm-password-modal'
@@ -40,6 +42,7 @@ import {FEATURE_OFFICE_EDITOR} from '../lib/flags'
 
 import {useFilePreview} from '../hooks/use-file-preview'
 import {useOnboarding} from '../lib/onboarding-context'
+import {sameAccount} from '../lib/account-known'
 import {getPreference, setPreference} from '../lib/api'
 
 
@@ -70,6 +73,7 @@ import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 import {getActiveUploads, removeUploadState, type UploadState} from '../lib/upload-resume'
 import {runningUploads} from '../lib/running-uploads'
 import {decryptFileMetadata} from '../lib/crypto'
+import {cachedName} from '../lib/name-cache'
 import {incomingInviteAbove} from '../lib/shared-parent-context'
 
 
@@ -94,7 +98,7 @@ export function Drive() {
   const driveData = useDriveData()
   const { usage: driveUsage, planDetails: drivePlanDetails, incomingCount: driveIncomingCount, setOffline: setDriveOffline, accountDocument: driveAccountDocument } = driveData
   const search = useSearchIndex()
-  const { unindexFile } = search
+  const { unindexFiles } = search
   const sync = useSync()
   const { refresh: refreshOnboarding } = useOnboarding()
   const { previewFile, openPreview, closePreview } = useFilePreview()
@@ -102,9 +106,25 @@ export function Drive() {
   const navigate = useNavigate()
   const [files, setFiles] = useState<DriveFile[]>([])
   const [loading, setLoading] = useState(true)
-  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>([
-    { id: null, name: 'All files' },
-  ])
+  // The path of a folder out of what this tab already has: the tree's folders and
+  // the names it opened. Null when a part is missing, or the vault is locked.
+  const { getNode } = sync
+  const knownTrail = useCallback((folderId: string | null) => {
+    const trail: { id: string | null; name: string }[] = []
+    let id = folderId
+    for (let depth = 0; depth < 50 && id; depth++) {
+      const node = getNode(id)
+      const name = node && cachedName(node.id, node.name_encrypted)?.name
+      if (!node || !name) return null
+      trail.unshift({ id, name })
+      id = node.parent_id ?? null
+    }
+    return [{ id: null, name: 'All files' }, ...trail]
+  }, [getNode])
+  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>(
+    // Coming back to a folder starts in that folder, not in the root.
+    () => knownTrail(new URLSearchParams(location.search).get('folder')) ?? [{ id: null, name: 'All files' }],
+  )
   const [folderDialogOpen, setFolderDialogOpen] = useState(false)
   // "+ New" document (task 1582): the type whose name prompt is open, and the
   // id of a just-created text file whose preview should open in edit mode.
@@ -118,7 +138,7 @@ export function Drive() {
     uploads, setUploads, uploadAbortRef, uploadFilesRef, quotaLedgerRef,
     pendingConflict, setPendingConflict, dedupWarnings, setDedupWarnings, checking, setChecking, onScreenRef,
   } = useDriveUploadsState()
-  const [syncedAgo, setSyncedAgo] = useState(0)
+  const [syncedAt, setSyncedAt] = useState(() => Date.now())
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
   const [shareFileId, setShareFileId] = useState<string | null>(null)
   // Bundle share (task 0417): the ordered set of file ids selected for a single
@@ -294,7 +314,7 @@ export function Drive() {
 
   const {
     syncReadyRef, syncTreeCompleteRef, currentParentIdRef, wsRefetchTimer,
-    refreshFromSync, fetchFiles, fetchFilesRef, fetchMyShares,
+    rowsFromTree, refreshFromSync, fetchFiles, fetchFilesRef, fetchMyShares,
   } = useDriveFiles({
     isUnlocked,
     sync,
@@ -305,7 +325,7 @@ export function Drive() {
     setLoading,
     setLoadError,
     setDriveOffline,
-    setSyncedAgo,
+    setSyncedAt,
     setExternalDecryptedNames,
     externalDecryptedNamesRef,
     userId: user?.user_id ?? null,
@@ -313,6 +333,17 @@ export function Drive() {
     setMyShares,
     setFolderViewerCounts,
   })
+
+  // The rows of another folder come in the same frame as its name in the path:
+  // from the tree when it knows the folder, else an empty list that is loading.
+  const openFolderId = currentParentId ?? null
+  const [shownFolderId, setShownFolderId] = useState<string | null | undefined>(undefined)
+  if (shownFolderId !== openFolderId) {
+    setShownFolderId(openFolderId)
+    const rows = rowsFromTree(currentParentId)
+    setFiles(rows ?? [])
+    setLoading(rows === null)
+  }
 
   // ─── Smart folder suggestion analysis ─────────────────
   // Only active at root (no parent). Detect 5+ images or 5+ PDFs without
@@ -406,8 +437,8 @@ export function Drive() {
   // on the home route). Runs whenever the search string changes — the Quick
   // Access Link writes ?folder=<id>, this effect resolves the folder name and
   // sets breadcrumbs accordingly.
-  const lastResolvedFolderRef = useRef<string | null>(null)
-  useEffect(() => {
+  const lastResolvedFolderRef = useRef<string | null>(breadcrumbs[breadcrumbs.length - 1].id)
+  useLayoutEffect(() => {
     if (!isUnlocked) return
     const params = new URLSearchParams(location.search)
     const folderId = params.get('folder')
@@ -445,6 +476,13 @@ export function Drive() {
       return
     }
 
+    const known = knownTrail(folderId)
+    if (known) {
+      lastResolvedFolderRef.current = folderId
+      setBreadcrumbs(known)
+      return
+    }
+
     let cancelled = false
     ;(async () => {
       // Rebuild the FULL breadcrumb trail by walking parent_id from the target
@@ -455,7 +493,7 @@ export function Drive() {
       const MAX_DEPTH = 50
       try {
         for (let depth = 0; depth < MAX_DEPTH && currentId; depth++) {
-          const file = await getFile(currentId)
+          const file: Pick<DriveFile, 'name_encrypted' | 'parent_id'> = getNode(currentId) ?? await getFile(currentId)
           let name = 'Folder'
           try {
             const fileKey = await getFileKey(currentId)
@@ -477,7 +515,7 @@ export function Drive() {
         // Target folder deleted/unshared, or an ancestor is unreadable. Fall back
         // to a flat crumb so the view is still usable.
         // eslint-disable-next-line no-console
-        console.error('[drive] Failed to resolve ?folder= deep link', { folderId, err })
+        console.error('[drive] Failed to resolve ?folder= deep link', err)
         setBreadcrumbs([
           { id: null, name: 'All files' },
           { id: folderId, name: 'Folder' },
@@ -486,11 +524,13 @@ export function Drive() {
       }
     })()
     return () => { cancelled = true }
-  }, [location.search, isUnlocked, getFileKey])
+  }, [location.search, isUnlocked, getFileKey, getNode, knownTrail])
 
   useEffect(() => {
+    const mine = sameAccount()
     getPreference<{ seen?: boolean; completed?: string[] }>('welcome_tour')
       .then((pref) => {
+        if (!mine()) return
         // Mirror the real persisted value so markTourStepDone writes it
         // back unchanged instead of clobbering it (task 1527 fix-round).
         tourSeenRef.current = !!pref?.seen
@@ -582,13 +622,28 @@ export function Drive() {
   // delete (handleTrash / handleBulkTrash below) — so a file removed on client A
   // stayed in the index and surfaced as a stale hit in client B's search. When a
   // delete/trash event arrives for a file, prune it from the index too (the WS
-  // event's `data` is `{ id }`; `unindexFile` persists via saveIndex internally).
+  // event's `data` is `{ id }`). One event per row: a burst is pruned in one go,
+  // because every prune writes the whole index.
+  const removedRef = useRef<{ ids: Set<string>; timer: ReturnType<typeof setTimeout> | null }>({ ids: new Set(), timer: null })
+  const pruneRemoved = useCallback(() => {
+    const removed = removedRef.current
+    if (removed.timer !== null) clearTimeout(removed.timer)
+    removed.timer = null
+    if (removed.ids.size === 0) return
+    void unindexFiles([...removed.ids])
+    removed.ids.clear()
+  }, [unindexFiles])
+  const pruneRemovedRef = useRef(pruneRemoved)
+  useEffect(() => { pruneRemovedRef.current = pruneRemoved }, [pruneRemoved])
+  useEffect(() => () => pruneRemovedRef.current(), [])
   useWsEvent(
     ['file.deleted', 'file.trashed'],
     useCallback((event) => {
       const data = event.data as { id?: string }
-      if (data.id) void unindexFile(data.id)
-    }, [unindexFile]),
+      if (!data.id) return
+      removedRef.current.ids.add(data.id)
+      removedRef.current.timer ??= setTimeout(() => pruneRemovedRef.current(), 350)
+    }, []),
   )
 
   // Self-heal on realtime reconnect / tab refocus. The SSE sync engine has
@@ -638,15 +693,6 @@ export function Drive() {
       })
     }, [showToast]),
   )
-
-  // Synced timer
-  useEffect(() => {
-    const interval = setInterval(() => {
-      setSyncedAgo((prev) => prev + 1)
-    }, 1000)
-    return () => clearInterval(interval)
-  }, [])
-
 
   const {
     browseResume,
@@ -709,6 +755,14 @@ export function Drive() {
   useEffect(() => {
     if (!openFolderIsOwn) checkOpenFolder()
   }, [openFolderIsOwn, checkOpenFolder])
+
+  // What the others can't open yet in the open folder, and the Share window of the shared folder it is in.
+  const { closed: closedForOthers, recount: recountClosed, dismiss: dismissClosed } = useClosedForOthers(
+    isUnlocked && openFolderIsOwn && location.pathname !== '/trash' ? currentParentId ?? null : null,
+    files,
+    loading,
+  )
+  const [shareRoot, setShareRoot] = useState<{ id: string; name: string } | null>(null)
 
   // LD-0113: nothing new is created under the Backups root (core's app rule: read-only).
   const refuseCreateHere = useCallback((): boolean => {
@@ -840,6 +894,8 @@ export function Drive() {
     user,
     showToast,
     files,
+    setFiles,
+    currentParentIdRef,
     moveFileId,
     renameFileId,
     bulkMoveIds,
@@ -977,6 +1033,13 @@ export function Drive() {
           pendingSharesDismissed={pendingSharesDismissed}
           onDismissPendingShares={() => setPendingSharesDismissed(true)}
           onViewPendingShares={() => navigate('/shared?tab=pending')}
+          closedForOthersCount={closedForOthers?.count ?? 0}
+          onShareClosed={() => {
+            if (!closedForOthers) return
+            const { rootId } = closedForOthers
+            setShareRoot({ id: rootId, name: breadcrumbs.find((b) => b.id === rootId)?.name ?? 'Shared folder' })
+          }}
+          onDismissClosed={dismissClosed}
           folderSuggestion={folderSuggestion}
           suggestionCreating={suggestionCreating}
           isRoot={!currentParentId}
@@ -1032,7 +1095,7 @@ export function Drive() {
           onRetryUpload={handleRetryUpload}
           unlocked={isUnlocked}
           hasCryptoError={!!cryptoError}
-          syncedAgo={syncedAgo}
+          syncedAt={syncedAt}
         />
 
       {/* ─── Overlays ────────────────────────── */}
@@ -1153,6 +1216,21 @@ export function Drive() {
         onCloseVersionHistory={() => setVersionFileId(null)}
         onVersionRestored={fetchFiles}
       />
+
+      {/* The shared folder itself is not in the open list, so its Share window has a state of its own. */}
+      {shareRoot && (
+        <ShareDialog
+          open
+          fileId={shareRoot.id}
+          fileName={shareRoot.name}
+          fileSize={0}
+          isFolder
+          onClose={() => {
+            setShareRoot(null)
+            recountClosed()
+          }}
+        />
+      )}
 
       <DriveGuideOverlays
         tourOpen={tourOpen}

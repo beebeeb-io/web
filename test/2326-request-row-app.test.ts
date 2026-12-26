@@ -288,4 +288,40 @@ describe('2326 review2 P3-2: a rename frees the cached row reader', () => {
     resolver.clear()
     expect(closes).toBe(2)
   })
+
+  test('a row with a new sealed name is read again, and clear() frees both readers', async () => {
+    const base = createLocalRequestRowEngine(wasm, async () => [requestRow()])
+    let closes = 0
+    const resolver = createRequestRowResolverWith({
+      ...base,
+      async resolve(args) {
+        const resolved = await base.resolve(args)
+        return {
+          ...resolved,
+          content: {
+            ...resolved.content,
+            close: async () => {
+              closes++
+              await resolved.content.close()
+            },
+          },
+        }
+      },
+    })
+
+    const before = await resolver.resolveRow(row(sealContent(EMPTY), NAME_UNDER_C), MASTER)
+    expect(before.name).toBe('original.txt')
+    const renamed = await base.sealRename({
+      masterKey: MASTER,
+      itemId: FILE_ID,
+      pin: 0,
+      filename: 'new.txt',
+      mimeType: null,
+    })
+    const after = await resolver.resolveRow(row(sealContent(EMPTY), renamed), MASTER)
+    expect(after.name).toBe('new.txt')
+    expect(closes).toBe(0)
+    resolver.clear()
+    expect(closes).toBe(2)
+  })
 })

@@ -100,6 +100,11 @@ test('a member can add a file and the owner sees it with an activity row', async
     await signupAndUnlock(member.page, { email: memberEmail, password: PASSWORD })
     await signupAndUnlock(owner.page, { password: PASSWORD })
     await dismissFirstRunOverlays(owner.page)
+    // The folder keeps a record only when activity is on for the owner and for who did it; a new account starts with it off.
+    for (const { page } of [owner, member]) {
+      const on = await page.request.put(`${API_URL}/api/v1/me/tracking`, { data: { opted_in: true } })
+      expect(on.ok(), `activity could not be switched on: ${on.status()}`).toBeTruthy()
+    }
 
     const folder = await ownerFolderWithContent(owner.page, 'member-folder')
     console.log('checkpoint: folder ready', folder.folderName)
@@ -147,7 +152,9 @@ test('a member can add a file and the owner sees it with an activity row', async
     await expect(memberMain.getByText(addedName, { exact: true })).toBeVisible({ timeout: 120_000 })
     console.log('checkpoint: member upload landed')
 
-    // The owner's own view refreshes to show the member's upload.
+    // The owner's own view refreshes to show the member's upload. Shared folders are on again for
+    // the owner: only the invitation above needed the other window.
+    await owner.page.unroute('**/api/v1/feature-flags/evaluate')
     await owner.page.reload()
     await dismissFirstRunOverlays(owner.page)
     await enterFolder(owner.page, folder.folderName)

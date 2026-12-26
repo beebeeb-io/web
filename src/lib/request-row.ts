@@ -47,6 +47,8 @@ export interface RequestRenameTarget {
   /** The row's version commitment as core read it (absent on an unprotected row). */
   versionId?: string
   versionCounter?: number
+  /** When the photo or video was taken, in milliseconds since 1970 (UTC); absent without one. */
+  takenMs?: number
 }
 
 /** Core's answer for one request row, before any worker transport. */
@@ -112,7 +114,13 @@ export function resolveRequestRowWith(
     mimeType?: string | null
     chunkFormat?: number
     seal?: RequestSeal
-    renameTarget?: { origin?: string; pin?: number; versionId?: string; versionCounter?: number } | null
+    renameTarget?: {
+      origin?: string
+      pin?: number
+      versionId?: string
+      versionCounter?: number
+      takenMs?: number
+    } | null
   }
   // 2326 review P3-4: fail closed. Core always reports both, and a guessed
   // chunkFormat 0 would read a v2 row with the v1 frame layout, while a guessed
@@ -140,6 +148,7 @@ export function resolveRequestRowWith(
             typeof raw.renameTarget.versionCounter === 'number'
               ? { versionId: raw.renameTarget.versionId, versionCounter: raw.renameTarget.versionCounter }
               : {}),
+            ...(typeof raw.renameTarget.takenMs === 'number' ? { takenMs: raw.renameTarget.takenMs } : {}),
           }
         : null,
   }
@@ -152,6 +161,8 @@ export interface SealRequestRenameWithArgs {
   pin: number
   filename: string
   mimeType?: string | null
+  /** `renameTarget.takenMs`; without it the new name has no day. */
+  takenMs?: number | null
 }
 
 /**
@@ -168,6 +179,7 @@ export function sealRequestRenameWith(
     args.pin,
     args.filename,
     args.mimeType ?? null,
+    args.takenMs ?? null,
   )
 }
 
@@ -206,6 +218,8 @@ export interface RequestContentSource {
   /** The name core decrypted for this row (null when it could not be read). */
   readonly name: string | null
   readonly mimeType: string | null
+  /** When the photo or video was taken (`renameTarget.takenMs`), or null. */
+  readonly takenMs: number | null
   /** A FRESH sequential decryptor at chunk 0. Call again after any error. */
   startStream(): Promise<RequestDecryptor>
   /** Open ONE frame at `index`; `format`/`versionId` must come from authenticated data. */
@@ -242,6 +256,7 @@ export interface RequestContentSourceSpec {
   chunkFormat: number
   name: string | null
   mimeType: string | null
+  takenMs: number | null
   startStream(): Promise<RequestDecryptor>
   openFrame(
     versionId: Uint8Array,
@@ -260,6 +275,7 @@ export function createRequestContentSource(spec: RequestContentSourceSpec): Requ
     chunkFormat: spec.chunkFormat,
     name: spec.name,
     mimeType: spec.mimeType,
+    takenMs: spec.takenMs,
     startStream() {
       if (closed) throw new Error('request-content source already closed')
       return spec.startStream()
@@ -287,6 +303,7 @@ export function rawRequestContentSource(row: RequestRowResolution): RequestConte
     chunkFormat: row.content.chunkFormat,
     name: row.name,
     mimeType: row.mimeType,
+    takenMs: row.renameTarget?.takenMs ?? null,
     async startStream() {
       const d = row.content.decryptor()
       return {

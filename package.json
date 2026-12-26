@@ -24,6 +24,7 @@
   ],
   "scripts": {
     "dev": "vite",
+    "tsc": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && node gen-wasm-sri.mjs && bun scripts/check-storage-csp.ts --check",
     "build:account": "vite build -c vite.account.config.ts && node gen-wasm-sri.mjs dist-account",
     "dev:account": "vite -c vite.account.config.ts",
@@ -73,6 +74,7 @@
     "@shikijs/types": "^4.0.2",
     "@tanstack/react-virtual": "^3.13.25",
     "beebeeb-wasm": "workspace:*",
+    "beebeeb-wasm-account": "workspace:*",
     "codemirror": "^6.0.2",
     "comlink": "^4.4.2",
     "dompurify": "^3.4.5",

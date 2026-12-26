@@ -52,7 +52,9 @@ export async function getMyProfile(): Promise<{ username: string | null; display
  * Returns the user's public profile and their active, non-revoked share links.
  */
 export async function getPublicProfile(username: string): Promise<PublicProfile> {
-  const res = await fetch(`${API_URL}/api/v1/p/${encodeURIComponent(username)}`)
+  const res = await fetch(`${API_URL}/api/v1/p/${encodeURIComponent(username)}`).catch(() => {
+    throw new ApiError('Check your connection and try again.', 0)
+  })
   if (!res.ok) {
     const body = await res.json().catch(() => ({ error: 'Profile not found' })) as Record<string, unknown>
     throw new ApiError(

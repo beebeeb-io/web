@@ -19,6 +19,7 @@
  * per-link rate limit is respected.
  */
 import {
+  addNameDay,
   encryptChunk,
   planChunks,
   encryptFileMetadata,
@@ -29,6 +30,7 @@ import type { Proof } from './folder-link-types'
 import { fetchAllFolderItems, throwFolderResponseError } from './folder-link-public'
 import { sealChildKey } from './folder-share-crypto'
 import { API_URL } from './api'
+import { takenDayOf } from './taken-day'
 
 export const MAX_GUEST_CHUNKS = 1024
 export const MIN_GUEST_CHUNK_BYTES = 4 * 1024 * 1024
@@ -342,7 +344,11 @@ export async function uploadGuestFiles(args: {
       let fileId: string
       try {
         const meta = await encryptFileMetadata(fileKey, name, task.file.type || null)
-        const nameEncrypted = await serializeEncryptedBlob(meta.nonce, meta.ciphertext)
+        const nameEncrypted = await addNameDay(
+          fileKey,
+          await serializeEncryptedBlob(meta.nonce, meta.ciphertext),
+          await takenDayOf(task.file),
+        )
 
         const frames: Blob[] = []
         for (let index = 0; index < plan.chunkCount; index += 1) {
@@ -351,10 +357,7 @@ export async function uploadGuestFiles(args: {
           const end = Math.min(start + plan.chunkSize, task.file.size)
           const plaintext = new Uint8Array(await task.file.slice(start, end).arrayBuffer())
           const encrypted = await encryptChunk(fileKey, plaintext)
-          const frame = new Uint8Array(encrypted.nonce.length + encrypted.ciphertext.length)
-          frame.set(encrypted.nonce, 0)
-          frame.set(encrypted.ciphertext, encrypted.nonce.length)
-          frames.push(new Blob([frame as BlobPart], { type: 'application/octet-stream' }))
+          frames.push(new Blob([encrypted.nonce as BlobPart, encrypted.ciphertext as BlobPart], { type: 'application/octet-stream' }))
           report({
             name: 'uploading',
             percent: Math.floor(((index + 1) / plan.chunkCount) * 100),

@@ -23,7 +23,7 @@ import {
   ZIP_EXTS,
 } from './file-kinds'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
-import { ImagePreview } from './image-preview'
+import { ImagePreview, type StandIn } from './image-preview'
 import { PdfPreview } from './pdf-preview'
 import { VideoPreview } from './video-preview'
 import { AudioPreview } from './audio-preview'
@@ -37,7 +37,30 @@ import { HeicPreview } from './heic-preview'
 import { TiffPreview } from './tiff-preview'
 import { ZipListingPreview } from './zip-listing-preview'
 
+function isDocx(mimeType: string | null | undefined, filename: string): boolean {
+  return (
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    getExtension(filename) === 'docx'
+  )
+}
+
+function isXlsx(mimeType: string | null | undefined, filename: string): boolean {
+  return (
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    getExtension(filename) === 'xlsx'
+  )
+}
+
+function isMarkdown(mimeType: string | null | undefined, filename: string): boolean {
+  const ext = getExtension(filename)
+  return mimeType === 'text/markdown' || ext === 'md' || ext === 'mdx'
+}
+
 export interface ImageControlProps {
+  /** The small picture that is on screen until the photo can take its place. */
+  standIn?: StandIn | null
+  /** The browser can't show the picture made from the file; the file itself is still there. */
+  onUndecodable?: () => void
   zoom: number
   rotation: number
   onZoomChange: (zoom: number) => void
@@ -57,7 +80,8 @@ export const ZOOM_STEP = 0.2
 
 export function pickRenderer(
   mimeType: string | null | undefined,
-  blob: Blob,
+  /** Null while only the small picture of a photo is here (`imageControls.standIn`). */
+  blob: Blob | null,
   filename: string,
   imageControls?: ImageControlProps,
   /** True once `blob` is confirmed to be the full downloaded original —
@@ -68,17 +92,32 @@ export function pickRenderer(
 ): React.ReactNode {
   const ext = getExtension(filename)
 
+  // Not the original: a picture made from it. The decoders below read the
+  // photo's own format, so this one goes to the plain image, whatever it was made from.
+  if (!blob || !blobIsOriginal) {
+    return (
+      <ImagePreview
+        blob={blob}
+        standIn={imageControls?.standIn}
+        onUndecodable={imageControls?.onUndecodable}
+        filename={filename}
+        zoom={imageControls?.zoom ?? 1}
+        rotation={imageControls?.rotation ?? 0}
+        onZoomChange={imageControls?.onZoomChange ?? (() => {})}
+        onClose={imageControls?.onClose}
+        onPrev={imageControls?.onPrev}
+        onNext={imageControls?.onNext}
+        hasPrev={imageControls?.hasPrev}
+        hasNext={imageControls?.hasNext}
+      />
+    )
+  }
+
   // Office formats — client-side via lazy-loaded mammoth / SheetJS
-  if (
-    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    ext === 'docx'
-  ) {
+  if (isDocx(mimeType, filename)) {
     return <DocxPreview blob={blob} filename={filename} />
   }
-  if (
-    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    ext === 'xlsx'
-  ) {
+  if (isXlsx(mimeType, filename)) {
     return <XlsxPreview blob={blob} filename={filename} />
   }
   // Presentation formats + legacy .doc/.xls — show download card (see the
@@ -97,6 +136,7 @@ export function pickRenderer(
     return (
       <RawPreview
         blob={blob}
+        standIn={imageControls?.standIn}
         filename={filename}
         zoom={imageControls?.zoom ?? 1}
         rotation={imageControls?.rotation ?? 0}
@@ -116,6 +156,7 @@ export function pickRenderer(
     return (
       <HeicPreview
         blob={blob}
+        standIn={imageControls?.standIn}
         filename={filename}
         zoom={imageControls?.zoom ?? 1}
         rotation={imageControls?.rotation ?? 0}
@@ -133,30 +174,11 @@ export function pickRenderer(
   // TIFF_MIMES/TIFF_EXTS doc comment above. Checked before the generic
   // image branch below, which otherwise fed TIFF bytes straight to a plain
   // `<img>` that Chromium can never decode (task 1565 finding).
-  //
-  // Gated on `blobIsOriginal` (Codex review round 2, task 1574 gate,
-  // 2026-09-27): a current-version TIFF CAN already have a server-side WebP
-  // thumbnail (CLI/desktop/mobile decode TIFF via native/rust image
-  // libraries the browser doesn't have and generate one on upload, same as
-  // any other image — see repos/cli/src/thumbnail.rs). While `blob` is
-  // still that thumbnail (`blobIsOriginal` false — the fast thumbnail-first
-  // path below hasn't been superseded by the full download yet), routing
-  // here would feed WebP bytes to utif2, which rejects them outright. Round
-  // 1 of this review "fixed" that by excluding TIFF from thumbnail-first
-  // entirely — which traded one bug for a worse one Codex caught in round
-  // 2: a TIFF WITH a thumbnail now had to fully download+decrypt the
-  // ORIGINAL (however large) before ever getting a chance to render
-  // anything, even though a perfectly good thumbnail was sitting right
-  // there. This is the actual fix: thumbnail-first stays ENABLED for TIFF
-  // (see the `isImageFile` check above), and a still-thumbnail blob falls
-  // through to the generic image branch below instead (a plain `<img>`
-  // decodes WebP natively, exactly like every other image type) —
-  // TiffPreview's real utif2 decode only ever runs once `blobIsOriginal` is
-  // true, i.e. against the confirmed real original.
-  if (blobIsOriginal && (TIFF_MIMES.has(mimeType ?? '') || TIFF_EXTS.has(ext))) {
+  if (TIFF_MIMES.has(mimeType ?? '') || TIFF_EXTS.has(ext)) {
     return (
       <TiffPreview
         blob={blob}
+        standIn={imageControls?.standIn}
         filename={filename}
         zoom={imageControls?.zoom ?? 1}
         rotation={imageControls?.rotation ?? 0}
@@ -174,6 +196,7 @@ export function pickRenderer(
     return (
       <ImagePreview
         blob={blob}
+        standIn={imageControls?.standIn}
         filename={filename}
         zoom={imageControls?.zoom ?? 1}
         rotation={imageControls?.rotation ?? 0}
@@ -190,12 +213,12 @@ export function pickRenderer(
     return <PdfPreview blob={blob} />
   }
   if (mimeType?.startsWith('video/') || VIDEO_EXTENSIONS_SET.has(ext)) {
-    return <VideoPreview blob={blob} />
+    return <VideoPreview blob={blob} filename={filename} />
   }
   if (mimeType?.startsWith('audio/') || AUDIO_EXTENSIONS_SET.has(ext)) {
     return <AudioPreview blob={blob} filename={filename} />
   }
-  if (mimeType === 'text/markdown' || ext === 'md' || ext === 'mdx') {
+  if (isMarkdown(mimeType, filename)) {
     return <MarkdownPreview blob={blob} />
   }
 

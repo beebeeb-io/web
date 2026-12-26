@@ -1,5 +1,5 @@
 // Theme mode (light/dark/system) and its provider.
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
@@ -58,8 +58,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     return () => mq.removeEventListener('change', handler)
   }, [])
 
-  // Apply .dark class whenever resolved value changes
-  useEffect(() => {
+  // Apply .dark class whenever resolved value changes, before the browser paints:
+  // a dark page never starts light.
+  useLayoutEffect(() => {
     applyThemeClass(resolved)
   }, [resolved])
 
@@ -72,11 +73,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  return (
-    <ThemeContext.Provider value={{ mode, resolved, setMode }}>
-      {children}
-    </ThemeContext.Provider>
-  )
+  const value = useMemo(() => ({ mode, resolved, setMode }), [mode, resolved, setMode])
+
+  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
 }
 
 export function useTheme() {

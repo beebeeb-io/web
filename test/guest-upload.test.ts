@@ -60,6 +60,8 @@ function unb64(value: string): Uint8Array {
 
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
   planChunks: async (size: number, profile: string) => loadWasm().plan_chunks(BigInt(size), profile),
+  // The bytes of these pictures have no day.
+  takenDayFromHead: async () => undefined,
   encryptChunk: seal,
   encryptFilename: (key: Uint8Array, name: string) =>
     seal(key, new TextEncoder().encode(name)),

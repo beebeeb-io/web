@@ -91,6 +91,12 @@ describe('deleteRefusal', () => {
     for (const r of [of(409, 'delete_subscription_active'), of(429, 'delete_request_rate_limited')]) expect(r.askAgain).toBeUndefined()
   })
 
+  test('an account on hold: no email was sent, and support can help', () => {
+    const refusal = of(403, 'account_frozen')
+    expect(refusal.message).toBe("Your account is on hold, so it can't be deleted now and no email was sent. Write to support@beebeeb.io.")
+    expect(refusal.askAgain).toBeUndefined()
+  })
+
   test('a refused email says what is true about the link sent before', () => {
     const failed = new ApiError('x', 502, 'delete_email_failed')
     expect(deleteRefusal(failed).message).toContain('If we sent you a link before, it does not work any more.')

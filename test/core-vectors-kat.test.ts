@@ -40,6 +40,8 @@ import {
   unwrapInviteOwnerCopy,
   deriveFolderLinkPassphraseStretch,
 } from 'beebeeb-wasm'
+import * as wasmExports from 'beebeeb-wasm'
+import { clientNameWorkerOps } from '../src/workers/crypto-client-names'
 import { unwrapKeyFromShare } from '../src/lib/crypto'
 import { decryptThumbnailBlob } from '../src/lib/thumbnail'
 
@@ -216,6 +218,9 @@ const IMPLEMENTED_FAMILIES = new Set([
   'invite_owner_copy_v1',
   'upper_repair_v1',
   'upper_repair_split_v1',
+  'client_meta_device_hostname',
+  'client_meta_session_paths',
+  'client_meta_padding_buckets',
 ])
 
 const SKIPPED_FAMILIES: Record<string, string> = {
@@ -224,14 +229,6 @@ const SKIPPED_FAMILIES: Record<string, string> = {
   folder_actor_name_v1: 'shared-folder actor names: a member-write lane, not the content reader of this task.',
   legacy_child_refusal_v1: 'shared-folder child wraps: a member-write lane, not the content reader of this task.',
   key_proof_session_v1: "session key proofs are answered inside core's sign-in flows; web calls no separate binding.",
-  client_meta_device_hostname:
-    'task 1922 client-meta envelopes are consumed by the desktop/CLI sync clients, not web; ' +
-    'web imports no client-meta binding (grep of src/ finds none). Core does expose ClientMetaKey ' +
-    'in the vendored WASM, so a future web consumer can add a KAT here.',
-  client_meta_session_paths:
-    'same as client_meta_device_hostname: the desktop/CLI client-meta lane (task 1922), not web.',
-  client_meta_padding_buckets:
-    'same as client_meta_device_hostname: the desktop/CLI client-meta lane (task 1922), not web.',
   envelope_serialization:
     'not implemented client-side in web: repos/core/beebeeb-wasm/src/lib.rs exposes no ' +
     'OpaqueEnvelope::to_bytes/from_bytes WASM binding (checked the full export list — only ' +
@@ -273,6 +270,23 @@ describe('vendored vector family coverage', () => {
 // ─── 3. Per-family KATs — production code path, byte equality ──────────────
 
 describe('core vectors KAT (production code paths)', () => {
+  test('client_meta_* — openClientNames (src/workers/crypto-client-names.ts) via WASM ClientMetaKey', async () => {
+    const ops = clientNameWorkerOps(async () => wasmExports)
+    const families = [
+      [vectors.client_meta_device_hostname, [vectors.client_meta_device_hostname.row]],
+      [vectors.client_meta_session_paths, vectors.client_meta_session_paths.rows],
+      [vectors.client_meta_padding_buckets, vectors.client_meta_padding_buckets.rows],
+    ] as [Vector, Vector[]][]
+    for (const [v, rows] of families) {
+      const names = await ops.openClientNames(
+        hexToBytes(v.master_key_hex),
+        // The session paths (fields 3 and 4) are not shown by web; core opens them with the same call.
+        rows.map((r) => ({ recordKey: r.record_key, deviceKey: r.device_key, field: r.field, envelope: r.envelope })),
+      )
+      expect(names).toEqual(rows.map((r) => r.plaintext as string))
+    }
+  })
+
   test('master_key_from_password — deriveKeys (src/lib/crypto.ts:211) via WASM derive_master_key', () => {
     const v = vectors.master_key_from_password
     const salt = hexToBytes(v.salt_hex)

@@ -45,6 +45,9 @@ export type KeyOrigin =
   | 'owner_wrap'
   | 'folder_wrap'
 
+/** Origins whose key the resolver proved against the row's own name. */
+export const PROVEN_ORIGINS: ReadonlySet<KeyOrigin> = new Set<KeyOrigin>(['derived', 'derived_binary', 'owner_wrap', 'folder_wrap'])
+
 export interface ResolvedName {
   name?: string
   mimeType?: string | null

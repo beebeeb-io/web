@@ -44,6 +44,8 @@ export const cap = {
   rowLookups: [] as string[],
   /** Every plaintext the stub sealer sealed (`encryptFilename`). */
   sealedPlaintexts: [] as string[],
+  /** Every day an upload put into a sealed name, with the key it used; 'target': core holds the key (`sealVersionName`). */
+  nameDays: [] as Array<{ key: number | 'target'; takenMs: number }>,
 }
 /**
  * L13 (contract 2275, SF-0001): by default the mocked server ECHOES the id the
@@ -62,6 +64,8 @@ export const echo = {
   stored: null as (Record<string, unknown> & { fileId: string }) | null,
   /** Rows `getFile` answers (merged over a live file row); any other id is a 404. */
   rows: {} as Record<string, Record<string, unknown>>,
+  /** The day core finds in the bytes of a photo or a video, or none. */
+  takenDay: undefined as { ms: number } | undefined,
 }
 export function resetEchoes(): void {
   echo.protocol = 'v2'
@@ -71,6 +75,7 @@ export function resetEchoes(): void {
   echo.chunkGate = null
   echo.stored = null
   echo.rows = {}
+  echo.takenDay = undefined
   setListPage(EMPTY_PAGE)
 }
 
@@ -91,6 +96,7 @@ export function resetCaptures(): void {
   cap.metadataReads.length = 0
   cap.rowLookups.length = 0
   cap.sealedPlaintexts.length = 0
+  cap.nameDays.length = 0
 }
 
 // Listing pager (the folder-share suite drives this).
@@ -157,7 +163,12 @@ export async function installMocks(): Promise<void> {
       await enc.applyRecordedPin(0)
       return enc
     },
-    sealVersionName: async (_id: string, current: string) => current,
+    sealVersionName: async (
+      _id: string, current: string, _name: string, _mime: string | undefined, _version: string, _counter: number, takenMs: number | null = null,
+    ) => {
+      if (takenMs !== null) cap.nameDays.push({ key: 'target', takenMs })
+      return current
+    },
     sealNewItemVersionName: async (_mk: Uint8Array, _id: unknown, name: string, mime: string | undefined) => {
       const plaintext = JSON.stringify({ name, mime_type: mime ?? null })
       cap.sealedPlaintexts.push(plaintext)
@@ -167,6 +178,12 @@ export async function installMocks(): Promise<void> {
       cap.encryptedMetadataKeys.push(fileKey[0])
       cap.sealedPlaintexts.push(plaintext)
       return { nonce: new Uint8Array([fileKey[0]]), ciphertext: new TextEncoder().encode(plaintext) }
+    },
+    takenDayFromHead: async () => echo.takenDay,
+    addNameDay: async (key: Uint8Array, nameEncrypted: string, takenMs: number | null) => {
+      if (takenMs === null) return nameEncrypted
+      cap.nameDays.push({ key: key[0], takenMs })
+      return JSON.stringify({ ...JSON.parse(nameEncrypted), takenMs })
     },
     // Task 2133: the folder key id and the child-key wrap, stubbed (the WASM
     // worker is not loadable under bun test). The id is the key's bytes.
@@ -281,6 +298,8 @@ export async function installMocks(): Promise<void> {
       cap.ownerKeys.push({ folderId, keys })
       return { written: keys.length, skipped: 0 }
     },
+    // The session this upload started is still open when a request of it fails.
+    uploadSessionIsOpen: async () => true,
     abandonUpload: async (fileId: string) => {
       cap.abandons.push(fileId)
       return { outcome: 'reverted_to_previous_version' as const }

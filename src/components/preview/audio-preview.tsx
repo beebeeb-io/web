@@ -1,5 +1,5 @@
 // The audio preview player.
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 interface AudioPreviewProps {
   /** A whole-file blob (the non-streaming paths). */
@@ -19,7 +19,11 @@ function formatTime(seconds: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
-function pcmToWavBlob(audioBuffer: AudioBuffer): Blob {
+/** Frames written before the page gets a turn. */
+const WAV_FRAMES_PER_TURN = 1 << 20
+
+/** The decoded audio as WAV, or null when `live` says nobody waits for it any more. */
+async function pcmToWavBlob(audioBuffer: AudioBuffer, live: () => boolean): Promise<Blob | null> {
   const numChannels = audioBuffer.numberOfChannels
   const sampleRate = audioBuffer.sampleRate
   const numFrames = audioBuffer.length
@@ -46,12 +50,17 @@ function pcmToWavBlob(audioBuffer: AudioBuffer): Blob {
   writeStr(36, 'data')
   view.setUint32(40, dataSize, true)
 
-  let offset = 44
-  for (let i = 0; i < numFrames; i++) {
+  const samples = new Int16Array(buffer, 44)
+  const channels = Array.from({ length: numChannels }, (_, ch) => audioBuffer.getChannelData(ch))
+  for (let from = 0; from < numFrames; from += WAV_FRAMES_PER_TURN) {
+    if (from > 0) await new Promise((resolve) => setTimeout(resolve))
+    if (!live()) return null
+    const to = Math.min(numFrames, from + WAV_FRAMES_PER_TURN)
     for (let ch = 0; ch < numChannels; ch++) {
-      const sample = Math.max(-1, Math.min(1, audioBuffer.getChannelData(ch)[i]))
-      view.setInt16(offset, sample * 0x7fff, true)
-      offset += 2
+      const channel = channels[ch]
+      for (let i = from; i < to; i++) {
+        samples[i * numChannels + ch] = Math.max(-1, Math.min(1, channel[i])) * 0x7fff
+      }
     }
   }
 
@@ -60,29 +69,41 @@ function pcmToWavBlob(audioBuffer: AudioBuffer): Blob {
 
 export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewProps) {
   const audioRef = useRef<HTMLAudioElement>(null)
-  const [url, setUrl] = useState<string | null>(null)
+  const [blobUrl, setBlobUrl] = useState<string | null>(null)
+  // Streaming: the session's URL IS the source (LD-0001 PR-B), from the first
+  // render on, so the hook finds the element when it wires its events.
+  const url = src ?? blobUrl
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [converting, setConverting] = useState(false)
   const convertedRef = useRef(false)
+  /** The blob on screen; a conversion that outlives it is dropped. */
+  const shownBlobRef = useRef<Blob | null>(null)
+  const objectUrlRef = useRef<string | null>(null)
+
+  const setAudio = useCallback((el: HTMLAudioElement | null) => {
+    audioRef.current = el
+    onElement?.(el)
+  }, [onElement])
+
+  const showData = useCallback((data: Blob | null) => {
+    if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
+    objectUrlRef.current = data ? URL.createObjectURL(data) : null
+    setBlobUrl(objectUrlRef.current)
+  }, [])
 
   useEffect(() => {
     convertedRef.current = false
-    // Streaming: the session's URL IS the source (LD-0001 PR-B).
-    if (src) {
-      setUrl(src)
-      return
+    if (src || !blob) return
+    shownBlobRef.current = blob
+    showData(blob)
+    return () => {
+      shownBlobRef.current = null
+      showData(null)
     }
-    if (!blob) {
-      setUrl(null)
-      return
-    }
-    const objectUrl = URL.createObjectURL(blob)
-    setUrl(objectUrl)
-    return () => URL.revokeObjectURL(objectUrl)
-  }, [blob, src])
+  }, [blob, src, showData])
 
   const progress = duration > 0 ? (currentTime / duration) * 100 : 0
   const ext = filename.split('.').pop()?.toUpperCase() ?? 'Audio'
@@ -95,20 +116,25 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
     convertedRef.current = true
     setConverting(true)
     setError(null)
+    const live = () => shownBlobRef.current === blob
     try {
       const arrayBuffer = await blob.arrayBuffer()
+      if (!live()) return
       const audioCtx = new AudioContext()
-      const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
-      await audioCtx.close()
-      const wavBlob = pcmToWavBlob(audioBuffer)
-      const wavUrl = URL.createObjectURL(wavBlob)
-      if (url) URL.revokeObjectURL(url)
-      setUrl(wavUrl)
+      let audioBuffer: AudioBuffer
+      try {
+        audioBuffer = await audioCtx.decodeAudioData(arrayBuffer)
+      } finally {
+        void audioCtx.close().catch(() => {})
+      }
+      const wavBlob = await pcmToWavBlob(audioBuffer, live)
+      if (!wavBlob || !live()) return
+      showData(wavBlob)
       setDuration(audioBuffer.duration)
     } catch {
-      setError('Could not decode this audio file')
+      if (live()) setError('Could not decode this audio file')
     } finally {
-      setConverting(false)
+      if (live()) setConverting(false)
     }
   }
 
@@ -147,10 +173,7 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
       {/* Player card */}
       <div className="w-full rounded-xl border border-line bg-paper p-5" style={{ boxShadow: '0 4px 20px -4px rgba(0,0,0,0.12)' }}>
         <audio
-          ref={(el) => {
-            audioRef.current = el
-            onElement?.(el)
-          }}
+          ref={setAudio}
           src={url}
           preload="metadata"
           onPlay={() => setPlaying(true)}

@@ -22,6 +22,9 @@ const parents = new Map<string, string | null>()
 let transient = false
 const invites: Record<string, unknown>[] = []
 let inviteCalls = 0
+/** Folder links by folder: `revoked_at` of each. */
+const links = new Map<string, (string | null)[]>()
+const linkCalls: string[] = []
 
 await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
   ...r,
@@ -47,6 +50,10 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, (r) => ({
     inviteCalls++
     return invites
   },
+  listFolderLinks: async (folderId: string) => {
+    linkCalls.push(folderId)
+    return (links.get(folderId) ?? []).map((revoked_at) => ({ revoked_at }))
+  },
 }))
 
 const { CUSTODY_RECHECK_MS, clearSharedFolderLookups, forgetSharedFolderCustody, sharedRootFor } =
@@ -64,6 +71,8 @@ beforeEach(() => {
   transient = false
   invites.length = 0
   inviteCalls = 0
+  links.clear()
+  linkCalls.length = 0
   now = 1_000_000
   Date.now = () => now
 })
@@ -76,7 +85,7 @@ test('200 rows in the shared root cost ONE custody lookup, not 200', async () =>
   shared.add('root')
   for (let i = 0; i < 200; i++) expect(await sharedRootFor('root', `file-${i}`)).toBe('root')
   expect(custodyCalls).toEqual(['root'])
-  expect(fileCalls).toHaveLength(0)
+  expect(fileCalls).toEqual(['root'])
 })
 
 test('rows in a subfolder walk up once, then reuse the cached answers', async () => {
@@ -84,7 +93,9 @@ test('rows in a subfolder walk up once, then reuse the cached answers', async ()
   parents.set('sub', 'root')
   for (let i = 0; i < 50; i++) expect(await sharedRootFor('sub', `file-${i}`)).toBe('root')
   expect(custodyCalls.sort()).toEqual(['root', 'sub'])
-  expect(fileCalls).toEqual(['sub'])
+  expect(fileCalls).toEqual(['sub', 'root'])
+  // One folder with a record: nothing asks for its links.
+  expect(linkCalls).toEqual([])
 })
 
 test('"not shared" is re-checked after the window, so a folder shared meanwhile is found', async () => {
@@ -124,4 +135,25 @@ test('a folder shared only with members (an active invite, no custody) is a shar
   clearSharedFolderLookups()
   invites[0].status = 'revoked'
   expect(await sharedRootFor('sub', 'file-x')).toBeNull()
+})
+
+test('a folder with only a record inside a folder that is shared now: the shared one is the root', async () => {
+  shared.add('inner').add('outer')
+  parents.set('inner', 'outer')
+  invites.push({ id: 'inv-1', file_id: 'outer', is_folder_share: true, status: 'approved', created_at: '2026-10-28T00:00:00Z' })
+  for (let i = 0; i < 20; i++) expect(await sharedRootFor('inner', `file-${i}`)).toBe('outer')
+  expect(inviteCalls).toBe(1)
+  expect(linkCalls).toEqual(['inner'])
+  // The same with a link that was not ended.
+  clearSharedFolderLookups()
+  invites.length = 0
+  links.set('inner', ['2026-10-29T00:00:00Z'])
+  links.set('outer', [null])
+  expect(await sharedRootFor('inner', 'file-x')).toBe('outer')
+})
+
+test('two folders with only a record: the nearest is the root', async () => {
+  shared.add('inner').add('outer')
+  parents.set('inner', 'outer')
+  expect(await sharedRootFor('inner', 'file-x')).toBe('inner')
 })

@@ -111,13 +111,26 @@ export async function throwFolderResponseError(token: string, response: Response
   throw error
 }
 
+/**
+ * `fetch`, where no answer at all (offline, DNS, reset) is network-class
+ * (status 0): it says nothing about the link. A cancelled request stays one.
+ */
+async function guestFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (err) {
+    if (init.signal?.aborted) throw err
+    throw new ApiError(err instanceof Error ? err.message : 'Network error', 0)
+  }
+}
+
 async function guestJson<T>(
   token: string,
   path: string,
   init: RequestInit & { proof?: Proof | null } = {},
 ): Promise<T> {
   const { proof, ...rest } = init
-  const response = await fetch(`${API_URL}/api/v1/f/${encodeURIComponent(token)}${path}`, {
+  const response = await guestFetch(`${API_URL}/api/v1/f/${encodeURIComponent(token)}${path}`, {
     ...rest,
     headers: {
       'Content-Type': 'application/json',
@@ -181,6 +194,22 @@ export async function listFolderItems(
   return guestJson<PublicFolderPage>(token, `/items?${query.toString()}`, { proof })
 }
 
+/**
+ * The first page of a link, asked for while the link itself is still being
+ * looked up. Null for any refusal: the page asks again when it knows more.
+ */
+export async function peekFolderItems(token: string, proof: Proof | null): Promise<PublicFolderPage | null> {
+  try {
+    const response = await fetch(
+      `${API_URL}/api/v1/f/${encodeURIComponent(token)}/items?limit=${FOLDER_LINK_PAGE_LIMIT}`,
+      { headers: proofHeaders(proof) },
+    )
+    return response.ok ? ((await response.json()) as PublicFolderPage) : null
+  } catch {
+    return null
+  }
+}
+
 /** Page through a folder until `maxItems` or the last page. */
 export async function fetchAllFolderItems(
   token: string,
@@ -208,7 +237,7 @@ export async function fetchFolderItemBytes(
   proof: Proof | null,
   signal?: AbortSignal,
 ): Promise<{ stream: ReadableStream<Uint8Array>; chunkSize: number | null }> {
-  const response = await fetch(
+  const response = await guestFetch(
     `${API_URL}/api/v1/f/${encodeURIComponent(token)}/items/${encodeURIComponent(itemId)}/download`,
     { headers: proofHeaders(proof), signal },
   )
@@ -227,10 +256,11 @@ export async function fetchFolderThumbnail(
   itemId: string,
   proof: Proof | null,
   variant: 'small' | 'large' = 'small',
+  signal?: AbortSignal,
 ): Promise<Uint8Array | null> {
-  const response = await fetch(
+  const response = await guestFetch(
     `${API_URL}/api/v1/f/${encodeURIComponent(token)}/items/${encodeURIComponent(itemId)}/thumbnail?variant=${variant}`,
-    { headers: proofHeaders(proof) },
+    { headers: proofHeaders(proof), signal },
   )
   if (response.status === 404) return null
   if (!response.ok) return throwFolderResponseError(token, response)

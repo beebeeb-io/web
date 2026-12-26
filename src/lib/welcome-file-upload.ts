@@ -6,13 +6,15 @@
  * server answers with any other).
  */
 
+import { getAuthStamp } from '@beebeeb/shared'
 import { encryptedUpload } from './encrypted-upload'
 import { ownedItem } from './owned-item'
 import { deriveFileKey } from './crypto'
 import { getPreference, setPreference } from './api'
 import { WELCOME_FILE_NAME, WELCOME_FILE_PREF, ensureDeferredWelcomeFile, welcomeFileContent } from './welcome-file'
 
-export async function uploadWelcomeFile(masterKey: Uint8Array): Promise<void> {
+/** `check` runs right before the file goes out; what it throws stops the upload. */
+export async function uploadWelcomeFile(masterKey: Uint8Array, check?: () => void): Promise<void> {
   const file = new File([new TextEncoder().encode(welcomeFileContent())], WELCOME_FILE_NAME, {
     type: 'text/markdown',
   })
@@ -20,6 +22,7 @@ export async function uploadWelcomeFile(masterKey: Uint8Array): Promise<void> {
   const newItemId = await ownedItem.mint(masterKey, 'owner')
   const fileId = newItemId.idText
   const fileKey = await deriveFileKey(masterKey, fileId)
+  check?.()
   await encryptedUpload(
     file,
     fileId,
@@ -41,9 +44,20 @@ export async function markWelcomeFilePending(): Promise<void> {
 
 /** Upload the deferred welcome file once, if it is still pending. */
 export function flushDeferredWelcomeFile(userId: string, masterKey: Uint8Array): Promise<boolean> {
+  // Another account can sign in in this tab between these steps: the file and the note stay with their own.
+  const check = () => {
+    if (getAuthStamp().userId !== userId) throw new DOMException('Account changed', 'AbortError')
+  }
   return ensureDeferredWelcomeFile(userId, {
-    getPref: () => getPreference<string>(WELCOME_FILE_PREF),
-    setPref: (v) => setPreference(WELCOME_FILE_PREF, v),
-    upload: () => uploadWelcomeFile(masterKey),
+    getPref: async () => {
+      const pref = await getPreference<string>(WELCOME_FILE_PREF)
+      check()
+      return pref
+    },
+    setPref: async (v) => {
+      check()
+      await setPreference(WELCOME_FILE_PREF, v)
+    },
+    upload: () => uploadWelcomeFile(masterKey, check),
   })
 }

@@ -153,7 +153,7 @@ export function SharePermissions({
       <div className="px-4 py-3 space-y-3">
         <div className="flex items-center justify-between">
           <span className="text-[13px] text-ink">Can re-share</span>
-          <BBToggle on={reshare} onChange={setReshare} disabled={saving} />
+          <BBToggle aria-label="Can re-share" on={reshare} onChange={setReshare} disabled={saving} />
         </div>
 
         <BBButton

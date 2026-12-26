@@ -2,12 +2,13 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { initTelemetry } from '@beebeeb/shared'
-import { App } from './app'
+import { App, fetchFirstPage } from './app'
 import { getApiUrl } from '@beebeeb/shared'
+import { initCrypto } from './lib/crypto'
 import { installDeviceRevokedWatch } from './lib/device-revoked'
 import { removeStoredWrapKeys } from './lib/passkey-vault'
 import { installRateLimitBackoff } from './lib/rate-limit-backoff'
-import { ensureShareLinkWasm } from './lib/share-links-wasm'
+import { isVaultFreePath } from './lib/vault-free-paths'
 import './lib/i18n'
 import './index.css'
 
@@ -27,21 +28,26 @@ installRateLimitBackoff(apiOrigin)
 installDeviceRevokedWatch(apiOrigin)
 removeStoredWrapKeys()
 
-if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js').catch(() => {})
+// What the first page waits for starts beside the first render, not after it: the
+// crypto worker, and the code of the page for somebody who was signed in here.
+if (!isVaultFreePath(window.location.pathname)) {
+  initCrypto().catch(() => { /* the key provider asks again, and says so when it stays away */ })
+  fetchFirstPage(window.location.pathname)
 }
 
-// The share-link builder reads core's grammar (`beebeeb-wasm`)
-// synchronously during render, so the module has to be in memory before the
-// first render. The share dialog is the only synchronous consumer; everything
-// else awaits on demand. A load failure is not fatal: the app renders, and the
-// crypto and formatting modules retry the same module on their own.
-ensureShareLinkWasm()
-  .catch(() => {})
-  .then(() => {
-    createRoot(document.getElementById('root')!).render(
-      <StrictMode>
-        <App />
-      </StrictMode>,
-    )
-  })
+// Nothing here waits for core's module on the page itself (sizes, prices, share
+// links): the pages that use it while they render wait for it with their own code
+// (`lazyNamed` in app.tsx).
+createRoot(document.getElementById('root')!).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
+
+// Downloads, video and being offline use it, the first page does not: its own
+// requests go first.
+if ('serviceWorker' in navigator) {
+  const register = () => { navigator.serviceWorker.register('/sw.js').catch(() => {}) }
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
+}

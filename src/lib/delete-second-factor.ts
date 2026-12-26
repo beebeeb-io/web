@@ -84,6 +84,10 @@ export function deleteRefusal(err: unknown, resend = false): DeleteRefusal {
       const text = code === 'managed_by_google' ? GOOGLE_RENEWAL_TEXT : STORE_RENEWAL_TEXT
       return { storeRenews: true, message: `No email was sent. ${text} Stop it there first, then ask again.` }
     }
+    case 'account_frozen':
+      return {
+        message: "Your account is on hold, so it can't be deleted now and no email was sent. Write to support@beebeeb.io.",
+      }
     case 'delete_email_failed':
       return {
         message: resend

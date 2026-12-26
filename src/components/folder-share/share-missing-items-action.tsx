@@ -34,8 +34,8 @@ export function ShareMissingItemsAction({
   const [chosen, setChosen] = useState<Set<string> | null>(null)
   const shareable = result?.shareable ?? []
   const selected = useMemo(() => {
-    if (!chosen) return new Set(shareable.map((candidate) => candidate.id))
-    return new Set([...chosen].filter((id) => shareable.some((candidate) => candidate.id === id)))
+    const offered = new Set(shareable.map((candidate) => candidate.id))
+    return chosen ? new Set([...chosen].filter((id) => offered.has(id))) : offered
   }, [chosen, shareable])
 
   const toggle = (id: string) => {
@@ -54,6 +54,26 @@ export function ShareMissingItemsAction({
 
   const count = shareable.length
   const confirmable = shareable.filter((candidate) => selected.has(candidate.id))
+
+  // Rows the others can't open and that can't be shared either: each is named with its reason.
+  const stuck = result.candidates.filter(({ status }) => status === 'plaintext_name' || status === 'unresolvable')
+  if (count === 0 && stuck.length > 0) {
+    return (
+      <div data-testid="share-n-stuck" className="mt-4 border-t border-line px-1 pt-3">
+        <p className="text-[11px] text-ink-3">The others can't open these, and they can't be shared from here.</p>
+        <ul className="mt-2 max-h-64 overflow-y-auto">
+          {stuck.map((candidate) => (
+            <li key={candidate.id} className="border-t border-line py-2">
+              <span className="block truncate text-sm text-ink">
+                {candidate.isFolder ? `${candidate.name}/` : candidate.name}
+              </span>
+              <span className="block text-[11px] text-ink-3">{cannotShareReason(candidate.status)}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    )
+  }
 
   if (count === 0) {
     return (
@@ -78,7 +98,7 @@ export function ShareMissingItemsAction({
         </span>
       </button>
       <p className="mt-1 text-[11px] text-ink-3">
-        Items added from the desktop or command line stay private until you share them here.
+        The others can't open these yet. Choose what to share with them.
       </p>
 
       {expanded && (
@@ -91,7 +111,7 @@ export function ShareMissingItemsAction({
                 <li
                   key={candidate.id}
                   data-testid="share-n-row"
-                  className="flex items-start gap-2 border-t border-line py-2"
+                  className="flex items-start gap-2 border-t border-line py-2 [content-visibility:auto] [contain-intrinsic-size:auto_53px]"
                 >
                   {candidate.status === 'shareable' ? (
                     <input

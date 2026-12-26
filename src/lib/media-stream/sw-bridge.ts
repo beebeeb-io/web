@@ -51,6 +51,8 @@ export interface CreateStreamBridgeOptions {
   mime: string
   size: number
   read(reqId: string, offset: number, max: number): Promise<Uint8Array>
+  /** The player let the range `reqId` go; its read need not be answered. */
+  cancel?(reqId: string): void
   env: BridgeEnv
   /** The SW served the first range for `reqId`: the no-pull watchdog is disarmed. */
   onOpenRange?(reqId: string): void
@@ -153,7 +155,10 @@ export function createStreamBridge(opts: CreateStreamBridgeOptions): StreamBridg
       return
     }
     if (message.type === 'cancel') {
-      if (typeof message.reqId === 'string') clearPull(message.reqId)
+      if (typeof message.reqId === 'string') {
+        clearPull(message.reqId)
+        opts.cancel?.(message.reqId)
+      }
       return
     }
     if (message.type !== 'pull') return
@@ -182,7 +187,8 @@ export function createStreamBridge(opts: CreateStreamBridgeOptions): StreamBridg
       const state = pulls.get(reqId)
       if (state) state.timer = timer
     }
-    pulls.set(reqId, { timer: null })
+    const pull: PullState = { timer: null }
+    pulls.set(reqId, pull)
     beat()
 
     try {
@@ -194,12 +200,13 @@ export function createStreamBridge(opts: CreateStreamBridgeOptions): StreamBridg
       }
       post({ type: 'data', reqId, offset, bytes: copy.buffer }, [copy.buffer])
     } catch (err) {
-      if (closed) return
+      // A cancelled pull has no one to tell.
+      if (closed || pulls.get(reqId) !== pull) return
       const { code, index } = describeError(err)
       post({ type: 'data-error', reqId, code, index })
       opts.onFatal?.(code, index)
     } finally {
-      clearPull(reqId)
+      if (pulls.get(reqId) === pull) clearPull(reqId)
     }
   }
 

@@ -1,9 +1,10 @@
 // The settings notifications page.
-import { useState, useEffect, useCallback } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
 import { BBToggle, Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { known, knownEpoch, remember, sameAccount, useKnown } from '../../lib/account-known'
 import {
   getNotificationPreferences,
   setNotificationPreferences,
@@ -36,6 +37,26 @@ const EMAILED_ALWAYS: ReadonlySet<NotificationType> = new Set([
   'payment_failed',
   'plan_expiring',
 ])
+
+/**
+ * The events whose in-app choice the server keeps (`PUT /notifications/preferences`,
+ * beebeeb-api routes/notifications.rs). Only these can be switched. For every other
+ * event the In-app switch is locked like the Email one, and shows what the server
+ * does: on when it always sends, off when it sends nothing.
+ */
+const IN_APP_KEPT: ReadonlySet<NotificationType> = new Set([
+  'new_device_login',
+  'share_received',
+  'storage_warning',
+  'backup_complete',
+])
+
+/**
+ * Locked events the server always puts in the app: starting a recovery with the
+ * master key does (routes/recovery_flow). Add a type here only in the same change
+ * that ships its server sender.
+ */
+const IN_APP_ALWAYS: ReadonlySet<NotificationType> = new Set(['recovery_phrase_used'])
 
 /** Default channel state for a notification type. */
 function ch(inApp: boolean, email: boolean) {
@@ -196,92 +217,81 @@ const SECTIONS: NotificationSection[] = [
 // ── Migration from legacy format ─────────────────────────────────────────────
 
 /**
- * Detect whether the server returned the old flat boolean format and migrate
- * to the new per-channel structure. Returns the new structure either way.
+ * The server answers with one boolean per event it keeps; a per-channel object is read as well.
+ * An event missing from the answer keeps its default, so every row always has a value.
  */
 function migratePreferences(
   data: NotificationPreferences | LegacyNotificationPreferences,
 ): NotificationPreferences {
-  // If the data already has channel objects, use it directly
-  if (
-    data.new_device_login !== null &&
-    typeof data.new_device_login === 'object' &&
-    'in_app' in data.new_device_login
-  ) {
-    return data as NotificationPreferences
+  const answer = (data ?? {}) as Partial<Record<NotificationType, unknown>>
+  const out = { ...DEFAULTS }
+  for (const key of Object.keys(DEFAULTS) as NotificationType[]) {
+    const value = answer[key]
+    if (typeof value === 'boolean') out[key] = ch(value, DEFAULTS[key].email)
+    else if (value !== null && typeof value === 'object' && 'in_app' in value) out[key] = value as NotificationPreferences[NotificationType]
   }
-
-  // Legacy format: flat booleans — migrate
-  const legacy = data as LegacyNotificationPreferences
-  return {
-    ...DEFAULTS,
-    new_device_login: ch(legacy.new_device_login, true),
-    share_received: ch(legacy.share_received, legacy.share_received),
-    storage_warning: ch(legacy.storage_warning, legacy.storage_warning),
-    backup_complete: ch(legacy.backup_complete, false),
-  }
+  return out
 }
 
 // ── Page ─────────────────────────────────────────────────────────────────────
 
+const PREFS_KEY = 'notification-preferences'
+
 export function SettingsNotifications() {
   const { showToast } = useToast()
-  const [prefs, setPrefs] = useState<NotificationPreferences>(DEFAULTS)
-  const [loading, setLoading] = useState(true)
+  const { value: answer, loading, error } = useKnown(PREFS_KEY, getNotificationPreferences)
+  const saved = useMemo(() => migratePreferences(answer ?? DEFAULTS), [answer])
+  /** Switches moved here whose answer is still on its way. */
+  const [moved, setMoved] = useState<Partial<Record<NotificationType, boolean>>>({})
   /** true when the server endpoint is not yet deployed (404) */
-  const [endpointMissing, setEndpointMissing] = useState(false)
-  const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    getNotificationPreferences()
-      .then(data => {
-        if (!cancelled) {
-          setPrefs(migratePreferences(data))
-          setLoading(false)
-        }
-      })
-      .catch(err => {
-        if (cancelled) return
-        if (err instanceof ApiError && err.status === 404) {
-          setEndpointMissing(true)
-        }
-        setLoading(false)
-      })
-    return () => { cancelled = true }
-  }, [])
+  const [saveMissing, setSaveMissing] = useState(false)
+  const endpointMissing = saveMissing || (error instanceof ApiError && error.status === 404)
+  // One save at a time: the server reads the stored set, changes one event and writes the set back.
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  const lastMove = useRef<Partial<Record<NotificationType, number>>>({})
 
   const handleToggle = useCallback(
-    async (key: NotificationType, value: boolean) => {
+    (key: NotificationType, value: boolean) => {
       // Only the in-app channel is user-controlled. The Email column is a
       // read-only statement of what the server sends (see EMAILED_ALWAYS).
-      const nextChannel = { ...prefs[key], in_app: value }
-      const next: NotificationPreferences = { ...prefs, [key]: nextChannel }
-      setPrefs(next)
-
+      setMoved((m) => ({ ...m, [key]: value }))
       if (endpointMissing) return
 
-      setSaving(true)
-      try {
-        const saved = await setNotificationPreferences(next)
-        setPrefs(migratePreferences(saved))
-      } catch (err) {
-        setPrefs(prefs)
-        if (err instanceof ApiError && err.status === 404) {
-          setEndpointMissing(true)
-        } else {
-          showToast({
-            icon: 'x',
-            title: 'Failed to save preferences',
-            description: err instanceof Error ? err.message : 'Please try again.',
-            danger: true,
+      const move = (lastMove.current[key] ?? 0) + 1
+      lastMove.current[key] = move
+      const mine = sameAccount()
+      queue.current = queue.current.then(async () => {
+        // Moved again meanwhile: only the last position is saved.
+        if (lastMove.current[key] !== move || !mine()) return
+        const epoch = knownEpoch()
+        try {
+          // Only this event goes out: the server leaves the others as they are.
+          const result = await setNotificationPreferences({ [key]: value } as unknown as NotificationPreferences)
+          remember(epoch, PREFS_KEY, { ...known<NotificationPreferences>(PREFS_KEY), ...result })
+          // The answer lists every event the server keeps; one it does not list was not saved.
+          if (!(key in result)) throw new Error('Please try again.')
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 404) {
+            setSaveMissing(true)
+          } else if (lastMove.current[key] === move) {
+            showToast({
+              icon: 'x',
+              title: 'Failed to save preferences',
+              description: err instanceof Error ? err.message : 'Please try again.',
+              danger: true,
+            })
+          }
+        }
+        // The stored answer decides from here on.
+        if (lastMove.current[key] === move) {
+          setMoved((m) => {
+            const { [key]: _done, ...rest } = m
+            return rest
           })
         }
-      } finally {
-        setSaving(false)
-      }
+      })
     },
-    [prefs, endpointMissing, showToast],
+    [endpointMissing, showToast],
   )
 
   return (
@@ -333,7 +343,8 @@ export function SettingsNotifications() {
               <div className="divide-y divide-line border-t border-b border-line mx-7 rounded-lg overflow-hidden">
                 {section.rows.map(({ key, label, description }) => {
                   const emailed = EMAILED_ALWAYS.has(key)
-                  const pref = prefs[key]
+                  const kept = IN_APP_KEPT.has(key)
+                  const on = kept ? moved[key] ?? saved[key].in_app : IN_APP_ALWAYS.has(key)
 
                   return (
                     <div
@@ -354,10 +365,10 @@ export function SettingsNotifications() {
                         <div className="flex flex-col items-center w-[52px]">
                           <span className="sm:hidden text-[10px] text-ink-4 mb-1">In-app</span>
                           <BBToggle
-                            on={pref.in_app}
-                            onChange={(val) => void handleToggle(key, val)}
-                            disabled={saving}
-                            aria-label={`${label} in-app notifications`}
+                            on={on}
+                            onChange={(val) => handleToggle(key, val)}
+                            disabled={!kept}
+                            aria-label={`${label} in-app notifications${kept ? '' : on ? ' (always sent)' : ' (not sent)'}`}
                           />
                         </div>
 

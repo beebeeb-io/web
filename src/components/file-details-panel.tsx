@@ -49,19 +49,26 @@ function VersionsTab({
   )
   const del = useVersionDelete(fileId, countsTowardQuota, removeVersion)
 
+  /** Counts "Try again": each press asks the server anew. */
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
     if (!fileId) return
+    // Another file can be chosen before this answer comes: it is not shown then.
+    let left = false
     setLoading(true)
     setError(false)
     listVersions(fileId)
       .then((data) => {
+        if (left) return
         setVersions(data.versions)
         setCurrentVersion(data.current_version)
         setCountsTowardQuota(data.versions_count_toward_quota === true)
       })
-      .catch(() => setError(true))
-      .finally(() => setLoading(false))
-  }, [fileId])
+      .catch(() => { if (!left) setError(true) })
+      .finally(() => { if (!left) setLoading(false) })
+    return () => { left = true }
+  }, [fileId, attempt])
 
   if (loading) {
     return (
@@ -73,10 +80,11 @@ function VersionsTab({
 
   if (error) {
     return (
-      <div className="flex flex-col items-center gap-2 py-10 text-center">
+      <div className="flex flex-col items-center gap-2 py-10 text-center px-xl" role="alert">
         <Icon name="clock" size={20} className="text-ink-3" />
-        <p className="text-[13px] text-ink-2 font-medium">Version history</p>
-        <p className="text-[12px] text-ink-3">Coming in a future update</p>
+        <p className="text-[13px] text-ink-2 font-medium">The versions could not be loaded</p>
+        <p className="text-[12px] text-ink-3">Check your connection and try again.</p>
+        <BBButton size="sm" onClick={() => setAttempt((n) => n + 1)}>Try again</BBButton>
       </div>
     )
   }

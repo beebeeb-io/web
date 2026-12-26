@@ -13,11 +13,21 @@ export interface Toast {
   description?: string
   href?: string
   danger?: boolean
+  /** A new message takes the place of the one with the same key. */
+  key?: string
+  /** A danger message that leaves by itself, like the others. */
+  fades?: boolean
+  /** Names the person's files or folders: it leaves when the account does. */
+  names?: true
   onUndo?: () => void
 }
 
 interface ToastState {
   showToast: (toast: Omit<Toast, 'id'>) => void
+  /** Takes the message with this key away, when there is one. */
+  dismissToast: (key: string) => void
+  /** Takes the messages that name files away. */
+  dismissNamed: () => void
 }
 
 const ToastContext = createContext<ToastState | null>(null)
@@ -39,7 +49,18 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const showToast = useCallback((toast: Omit<Toast, 'id'>) => {
     counterRef.current += 1
     const id = `toast-${counterRef.current}-${Date.now()}`
-    setToasts((prev) => [...prev, { ...toast, id }])
+    setToasts((prev) => [
+      ...(toast.key === undefined ? prev : prev.filter((t) => t.key !== toast.key)),
+      { ...toast, id },
+    ])
+  }, [])
+
+  const dismissToast = useCallback((key: string) => {
+    setToasts((prev) => prev.filter((t) => t.key !== key))
+  }, [])
+
+  const dismissNamed = useCallback(() => {
+    setToasts((prev) => prev.filter((t) => !t.names))
   }, [])
 
   const dismiss = useCallback((id: string) => {
@@ -47,7 +68,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, [])
 
   return (
-    <ToastContext.Provider value={{ showToast }}>
+    <ToastContext.Provider value={{ showToast, dismissToast, dismissNamed }}>
       {children}
       {/* Toast container — top-right */}
       <div className="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none">
@@ -81,13 +102,14 @@ function ToastItem({
   const scheduleDismiss = useCallback(() => {
     // Error toasts stay until the user dismisses them — they often carry an
     // error reference code the user needs to read or copy, and a 5s auto-hide
-    // made them vanish before they could be read.
-    if (toast.danger) return
+    // made them vanish before they could be read. One that `fades` is also
+    // readable somewhere else.
+    if (toast.danger && !toast.fades) return
     if (dismissTimerRef.current) clearTimeout(dismissTimerRef.current)
     dismissTimerRef.current = setTimeout(() => {
       if (!hoveredRef.current) startExit()
     }, AUTO_DISMISS_MS)
-  }, [startExit, toast.danger])
+  }, [startExit, toast.danger, toast.fades])
 
   useEffect(() => {
     // Trigger enter animation

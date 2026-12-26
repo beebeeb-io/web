@@ -99,6 +99,42 @@ describe('encryptedUpload v2: the client id is the id, or the write aborts (L13)
   })
 })
 
+describe('the day a photo was taken goes along in its sealed name', () => {
+  const DAY = 1_750_000_000_000
+  beforeEach(() => {
+    resetCaptures()
+    resetEchoes()
+  })
+
+  /** Uploads a photo and gives the name that init sent. */
+  async function sendPhoto(options: Record<string, unknown>): Promise<{ takenMs?: number }> {
+    const { encryptedUpload } = await import('../src/lib/encrypted-upload')
+    await encryptedUpload(
+      new File([new Uint8Array([1, 2, 3, 4])], 'Beach.jpg', { type: 'image/jpeg' }), 'own-id',
+      new Uint8Array([1]), new Uint8Array([9]), undefined, undefined, undefined, undefined, undefined, options as never,
+    )
+    return JSON.parse((cap.initCalls[0] as { name_encrypted: string }).name_encrypted)
+  }
+  const newItem = () => ({ newItemId: { idText: 'own-id', tag: new Uint8Array(32) } })
+
+  test('a new file: init sends the name with the day in it, added with the key of the file', async () => {
+    echo.takenDay = { ms: DAY }
+    expect((await sendPhoto(newItem())).takenMs).toBe(DAY)
+    for (const day of cap.nameDays) expect(day).toEqual({ key: 1, takenMs: DAY })
+  })
+
+  test('a replace: core gets the day with the name of the file', async () => {
+    echo.takenDay = { ms: DAY }
+    await sendPhoto({ replaceOf: { nameEncrypted: '{"nonce":[1],"ciphertext":[]}' } })
+    expect(cap.nameDays).toEqual([{ key: 'target', takenMs: DAY }])
+  })
+
+  test('a photo without a day is sent under the name as it was sealed', async () => {
+    expect((await sendPhoto(newItem())).takenMs).toBeUndefined()
+    expect(cap.nameDays).toEqual([])
+  })
+})
+
 test('L15: the owner upload sink publishes nothing, even when the parent is a custody root', async () => {
   // The mock above still answers `nested-folder` with the shared root
   // `shared-root` (L7), so the sink could reach a publish if it had a hook.

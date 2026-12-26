@@ -25,8 +25,13 @@ import type {
  * every op-log and catch-up request is bounded by this.
  */
 export const SYNC_REQUEST_TIMEOUT_MS = 10_000
-/** Bound on a full-snapshot fetch: a hung request must never stall coverage. */
-export const SNAPSHOT_TIMEOUT_MS = 10_000
+/**
+ * Bound on a full-snapshot fetch: a hung request must never stall coverage. It
+ * carries the whole account, so a large one on a slow line gets a minute.
+ */
+export const SNAPSHOT_TIMEOUT_MS = 60_000
+/** The bound grows to this after each failed try; the server ends its answer after 300 s. */
+export const SNAPSHOT_TIMEOUT_MAX_MS = 300_000
 
 /** Bound a sync request so coverage recovery can never hang indefinitely. */
 export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -60,8 +65,14 @@ export class SyncTransport {
   }
 
   /** A full snapshot: the tree, authoritative up to its `seq_id`. */
-  snapshot(timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<SyncSnapshot> {
-    return withTimeout(getSnapshot(), timeoutMs)
+  async snapshot(timeoutMs = SNAPSHOT_TIMEOUT_MS): Promise<SyncSnapshot> {
+    const controller = new AbortController()
+    try {
+      return await withTimeout(getSnapshot(controller.signal), timeoutMs)
+    } catch (err) {
+      controller.abort() // a download nobody waits for any more must not keep the line
+      throw err
+    }
   }
 
   /** The op tail after a global cursor, at most one server page. */

@@ -37,6 +37,26 @@ test('an unreadable file or folder is named and the rest is read', async () => {
   expect(result!.unreadable).toEqual(['trip/locked.jpg', 'trip/deep'])
 })
 
+test('a folder with nothing in it is kept, on its own or in another folder', async () => {
+  const nested = await extractDroppedItems(drop(
+    folder('/trip', [[file('/trip/a.jpg'), folder('/trip/later', [[folder('/trip/later/empty', [])]])]]),
+  ))
+  expect(nested!.folderFiles.map((f) => f.relativePath)).toEqual(['trip/a.jpg'])
+  // `trip/later` is made with the folder in it.
+  expect(nested!.emptyFolders).toEqual(['trip/later/empty'])
+  expect(nested!.unreadable).toEqual([])
+
+  expect(await extractDroppedItems(drop(folder('/new', [])))).toEqual({
+    folderFiles: [], unreadable: [], emptyFolders: ['new'],
+  })
+})
+
+test('a folder that cannot be read does not count as empty', async () => {
+  expect(await extractDroppedItems(drop(folder('/locked', [null])))).toEqual({
+    folderFiles: [], unreadable: ['locked'], emptyFolders: [],
+  })
+})
+
 test('only files: not a folder drop', async () => {
   expect(await extractDroppedItems(drop(file('/a.txt')))).toBeNull()
 })

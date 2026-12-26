@@ -39,12 +39,14 @@ test.describe('Upload E2E', () => {
   // must start UNauthenticated: in the `authenticated` project the dev
   // auto-login would bounce the guest-only /signup to the drive (same pattern
   // as refresh-stability.spec.ts).
+  test.use({ storageState: { cookies: [], origins: [] } })
   test.beforeEach(async ({ page, context }) => {
     await page.route('**/dev/auto-login', (route) => route.fulfill({ status: 404 }))
     await context.clearCookies()
   })
 
   test('signup → upload file → appears in drive listing', async ({ page }) => {
+    test.setTimeout(120_000) // a whole sign-up comes first
     const email = uniqueEmail()
     const filename = `e2e-upload-${Date.now()}.txt`
     const fileBytes = Buffer.from('Hello from the Beebeeb upload E2E test.\n', 'utf-8')

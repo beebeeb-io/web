@@ -12,13 +12,13 @@ import { AuthShell } from '../components/auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { useAuth } from '../lib/auth-context'
 import { verifyEmail, resendVerification, ApiError } from '../lib/api'
+import { EMAIL_CODE_LENGTH as CODE_LENGTH } from '../lib/signup-email-code'
 
-const CODE_LENGTH = 6
 const RESEND_SECONDS = 60
 
 export function VerifyEmail() {
   const navigate = useNavigate()
-  const { user } = useAuth()
+  const { user, refreshUser } = useAuth()
 
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(''))
   const [error, setError] = useState('')
@@ -99,6 +99,8 @@ export function VerifyEmail() {
     try {
       const code = digits.join('')
       await verifyEmail(code)
+      // Drive then opens without the banner that asks for this code.
+      await refreshUser().catch(() => {})
       navigate('/', { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification failed')
@@ -132,8 +134,8 @@ export function VerifyEmail() {
 
   return (
     <AuthShell title="Check your inbox" subtitle={subtitle}>
-      {/* Digit inputs */}
-      <div className="flex gap-2 mb-3.5 justify-center">
+      {/* Digit inputs: at most 44 px wide, and narrower on a phone so that all of them fit on one line */}
+      <div className="flex gap-1 sm:gap-2 mb-3.5 justify-center">
         {digits.map((digit, i) => (
           <input
             key={i}
@@ -149,7 +151,7 @@ export function VerifyEmail() {
             onKeyDown={(e) => handleKeyDown(i, e)}
             onPaste={handlePaste}
             onFocus={(e) => e.target.select()}
-            className="w-[44px] h-[52px] text-center font-mono text-2xl font-semibold border-[1.5px] rounded-md bg-paper text-ink outline-none transition-all border-line-2 focus:border-amber-deep focus:shadow-[0_0_0_2px_var(--amber-bg)]"
+            className="flex-1 min-w-0 max-w-[44px] h-[52px] text-center font-mono text-2xl! font-semibold border-[1.5px] rounded-md bg-paper text-ink outline-none transition-all border-line-2 focus:border-amber-deep focus:shadow-[0_0_0_2px_var(--amber-bg)]"
             aria-label={`Digit ${i + 1}`}
           />
         ))}

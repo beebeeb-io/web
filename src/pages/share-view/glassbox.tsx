@@ -1,5 +1,5 @@
 // The share-view debug panels (URL annotation and server view).
-import { useState, useEffect } from 'react'
+import { useState } from 'react'
 import { Icon } from '@beebeeb/shared'
 import { fetchShareCiphertextPreview } from '../../lib/api'
 import { extractShareKeyToken } from '../../lib/share-key'
@@ -130,47 +130,57 @@ function toHexDump(bytes: Uint8Array, limit = 64): string {
   return rows.join('\n')
 }
 
+/** The sealed bytes of the file's name, or null when there are none to show. */
+function sealedNameBytes(nameEncrypted: string | null | undefined): Uint8Array | null {
+  if (!nameEncrypted?.startsWith('{')) return null
+  try {
+    const { ciphertext } = JSON.parse(nameEncrypted) as { ciphertext?: unknown }
+    if (Array.isArray(ciphertext)) return new Uint8Array(ciphertext as number[])
+    if (typeof ciphertext === 'string' && ciphertext) return Uint8Array.from(atob(ciphertext), c => c.charCodeAt(0))
+  } catch { /* not a sealed name */ }
+  return null
+}
+
 /** The "Show what the server sees" expandable panel. */
 export function ServerViewPanel({
   token,
   passphrase,
   decryptedName,
   nameEncrypted,
+  limitedOpens,
 }: {
   token: string
   passphrase?: string
   decryptedName: string | null
   nameEncrypted?: string | null
+  /** Reading the file counts as an open, so a link with limited opens shows the sealed name instead. */
+  limitedOpens?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [ciphertext, setCiphertext] = useState<Uint8Array | null>(null)
   const [loading, setLoading] = useState(false)
   const [fetchError, setFetchError] = useState(false)
 
-  useEffect(() => {
-    if (!open || ciphertext || loading) return
+  /** Read once, when the panel is opened. After a failure the next opening tries again. */
+  function load() {
+    if (ciphertext || loading) return
+    if (limitedOpens) {
+      const sealed = sealedNameBytes(nameEncrypted)
+      setCiphertext(sealed)
+      setFetchError(!sealed)
+      return
+    }
     setLoading(true)
     setFetchError(false)
     fetchShareCiphertextPreview(token, passphrase)
-      .then(bytes => setCiphertext(bytes))
-      .catch(() => {
-        // Fallback: use name_encrypted ciphertext bytes as the demo
-        if (nameEncrypted && nameEncrypted.startsWith('{')) {
-          try {
-            const parsed = JSON.parse(nameEncrypted)
-            if (parsed.ciphertext) {
-              const ct = Array.isArray(parsed.ciphertext)
-                ? new Uint8Array(parsed.ciphertext)
-                : new Uint8Array(atob(parsed.ciphertext).split('').map(c => c.charCodeAt(0)))
-              setCiphertext(ct)
-              return
-            }
-          } catch { /* ignore */ }
-        }
-        setFetchError(true)
+      // Fallback: the bytes of the sealed name stand in for the file's.
+      .catch(() => sealedNameBytes(nameEncrypted))
+      .then(bytes => {
+        setCiphertext(bytes)
+        setFetchError(!bytes)
+        setLoading(false)
       })
-      .finally(() => setLoading(false))
-  }, [open, ciphertext, loading, token, passphrase])
+  }
 
   const hexDump = ciphertext ? toHexDump(ciphertext, 64) : null
 
@@ -178,7 +188,10 @@ export function ServerViewPanel({
     <div className="mt-3">
       <button
         type="button"
-        onClick={() => setOpen(v => !v)}
+        onClick={() => {
+          if (!open) load()
+          setOpen(!open)
+        }}
         className="flex items-center gap-2 text-[11.5px] text-ink-3 hover:text-ink-2 transition-colors cursor-pointer"
       >
         <Icon

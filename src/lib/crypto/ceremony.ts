@@ -3,13 +3,14 @@ import {
   CeremonyOps,
   CeremonyResult,
 } from '../../workers/crypto.worker'
-import { withProxy } from './service'
+import { startOwnWorker, withProxy, type WorkerRun } from './service'
 
 // ─── Signup ceremony (core onboarding module, task 1745) ────────────────────
 //
 // The ceremony (password policy and breach gate, master key, OPAQUE start
-// and finish) is a stateful core struct living in the worker, addressed by an
-// opaque handle exactly like the search index. No policy or crypto is
+// and finish) is a stateful core struct living in a worker of its own from
+// begin to end, addressed by an opaque handle. Disposing it stops that worker,
+// which gives the memory of the password step back. No policy or crypto is
 // re-implemented here: this is a typed doorway. A failing call throws a
 // `CeremonyError` whose `code` is core's stable `CeremonyError::code`
 // (`password_too_short`, `password_breached`, `phrase_word_mismatch`, ...), so
@@ -80,13 +81,16 @@ export interface CeremonyConfig {
 /** A breach check bound to one password. Dispose it when the password changes or the step is left. */
 export class BreachCheckProxy {
   #handle: number
+  #run: WorkerRun
   #disposed = false
   /** The 5 upper-case hex characters of the SHA-1 digest: the only thing that may be sent. */
   readonly prefix: string
 
-  constructor(handle: number, prefix: string) {
+  /** `run` reaches the worker that holds this check. */
+  constructor(handle: number, prefix: string, run: WorkerRun = withProxy) {
     this.#handle = handle
     this.prefix = prefix
+    this.#run = run
   }
 
   /** @internal the registry key `CeremonyProxy.setPassword` hands to core. */
@@ -101,7 +105,7 @@ export class BreachCheckProxy {
    */
   async evaluate(requestedPrefix: string, body: string | null, failOpen: boolean): Promise<BreachVerdict> {
     return unwrapCeremony(
-      await withProxy((p) => p.breachCheckEvaluate(this.#handle, requestedPrefix, body, failOpen) as Promise<CeremonyResult<BreachVerdict>>),
+      await this.#run((p) => p.breachCheckEvaluate(this.#handle, requestedPrefix, body, failOpen) as Promise<CeremonyResult<BreachVerdict>>),
     )
   }
 
@@ -109,31 +113,31 @@ export class BreachCheckProxy {
     if (this.#disposed) return
     this.#disposed = true
     try {
-      await withProxy((p) => p.breachCheckDispose(this.#handle))
+      await this.#run((p) => p.breachCheckDispose(this.#handle))
     } catch (err) {
       console.warn('[crypto] breach check dispose failed', err)
     }
   }
 }
 
-export async function createBreachCheck(password: string): Promise<BreachCheckProxy> {
-  const { handle, prefix } = await withProxy((p) => p.breachCheckNew(password))
-  return new BreachCheckProxy(handle, prefix)
-}
-
 /** Main-thread proxy over a worker-owned `WasmSignupCeremony`. One proxy = one signup attempt. */
 export class CeremonyProxy {
   #handle: number
+  #run: WorkerRun
+  #stop: () => void
   #disposed = false
 
-  constructor(handle: number) {
+  /** `run` reaches the worker that holds the ceremony; `stop` ends that worker after `dispose`. */
+  constructor(handle: number, run: WorkerRun = withProxy, stop: () => void = () => {}) {
     this.#handle = handle
+    this.#run = run
+    this.#stop = stop
   }
 
   async #call<K extends keyof CeremonyOps>(op: K, ...args: CeremonyOps[K]['args']): Promise<CeremonyOps[K]['result']> {
     if (this.#disposed) throw new CeremonyError('ceremony_gone', 'ceremony was disposed')
     return unwrapCeremony(
-      await withProxy(
+      await this.#run(
         (p) => p.ceremonyCall(this.#handle, op, args) as Promise<CeremonyResult<CeremonyOps[K]['result']>>,
       ),
     )
@@ -144,6 +148,12 @@ export class CeremonyProxy {
   async emailChanged(): Promise<void> { await this.#call('emailChanged') }
   /** `signup_ticket_invalid` at register-finish: back to the code step, secrets kept. */
   async emailTicketInvalidated(): Promise<void> { await this.#call('emailTicketInvalidated') }
+
+  /** A breach check for this password, in the ceremony's own worker: `setPassword` looks its handle up there. */
+  async breachCheck(password: string): Promise<BreachCheckProxy> {
+    const { handle, prefix } = await this.#run((p) => p.breachCheckNew(password))
+    return new BreachCheckProxy(handle, prefix, this.#run)
+  }
 
   /** Pass the breach check made for THIS password, or null when the document declares none. */
   async setPassword(password: string, confirmation: string, breach: BreachCheckProxy | null): Promise<PasswordEvaluation> {
@@ -167,14 +177,16 @@ export class CeremonyProxy {
   /** Wipe the password, master key words and key and start over. Call on back, cancel and error exits. */
   async abandon(): Promise<void> { await this.#call('abandon') }
 
-  /** Wipe and free the worker-side instance. Idempotent; never throws. */
+  /** Wipe and free the worker-side instance, then stop its own worker. Idempotent; never throws. */
   async dispose(): Promise<void> {
     if (this.#disposed) return
     this.#disposed = true
     try {
-      await withProxy((p) => p.ceremonyDispose(this.#handle))
+      await this.#run((p) => p.ceremonyDispose(this.#handle))
     } catch (err) {
       console.warn('[crypto] ceremony dispose failed', err)
+    } finally {
+      this.#stop()
     }
   }
 }
@@ -194,14 +206,20 @@ export async function getCeremonyStepOrder(): Promise<string[]> {
 }
 
 export async function createSignupCeremony(config: CeremonyConfig): Promise<CeremonyProxy> {
-  const handle = await withProxy((p) =>
-    p.ceremonyNew(
-      config.minLength,
-      config.emailVerificationRequired,
-      config.verifyWordCount,
-      config.breachCheckRequired,
-      config.breachFailOpen,
-    ),
-  )
-  return new CeremonyProxy(handle)
+  const own = await startOwnWorker()
+  try {
+    const handle = await own.run((p) =>
+      p.ceremonyNew(
+        config.minLength,
+        config.emailVerificationRequired,
+        config.verifyWordCount,
+        config.breachCheckRequired,
+        config.breachFailOpen,
+      ),
+    )
+    return new CeremonyProxy(handle, own.run, own.stop)
+  } catch (err) {
+    own.stop()
+    throw err
+  }
 }

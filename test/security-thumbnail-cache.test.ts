@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, expect, test } from 'bun:test'
 import { setAuthIdentity } from '@beebeeb/shared/api'
 import { setOfflineCacheAccessCheck } from '../src/lib/offline-cache'
-import { encryptThumbnailBlob, fetchAndDecryptThumbnail, fetchAndDecryptLargeThumbnail, clearThumbnailCache } from '../src/lib/thumbnail'
+import { encryptThumbnailBlob, fetchAndDecryptThumbnail, fetchAndDecryptLargeThumbnail, openLargePicture, openThumbnail, clearThumbnailCache } from '../src/lib/thumbnail'
 const real = { fetch: globalThis.fetch, caches: globalThis.caches, create: URL.createObjectURL, revoke: URL.revokeObjectURL }
 const stores = new Map<string, Map<string, Response>>()
 const revoked: string[] = []
@@ -38,6 +38,8 @@ afterAll(async () => {
 
 test('persistent cache contains only authenticated ciphertext and still works offline with the key', async () => {
   expect(await fetchAndDecryptThumbnail('file-a', key)).toBe('blob:test-1')
+  // The picture does not wait for the store.
+  await new Promise(resolve => setTimeout(resolve, 0))
   const entries = [...stores.values()].flatMap(rows => [...rows.values()])
   expect(entries.length).toBe(1)
   expect(new Uint8Array(await entries[0].clone().arrayBuffer())).toEqual(encrypted)
@@ -51,6 +53,7 @@ test('lock revokes rendered URLs and a wrong key cannot reuse cached plaintext',
   expect(url).not.toBeNull()
   await clearThumbnailCache()
   expect(revoked).toContain(url!)
+  expect(openThumbnail('file-b')).toBeUndefined()
   expect(await fetchAndDecryptThumbnail('file-b', new Uint8Array(32).fill(9))).toBeNull()
 })
 
@@ -72,17 +75,16 @@ test('a response arriving after lock cannot recreate a decrypted object URL', as
 })
 
 
-test('large preview URLs are revoked at lock and a stale key holder cannot restart a preview', async () => {
-  const first = await fetchAndDecryptLargeThumbnail('large-file', key)
-  const second = await fetchAndDecryptLargeThumbnail('large-file', key)
-  expect(first).not.toBeNull()
-  expect(second).not.toBe(first)
-  expect(revoked).not.toContain(first!)
+test('an open large picture is gone at lock and a stale key holder cannot restart a preview', async () => {
+  const large = { id: 'large-file', size_bytes: 10 }
+  const first = await fetchAndDecryptLargeThumbnail(large, key)
+  expect(first).toBeInstanceOf(Blob)
+  expect(await fetchAndDecryptLargeThumbnail(large, key)).toBe(first)
+  expect(openLargePicture(large)).toBe(first!)
+  expect(fetches).toBe(1)
   await clearThumbnailCache()
-  expect(revoked).toContain(first!)
-  expect(revoked).toContain(second!)
+  expect(openLargePicture(large)).toBeUndefined()
   setOfflineCacheAccessCheck(() => false)
-  const requestsBefore = fetches
-  expect(await fetchAndDecryptLargeThumbnail('large-file', key)).toBeNull()
-  expect(fetches).toBe(requestsBefore)
+  expect(await fetchAndDecryptLargeThumbnail(large, key)).toBeNull()
+  expect(fetches).toBe(1)
 })

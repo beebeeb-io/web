@@ -159,7 +159,6 @@ export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
       }
       if (decision === 'paid') {
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         void loadData()
       }
     }
@@ -199,7 +198,6 @@ export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
 
   async function onPayNowSettled() {
     window.dispatchEvent(new Event('beebeeb:plan-changed'))
-    refreshPlanDetails()
     await loadData()
     showToast({ icon: 'check', title: `${meta.label} unlocked`, description: 'Your full plan storage is now available.' })
   }

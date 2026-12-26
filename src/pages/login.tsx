@@ -1,6 +1,6 @@
 // The /login route: password, passkey, and provisioning branches.
 import { type FormEvent, useState, useCallback, useEffect, useRef } from 'react'
-import { Link, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { AuthShell } from '../components/auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
@@ -8,10 +8,11 @@ import { Icon } from '@beebeeb/shared'
 import { ApiError, getAuthStamp, isCurrentAuthStamp } from '@beebeeb/shared'
 import type { LoginResult } from '@beebeeb/shared'
 import { TwoFactorPrompt } from '../components/two-factor-prompt'
+import { WasmGuard } from '../components/wasm-guard'
 import { LoginProvisionBranch } from '../components/login-provision-branch'
-import { resolveSignInUnlock } from '../lib/sign-in-unlock'
+import { RESET_DONE_NOTICE, resolveSignInUnlock } from '../lib/sign-in-unlock'
 import type { ProvisionAuthMethod } from '../lib/device-provision-logic'
-import { forgetProvision, rememberProvision, wasProvisioning } from '../lib/provision-resume'
+import { forgetProvision, provisionKind, rememberProvision } from '../lib/provision-resume'
 import { useAuth } from '../lib/auth-context'
 import { useKeys } from '../lib/key-context'
 import { devAutoAuth } from '../lib/dev-auth'
@@ -20,6 +21,7 @@ import { opaqueLoginStart, opaqueLoginFinish, toBase64 } from '../lib/crypto'
 import { autoUpgradeToV1 } from '../lib/auto-upgrade'
 import { PASSKEY_COPY_PASSWORD, passkeyLoginErrorMessage } from '../lib/passkey-errors'
 import { prfExtensionInputs, getVaultWrapKey } from '../lib/passkey-vault'
+import { clearHeldCoupon } from '../lib/coupon'
 import { hasVault } from '../lib/vault'
 import { openFilesWithPasskey } from '../lib/passkey-copy'
 import { sanitizeRedirect } from '../lib/safe-redirect'
@@ -27,6 +29,11 @@ import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
 import { consumeAccountDeletedNotice } from '../lib/account-deleted-notice'
 import { classifyTwoFactorFailure } from '../lib/two-factor-login'
+import { legacyLoginEnabled } from '../lib/account-signin'
+import { AccountSignIn } from './signin-return'
+import { useSignInSwitch } from '../lib/sign-in-switch'
+
+export { useSignInSwitch, type SignInSwitch } from '../lib/sign-in-switch'
 
 // Task 1713 FIX B / task 1810: the needs-provision branch lives in
 // components/login-provision-branch.tsx (also used by /set-password); re-exported
@@ -35,9 +42,12 @@ export { LoginProvisionBranch }
 
 export function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
-  const { user, refreshUser, verify2fa } = useAuth()
-  const { unlockVault, unlockVaultWithPasskey, vaultExists, cryptoReady, cryptoError, isUnlockedFor, getResidentUserId, setMasterKeyFromPasskey, holdPasskeyProof, getMasterKey, discardStalePasswordVault, lock } = useKeys()
+  const { user, refreshUser, verify2fa, logout } = useAuth()
+  const { unlockVault, unlockVaultWithPasskey, vaultExists, vaultChecked, cryptoReady, cryptoError, isUnlocked, isUnlockedFor, getResidentUserId, setMasterKeyFromPasskey, holdPasskeyProof, getMasterKey, discardStalePasswordVault, lock } = useKeys()
+  // The account-page sign-in is used only while the server's switch is on; off or checking is today's form.
+  const switchOn = useSignInSwitch() === 'on'
 
   // Task 1525: the "you already have an account" signup-exists email links
   // here with ?email=<address> so a user who mistakenly tries to sign up
@@ -51,6 +61,8 @@ export function Login() {
   // mount so the exact same message shows here as on a fresh failed login.
   const [error, setError] = useState(() => consumeAccountDeletedNotice() ?? '')
   const [submitting, setSubmitting] = useState(false)
+  // The old form was already in use when the switch answered: let the person finish there.
+  const [oldFormInUse, setOldFormInUse] = useState(false)
 
   // 2FA state
   const [partialToken, setPartialToken] = useState<string | null>(null)
@@ -112,12 +124,18 @@ export function Login() {
   const [provisionStaleVault, setProvisionStaleVault] = useState(false)
   // The page was loaded again while this account was at the 12 words (a phone
   // closes a page in the background). GuestRoute mounts this page only once the
-  // session is known, so the first render can tell.
-  const [resumeProvision, setResumeProvision] = useState(() => wasProvisioning(user?.user_id))
+  // session is known, so the first render can tell. The kind picks the line above the words.
+  const [resumeKind, setResumeKind] = useState(() => provisionKind(user?.user_id))
+  // Start over at the 12 words asks who signs in, also while this browser is still signed in.
+  const [startedOver, setStartedOver] = useState(() => (location.state as { startOver?: boolean } | null)?.startOver === true)
+  // Signed out here: the next account to sign in on this page starts its own way.
+  useEffect(() => {
+    if (!user) setResumeKind(null)
+  }, [user])
   const provisioningUserId = needsProvision && provisionAuthMethod === 'opaque' ? user?.user_id : undefined
   useEffect(() => {
-    if (provisioningUserId) rememberProvision(provisioningUserId)
-  }, [provisioningUserId])
+    if (provisioningUserId) rememberProvision(provisioningUserId, provisionStaleVault ? 'stale' : 'new')
+  }, [provisioningUserId, provisionStaleVault])
 
   // OPAQUE KSF migration prompt (task 0548) — the server returned
   // `opaque_ksf_outdated`, meaning this account's password file was written
@@ -177,6 +195,7 @@ export function Login() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
     setError('')
+    setOldFormInUse(true)
 
     if (!cryptoReady) {
       setError(cryptoError ?? 'Encryption module is not loaded yet. Please wait.')
@@ -477,6 +496,7 @@ export function Login() {
   }
 
   async function handlePasskeyLogin() {
+    setOldFormInUse(true)
     setError('')
 
     if (!email) {
@@ -637,6 +657,31 @@ export function Login() {
     }
   }
 
+  // Epic account-signin (task 25): Drive signs in at the account page while the server's switch is on.
+  // With it off (or VITE_LEGACY_LOGIN=1) the old form below is shown as it was before the switch.
+  // A page that was loaded again at the 12 words goes on there (`resumeKind`, further down).
+  if (!legacyLoginEnabled() && switchOn && !oldFormInUse && !(resumeKind && user)) {
+    const next = sanitizeRedirect(searchParams.get('next'))
+    if (user && !isUnlocked && !startedOver) {
+      if (!vaultChecked) return cryptoError ? <WasmGuard>{null}</WasmGuard> : null
+      // Signed in at the account page, the vault still closed: open it in the app (the password for a vault this
+      // browser already has; the password and the 12 words for a new one, which make its vault). Both stay in Drive.
+      if (vaultExists) return <Navigate to={next ?? '/'} replace />
+      // A support view has no words to type: it gets the sign-in choices, like the form below.
+      if (!user.is_impersonation) return <LoginProvisionBranch password="" authMethod="opaque" email={user.email} onProvisioned={finishProvision} resumed={{ onStartOver: () => void logout() }} />
+    }
+    return (
+      <AccountSignIn
+        next={next}
+        notice={error || undefined}
+        onSignedIn={() => {
+          clearHeldCoupon() // an existing account, not the signup the coupon was held for (1814)
+          void refreshUser().then(navigateAfterLogin).catch(() => window.location.reload())
+        }}
+      />
+    )
+  }
+
   // Show 2FA prompt when login returned requires_2fa
   if (partialToken) {
     return (
@@ -672,10 +717,11 @@ export function Login() {
           </div>
 
           <div className="mb-3.5">
-            <label className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
+            <label htmlFor="passkey-fallback-password" className="text-xs font-medium text-ink-2 mb-1.5 block">Password</label>
             <div className="flex items-center gap-2 border border-line rounded-md bg-paper px-3 py-2 transition-all focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
               <Icon name="lock" size={16} className="text-ink-4 shrink-0" />
               <input
+                id="passkey-fallback-password"
                 type={passkeyFallbackShowPw ? 'text' : 'password'}
                 placeholder="Your password"
                 value={passkeyFallbackPassword}
@@ -784,16 +830,19 @@ export function Login() {
     )
   }
 
-  if (resumeProvision && user) {
+  if (resumeKind && user) {
     return (
       <LoginProvisionBranch
         password=""
         authMethod="opaque"
         onProvisioned={finishProvision}
+        staleVault={resumeKind === 'stale'}
+        notice={resumeKind === 'reset' ? RESET_DONE_NOTICE : undefined}
         resumed={{
           onStartOver: () => {
             forgetProvision()
-            setResumeProvision(false)
+            setResumeKind(null)
+            setStartedOver(true)
           },
         }}
       />
@@ -805,7 +854,7 @@ export function Login() {
       title="Welcome back"
       subtitle="Sign in to unlock your encrypted vault."
     >
-      <form onSubmit={passkeyMode ? (e) => { e.preventDefault(); handlePasskeyLogin() } : handleSubmit} data-crypto-ready={cryptoReady ? 'true' : 'false'}>
+      <form onSubmit={passkeyMode ? (e) => { e.preventDefault(); handlePasskeyLogin() } : handleSubmit} onKeyDown={(e) => { if (e.isTrusted) setOldFormInUse(true) }} onPaste={() => setOldFormInUse(true)} data-crypto-ready={cryptoReady ? 'true' : 'false'}>
         <BBInput
           id="login-email"
           label="Email"
@@ -825,7 +874,7 @@ export function Login() {
             {/* Password field with show/hide toggle and Forgot link */}
             <div className="mb-1.5">
               <div className="flex items-baseline mb-1.5">
-                <label className="text-xs font-medium text-ink-2">Password</label>
+                <label htmlFor="login-password" className="text-xs font-medium text-ink-2">Password</label>
                 <Link
                   to="/forgot-password"
                   className="ml-auto text-[11px] text-amber-deep hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-amber-deep rounded"
@@ -834,6 +883,7 @@ export function Login() {
                 </Link>
               </div>
               <BBInput
+                id="login-password"
                 type={showPassword ? 'text' : 'password'}
                 placeholder="Your password"
                 value={password}

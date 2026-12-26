@@ -1,5 +1,5 @@
 // The step-up authentication prompt for sensitive actions.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton, BBInput, Icon } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import {
@@ -45,6 +45,8 @@ export function StepUpAuth({
   const [error, setError] = useState<string | null>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
   const { showToast } = useToast()
+  /** Goes up when the dialog closes: a check that was still running then ends in nothing. */
+  const opening = useRef(0)
 
   const close = useCallback(() => {
     ;(onCancel ?? onClose)()
@@ -56,16 +58,23 @@ export function StepUpAuth({
     setPassword('')
     setError(null)
     setLoading(false)
+    return () => {
+      opening.current++
+      setPassword('')
+    }
   }, [open])
 
   const handleSubmit = useCallback(async () => {
     if (!password || loading) return
+    const mine = opening.current
     setLoading(true)
     setError(null)
     try {
       const { confirmation_token } = await confirmAction(password, grant)
+      if (mine !== opening.current) return
       onConfirmed(confirmation_token, 'password')
     } catch (err) {
+      if (mine !== opening.current) return
       if (err instanceof SessionTooOldForConfirmationError) {
         showToast({
           icon: 'shield',
@@ -79,7 +88,7 @@ export function StepUpAuth({
         setError(err instanceof Error ? err.message : 'Could not confirm your identity')
       }
     } finally {
-      setLoading(false)
+      if (mine === opening.current) setLoading(false)
     }
   }, [close, grant, loading, onConfirmed, password, showToast])
 
@@ -92,15 +101,18 @@ export function StepUpAuth({
   // need to know which method produced the token.
   const handlePasskeySubmit = useCallback(async () => {
     if (loading) return
+    const mine = opening.current
     setLoading(true)
     setError(null)
     try {
       const { confirmation_token } = await confirmPasskey(grant)
+      if (mine !== opening.current) return
       onConfirmed(confirmation_token, 'passkey')
     } catch (err) {
+      if (mine !== opening.current) return
       setError(err instanceof Error ? err.message : 'Could not confirm your identity')
     } finally {
-      setLoading(false)
+      if (mine === opening.current) setLoading(false)
     }
   }, [grant, loading, onConfirmed])
 

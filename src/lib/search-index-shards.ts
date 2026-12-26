@@ -14,6 +14,7 @@
 import { getToken, getApiUrl } from './api'
 import { provenanceHeaders, expectedUserHeaders } from '@beebeeb/shared'
 import { WorkQueue } from './work-queue'
+import { fewAtOnce } from './share-few'
 
 const writes = new WorkQueue(2)
 
@@ -90,23 +91,17 @@ export async function getShard(bucket: number, page: number): Promise<Uint8Array
  * ones that still exist as `EncryptedShard`s, ready for
  * `WasmSearchIndex.fromEncryptedShards`. A 404'd coord is silently skipped
  * (the manifest can race a concurrent delete); the index just rebuilds it.
+ *
+ * A page that does not come, also the second time, rejects: an index without
+ * it would answer with gaps, and send those gaps back for the bucket.
  */
 export async function getShards(coords: ShardCoord[]): Promise<EncryptedShard[]> {
-  const out: EncryptedShard[] = []
   // Bounded concurrency keeps the initial full-manifest pull from opening 64+
   // sockets at once on a cold load.
-  const CONCURRENCY = 8
-  for (let i = 0; i < coords.length; i += CONCURRENCY) {
-    const slice = coords.slice(i, i + CONCURRENCY)
-    const blobs = await Promise.all(
-      slice.map(async (c) => {
-        const blob = await getShard(c.bucket, c.page).catch(() => null)
-        return blob ? ({ bucket: c.bucket, page: c.page, blob } satisfies EncryptedShard) : null
-      }),
-    )
-    for (const b of blobs) if (b) out.push(b)
-  }
-  return out
+  const blobs = await fewAtOnce(coords, 8, (c) =>
+    getShard(c.bucket, c.page).catch(() => getShard(c.bucket, c.page)),
+  )
+  return blobs.flatMap((blob, n) => (blob ? [{ bucket: coords[n].bucket, page: coords[n].page, blob }] : []))
 }
 
 /**

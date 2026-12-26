@@ -2,7 +2,7 @@
  * Email verification nudge banner.
  *
  * Shown at the top of authenticated pages when `user.email_verified === false`.
- * Dismissible per-session (sessionStorage). Lets the user enter the 6-digit
+ * Dismissible per-session (sessionStorage). Lets the user enter the 8-digit
  * code inline or request a resend — no page navigation needed.
  */
 
@@ -11,6 +11,7 @@ import { useAuth } from '../lib/auth-context'
 import { useToast } from './toast'
 import { verifyEmail, resendVerification } from '../lib/api'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { EMAIL_CODE_LENGTH, sanitizeCode } from '../lib/signup-email-code'
 import { Icon } from '@beebeeb/shared'
 
 const DISMISSED_KEY = 'bb_email_verify_dismissed'
@@ -19,9 +20,13 @@ export function EmailVerifyBanner() {
   const { user, refreshUser } = useAuth()
   const { showToast } = useToast()
 
-  const [dismissed, setDismissed] = useState(
-    () => sessionStorage.getItem(DISMISSED_KEY) === '1',
-  )
+  const [dismissed, setDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(DISMISSED_KEY) === '1'
+    } catch {
+      return false // no storage in this browser: the banner shows, the page stays
+    }
+  })
   const [expanded, setExpanded] = useState(false)
   const [code, setCode] = useState('')
   const [verifying, setVerifying] = useState(false)
@@ -58,16 +63,20 @@ export function EmailVerifyBanner() {
   if (!user || user.email_verified || dismissed) return null
 
   function dismiss() {
-    sessionStorage.setItem(DISMISSED_KEY, '1')
     setDismissed(true)
+    try {
+      sessionStorage.setItem(DISMISSED_KEY, '1')
+    } catch {
+      // no storage in this browser: gone until the page is loaded again
+    }
   }
 
   async function handleVerify(e: React.FormEvent) {
     e.preventDefault()
-    if (verifying || code.trim().length < 4) return
+    if (verifying || code.length !== EMAIL_CODE_LENGTH) return
     setVerifying(true)
     try {
-      await verifyEmail(code.trim())
+      await verifyEmail(code)
       await refreshUser()
       showToast({ icon: 'check', title: 'Email verified', description: 'Your email address has been confirmed.' })
       // Banner will auto-hide because user.email_verified is now true
@@ -91,7 +100,7 @@ export function EmailVerifyBanner() {
     try {
       await resendVerification()
       setResendCooldown(60)
-      showToast({ icon: 'cloud', title: 'Verification email sent', description: 'Check your inbox for a new 6-digit code.' })
+      showToast({ icon: 'cloud', title: 'Verification email sent', description: 'Check your inbox for a new 8-digit code.' })
       setExpanded(true)
     } catch (err) {
       showToast({
@@ -125,17 +134,16 @@ export function EmailVerifyBanner() {
             type="text"
             inputMode="numeric"
             pattern="[0-9]*"
-            maxLength={8}
-            placeholder="000000"
+            placeholder="00000000"
             value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+            onChange={(e) => setCode(sanitizeCode(e.target.value))}
             disabled={verifying}
             aria-label="Verification code"
             className="w-24 px-2 py-1 rounded border border-amber/40 bg-paper text-[12px] font-mono text-center disabled:opacity-50"
           />
           <button
             type="submit"
-            disabled={verifying || code.trim().length < 4}
+            disabled={verifying || code.length !== EMAIL_CODE_LENGTH}
             className="px-2.5 py-1 rounded-lg bg-amber text-on-amber text-[12px] font-medium disabled:opacity-50 hover:brightness-95 active:brightness-90 transition-all cursor-pointer"
           >
             {verifying ? 'Verifying…' : 'Verify'}

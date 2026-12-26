@@ -8,11 +8,14 @@ import type { IconName } from '@beebeeb/shared'
 import { FileIcon, getFileType } from '../components/file-icon'
 import { EmptyState } from '../components/empty-states/empty-state'
 import { useKeys } from '../lib/key-context'
-import { readRowName } from '../lib/row-name'
+import type { SyncNode } from '../lib/api'
+import { nameCacheEpoch } from '../lib/name-cache'
+import { readNames } from '../lib/read-names'
 import { useSync } from '../lib/sync-context'
 import { useWsEvent } from '../lib/ws-context'
 import { useSearchIndex, type SearchIndexEntry } from '../hooks/use-search-index'
 import { formatBytes } from '../lib/format'
+import { clearRecent, loadRecent, saveRecent } from '../lib/recent-searches'
 
 /** A scored search hit — `entry` is built from the live sync tree (B4). */
 interface SearchResult {
@@ -120,41 +123,6 @@ function dateRangeStart(range: DateRange): number {
   }
 }
 
-// ─── Recent searches ─────────────────────────────
-
-const RECENT_KEY = 'bb_recent_searches'
-const RECENT_LIMIT = 5
-
-function loadRecent(): string[] {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, RECENT_LIMIT) : []
-  } catch {
-    return []
-  }
-}
-
-function saveRecent(query: string): string[] {
-  const trimmed = query.trim()
-  if (!trimmed) return loadRecent()
-  const current = loadRecent()
-  const without = current.filter((q) => q.toLowerCase() !== trimmed.toLowerCase())
-  const next = [trimmed, ...without].slice(0, RECENT_LIMIT)
-  try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(next))
-  } catch { /* quota / disabled — fine */ }
-  return next
-}
-
-function clearRecent(): string[] {
-  try {
-    localStorage.removeItem(RECENT_KEY)
-  } catch { /* ignore */ }
-  return []
-}
-
 // ─── URL param helpers ───────────────────────────
 
 function parseKindsParam(raw: string | null): Set<Kind> {
@@ -186,7 +154,7 @@ export function Search() {
   const initialSize = useMemo(() => parseSizeParam(searchParams.get('size')), [searchParams])
   const initialSort = useMemo(() => parseSortParam(searchParams.get('sort')), [searchParams])
 
-  const { isUnlocked, getFileKeyForFile } = useKeys()
+  const { isUnlocked, getFileKeyForFile, getResidentUserId } = useKeys()
   const sync = useSync()
   // The shared core-backed index (B4). `query` returns file_ids; the surface
   // resolves each into a renderable SearchResult from the live sync tree.
@@ -200,65 +168,65 @@ export function Search() {
   const [dateRange, setDateRange] = useState<DateRange | null>(initialDate)
   const [sizeRange, setSizeRange] = useState<SizeRange | null>(initialSize)
   const [sortOrder, setSortOrder] = useState<SortOrder>(initialSort)
-  const [recent, setRecent] = useState<string[]>(() => loadRecent())
+  const [recent, setRecent] = useState<string[]>(() => loadRecent(getResidentUserId()))
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [searched, setSearched] = useState(!!initialQuery)
   const [indexError, setIndexError] = useState<string | null>(null)
   const inputRef = useRef<HTMLInputElement>(null)
 
-  // Per-page resolved-name cache (file_id → plaintext). Decrypting a name is a
-  // worker round-trip, so cache it; cleared when the index changes (rename).
-  const nameCacheRef = useRef<Map<string, string>>(new Map())
-  const resolveName = useCallback(
-    async (nodeId: string): Promise<string | null> => {
-      const cached = nameCacheRef.current.get(nodeId)
-      if (cached) return cached
-      const node = sync.getNode(nodeId)
-      if (!node) return null
-      try {
-        const name = await readRowName(node, getFileKeyForFile)
-        if (name) {
-          nameCacheRef.current.set(nodeId, name)
-          return name
-        }
-      } catch { /* undecryptable now — skip this hit */ }
-      return null
-    },
-    [sync, getFileKeyForFile],
-  )
-
-  // Build a node's folder path (root → parent) from the live tree.
-  const buildPath = useCallback(
-    async (nodeId: string): Promise<string> => {
-      const parts: string[] = []
-      let currentId = sync.getNode(nodeId)?.parent_id ?? null
-      for (let depth = 0; depth < 50 && currentId; depth++) {
-        const parent = sync.getNode(currentId)
-        if (!parent) break
-        const pname = await resolveName(parent.id)
-        if (pname) parts.unshift(pname)
-        currentId = parent.parent_id
-      }
-      return parts.join('/')
-    },
-    [sync, resolveName],
-  )
-
   // Resolve a core query for `q` into renderable SearchResults. Metadata (kind,
   // size, modified, parent, starred, path) comes from the live sync tree; the
   // core index supplies the name matches (and their order = relevance).
+  // Of two searches the last one asked counts, whichever ends first.
+  const searchRef = useRef(0)
+  const answeredRef = useRef<string | null>(null)
   const runSearch = useCallback(
     async (q: string) => {
+      const search = ++searchRef.current
+      const epoch = nameCacheEpoch()
       if (!q.trim()) {
+        answeredRef.current = null
         setResults([])
         setSearched(false)
+        setLoading(false)
         return
       }
-      setLoading(true)
+      // The same question again (the index changed) keeps its answers on screen meanwhile.
+      if (answeredRef.current !== q) setLoading(true)
       setSearched(true)
       try {
         const ids = await queryIndex(q)
+        // The names of the hits and of the folders above them, all together;
+        // a name this tab opened before takes no trip at all.
+        const rows = new Map<string, SyncNode>()
+        for (const id of ids) {
+          let node = sync.getNode(id)
+          if (!node || node.is_trashed) continue
+          for (let depth = 0; depth < 50 && node && !rows.has(node.id); depth++) {
+            rows.set(node.id, node)
+            node = node.parent_id ? sync.getNode(node.parent_id) : undefined
+          }
+        }
+        const names = await readNames([...rows.values()], (row) => getFileKeyForFile(row))
+        // Another search was asked, or the vault was locked: these answers are not shown.
+        if (search !== searchRef.current || epoch !== nameCacheEpoch()) return
+        const nameOf = (id: string): string | null => {
+          const name = names.get(id)?.name
+          return name && name !== 'Encrypted file' ? name : null
+        }
+        const pathOf = (id: string): string => {
+          const parts: string[] = []
+          let parentId = rows.get(id)?.parent_id ?? null
+          for (let depth = 0; depth < 50 && parentId; depth++) {
+            const parent = rows.get(parentId)
+            if (!parent) break
+            const name = nameOf(parent.id)
+            if (name) parts.unshift(name)
+            parentId = parent.parent_id
+          }
+          return parts.join('/')
+        }
         const out: SearchResult[] = []
         let rank = ids.length
         for (const id of ids) {
@@ -267,14 +235,14 @@ export function Search() {
             rank--
             continue
           }
-          const name = await resolveName(id)
+          const name = nameOf(id)
           if (!name) {
             rank--
             continue
           }
           const entry: SearchIndexEntry = {
             name,
-            path: await buildPath(id),
+            path: pathOf(id),
             type: node.is_folder ? 'folder' : (node.mime_type || 'application/octet-stream'),
             size: node.size_bytes,
             parent: node.parent_id,
@@ -287,15 +255,19 @@ export function Search() {
           // relevance ordering the core scorer produced.
           out.push({ id, entry, score: rank-- })
         }
+        answeredRef.current = q
         setResults(out)
+        setIndexError(null)
       } catch {
+        if (search !== searchRef.current) return
+        answeredRef.current = null
         setResults([])
         setIndexError('Could not load search index.')
       } finally {
-        setLoading(false)
+        if (search === searchRef.current) setLoading(false)
       }
     },
-    [queryIndex, sync, resolveName, buildPath],
+    [queryIndex, sync, getFileKeyForFile],
   )
 
   // Latest input value, read inside effects without making it a dependency.
@@ -304,10 +276,9 @@ export function Search() {
 
   // Re-run the active query whenever the shared index changes (a rebuild/backfill
   // landing, a cross-client rename) — replaces the old `beebeeb:search-index-
-  // updated` listener (the context bumps `version` on the same events). Also
-  // clears the name cache so a rename reflects.
+  // updated` listener (the context bumps `version` on the same events). A
+  // rename seals a new text, so its new name is read then.
   useEffect(() => {
-    nameCacheRef.current.clear()
     if (isUnlocked && queryRef.current.trim()) {
       void runSearch(queryRef.current)
     }
@@ -396,7 +367,7 @@ export function Search() {
     if (trimmed) next.set('q', trimmed)
     else next.delete('q')
     setSearchParams(next)
-    if (trimmed) setRecent(saveRecent(trimmed))
+    if (trimmed) setRecent(saveRecent(getResidentUserId(), trimmed))
     void runSearch(q)
   }
 
@@ -407,8 +378,8 @@ export function Search() {
 
   const handleClear = () => {
     setQuery('')
-    setResults([])
-    setSearched(false)
+    // Also ends a search that is still on its way.
+    void runSearch('')
     setKinds(new Set())
     setDateRange(null)
     setSizeRange(null)
@@ -684,7 +655,7 @@ export function Search() {
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-3">Recent</span>
                 <button
                   type="button"
-                  onClick={() => setRecent(clearRecent())}
+                  onClick={() => setRecent(clearRecent(getResidentUserId()))}
                   className="ml-auto text-[10.5px] text-ink-4 hover:text-ink-3 transition-colors"
                 >
                   Clear

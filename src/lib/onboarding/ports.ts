@@ -19,7 +19,6 @@
 import { ApiError, request } from '@beebeeb/shared'
 import { API_URL, startNoCardTrial } from '../api'
 import {
-  createBreachCheck,
   createSignupCeremony,
   fromBase64,
   toBase64,
@@ -90,7 +89,8 @@ export interface OnboardingActions {
 
 export interface CeremonyPorts {
   create(config: CeremonyConfig): Promise<CeremonyProxy>
-  breach(password: string): Promise<BreachCheckProxy>
+  /** Made in the ceremony's own worker, so `setPassword` can use it. */
+  breach(ceremony: CeremonyProxy, password: string): Promise<BreachCheckProxy>
   /** Advisory live evaluation (meter and hint) from core. Never the gate: `setPassword` is. */
   evaluate(password: string, minLength: number): Promise<PasswordEvaluation>
   /** Core's order of the pre-account steps (spec ids): the master key before the password. */
@@ -125,7 +125,7 @@ export interface OnboardingPorts {
 
 export const coreCeremonyPorts: CeremonyPorts = {
   create: createSignupCeremony,
-  breach: createBreachCheck,
+  breach: (ceremony, password) => ceremony.breachCheck(password),
   evaluate: evaluatePasswordCore,
   stepOrder: getCeremonyStepOrder,
 }

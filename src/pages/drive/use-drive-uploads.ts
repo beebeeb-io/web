@@ -1,12 +1,12 @@
 // The drive's upload queue, conflict resolution, and progress.
-import { useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from 'react'
 import { mintUploadIdentity } from '../../lib/upload-identity'
 import { ownedItem } from '../../lib/owned-item'
 import { useToast } from '../../components/toast'
 import { useBrowseFiles, type FolderFile } from '../../components/upload-zone'
 import type { UploadItem } from '../../components/upload-progress'
 import { ApiError, getFile, listAllFiles, type DriveFile, type StorageUsage } from '../../lib/api'
-import { contentKeyBytes, isRequestContentSource } from '../../lib/request-row'
+import { contentKeyBytes, isRequestContentSource, isRequestUpload } from '../../lib/request-row'
 import type { DedupWarning } from './drive-banners'
 import type { useKeys } from '../../lib/key-context'
 import type { useSearchIndex } from '../../hooks/use-search-index'
@@ -16,14 +16,15 @@ import type { useOnboarding } from '../../lib/onboarding-context'
 import type { UploadQuotaLedger, QuotaCheckItem } from '../../lib/upload-quota'
 import type { StoredRow, UploadState } from '../../lib/upload-resume'
 import { computeFingerprint, findByFingerprint, getActiveUploads, pausedRowCheckFailedMessage, PausedVersionRefusedError, removeUploadState } from '../../lib/upload-resume'
-import { holdUpload, runningUploads } from '../../lib/running-uploads'
-import { hashFile, checkDuplicate, recordUpload } from '../../lib/upload-dedup'
-import { encryptedUpload, uploadThumbnails } from '../../lib/encrypted-upload'
+import { failedCount, holdFailed, holdUpload, releaseFailed, runningUploads, UPLOAD_FAILED_KEY } from '../../lib/running-uploads'
+import { findUploaded, rememberUpload, sameSizeUploaded } from '../../lib/upload-dedup'
+import { encryptedUpload, uploadThumbnails, UPLOADS_AT_ONCE, type UploadProgress } from '../../lib/encrypted-upload'
+import { atMostEvery, createCardProgress } from '../../lib/progress-throttle'
 import { encryptedDownload } from '../../lib/encrypted-download'
 import { publishForMembers } from '../../lib/owner-upload-key'
 import { dropAnchor, type DropAnchor } from '../../lib/publish-anchor'
 import { createImportFolderTree } from '../../lib/import-folders'
-import { listNames, runEach, UNREADABLE_FILE, type BulkOutcome } from '../../lib/bulk-outcome'
+import { listNames, runEach, UNREADABLE_FILE, type BulkFailure } from '../../lib/bulk-outcome'
 import { bulkToast } from '../../lib/bulk-toast'
 import { decryptFileMetadata, encryptFileMetadata } from '../../lib/crypto'
 import { endSentUpload, forgetSentUpload, listedVersion, newFileThatLanded, readReplacedFile, replacedVersionChanged, type ReplacedVersion, type SentUpload } from '../../lib/sent-upload'
@@ -87,6 +88,8 @@ export interface FolderUpload extends UploadPlace {
   arrived: FolderFile[]
   /** Paths the browser could not read, so they were never sent. */
   unreadable: string[]
+  /** Folders with nothing in them, still to make. */
+  emptyFolders: string[]
   /** The last attempt of each file that did not arrive. */
   sent: Map<FolderFile, SentUpload>
   /** The folders made so far; a retry puts the rest in the same ones. */
@@ -138,6 +141,9 @@ export interface DriveUploadsParams {
   refreshOnboarding: ReturnType<typeof useOnboarding>['refresh']
 }
 
+/** While files keep arriving, the list is read again this often. */
+const REFRESH_MS = 1_500
+
 export function useDriveUploads(params: DriveUploadsParams) {
   const {
     keys,
@@ -145,6 +151,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     driveData,
     files,
     setUploads,
+    pausedUploads,
     setPausedUploads,
     uploadAbortRef,
     uploadFilesRef,
@@ -169,11 +176,34 @@ export function useDriveUploads(params: DriveUploadsParams) {
   const { indexFile } = search
   const { refreshUsage: refreshDriveUsage } = driveData
   const noCardTrial = noCardTrialStatus(driveData.accountDocument)
-  const { showToast } = useToast()
+  const { showToast, dismissToast } = useToast()
   useEffect(() => {
     onScreenRef.current++
+    // The cards say here what failed.
+    dismissToast(UPLOAD_FAILED_KEY)
     return () => { onScreenRef.current-- }
-  }, [onScreenRef])
+  }, [onScreenRef, dismissToast])
+
+  const [progress] = useState(() => createCardProgress<Partial<UploadItem>>((newest) => {
+    setUploads((prev) => prev.map((u) => (newest.has(u.id) ? { ...u, ...newest.get(u.id) } : u)))
+  }))
+
+  // Many files can arrive in one second: the list, the storage and the welcome
+  // steps are read at the first, and then not more than once in a while.
+  const refreshRef = useRef(() => {})
+  useEffect(() => {
+    refreshRef.current = () => {
+      // Refresh storage usage so quota warning updates
+      void refreshDriveUsage()
+      // Advance onboarding state (first_upload_done might now be true)
+      void refreshOnboarding()
+      void fetchFiles()
+    }
+  })
+  const [refreshSoon] = useState(() => atMostEvery(() => refreshRef.current(), REFRESH_MS))
+
+  const somePausedRef = useRef(false)
+  useEffect(() => { somePausedRef.current = pausedUploads.length > 0 }, [pausedUploads])
 
   function currentPlace(): UploadPlace & { path: string } {
     return {
@@ -235,8 +265,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
   /** An upload that starts ends the record of an earlier one of the same file: that one is not offered any more. */
   async function dropEndedPaused() {
+    if (!somePausedRef.current) return
     const kept = await getActiveUploads(getResidentUserId()).catch(() => null)
-    if (kept) setPausedUploads((prev) => prev.filter((u) => kept.some((k) => k.fileId === u.fileId)))
+    if (kept) keepPaused((u) => kept.some((k) => k.fileId === u.fileId))
+  }
+
+  function keepPaused(stays: (u: UploadState) => boolean) {
+    setPausedUploads((prev) => (prev.every(stays) ? prev : prev.filter(stays)))
   }
 
   async function handleResumeFile(selectedFiles: File[]) {
@@ -258,14 +293,19 @@ export function useDriveUploads(params: DriveUploadsParams) {
           title: 'No matching upload found',
           description: `"${file.name}" does not match any paused upload.`,
           danger: true,
+          names: true,
         })
         continue
       }
 
       setPausedUploads((prev) => prev.filter((u) => u.fileId !== match.fileId))
-      // Another tab can have picked it up after the banner was drawn.
+      // On a card of this tab, or picked up by another one after the banner was drawn.
       if ((await runningUploads()).has(match.fileId)) {
-        showToast({ icon: 'upload', title: 'Already uploading', description: `${match.fileName} is still being uploaded.` })
+        showToast({
+          icon: 'upload',
+          title: 'Already in your uploads',
+          description: `${match.fileName} is in your list of uploads, here or in another tab. Continue it there.`,
+        })
         continue
       }
       const release = holdUpload(match.fileId)
@@ -284,9 +324,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
    * version or name asks first.
    */
   async function resumePausedUpload(file: File, record: UploadState) {
+    const owner = getResidentUserId()
     // Only a new version records whose pin it holds (upload-resume.ts).
     const isVersion = record.replace_pin !== undefined && record.replace_pin_file_id === record.fileId
     const putBack = (description: string) => {
+      if (getResidentUserId() !== owner) return
       setPausedUploads((prev) => (prev.some((u) => u.fileId === record.fileId) ? prev : [...prev, record]))
       showToast({ icon: 'upload', title: 'Upload not restarted', description, danger: true })
     }
@@ -319,6 +361,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
       }
     }
 
+    // The vault was locked or changed hands meanwhile: the record waits for its owner.
+    if (getResidentUserId() !== owner) return
     const parentId = record.parentId ?? undefined
     const upload: FileUpload = {
       kind: 'file',
@@ -475,25 +519,30 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // uploads at 0 remaining quota that the server would allow.
 
     // ─── Smart duplicate detection (session-based, pre-encryption) ────────
-    // Hash each file with SHA-256 and check against files already uploaded
-    // this session. Only a duplicate waits for an answer; the rest goes on.
-    // Hashing takes a while and another folder can be opened meanwhile, so
+    // Compare with the files already uploaded this session. Only a file of a
+    // size that was uploaded before is read for it, and only a duplicate waits
+    // for an answer; the rest goes on.
+    // Reading takes a while and another folder can be opened meanwhile, so
     // everything below keeps the place of the drop.
     const place = currentPlace()
     const folderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? 'All files'
     const owner = getResidentUserId()
+    const known = new Map<File, string>()
+    const suspects = selectedFiles.filter((f) => sameSizeUploaded(`${owner}`, f.size))
+    if (suspects.length > 0) setChecking((n) => n + suspects.length)
+    for (const f of suspects) {
+      // No check when reading fails (memory, permissions); a file over
+      // DEDUP_HASH_MAX_BYTES is never one of these (task 1544 finding 4).
+      const existing = await findUploaded(`${owner}`, f).catch(() => null)
+      if (existing) known.set(f, existing.name)
+      setChecking((n) => n - 1)
+    }
     const cleared: File[] = []
     const duplicates: DedupWarning[] = []
-    setChecking((n) => n + selectedFiles.length)
     for (const f of selectedFiles) {
-      // No check when hashing fails (memory, permissions) or the file exceeds
-      // DEDUP_HASH_MAX_BYTES (null): never buffer a huge file whole (task 1544
-      // finding 4).
-      const hash = await hashFile(f).catch(() => null)
-      const existing = hash === null ? null : checkDuplicate(`${owner}:${hash}`)
-      if (existing) duplicates.push({ file: f, existingName: existing.name, place, folderName })
+      const existingName = known.get(f)
+      if (existingName !== undefined) duplicates.push({ file: f, existingName, place, folderName })
       else cleared.push(f)
-      setChecking((n) => n - 1)
     }
     // The vault was locked or changed hands while the files were checked.
     if (getResidentUserId() !== owner) {
@@ -520,10 +569,18 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const conflicts: PendingConflictUpload['conflicts'] = []
       const autoVersioned: ResolvedUpload[] = []
       const nonConflicting: ResolvedUpload[] = []
+      // For a file that gets a number: also no name of another file in this drop.
+      const taken = takenNames(place)
+      for (const f of cleared) taken.add(f.name.toLowerCase())
 
       for (const f of cleared) {
         const existing = nameToFile.get(f.name.toLowerCase())
-        if (existing) {
+        if (existing && isRequestUpload(existing)) {
+          // What somebody sent in stays as it is: this is a file next to it.
+          const finalName = getUniqueName(f.name, taken, new Set())
+          taken.add(finalName.toLowerCase())
+          nonConflicting.push({ file: f, place, finalName, conflictCreated: true })
+        } else if (existing) {
           const existingName = externalDecryptedNames[existing.id] ?? f.name
           const replaces = listedVersion(existing, existingName)
           if (shouldAutoVersionUpload(existing, f)) {
@@ -549,13 +606,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
         return
       }
 
-      if (autoVersioned.length > 0) {
-        queueResolvedUploads([...nonConflicting, ...autoVersioned])
-        return
-      }
+      queueResolvedUploads([...nonConflicting, ...autoVersioned])
+      return
     }
 
-    // ─── No conflicts — queue immediately ─────────
+    // ─── Locked: no names to compare with ─────────
     queueResolvedUploads(cleared.map((f) => ({ file: f, place })))
   }
 
@@ -608,7 +663,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       return names
     }
     const sure = [...nonConflicting, ...autoVersioned]
-    for (const r of sure) takenIn(r.place).add(r.file.name.toLowerCase())
+    for (const r of sure) takenIn(r.place).add((r.finalName ?? r.file.name).toLowerCase())
 
     const resolved = [
       ...sure,
@@ -631,6 +686,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     uploadAbortRef.current.delete(uploadId)
     uploadFilesRef.current.delete(uploadId)
     quotaLedgerRef.current.release(uploadId)
+    releaseFailed(uploadId)
     setUploads((prev) => prev.filter((u) => u.id !== uploadId))
     const { file, parentId, path, anchor, names } = upload
     const conflict = {
@@ -676,6 +732,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       })
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadFilesRef.current.delete(uploadId)
+      releaseFailed(uploadId)
       // Never started — nothing to hold reserved (task 1544 finding 2a).
       quotaLedgerRef.current.release(uploadId)
       return
@@ -683,12 +740,18 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
     const abortController = new AbortController()
     uploadAbortRef.current.set(uploadId, abortController)
+    // The account changed meanwhile: its cards are gone, so nothing more is sent, listed or said.
+    // A cancel also takes the card away, and ends in its own branch below.
+    const accountChanged = () => !abortController.signal.aborted && uploadFilesRef.current.get(uploadId) !== upload
 
     try {
       // Replace mode uses the existing file's ID for versioning; a create
       // proposes the id core minted for it (L13), never a JS-made one. Inside
       // the try: a failure here must show as failed, not stay "Queued".
       const landed = upload.sent && !replaceFileId ? await newFileThatLanded(upload.sent) : null
+      if (accountChanged()) return
+      // The earlier attempt is settled: from here this attempt holds its own file.
+      if (!replaceFileId) releaseFailed(uploadId)
       const identity = replaceFileId || landed ? null : await mintUploadIdentity(getMasterKey(), upload.memberUpload ? 'foreign' : 'owner')
       const fileId = replaceFileId ?? landed?.id ?? identity!.idText
       const fileKey = identity?.fileKey ?? await (replaceFileId ? replacedFileKey(replaceFileId) : getFileKey(fileId))
@@ -700,7 +763,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
       let baseVersionNumber: number | undefined
       if (replaceFileId) {
         if (upload.sent) await endSentUpload(upload.sent)
+        releaseFailed(uploadId)
         const { row, current, versionIds } = await readReplacedFile(replaceFileId, fileKey)
+        if (accountChanged()) return
         const sentVersion = upload.sent?.versionId
         if (sentVersion && (sentVersion === current.versionId || versionIds.has(sentVersion))) {
           arrived = true
@@ -712,8 +777,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
             if (upload.path === null) {
               upload.names = await namesIn(parentId).catch(() => upload.names)
               abortController.signal.throwIfAborted()
-              // The account changed meanwhile: its uploads are gone, and so is this question.
-              if (uploadAbortRef.current.get(uploadId) !== abortController) return
+              if (accountChanged()) return
             }
             askAboutReplacing(uploadId, upload, replaceFileId, current)
             return
@@ -738,35 +802,30 @@ export function useDriveUploads(params: DriveUploadsParams) {
         if (p.stage === 'Uploading' && !uploadStartedAt) {
           uploadStartedAt = Date.now()
         }
-        setUploads((prev) =>
-          prev.map((u) =>
-            u.id === uploadId
-              ? {
-                  ...u,
-                  stage: p.stage,
-                  progress: p.progress,
-                  bytesUploaded: p.bytesUploaded,
-                  uploadedChunks: p.uploadedChunks,
-                  totalChunks: p.totalChunks,
-                  chunkSizeBytes: p.chunkSizeBytes,
-                  storageRegion: p.region,
-                  storageCountry: p.country ?? undefined,
-                  startedAt: uploadStartedAt,
-                }
-              : u,
-          ),
-        )
+        progress.push(uploadId, {
+          stage: p.stage,
+          progress: p.progress,
+          bytesUploaded: p.bytesUploaded,
+          uploadedChunks: p.uploadedChunks,
+          totalChunks: p.totalChunks,
+          chunkSizeBytes: p.chunkSizeBytes,
+          storageRegion: p.region,
+          storageCountry: p.country ?? undefined,
+          startedAt: uploadStartedAt,
+        })
       }, undefined, parent?.context, abortController.signal, {
         conflictCreated,
         replaceOf,
         baseVersionNumber,
         replaces: upload.replaces,
         newItemId: identity ? { idText: identity.idText, tag: identity.tag } : undefined,
+        patient: true,
         onSession: (session) => {
           upload.sent = { fileId, isNew: !replaceFileId, ...session }
           void dropEndedPaused()
         },
       })
+      if (accountChanged()) return
       // L15 (2275): publish only from an anchored call site — this tab's click
       // trail at the drop must lead to the destination; otherwise nothing is sent
       // and nothing is queued (the item stays owner-only). Only an anchored
@@ -779,6 +838,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
           anchor,
           say: showToast,
         })
+        if (accountChanged()) return
       }
 
       if (path !== null) indexFile(fileId, {
@@ -796,28 +856,19 @@ export function useDriveUploads(params: DriveUploadsParams) {
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadAbortRef.current.delete(uploadId)
       uploadFilesRef.current.delete(uploadId)
-      // Settled successfully — the refreshDriveUsage()/fetchFiles() calls
-      // below will make storageUsage reflect this for real; drop the
-      // reservation that stood in for it until now (task 1544 finding 2a).
+      // Settled successfully — the refresh below will make storageUsage
+      // reflect this for real; drop the reservation that stood in for it
+      // until now (task 1544 finding 2a).
       quotaLedgerRef.current.release(uploadId)
-      setPausedUploads((prev) => prev.filter((u) => u.fileId !== fileId))
+      releaseFailed(uploadId)
+      keepPaused((u) => u.fileId !== fileId)
       showToast({ icon: 'check', title: 'Uploaded', description: file.name })
       // Notify sidebar badge that a file was uploaded
       window.dispatchEvent(new CustomEvent('beebeeb:file-uploaded'))
-      // Record hash for duplicate detection in this session (fire-and-forget).
-      // hashFile returns null for files over DEDUP_HASH_MAX_BYTES — nothing
-      // to record in that case (task 1544 finding 4).
-      // Kept per account, so the name is only shown to the one who uploaded it.
-      const account = getResidentUserId()
-      hashFile(file)
-        .then((hash) => {
-          if (hash !== null) recordUpload(`${account}:${hash}`, file.name)
-        })
-        .catch(() => {})
-      // Refresh storage usage so quota warning updates
-      refreshDriveUsage()
-      // Advance onboarding state (first_upload_done might now be true)
-      void refreshOnboarding()
+      // For the duplicate question of this session; kept per account, and only while it is open.
+      const uploader = getResidentUserId()
+      if (uploader) rememberUpload(uploader, file)
+      refreshSoon()
       // Mark as recently uploaded for glow animation
       setRecentlyUploaded((prev) => new Set(prev).add(fileId))
       setTimeout(() => {
@@ -827,8 +878,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
           return next
         })
       }, 1200)
-      fetchFiles()
     } catch (err) {
+      progress.drop(uploadId)
       uploadAbortRef.current.delete(uploadId)
       // Failed or cancelled — nothing changed server-side, so this
       // reservation must not linger and permanently overcount a future
@@ -845,17 +896,26 @@ export function useDriveUploads(params: DriveUploadsParams) {
           await forgetSentUpload(upload.sent)
           fetchFiles()
         }
+        releaseFailed(uploadId)
         return
       }
+      if (accountChanged()) return
+      holdFailed(uploadId, upload.sent ? [upload.sent.fileId] : [])
       const errorMessage = userFriendlyError(err)
       // Task 1037 — 409 plan_required / account_lapsed get the plan notice
       // (and the chooser for plan_required), not a generic "Upload failed".
       if (!handlePlanError(err)) {
+        const onScreen = onScreenRef.current > 0
+        const count = failedCount()
         showToast({
           icon: 'upload',
-          title: 'Upload failed',
-          description: errorMessage,
+          ...(onScreen || count === 1
+            ? { title: 'Upload failed', description: `${file.name}: ${errorMessage}` }
+            : { title: `${count} uploads failed`, description: 'Open All files to try again.' }),
           danger: true,
+          key: UPLOAD_FAILED_KEY,
+          // On screen the card keeps saying it.
+          fades: onScreen,
         })
       }
       // Mark the card as Error so the user sees it failed and can hit Retry.
@@ -877,6 +937,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     if (!upload) {
       // Cached File was lost (e.g. page reload between failure and retry click).
       // Just drop the stale card — the user will need to re-pick the file.
+      releaseFailed(uploadId)
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       return
     }
@@ -901,8 +962,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
     else void doEncryptedUpload(uploadId, upload)
   }
 
-  async function handleFolderFilesSelected(folderFiles: FolderFile[], unreadable: string[] = []) {
-    if (folderFiles.length > 0 && blockUpload()) return
+  async function handleFolderFilesSelected(folderFiles: FolderFile[], unreadable: string[] = [], emptyFolders: string[] = []) {
+    if ((folderFiles.length > 0 || emptyFolders.length > 0) && blockUpload()) return
     if (!isUnlocked || !cryptoReady) {
       showToast({
         icon: 'lock',
@@ -913,7 +974,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       return
     }
 
-    if (folderFiles.length === 0) {
+    if (folderFiles.length === 0 && emptyFolders.length === 0) {
       if (unreadable.length === 0) {
         showToast({ icon: 'upload', title: 'Nothing to upload', description: 'This folder has no files.' })
       } else {
@@ -953,14 +1014,16 @@ export function useDriveUploads(params: DriveUploadsParams) {
     const { path } = place
     const upload: FolderUpload = {
       kind: 'folder',
-      rootName: folderFiles[0].relativePath.split('/')[0],
+      rootName: (folderFiles[0]?.relativePath ?? emptyFolders[0]).split('/')[0],
       files: folderFiles,
       arrived: [],
       unreadable,
+      emptyFolders,
       sent: new Map(),
       folders: createImportFolderTree(() => getMasterKey(), {
         rootParentId: place.parentId,
         anchor: place.anchor,
+        say: showToast,
         sealName: encryptFileMetadata,
         onFolderCreated: (folder) => {
           indexFile(folder.id, {
@@ -989,36 +1052,46 @@ export function useDriveUploads(params: DriveUploadsParams) {
     return path === '/' ? `/${folderPath}` : `${path}/${folderPath}`
   }
 
-  /** About the whole folder, also after a retry that sent only a part of it. */
+  /**
+   * About the whole folder, also after a retry that sent only a part of it.
+   * `failed` names files and empty folders by their path.
+   */
   function showFolderToast(
     rootName: string,
     arrived: FolderFile[],
-    failed: BulkOutcome<FolderFile>['failed'],
+    failed: BulkFailure[],
     unreadable: string[],
   ) {
     const count = arrived.length
-    showToast(bulkToast<string>(
+    // What failed is on the card. An unreadable file is on no card: this message
+    // is the only place that names it, so it stays until the person closes it.
+    const onCard = failed.length > 0 && unreadable.length === 0
+    const toast = bulkToast<string>(
       {
         done: arrived.map((ff) => ff.relativePath),
         failed: [
-          ...failed.map((f) => ({ ...f, item: f.item.relativePath })),
+          ...failed,
           ...unreadable.map((path) => ({ item: path, reason: UNREADABLE_FILE })),
         ],
       },
       {
         icon: 'check',
-        all: { title: 'Folder uploaded', description: `${rootName}/ -- ${count} file${count !== 1 ? 's' : ''}` },
+        all: {
+          title: 'Folder uploaded',
+          description: count > 0 ? `${rootName}/ -- ${count} file${count !== 1 ? 's' : ''}` : `${rootName}/`,
+        },
         none: 'Folder upload failed',
         did: 'uploaded',
         nameOf: (path) => path.split('/').pop(),
       },
-    ))
+    )
+    showToast(onCard ? { ...toast, key: UPLOAD_FAILED_KEY, fades: onScreenRef.current > 0 } : toast)
   }
 
   /**
-   * Sends a folder's files one by one. A file that fails does not stop the
+   * Sends a folder's files, a few at once. A file that fails does not stop the
    * others; what failed stays on the card, and Retry sends only that, into the
-   * folders that were already made.
+   * folders that were already made. Folders with nothing in them come after the files.
    */
   async function runFolderUpload(uploadId: string, upload: FolderUpload) {
     const { rootName, files: batch, folders, arrived, unreadable } = upload
@@ -1029,7 +1102,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
     const card: UploadItem = {
       id: uploadId,
-      name: `${rootName}/ (${total} file${total !== 1 ? 's' : ''})`,
+      name: total > 0 ? `${rootName}/ (${total} file${total !== 1 ? 's' : ''})` : `${rootName}/`,
       size: batch.reduce((sum, ff) => sum + ff.file.size, 0),
       progress: 0,
       stage: 'Encrypting',
@@ -1038,42 +1111,73 @@ export function useDriveUploads(params: DriveUploadsParams) {
       ? prev.map((u) => (u.id === uploadId ? card : u))
       : [...prev, card]))
 
-    let settled = 0
+    // How far the files are that are being sent now, and what all of them add up to.
+    const sending = new Map<FolderFile, { percent: number; sent: number; of: number }>()
+    const sum = { percent: 0, sent: 0, of: 0 }
+    // What the card says of the whole folder; it never goes back to the step of a next file.
+    const shown: Partial<UploadItem> = {}
+    const showProgress = (ff: FolderFile, p: UploadProgress) => {
+      const was = sending.get(ff) ?? { percent: 0, sent: 0, of: 0 }
+      const now = { percent: p.progress, sent: p.uploadedChunks ?? was.sent, of: p.totalChunks ?? was.of }
+      sending.set(ff, now)
+      sum.percent += now.percent - was.percent
+      sum.sent += now.sent - was.sent
+      sum.of += now.of - was.of
+      if (shown.stage !== 'Uploading') shown.stage = p.stage === 'Done' ? 'Uploading' : p.stage
+      shown.chunkSizeBytes = p.chunkSizeBytes ?? shown.chunkSizeBytes
+      shown.storageRegion = p.region ?? shown.storageRegion
+      shown.storageCountry = p.country ?? shown.storageCountry
+      progress.push(uploadId, {
+        ...shown,
+        progress: Math.round(sum.percent / total),
+        uploadedChunks: sum.sent,
+        totalChunks: sum.of || undefined,
+      })
+    }
     // The account cannot upload at all: the rest is not tried, and the notice was shown.
     let refusal: unknown = null
+    // The account changed meanwhile: its cards are gone, so nothing more is sent, listed or said.
+    const accountChanged = () => !abortController.signal.aborted && uploadFilesRef.current.get(uploadId) !== upload
+    // Not cancelled, and still the same account: only then another file or folder is tried.
+    const goesOn = () => !abortController.signal.aborted && !accountChanged()
 
     const { done, failed } = await runEach(batch, async (ff) => {
       abortController.signal.throwIfAborted()
       if (refusal) throw refusal
+      if (accountChanged()) throw new Error('This upload belongs to another account.')
       try {
-        await uploadFolderFile(upload, ff, abortController.signal, (p) => {
-          const progress = Math.round(((settled + p.progress / 100) / total) * 100)
-          setUploads((prev) =>
-            prev.map((u) =>
-              u.id === uploadId
-                ? {
-                    ...u,
-                    stage: p.stage === 'Done' ? 'Uploading' as const : p.stage,
-                    progress,
-                    uploadedChunks: p.uploadedChunks,
-                    totalChunks: p.totalChunks,
-                    chunkSizeBytes: p.chunkSizeBytes,
-                    storageRegion: p.region,
-                    storageCountry: p.country ?? undefined,
-                  }
-                : u,
-            ),
-          )
-        })
+        await uploadFolderFile(upload, ff, abortController.signal, accountChanged, (p) => showProgress(ff, p))
       } catch (err) {
-        if (!abortController.signal.aborted && handlePlanError(err)) refusal = err
+        // Said once, also when several files are refused at the same moment.
+        if (!refusal && goesOn() && handlePlanError(err)) refusal = err
         throw err
       } finally {
-        settled++
+        // One that failed counts as done too.
+        sum.percent += 100 - (sending.get(ff)?.percent ?? 0)
+        sending.delete(ff)
       }
-    }, 1)
+    }, UPLOADS_AT_ONCE)
+    progress.drop(uploadId)
+
+    // What is made leaves the list; what fails, or was not reached, stays for a Retry.
+    const failedFolders: BulkFailure[] = []
+    for (const folderPath of [...upload.emptyFolders]) {
+      if (!goesOn()) break
+      if (refusal) {
+        failedFolders.push({ item: folderPath, error: refusal })
+        continue
+      }
+      try {
+        await folders.ensure(folderPath)
+        upload.emptyFolders = upload.emptyFolders.filter((path) => path !== folderPath)
+      } catch (err) {
+        if (goesOn() && handlePlanError(err)) refusal = err
+        failedFolders.push({ item: folderPath, error: err })
+      }
+    }
 
     uploadAbortRef.current.delete(uploadId)
+    if (accountChanged()) return
     arrived.push(...done)
     if (done.length > 0) {
       // Notify sidebar badge that files were uploaded
@@ -1083,12 +1187,17 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // Also when no file arrived: folders may have been made.
     fetchFiles()
 
-    if (failed.length === 0 || abortController.signal.aborted) {
+    const complete = failed.length === 0 && upload.emptyFolders.length === 0
+    if (complete || abortController.signal.aborted) {
       setUploads((prev) => prev.filter((u) => u.id !== uploadId))
       uploadFilesRef.current.delete(uploadId)
     } else {
       upload.files = failed.map((f) => f.item)
-      const errorMessage = `Not uploaded: ${listNames(failed.map((f) => f.item.file.name))}`
+      holdFailed(uploadId, attemptsOf(upload).map((s) => s.fileId))
+      const errorMessage = `Not uploaded: ${listNames([
+        ...failed.map((f) => f.item.file.name),
+        ...failedFolders.map((f) => f.item.split('/').pop()),
+      ])}`
       setUploads((prev) =>
         prev.map((u) => (u.id === uploadId ? { ...u, stage: 'Error' as const, progress: 0, errorMessage } : u)),
       )
@@ -1099,8 +1208,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
       await Promise.all(attemptsOf(upload).map(forgetSentUpload))
       fetchFiles()
     }
+    if (complete || abortController.signal.aborted) releaseFailed(uploadId)
 
-    if (failed.length > 0 && abortController.signal.aborted) {
+    if (!complete && abortController.signal.aborted) {
       if (arrived.length > 0) {
         const all = arrived.length + failed.length + unreadable.length
         const unread = unreadable.length > 0
@@ -1111,13 +1221,19 @@ export function useDriveUploads(params: DriveUploadsParams) {
       return
     }
     if (refusal && done.length === 0) return
-    showFolderToast(rootName, arrived, failed, unreadable)
+    showFolderToast(
+      rootName,
+      arrived,
+      [...failed.map((f) => ({ ...f, item: f.item.relativePath })), ...failedFolders],
+      unreadable,
+    )
   }
 
   async function uploadFolderFile(
     upload: FolderUpload,
     ff: FolderFile,
     signal: AbortSignal,
+    accountChanged: () => boolean,
     onProgress: NonNullable<Parameters<typeof encryptedUpload>[5]>,
   ): Promise<void> {
     const folderPath = ff.relativePath.split('/').slice(0, -1).join('/')
@@ -1126,6 +1242,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // A retry: the file may have arrived after all, with only the answer lost.
     const before = upload.sent.get(ff)
     let fileId = before ? (await newFileThatLanded(before))?.id : undefined
+    if (accountChanged()) return
     if (fileId) {
       await uploadThumbnails(fileId, ff.file, await getFileKey(fileId))
     } else {
@@ -1135,10 +1252,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
       upload.sent.set(ff, sent)
       await encryptedUpload(
         ff.file, fileId, await getFileKey(fileId), getMasterKey(), parentId, onProgress, undefined, undefined, signal,
-        { newItemId, onSession: (session) => { Object.assign(sent, session); void dropEndedPaused() } },
+        { newItemId, patient: true, onSession: (session) => { Object.assign(sent, { versionId: undefined }, session); void dropEndedPaused() } },
       )
     }
     upload.sent.delete(ff)
+    if (accountChanged()) return
     if (parentId) {
       // The file is in; what goes wrong here must not send it again.
       const id = fileId
@@ -1149,6 +1267,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         anchor: upload.anchor,
         say: showToast,
       })
+      if (accountChanged()) return
     }
     indexFile(fileId, {
       name: ff.file.name,
@@ -1182,7 +1301,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       showToast({
         icon: 'download',
         title: 'Download failed',
-        description: err instanceof Error ? err.message : 'Could not decrypt the file.',
+        description: userFriendlyError(err),
         danger: true,
       })
     }

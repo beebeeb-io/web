@@ -41,7 +41,10 @@ test.describe('Thumbnail-first preview fetch (0628)', () => {
 
     await openImagePreview(page, base)
 
-    expect(large.length, 'image open should request /thumbnail/large').toBeGreaterThan(0)
+    // The small picture stands in, so an image can be on screen before the large one has answered.
+    await expect
+      .poll(() => large.length, { message: 'image open should request /thumbnail/large', timeout: 15_000 })
+      .toBeGreaterThan(0)
     expect(large.every((s) => s !== 404), `/thumbnail/large should not 404, saw ${large}`).toBe(true)
     expect(downloads.length, 'image preview must NOT download the full original to render').toBe(0)
   })
@@ -50,21 +53,21 @@ test.describe('Thumbnail-first preview fetch (0628)', () => {
     await page.goto('/')
     const base = await uploadAndWait(page, pdf)
 
-    let large = false
-    let medium = false
-    let downloaded = false
+    // By file: the pictures of the files next to the PDF are fetched ahead.
+    const fileOf = (url: string) => /\/files\/([^/]+)\//.exec(url)?.[1]
+    const thumbnailsOf = new Set<string | undefined>()
+    let downloaded: string | undefined
     page.on('request', (req) => {
-      if (LARGE_RE.test(req.url())) large = true
-      if (MEDIUM_RE.test(req.url())) medium = true
-      if (DOWNLOAD_RE.test(req.url())) downloaded = true
+      if (LARGE_RE.test(req.url()) || MEDIUM_RE.test(req.url())) thumbnailsOf.add(fileOf(req.url()))
+      if (DOWNLOAD_RE.test(req.url())) downloaded ??= fileOf(req.url())
     })
 
     await openPreview(page, base)
-    await expect.poll(() => downloaded, { timeout: 15_000 }).toBe(true)
+    await expect
+      .poll(() => downloaded, { message: 'PDF preview must download the full original', timeout: 15_000 })
+      .toBeDefined()
 
-    expect(large, 'PDF must not request a thumbnail').toBe(false)
-    expect(medium, 'PDF must not request a thumbnail').toBe(false)
-    expect(downloaded, 'PDF preview must download the full original').toBe(true)
+    expect(thumbnailsOf.has(downloaded), 'PDF must not request a thumbnail').toBe(false)
   })
 
   // QUARANTINED (test.fixme) — the toolbar Download button interaction is flaky
