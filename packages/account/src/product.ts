@@ -36,6 +36,11 @@ export interface Product {
   /** Runs before signing out here, also from the pages of the package. May ask the person something. `false` stops the sign-out. */
   readonly beforeSignOut?: () => Promise<boolean>
   /**
+   * One sentence on the sign-in screen about what still stands in this browser of who was signed in before, such as text that was not sent
+   * yet. Asked each time that screen is drawn; null when there is nothing to say.
+   */
+  readonly signedOutNote?: () => string | null
+  /**
    * What the app keeps of this account in the browser has to go: after signing out, after this browser was signed out from another device,
    * and when another account signs in (not with `keepsEarlier`). It gets 15 seconds, three times; `state` is `loading` meanwhile. When it
    * still fails, it is called again at the next start, before anything else. Runs in one tab; `userId` is the account it was.

@@ -45,8 +45,8 @@ createRoot(root).render(
 - The children of `AccountGate` exist only while the state is `signedIn`. They never have to ask whether somebody is signed in.
 - One client per app. A second `createAccount` with the same product throws.
 - The app loads core itself, with its own check of the file, and hands it over. `AccountCore` in `src/core.ts` is what must be in it.
-- Styles: Tailwind 4 with the tokens of `@beebeeb/shared`. In the app's CSS, with the path to the package:
-  `@source "../packages/account/src";`
+- Styles: Tailwind 4 with the tokens of `@beebeeb/shared`. In the app's CSS, with the path to the packages:
+  `@source "../packages/account/src";` and `@source "../packages/shared/src";`
 - Content policy: `connect-src` needs the API's origin with `https:` and `wss:`; `img-src` needs `data:` for the QR code. No inline script, no `eval`
   besides core's `'wasm-unsafe-eval'`, no form that is sent, no other host.
 - No router, no state library and no text of the app is needed. Texts are English, as in our other apps.

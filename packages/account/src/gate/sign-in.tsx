@@ -171,6 +171,7 @@ export function SignInScreen({
   const host = hostOf(account)
   const { product } = account
   const sentence = notice && notice !== 'other-account' ? noticeText(notice, product.name) : null
+  const kept = product.signedOutNote?.() ?? null
   const reason = failed ?? ended
   const reasonSentence = reason ? endedText(reason, product.name) : null
 
@@ -181,6 +182,11 @@ export function SignInScreen({
       {sentence && (
         <div className="mb-4">
           <Note>{sentence}</Note>
+        </div>
+      )}
+      {kept && (
+        <div className="mb-4">
+          <Note>{kept}</Note>
         </div>
       )}
       {reasonSentence && (
