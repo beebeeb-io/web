@@ -14,6 +14,27 @@ export interface ProductFact {
   text?: string
 }
 
+/**
+ * Why what the app keeps of an account has to go.
+ * - `signed-out-here`: somebody signed out in this app.
+ * - `signed-out-in-another-app`: another Beebeeb web app in this browser signed out, or it can't be told who did. This app could not ask.
+ * - `another-account`: another account signs in, and the earlier one never signed out.
+ * - `signed-out-elsewhere`: every other ending: this browser was signed out from another device, or the account was deleted.
+ */
+export type ForgetReason = 'signed-out-here' | 'signed-out-in-another-app' | 'another-account' | 'signed-out-elsewhere'
+
+/** What an app says on the sign-in screen about data it kept in this browser, and the way to remove it without signing in. */
+export interface KeptHere {
+  /** One or two sentences, without a name or an address of whose it is. */
+  readonly text: string
+  /** The words on the text button. */
+  readonly button: string
+  /** What is asked before anything goes. `button` is the red one. */
+  readonly question: { readonly title: string; readonly text: string; readonly button: string }
+  /** Runs after that question. When it rejects, the question stays with a sentence that it did not work. */
+  remove(): Promise<void>
+}
+
 /** The app that uses the package. Made once, at the start. */
 export interface Product {
   /** The name the server knows the app by, in lower case: `drive`, `pass`. Its keys are made from it, so it never changes. */
@@ -41,11 +62,17 @@ export interface Product {
    */
   readonly signedOutNote?: () => string | null
   /**
+   * What the app kept in this browser when it was signed out from outside, under `signedOutNote`. Asked each time that screen is drawn, and
+   * again when another tab changes `localStorage`; null when nothing is kept.
+   */
+  readonly keptHere?: () => KeptHere | null
+  /**
    * What the app keeps of this account in the browser has to go: after signing out, after this browser was signed out from another device,
    * and when another account signs in (not with `keepsEarlier`). It gets 15 seconds, three times; `state` is `loading` meanwhile. When it
-   * still fails, it is called again at the next start, before anything else. Runs in one tab; `userId` is the account it was.
+   * still fails, it is called again at the next start with the same `why`, before anything else. Runs in one tab; `userId` is the account it was.
+   * It may run again for an account whose data is gone already. An app may also keep the data, locked, when nobody here was asked: see `why`.
    */
-  readonly onForget?: (userId: string) => Promise<void>
+  readonly onForget?: (userId: string, why: ForgetReason) => Promise<void>
   /**
    * `true`: when another account signs in and the earlier one never signed out, what the earlier one had stays and `onForget` does not run
    * for it. Its session may have ended by itself, with text that was not sent yet. Only for an app that keeps each account apart, sealed

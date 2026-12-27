@@ -1,7 +1,7 @@
 // The client of one app in one tab: the state, the trip back from the account page, the keys in this browser, the tabs and what an
 // answer of the server does. Never log a code, an address of a trip, a token or a key.
 import { createSheets } from '../gate/sheets'
-import type { Product } from '../product'
+import type { ForgetReason, Product } from '../product'
 import {
   AccountLockedError, type AccountClient, type AccountOptions, type AccountProfile,
   type AccountStanding, type AccountState, type ConfirmQuestion, type OldMasterKeyQuestion, type SignInEnd,
@@ -20,8 +20,8 @@ import { createTabs, type TabMessage } from './tabs'
 import { finishTrip, peekNext } from './trip'
 import { createWake } from './wake'
 import {
-  applyLoss, buildProfile, dropPending, hasSignedOutCookie, makeRefusalHandler, pendingForget, readMe, readName, readRaw, readStanding,
-  removeRaw, runOnForget, startWhoTimers, upgradeSession, writeRaw, type LossRow, type Me,
+  applyLoss, buildProfile, dropPending, hasSignedOutCookie, makeRefusalHandler, pendingForget, pendingReason, readMe, readName, readRaw,
+  readStanding, removeRaw, runOnForget, startWhoTimers, upgradeSession, writeRaw, type LossRow, type Me,
 } from './who'
 const created = new Set<string>()
 /** A refusal that ends the session, and its row. */
@@ -40,9 +40,9 @@ export function createAccount(options: AccountOptions): AccountClient {
   const withDrive = product.keys === 'own-and-drive'
   const forgetPlace = {
     forgetKey: `${prefix}forget`, userKey: USER, lockName: `${prefix}forget`, run: product.onForget,
-    read: readRaw, write: writeRaw, remove: removeRaw,
+    ran: new Map<string, ForgetReason>(), read: readRaw, write: writeRaw, remove: removeRaw,
   }
-  const forget = (id: string) => runOnForget(forgetPlace, id)
+  const forget = (id: string, why: ForgetReason) => runOnForget(forgetPlace, id, why)
   // `/signin?…`: clean the address before the first await and put the page where the person was.
   let returningUrl: string | null = null
   if (typeof location !== 'undefined' && location.pathname === '/signin') {
@@ -93,7 +93,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     const ids = startPending; startPending = []
     for (const id of ids) {
       if (id === signedInId || !pendingForget(forgetPlace).includes(id)) continue
-      setState({ kind: 'loading' }); await forget(id)
+      setState({ kind: 'loading' }); await forget(id, pendingReason(forgetPlace, id) ?? 'signed-out-here')
     }
   }
   let http: Http
@@ -123,7 +123,7 @@ export function createAccount(options: AccountOptions): AccountClient {
     const prior = readRaw(USER)
     if (prior && prior !== userId) {
       tabs.post('signed-in') // the other tabs look who is signed in, and let go of the earlier account
-      if (!product.keepsEarlier) await forget(prior)
+      if (!product.keepsEarlier) await forget(prior, 'another-account')
       await keyStore.clear()
     }
     writeRaw(USER, userId)
@@ -143,7 +143,7 @@ export function createAccount(options: AccountOptions): AccountClient {
       if (pendingProfile !== profile) {
         // It may have written after `onForget` had run: `user` is gone then, or it is another account.
         const back = idOf(state) === userId || pendingProfile?.userId === userId
-        if (!back && (readRaw(USER) !== userId || hasSignedOutCookie())) await forget(userId)
+        if (!back && (readRaw(USER) !== userId || hasSignedOutCookie())) await forget(userId, forgetPlace.ran.get(userId) ?? 'signed-out-in-another-app')
         return false
       }
       afterSignInPending = !ok; setAfterSignInFailed(!ok)
@@ -351,7 +351,7 @@ export function createAccount(options: AccountOptions): AccountClient {
       await keyStore.clear()
       tabs.post('signed-out')
       if (last === null || last === uid) installs.forget()
-      if (uid) await forget(uid)
+      if (uid) await forget(uid, 'signed-out-here')
       setLast(null); if (currentUserId === null) setState({ kind: 'signedOut' })
     },
   })

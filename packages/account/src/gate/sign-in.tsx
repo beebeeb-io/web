@@ -4,8 +4,9 @@ import type { ReactNode } from 'react'
 import { ApiError, BBButton, BBProductLockup, Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { BBAuthFrame } from '@beebeeb/shared/design'
-import { Note } from '../pages/parts'
-import type { ProductFact } from '../product'
+import { Note, WorkButton } from '../pages/parts'
+import { SheetFrame } from './confirm'
+import type { KeptHere, ProductFact } from '../product'
 import type { AccountClient, AccountProfile, SignedOutNotice, SignInEnd } from '../types'
 
 /** The words on the right of the sign-in screen, in the order of the cards of Drive. */
@@ -156,6 +157,75 @@ function ScanButton({ onClick }: { onClick: () => void }) {
   )
 }
 
+/** What the app kept in this browser, and its text button. The question stands in the sheet of the other questions. */
+function KeptHereNote({ kept, onRemoved }: { kept: KeptHere; onRemoved: () => void }) {
+  const [asking, setAsking] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [failed, setFailed] = useState(false)
+
+  const close = () => {
+    if (busy) return
+    setAsking(false)
+    setFailed(false)
+  }
+  const remove = async () => {
+    if (busy) return
+    setBusy(true)
+    setFailed(false)
+    try {
+      await kept.remove()
+      setAsking(false)
+      onRemoved()
+    } catch {
+      setFailed(true)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mb-4">
+      <Note>{kept.text}</Note>
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        className="mt-2 text-[13px] text-ink underline underline-offset-2 cursor-pointer rounded-sm focus-visible:ring-2 focus-visible:ring-amber-deep"
+      >
+        {kept.button}
+      </button>
+      {asking && (
+        <SheetFrame title={kept.question.title} icon="lock" onClose={close}>
+          <p className="text-[12.5px] text-ink-2 leading-relaxed">{kept.question.text}</p>
+          {failed && (
+            <div className="mt-3">
+              <Note kind="error">That did not work. Close the other tabs of this app and try again.</Note>
+            </div>
+          )}
+          <div className="flex justify-end gap-2 mt-4">
+            <BBButton type="button" disabled={busy} onClick={close}>
+              Cancel
+            </BBButton>
+            <WorkButton variant="danger" busy={busy} busyText="Removing…" onClick={() => void remove()}>
+              {kept.question.button}
+            </WorkButton>
+          </div>
+        </SheetFrame>
+      )}
+    </div>
+  )
+}
+
+/** Draws again when another tab changed `localStorage`: it may have kept or removed something meanwhile. */
+function useDrawAgain(): () => void {
+  const [, setTimes] = useState(0)
+  const again = useCallback(() => setTimes((n) => n + 1), [])
+  useEffect(() => {
+    window.addEventListener('storage', again)
+    return () => window.removeEventListener('storage', again)
+  }, [again])
+  return again
+}
+
 export function SignInScreen({
   account,
   notice,
@@ -171,7 +241,9 @@ export function SignInScreen({
   const host = hostOf(account)
   const { product } = account
   const sentence = notice && notice !== 'other-account' ? noticeText(notice, product.name) : null
-  const kept = product.signedOutNote?.() ?? null
+  const drawAgain = useDrawAgain()
+  const waiting = product.signedOutNote?.() ?? null
+  const keptHere = product.keptHere?.() ?? null
   const reason = failed ?? ended
   const reasonSentence = reason ? endedText(reason, product.name) : null
 
@@ -184,11 +256,12 @@ export function SignInScreen({
           <Note>{sentence}</Note>
         </div>
       )}
-      {kept && (
+      {waiting && (
         <div className="mb-4">
-          <Note>{kept}</Note>
+          <Note>{waiting}</Note>
         </div>
       )}
+      {keptHere && <KeptHereNote kept={keptHere} onRemoved={drawAgain} />}
       {reasonSentence && (
         <div className="mb-4">
           <Note kind="error">{reasonSentence}</Note>

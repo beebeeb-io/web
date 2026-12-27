@@ -1,5 +1,6 @@
 // Who is signed in, the name, the standing of the account, the session's 30 new days, and the rows of what an answer of the
 // server does to the state. Never log a code, a token or a key.
+import type { ForgetReason } from '../product'
 import type { AccountProfile, AccountStanding, SignedOutNotice } from '../types'
 import type { Http, Refusal } from './inner'
 
@@ -192,20 +193,40 @@ export interface ForgetPlace {
   userKey: string
   /** The Web Lock name, so that one tab runs it. */
   lockName: string
-  run?: (userId: string) => Promise<void> | undefined
+  /** Why it last ran in this tab, for each account. Not there: another tab did it, and this one can't tell why. */
+  ran: Map<string, ForgetReason>
+  run?: (userId: string, why: ForgetReason) => Promise<void> | undefined
   read(key: string): string | null
   write(key: string, value: string): void
   remove(key: string): void
 }
 
-/** The accounts `onForget` still has to clear, with a space between them. */
-export const pendingForget = (place: ForgetPlace): string[] => (place.read(place.forgetKey) ?? '').split(' ').filter(Boolean)
-const writePending = (place: ForgetPlace, ids: string[]): void =>
-  ids.length ? place.write(place.forgetKey, ids.join(' ')) : place.remove(place.forgetKey)
-const addPending = (place: ForgetPlace, id: string): void => writePending(place, [...pendingForget(place).filter((x) => x !== id), id])
-export const dropPending = (place: ForgetPlace, id: string): void => writePending(place, pendingForget(place).filter((x) => x !== id))
+const REASONS: readonly ForgetReason[] = ['signed-out-here', 'signed-out-in-another-app', 'another-account', 'signed-out-elsewhere']
+interface Pending { id: string; why: ForgetReason }
 
-export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean> {
+/** `id:why` with a space between them. An id without a reason was stored before there were reasons: somebody signed out here. */
+const readPending = (place: ForgetPlace): Pending[] => (place.read(place.forgetKey) ?? '').split(' ').filter(Boolean).map((entry) => {
+  const at = entry.lastIndexOf(':')
+  const why = REASONS.find((reason) => reason === entry.slice(at + 1))
+  return at > 0 && why ? { id: entry.slice(0, at), why } : { id: entry, why: 'signed-out-here' }
+})
+const writePending = (place: ForgetPlace, all: Pending[]): void =>
+  all.length ? place.write(place.forgetKey, all.map((p) => `${p.id}:${p.why}`).join(' ')) : place.remove(place.forgetKey)
+const addPending = (place: ForgetPlace, id: string, why: ForgetReason): void =>
+  writePending(place, [...readPending(place).filter((p) => p.id !== id), { id, why }])
+
+/** The accounts `onForget` still has to clear. */
+export const pendingForget = (place: ForgetPlace): string[] => readPending(place).map((p) => p.id)
+/** Why it has to, for one of them. */
+export const pendingReason = (place: ForgetPlace, id: string): ForgetReason | null => readPending(place).find((p) => p.id === id)?.why ?? null
+export const dropPending = (place: ForgetPlace, id: string): void => writePending(place, readPending(place).filter((p) => p.id !== id))
+
+export function runOnForget(place: ForgetPlace, userId: string, reason: ForgetReason): Promise<boolean> {
+  // What was still to be done for this account keeps its reason. Only signing out here or on another device goes over it: the other two
+  // say no more than that this app could not ask, and somebody may have answered before.
+  const asked = reason === 'signed-out-here' || reason === 'signed-out-elsewhere'
+  const why = asked ? reason : pendingReason(place, userId) ?? reason
+  place.ran.set(userId, why)
   const body = async (): Promise<boolean> => {
     const run = place.run
     if (!run) {
@@ -213,10 +234,12 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
       if (place.read(place.userKey) === userId) place.remove(place.userKey)
       return true
     }
+    // Before it runs: a tab that is closed meanwhile leaves the reason behind.
+    addPending(place, userId, why)
     for (let i = 0; i < FORGET_TRIES; i++) {
       let ok = false
       try {
-        const p = Promise.resolve().then(() => run(userId) ?? Promise.resolve())
+        const p = Promise.resolve().then(() => run(userId, why) ?? Promise.resolve())
         ok = await timeoutOk(p, FORGET_EACH_MS)
       } catch {
         ok = false
@@ -227,7 +250,6 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
         return true
       }
     }
-    addPending(place, userId)
     return false
   }
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined
@@ -241,7 +263,7 @@ export function runOnForget(place: ForgetPlace, userId: string): Promise<boolean
     } catch {
       return body()
     }
-    if (result === null) addPending(place, userId)
+    if (result === null) addPending(place, userId, why)
     return result ?? false
   })()
 }
@@ -253,6 +275,10 @@ export const hasSignedOutCookie = (): boolean => {
   try { return typeof document !== 'undefined' && document.cookie.split(/;\s*/).includes('bb_signed_out=1') } catch { return false }
 }
 
+/** Why `onForget` runs for a row. With the cookie there it can't be told whether another app or another device did it: then nobody was asked. */
+const reasonOf = (row: 'device_revoked' | 'signed_out_cookie' | 'deleted'): ForgetReason =>
+  row === 'signed_out_cookie' || (row === 'device_revoked' && hasSignedOutCookie()) ? 'signed-out-in-another-app' : 'signed-out-elsewhere'
+
 export type LossRow = 'device_revoked' | 'signed_out_cookie' | 'unauthorized' | 'suspended' | 'deleted'
 
 export interface LossDeps {
@@ -260,7 +286,7 @@ export interface LossDeps {
   userId: string | null
   closeKeys(): void
   clearStored(): Promise<void>
-  forget(userId: string): Promise<boolean>
+  forget(userId: string, why: ForgetReason): Promise<boolean>
   dropUser(): void
   loading(): void
   signedOut(notice?: SignedOutNotice): void
@@ -283,7 +309,7 @@ export async function applyLoss(row: LossRow, deps: LossDeps): Promise<void> {
   const id = deps.userId
   if (id !== null) {
     deps.loading()
-    await deps.forget(id)
+    await deps.forget(id, reasonOf(row))
   }
   await cleared
   deps.dropUser()
