@@ -20,7 +20,7 @@ export const account = createAccount({
     version: __APP_VERSION__,
     welcomeText: 'Your passwords, on every device.',
     keys: 'own',
-    onForget: async (userId) => removeStore(userId),
+    onForget: async (userId, why) => removeStore(userId, why),
   },
   server: { apiOrigin: import.meta.env.VITE_API_URL },
   core: async () => {
@@ -81,7 +81,7 @@ What happens with the result:
 | another account was signed in | nothing changes: `other-account`. The gate says who is signed in and offers "Sign out first" |
 
 Then the keys are taken, `afterSignIn` runs, and the state becomes `signedIn`. When the account is another one than last time in this app, `onForget`
-runs before that with the earlier account. An app that keeps each account apart, sealed under a key of its own, sets `keepsEarlier: true`: then what the
+runs before that with the earlier account and `another-account`. An app that keeps each account apart, sealed under a key of its own, sets `keepsEarlier: true`: then what the
 earlier account had stays, because it never signed out, and `onForget` runs only after signing out.
 
 A sign-in can be used once. Two tabs that sign in at the same time don't disturb each other. An address of `/signin` that this tab knows nothing of ends
@@ -104,15 +104,34 @@ What an answer of the server does, for every request of this client:
 
 | Answer | State | What the app kept |
 |---|---|---|
-| 401 `device_revoked`: this browser was signed out from another device | `onForget`, then `signedOut`, `signed-out-elsewhere` | gone |
-| 401 `unauthorized`, after signing out in another Beebeeb web app here (the server left the cookie `bb_signed_out=1`) | `onForget`, then `signedOut` | gone |
+| 401 `device_revoked`: this browser was signed out from another device | `onForget` with `signed-out-elsewhere`, or with `signed-out-in-another-app` when the cookie of the next row is there too; then `signedOut`, `signed-out-elsewhere` | gone, or kept as below |
+| 401 `unauthorized`, after signing out in another Beebeeb web app here (the server left the cookie `bb_signed_out=1`) | `onForget` with `signed-out-in-another-app`, then `signedOut` | gone, or kept as below |
 | 401 `unauthorized`, any other time | `signedOut`, `session-ended` | stays; opens again for the same account |
 | 403 `account_suspended` | `signedOut`, `account-suspended` | stays |
-| 403 `account_deleted` | `onForget`, then `signedOut`, `account-deleted` | gone |
+| 403 `account_deleted` | `onForget` with `signed-out-elsewhere`, then `signedOut`, `account-deleted` | gone |
 | 409 `account_mismatch`: another account signed in here, in another app | as at a start: `locked` with that account, or `signedIn` with `keys: 'none'` | stays until that account signs in to this app |
 | no answer | no change | stays |
 
 A 401 is checked once with a call of its own before anything is cleared. In all these cases the keys leave the browser at once.
+
+## When what the app kept has to go
+
+`onForget(userId, why)` gets the account it was and one of these (`ForgetReason`):
+
+| `why` | When |
+|---|---|
+| `signed-out-here` | somebody signed out in this app; `beforeSignOut` ran before |
+| `signed-out-in-another-app` | another Beebeeb web app in this browser signed out, or it can't be told who did |
+| `another-account` | another account signs in, and the earlier one never signed out |
+| `signed-out-elsewhere` | this browser was signed out from another device, or the account was deleted |
+
+With the two in the middle this app could not ask the person first. An app that does not want to lose data without a question may keep it then,
+as long as only that account can open it again. It says so on the sign-in screen with `keptHere`: one or two sentences (`text`), a text button
+(`button`), the question before anything goes (`question`), and `remove()`, which runs after that question. When `remove()` rejects, the
+question stays and says that it did not work. The words never say whose data it is.
+
+An `onForget` that failed three times, or was broken off, runs again at the next start with the same `why`, unless that account opens the app
+first. A reason that still waits goes before `signed-out-in-another-app` and `another-account`; the other two go before a reason that waits.
 
 ## The keys
 
@@ -153,7 +172,7 @@ the table above. `json` and `fetch` try once more after a lost connection when t
 - At each start, and once a day while a tab is open, the session gets its next 30 days.
 - Without `BroadcastChannel` or Web Locks every tab does it for itself.
 
-Another web app of ours in the same browser has its own keys and its own store. It notices a sign-out when it is looked at again, and clears then: the
+Another web app of ours in the same browser has its own keys and its own store. It notices a sign-out when it is looked at again, and runs `onForget` then: the
 server leaves a cookie `bb_signed_out=1` that every page of ours can read, and takes it away at the next sign-in. There is nothing else in it.
 
 ## This browser as a device, and signals
@@ -230,7 +249,7 @@ All names begin with `bb-account-<id>-`, or stand in the IndexedDB database `bb-
 | `keys`: the sealed keys of the app, with the account and the time of last use | IndexedDB | see "The keys" |
 | `keys-seal`: opens them | `localStorage` | the same |
 | `user`: the id of the account last signed in here | `localStorage` | `onForget` has run |
-| `forget`: the ids of the accounts that `onForget` still has to clear | `localStorage` | it has run for that account |
+| `forget`: the ids of the accounts that `onForget` still has to clear, each with its `why` | `localStorage` | it has run for that account |
 | `install`: the id of this browser for the app | `localStorage` | signing out |
 | `stay`: the choice of `stayUnlocked` | `localStorage` | |
 | `straight`: `1` once `straightToSignIn` went to the account page in this tab | `sessionStorage` | the tab is closed |

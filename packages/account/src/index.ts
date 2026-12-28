@@ -6,7 +6,7 @@ export { AccountPage } from './pages/account-page'
 export { AccountRow } from './pages/row'
 export { AccountBanner } from './pages/banner'
 export { ANNOUNCED_APPS, appNames } from './product'
-export type { AccountServer, Product, ProductFact, ProductKeyNeed } from './product'
+export type { AccountServer, ForgetReason, KeptHere, Product, ProductFact, ProductKeyNeed } from './product'
 export type { AccountCore, CoreAccountKey, CoreProductKeys, CoreRequest, CoreShown, CoreSignIn, CoreSignInStep } from './core'
 export { AccountLockedError, PAGES_AT_THE_ACCOUNT_PAGE } from './types'
 export type {
