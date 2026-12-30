@@ -38,6 +38,7 @@ export interface DriveFileListProps {
   onBulkMove: FileListOwn['onBulkMove']
   onBulkShare: FileListOwn['onBulkShare']
   onBulkDownload: FileListOwn['onBulkDownload']
+  onCancelBulkDownload: FileListOwn['onCancelBulkDownload']
   bulkZipProgress: FileListOwn['bulkZipProgress']
   trashingIds: FileListOwn['trashingIds']
   starPulseId: FileListOwn['starPulseId']
@@ -52,6 +53,10 @@ export interface DriveFileListProps {
   hasCryptoError: boolean
   /** When the open folder was last listed (epoch milliseconds). */
   syncedAt: number
+  onOrderChange?: FileListOwn['onOrderChange']
+  revealFileId?: FileListOwn['revealFileId']
+  moreRowsComing?: FileListOwn['moreRowsComing']
+  onRevealed?: FileListOwn['onRevealed']
 }
 
 /** Counts by itself, so the page and its list are not drawn again every second. */
@@ -90,6 +95,7 @@ export function DriveFileList(props: DriveFileListProps) {
     onBulkMove,
     onBulkShare,
     onBulkDownload,
+    onCancelBulkDownload,
     bulkZipProgress,
     trashingIds,
     starPulseId,
@@ -103,6 +109,10 @@ export function DriveFileList(props: DriveFileListProps) {
     unlocked,
     hasCryptoError,
     syncedAt,
+    onOrderChange,
+    revealFileId,
+    moreRowsComing,
+    onRevealed,
   } = props
   return (
     <>
@@ -180,11 +190,16 @@ export function DriveFileList(props: DriveFileListProps) {
             onBulkMove={onBulkMove}
             onBulkShare={onBulkShare}
             onBulkDownload={onBulkDownload}
+            onCancelBulkDownload={onCancelBulkDownload}
             bulkZipProgress={bulkZipProgress}
             trashingIds={trashingIds}
             starPulseId={starPulseId}
             recentlyUploadedIds={recentlyUploaded}
             onShowTrustDetails={onShowTrustDetails}
+            onOrderChange={onOrderChange}
+            revealFileId={revealFileId}
+            moreRowsComing={moreRowsComing}
+            onRevealed={onRevealed}
             myShares={myShares}
             folderViewerCounts={folderViewerCounts}
             uploadCards={

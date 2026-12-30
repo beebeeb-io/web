@@ -20,7 +20,7 @@ export function startLeaveWarning(): () => void {
 
 /** Signing out stops what is still being sent, so the person is asked first. True when they may go on. */
 export function maySignOut(): boolean {
-  return unfinished === 0 || window.confirm('An upload is not finished yet. Signing out stops it. Sign out anyway?')
+  return unfinished === 0 || window.confirm('Something here is not saved or sent yet. Signing out loses it. Sign out anyway?')
 }
 
 export function useLeaveWarning(active: boolean): void {

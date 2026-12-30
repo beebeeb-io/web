@@ -1,6 +1,7 @@
 // The plain-text preview with size guarding.
 import { useEffect, useState, useRef, useCallback } from 'react'
 import { Icon } from '@beebeeb/shared'
+import { HEAD_BYTES, MAX_LINES, textHead, type TextHead } from '../../lib/text-head'
 import type {
   HighlighterCore,
   LanguageRegistration,
@@ -30,7 +31,6 @@ interface ShikiResult {
 }
 
 const SHIKI_THEME = 'github-dark'
-const MAX_LINES = 500
 
 // ─── Lazy grammar registry ────────────────────────────────────────────────────
 // Each entry is a function that returns a dynamic import for ONE TextMate
@@ -143,6 +143,9 @@ async function getHighlighter(): Promise<HighlighterCore> {
         engine: createOnigurumaEngine(wasm.default),
       })
     })()
+    highlighterPromise.catch(() => {
+      highlighterPromise = null
+    })
   }
   return highlighterPromise
 }
@@ -191,8 +194,7 @@ function langLabel(lang: string): string {
 // ─── Component ────────────────────────────────────────────────────────────────
 
 export function TextPreview({ blob, language, filename }: TextPreviewProps) {
-  const [text, setText] = useState<string | null>(null)
-  const [truncated, setTruncated] = useState(false)
+  const [head, setHead] = useState<TextHead | null>(null)
 
   // Shiki highlighted result
   const [shiki, setShiki] = useState<ShikiResult | null>(null)
@@ -209,20 +211,22 @@ export function TextPreview({ blob, language, filename }: TextPreviewProps) {
 
   // ── Load text ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    blob.text().then((raw) => {
-      const lines = raw.split('\n')
-      if (lines.length > MAX_LINES) {
-        setText(lines.slice(0, MAX_LINES).join('\n'))
-        setTruncated(true)
-      } else {
-        setText(raw)
-      }
+    let live = true
+    setHead(null)
+    setShiki(null)
+    blob.slice(0, HEAD_BYTES).text().then((raw) => {
+      if (!live) return
+      setHead(textHead(raw, blob.size > HEAD_BYTES))
     })
+    return () => {
+      live = false
+    }
   }, [blob])
 
   // ── Load Shiki when text is ready and we have a language ──────────────────
   useEffect(() => {
-    if (!language || !text) return
+    if (!language || !head || head.plain) return
+    const text = head.text
     const shikiLang = toShikiLang(language)
     let cancelled = false
     setShikiLoading(true)
@@ -255,23 +259,25 @@ export function TextPreview({ blob, language, filename }: TextPreviewProps) {
         if (!cancelled) setShikiLoading(false)
       })
     return () => { cancelled = true }
-  }, [language, text])
+  }, [language, head])
 
   // ── Copy handler ──────────────────────────────────────────────────────────
   const handleCopy = useCallback(async () => {
-    if (!text) return
+    const copy = head?.text
+    if (!copy) return
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(copy)
       setCopied(true)
       if (copyTimeout.current) clearTimeout(copyTimeout.current)
       copyTimeout.current = setTimeout(() => setCopied(false), 2000)
     } catch {
       // Clipboard unavailable
     }
-  }, [text])
+  }, [head])
 
-  if (text === null) return null
+  if (!head) return null
 
+  const text = head.text
   const lines = text.split('\n')
   const gutterWidth = String(lines.length).length
 
@@ -397,7 +403,7 @@ export function TextPreview({ blob, language, filename }: TextPreviewProps) {
       {isHtml && htmlMode === 'rendered' ? (
         <iframe
           title="HTML preview"
-          srcDoc={text}
+          srcDoc={head.read}
           sandbox=""
           className="w-full bg-paper"
           style={{ minHeight: 480, height: '70vh', border: 0 }}
@@ -457,7 +463,7 @@ export function TextPreview({ blob, language, filename }: TextPreviewProps) {
       )}
 
       {/* Truncation notice */}
-      {truncated && (
+      {head.cut && (
         <div
           className="shrink-0 px-4 py-2 text-center font-mono text-[11px]"
           style={isCode
@@ -465,7 +471,9 @@ export function TextPreview({ blob, language, filename }: TextPreviewProps) {
             : { borderTop: '1px solid var(--color-line)', backgroundColor: 'var(--color-paper-2)', color: 'var(--color-ink-3)' }
           }
         >
-          Showing first {MAX_LINES.toLocaleString()} lines — download the file for the full version.
+          {head.cut === 'lines'
+            ? `Showing the first ${MAX_LINES.toLocaleString()} lines. Download the file for the full version.`
+            : 'Showing the first part. Download the file for the full version.'}
         </div>
       )}
     </div>

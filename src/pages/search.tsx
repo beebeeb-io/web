@@ -16,6 +16,7 @@ import { useWsEvent } from '../lib/ws-context'
 import { useSearchIndex, type SearchIndexEntry } from '../hooks/use-search-index'
 import { formatBytes } from '../lib/format'
 import { clearRecent, loadRecent, saveRecent } from '../lib/recent-searches'
+import { WindowedRows } from '../components/windowed-rows'
 
 /** A scored search hit — `entry` is built from the live sync tree (B4). */
 interface SearchResult {
@@ -283,7 +284,7 @@ export function Search() {
       void runSearch(queryRef.current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [indexVersion, isUnlocked])
+  }, [indexVersion, isUnlocked, sync.treeComplete])
 
   // Focus input on mount
   useEffect(() => {
@@ -414,10 +415,10 @@ export function Search() {
       // Authoritative-tree guard for cross-client staleness: the encrypted
       // index is shared across the user's clients, so a file deleted on another
       // client can still have an index entry here (its WS-driven unindex only
-      // runs on the deleting client). When the sync engine is live, drop any
-      // hit whose id is absent from the authoritative tree. Guarded on
-      // sync.ready so a not-yet-loaded engine never hides legitimate results.
-      if (sync.ready && !sync.getNode(r.id)) return false
+      // runs on the deleting client). When the whole list is there, drop any
+      // hit whose id is absent from the tree; the first rows of a saved copy
+      // cannot say that a hit is gone.
+      if (sync.treeComplete && !sync.getNode(r.id)) return false
       if (kinds.size > 0 && !kinds.has(entryKind(r.entry))) return false
       if (dateCutoff !== null) {
         const t = new Date(r.entry.modified).getTime()
@@ -443,9 +444,10 @@ export function Search() {
   // sync.getNode is read via the live engine; sync.treeVersion bumps on every
   // tree mutation so a deletion landing while results are shown re-derives this.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [results, kinds, dateRange, sizeRange, sortOrder, sync.ready, sync.treeVersion])
+  }, [results, kinds, dateRange, sizeRange, sortOrder, sync.treeComplete, sync.treeVersion])
 
   const hasActiveFilters = kinds.size > 0 || dateRange !== null || sizeRange !== null || sortOrder !== 'relevance'
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   return (
     <DriveLayout>
@@ -695,7 +697,7 @@ export function Search() {
         )}
 
         {/* Results area */}
-        <div className="flex-1 overflow-y-auto min-h-0">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0">
           {!searched ? (
             /* Empty state: no search yet */
             <EmptyState
@@ -775,51 +777,52 @@ export function Search() {
               </div>
 
               {/* File rows */}
-              {filteredResults.map((result, i, arr) => {
-                const { id, entry } = result
-                const fileType = getFileType(entry.name, entry.type === 'folder')
-                return (
-                  <div
-                    key={id}
-                    className="group hover:bg-paper-2 transition-colors cursor-pointer"
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '1.4fr 100px 100px 100px',
-                      gap: 14,
-                      padding: '10px 20px',
-                      alignItems: 'center',
-                      borderBottom: i < arr.length - 1 ? '1px solid var(--color-line)' : 'none',
-                    }}
-                    onClick={() => {
-                      // Folders: navigate into the folder
-                      // Files: navigate to the parent folder so the file is visible
-                      const targetFolderId = entry.type === 'folder' ? id : entry.parent
-                      const targetFolderName = entry.type === 'folder' ? entry.name : (entry.path || 'All files')
-                      navigate('/', {
-                        state: {
-                          openFolderId: targetFolderId,
-                          openFolderName: targetFolderName,
-                          // For file results: auto-select the file in the drive view
-                          openFileId: entry.type === 'folder' ? undefined : id,
-                        },
-                      })
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <FileIcon type={fileType} size={24} />
-                      <span className="text-[13px] text-ink truncate">{entry.name}</span>
-                      {entry.starred && (
-                        <Icon name="star" size={10} className="text-amber-deep shrink-0" />
-                      )}
+              <WindowedRows rows={filteredResults} keyOf={(result) => result.id} scrollRef={scrollRef} estimate={45}>
+                {(result, _index, last) => {
+                  const { id, entry } = result
+                  const fileType = getFileType(entry.name, entry.type === 'folder')
+                  return (
+                    <div
+                      className="group hover:bg-paper-2 transition-colors cursor-pointer"
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: '1.4fr 100px 100px 100px',
+                        gap: 14,
+                        padding: '10px 20px',
+                        alignItems: 'center',
+                        borderBottom: last ? 'none' : '1px solid var(--color-line)',
+                      }}
+                      onClick={() => {
+                        // Folders: navigate into the folder
+                        // Files: navigate to the parent folder so the file is visible
+                        const targetFolderId = entry.type === 'folder' ? id : entry.parent
+                        const targetFolderName = entry.type === 'folder' ? entry.name : (entry.path || 'All files')
+                        navigate('/', {
+                          state: {
+                            openFolderId: targetFolderId,
+                            openFolderName: targetFolderName,
+                            // For file results: auto-select the file in the drive view
+                            openFileId: entry.type === 'folder' ? undefined : id,
+                          },
+                        })
+                      }}
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <FileIcon type={fileType} size={24} />
+                        <span className="text-[13px] text-ink truncate">{entry.name}</span>
+                        {entry.starred && (
+                          <Icon name="star" size={10} className="text-amber-deep shrink-0" />
+                        )}
+                      </div>
+                      <span className="font-mono text-[11px] text-ink-3">{timeAgo(entry.modified)}</span>
+                      <span className="font-mono text-[11px] text-ink-3">
+                        {entry.type === 'folder' ? '--' : formatBytes(entry.size)}
+                      </span>
+                      <span className="text-[11px] text-ink-3 truncate">{entry.path || '/'}</span>
                     </div>
-                    <span className="font-mono text-[11px] text-ink-3">{timeAgo(entry.modified)}</span>
-                    <span className="font-mono text-[11px] text-ink-3">
-                      {entry.type === 'folder' ? '--' : formatBytes(entry.size)}
-                    </span>
-                    <span className="text-[11px] text-ink-3 truncate">{entry.path || '/'}</span>
-                  </div>
-                )
-              })}
+                  )
+                }}
+              </WindowedRows>
             </>
           )}
         </div>

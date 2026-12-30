@@ -9,11 +9,18 @@
  * shared stays as it is.
  */
 import { getAuthStamp } from '@beebeeb/shared'
-import { getSentInvites } from './api'
-import { zeroize } from './crypto'
+import { addFolderKeys, getFolderKeys, getSentInvites } from './api'
+import { deriveFileKey, zeroize } from './crypto'
 import { FolderKeysUnavailableError, markCustodySeen } from './custody-memory'
 import { createCustodyUpgrade } from './folder-custody-upgrade'
-import { activeFolderInvites, type FolderWrapFormat } from './folder-share-crypto'
+import {
+  activeFolderInvites,
+  custodyFolderKey,
+  folderKeyId,
+  sealChildKey,
+  wireWrapFormat,
+  type FolderWrapFormat,
+} from './folder-share-crypto'
 import { FolderUpgradeRefusedError } from './folder-upgrade'
 import { folderWrapFormat, forgetSharedFolderCustody } from './owner-adoption'
 import { sharedFoldersEnabled } from './use-feature-flag'
@@ -86,6 +93,55 @@ async function convert(rootId: string, place: string, masterKey: Uint8Array): Pr
   return 'l7'
 }
 
+/** The root name row an invite made before the folder became `l7` did not carry. */
+async function sendRootNameRow(
+  inviteId: string,
+  folderId: string,
+  masterKey: Uint8Array,
+): Promise<void> {
+  const keys = await getFolderKeys(inviteId)
+  if (keys.some((key) => key.file_id === folderId)) return
+  const custody = await custodyFolderKey(masterKey, folderId)
+  if (!custody) return
+  const { folderKey } = custody
+  const rootNameKey = await deriveFileKey(masterKey, folderId)
+  try {
+    const row = {
+      file_id: folderId,
+      encrypted_file_key: await sealChildKey(
+        folderKey,
+        { rootId: folderId, itemId: folderId, isFolder: true },
+        rootNameKey,
+      ),
+    }
+    await addFolderKeys(inviteId, [row], await folderKeyId(folderKey), wireWrapFormat('l7'))
+  } finally {
+    zeroize(rootNameKey)
+    zeroize(folderKey)
+  }
+}
+
+/** Invite ids whose folder name was already sent from this browser, per account. */
+function sentNameInvites(userId: string): string[] {
+  if (typeof localStorage === 'undefined') return []
+  try {
+    const raw = localStorage.getItem(`bb_folder_names_sent_${userId}`)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function markNameInviteSent(userId: string, inviteId: string, sent: string[]): void {
+  if (typeof localStorage === 'undefined') return
+  try {
+    localStorage.setItem(`bb_folder_names_sent_${userId}`, JSON.stringify([...sent, inviteId]))
+  } catch {
+    // Storage can be full or off; the next run simply tries again.
+  }
+}
+
 /** The last account for which every folder it shared gave an answer in this tab. */
 let allReadyFor: string | null = null
 
@@ -135,6 +191,22 @@ async function readySentFolders(userId: string | null, masterKey: () => Uint8Arr
       const before = await formatNow(id, id)
       const now = await makeSharedFolderReady(id, id, key)
       if (before !== 'l7' && now === 'l7') converted += 1
+      if (now === 'l7' && userId !== null) {
+        // An invite made before the folder was `l7` has no row for its name:
+        // give each such invite one, so the member sees the folder's name.
+        const sent = sentNameInvites(userId)
+        for (const invite of activeFolderInvites(invites, id)) {
+          if (sent.includes(invite.id)) continue
+          try {
+            await sendRootNameRow(invite.id, id, key)
+            sent.push(invite.id)
+            markNameInviteSent(userId, invite.id, sent.slice(0, -1))
+          } catch (error) {
+            const status = (error as { status?: unknown } | null | undefined)?.status
+            console.warn('[shared-folder-ready] a shared folder was not made ready', { status })
+          }
+        }
+      }
     } catch (error) {
       const status = (error as { status?: unknown } | null | undefined)?.status
       // In the trash, or its keys are not available on this device: asking again on every page gives the same answer.

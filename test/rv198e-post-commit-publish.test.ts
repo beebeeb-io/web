@@ -27,8 +27,10 @@ await mockModuleScoped('../src/lib/use-feature-flag', import.meta.dir, (r) => ({
 }))
 const thumbnails: string[] = []
 await mockModuleScoped('../src/lib/thumbnail', import.meta.dir, {
-  generateThumbnail: async () => new Blob([new Uint8Array([1])]),
-  generateLargeThumbnail: async () => null,
+  generateThumbnails: async () => ({
+    medium: new Blob([new Uint8Array([1])]),
+    large: null,
+  }),
   encryptAndUploadThumbnail: async (fileId: string) => {
     thumbnails.push(fileId)
   },

@@ -5,7 +5,7 @@
  * /choose-plan use, with what is charged and when. It never talks to the checkout itself; `start`
  * does.
  */
-import { useRef } from 'react'
+import { useState } from 'react'
 import { Icon, type Subscription } from '@beebeeb/shared'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { formatEuros } from '../lib/billing/money'
@@ -43,18 +43,11 @@ export function CheckoutDialog({
   onClose,
   start,
 }: CheckoutDialogProps) {
-  const startingRef = useRef(false)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(true, () => {
-    if (!startingRef.current) onClose()
-  })
-  async function startOnce() {
-    startingRef.current = true
-    try {
-      await start()
-    } finally {
-      startingRef.current = false
-    }
+  const [busy, setBusy] = useState(false)
+  const close = () => {
+    if (!busy) onClose()
   }
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(true, close)
   const unit = cycle === 'yearly' ? 'year' : 'month'
   const trialEnd = firstChargeAfterTrial(subscription)
   const period = addsPaymentMethod ? 'free period' : 'trial'
@@ -70,7 +63,7 @@ export function CheckoutDialog({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-ink/40" onClick={onClose} />
+      <div className="absolute inset-0 bg-ink/40" onClick={close} />
       <div
         ref={focusTrapRef}
         role="dialog"
@@ -86,9 +79,10 @@ export function CheckoutDialog({
           </span>
           <button
             type="button"
-            onClick={onClose}
+            onClick={close}
+            disabled={busy}
             aria-label="Close"
-            className="ml-auto text-ink-3 hover:text-ink transition-colors"
+            className="ml-auto text-ink-3 hover:text-ink transition-colors disabled:opacity-40"
           >
             <Icon name="x" size={16} />
           </button>
@@ -99,8 +93,9 @@ export function CheckoutDialog({
             planName={planName}
             cycle={cycle}
             netCentsFallback={Math.round(price * 100)}
-            onProceed={startOnce}
-            onBack={onClose}
+            onProceed={start}
+            onBusy={setBusy}
+            onBack={close}
             proceedLabel={trialEnd ? 'Confirm your card' : undefined}
             summaryNote={note}
             footnote={

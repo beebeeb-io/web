@@ -13,7 +13,7 @@ import {
   SyncBackoff,
 } from './sync/backoff'
 import { SNAPSHOT_TIMEOUT_MAX_MS, SNAPSHOT_TIMEOUT_MS, SYNC_REQUEST_TIMEOUT_MS, SyncTransport } from './sync/transport'
-import { classifyStreamFrame, opOrderKey, userSeqOf } from './sync/protocol'
+import { classifyStreamFrame, nodeOfRow, opOrderKey, userSeqOf } from './sync/protocol'
 import type { StreamFrame } from './sync/protocol'
 import { getDeviceId, loadLastSeq, saveLastSeq, uuid } from './sync/cursor-store'
 import { SYNC_OPS_PAGE_CAP, coverageComplete } from './sync/coverage'
@@ -21,7 +21,11 @@ import { locateOrphanedPending } from './sync/orphans'
 import { NodeTree } from './sync/node-tree'
 import { StarOrder } from './sync/star-order'
 import { applyOpToTree } from './sync/tree-ops'
+import { FILE_LIST_HARD_CAP } from './api'
 import type { SyncNode, SyncOp, SyncSnapshot, UserSeqSyncOp, UserSeqSyncSnapshot } from './api'
+import { clearSavedTree, readSavedTree, saveTree, type SavedTree } from './sync/saved-tree'
+import { isSealedName } from './sealed-name'
+import { getOfflineCacheScope } from './offline-cache'
 
 /** Upper bound on out-of-order ops held while a gap is filled. */
 const REORDER_BUFFER_MAX = 500
@@ -35,6 +39,29 @@ const USER_SEQ_CATCHUP_MAX_PAGES = 20
  * fetch is time-bounded, so this only guards against pathological storms.
  */
 const DEFERRED_FRAMES_MAX = 10_000
+/**
+ * Most unknown rows asked one by one before one whole list is the cheaper way.
+ * A small wait gathers the rows a burst of ops names before anything is asked.
+ */
+const ROWS_ASKED_ONE_BY_ONE = 25
+const ROW_ASK_WAIT_MS = 100
+/** Most the start waits for this browser's copy of the tree. */
+const START_READ_TIMEOUT_MS = 1_500
+/** A copy is wanted after this many changes since the last one. */
+const SAVE_AFTER_OPS = 200
+/** A wanted copy is written this long after the last change. */
+const SAVE_QUIET_MS = 5_000
+/** A wanted copy waits no longer than this. */
+const SAVE_LATEST_MS = 600_000
+/** At most one copy in this long. */
+const SAVE_GAP_MS = 300_000
+/** A bigger tree than this gets no copy. */
+const SAVE_MOST_NODES = 200_000
+/** How long a start from the copy waits for the list of stars. */
+const STARS_FIRST_WAIT_MS = 2_000
+const DAY_MS = 24 * 60 * 60 * 1000
+const DAILY_AFTER_OPEN_MS = 30_000
+const DAILY_RETRY_HIDDEN_MS = 60_000
 export type ConnectionStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected'
 
 interface SyncEvent {
@@ -49,6 +76,17 @@ interface SyncEvent {
 
 type Listener = (event: SyncEvent) => void
 
+/**
+ * A change this tab submitted, already done by the server: what the caller
+ * wants written into the tree now, without waiting for its stream echo.
+ */
+export interface OwnChange {
+  opType: string
+  payload: Record<string, unknown>
+  /** The time the server gave it. */
+  at?: string
+}
+
 /** Outcome of one user_seq catch-up (task 1973). */
 type UserSeqCatchUp =
   /** The cursor reached the server head and no held op is left. */
@@ -59,6 +97,8 @@ type UserSeqCatchUp =
   | 'truncated'
   /** A snapshot fetch or mode switch started meanwhile; it owns coverage now. */
   | 'aborted'
+  /** The catch-up request failed; the stream asks again when it opens. */
+  | 'unreachable'
 
 /**
  * SyncClient owns the in-memory tree, the SSE connection, and the
@@ -143,8 +183,21 @@ export class SyncClient {
    * a genuinely unknown id (or a reconnect) retries.
    */
   private knownAbsentIds = new Set<string>()
+  /** Changes whose row the tree does not know yet: id to how often it was named. */
+  private wantedRows = new Map<string, number>()
+  private wantedTimer: ReturnType<typeof setTimeout> | null = null
+  private wantedAsking = false
+  /** Counts ops applied in order and the last count each row was touched at. */
+  private applied = 0
+  private touched = new Map<string, number>()
+  /** Own changes written while a whole list was being fetched, re-applied after its merge. */
+  private ownDuringFetch: OwnChange[] = []
   /** Star ordering state (task 1577, PR #115 review). */
   private readonly starOrder = new StarOrder()
+  /** True when stars may have changed while no stream was open. */
+  private starsUnsure = false
+  /** Ids whose star this tab set or heard while a star question is running. */
+  private starsHeard: Set<string> | null = null
   /**
    * In-flight single snapshot merge, shared by every resync caller (review
    * S1) — overlapping merges can never land out of order.
@@ -158,6 +211,17 @@ export class SyncClient {
   private readonly snapshotTimeoutMs: number
   /** Failed list downloads since the last good one: each doubles the time the next one gets. */
   private snapshotFailures = 0
+  /** True while the tree on the screen is this browser's copy, not the server's whole list. */
+  private fromCopy = false
+  /** When the last whole list merged (for a copy and the daily quiet read). */
+  private fullAt = 0
+  /** Copy writing: wanted, due at the latest, last written, and changes since. */
+  private saveWanted = false
+  private saveDueBy = 0
+  private lastSaveAt = -Infinity
+  private opsSinceSave = 0
+  private saveTimer: ReturnType<typeof setTimeout> | null = null
+  private dailyTimer: ReturnType<typeof setTimeout> | null = null
   /** Every network call the client makes. */
   private readonly transport = new SyncTransport()
 
@@ -205,6 +269,7 @@ export class SyncClient {
   }
 
   private emit(event: SyncEvent): void {
+    if (event.type === 'op' || event.type === 'tree') this.noteChange()
     for (const listener of this.listeners) {
       try {
         listener(event)
@@ -232,6 +297,7 @@ export class SyncClient {
   private setTreeComplete(complete: boolean): void {
     if (this.treeComplete === complete) return
     this.treeComplete = complete
+    if (complete && this.saveWanted) this.armSaveTimer()
     this.emit({ type: 'coverage', complete })
   }
 
@@ -242,7 +308,9 @@ export class SyncClient {
         snapshotMerged: this.coverageSnapshotMerged,
         reorderDepth: this.reorderBuffer.size,
         gapFillPending: Boolean(this.gapFillTimer || this.gapFillInFlight),
-        resyncPending: Boolean(this.resyncTimer || this.resyncInFlight || this.resyncQueued),
+        resyncPending: Boolean(
+          this.resyncTimer || this.resyncInFlight || this.resyncQueued || this.wantedRows.size > 0,
+        ),
       })
     ) {
       this.setTreeComplete(true)
@@ -260,6 +328,10 @@ export class SyncClient {
     this.setStatus('connecting')
 
     try {
+      if (this.queue.size === 0) {
+        await this.readSavedTreeBounded()
+        if (this.destroyed) return
+      }
       // Always establish full coverage from a snapshot (task 1700). The old
       // `tree.size === 0` heuristic trusted a catch-up that silently dropped
       // ops for unknown nodes, leaving root-level nodes missing — which the
@@ -295,9 +367,42 @@ export class SyncClient {
    * tail is fetched from the snapshot position.
    */
   private async establishCoverage(): Promise<void> {
-    this.setTreeComplete(false)
     // A reconnect/first boot may see nodes the last snapshot confirmed absent.
     this.knownAbsentIds.clear()
+    // After a break, a server that numbers this user's ops is asked only for
+    // the changes since the cursor; the stream asks again once it is open.
+    if (this.userSeqMode && (this.fromCopy || (this.covered && this.coverageSnapshotMerged))) {
+      let outcome: UserSeqCatchUp
+      // The copy can hold old stars: their list is read next to the changes, so the first complete list has them right.
+      const heard = new Set<string>()
+      const stars = this.fromCopy ? this.starsSoon() : null
+      if (stars) this.starsHeard = heard
+      try {
+        outcome = await this.catchUpByUserSeq()
+        const ids = outcome === 'complete' ? await stars : null
+        if (ids && ids.length < FILE_LIST_HARD_CAP && !this.destroyed) this.putStars(ids, heard)
+      } catch (err) {
+        if (!this.covered) throw err
+        outcome = 'unreachable'
+      } finally {
+        if (this.starsHeard === heard) this.starsHeard = null
+      }
+      if (this.destroyed) return
+      if (outcome !== 'contradiction' && outcome !== 'truncated') {
+        this.starsUnsure = true
+        if (this.fromCopy) {
+          this.fromCopy = false
+          this.coverageSnapshotMerged = true
+          this.covered = true
+        }
+        this.refreshCoverageFlag()
+        return
+      }
+      if (outcome === 'contradiction') this.forgetNumbers()
+      this.fromCopy = false
+      this.coverageSnapshotMerged = false
+    }
+    this.setTreeComplete(false)
     this.pendingMissingIds.clear()
     await this.resyncSnapshot()
     if (this.destroyed) return
@@ -374,6 +479,7 @@ export class SyncClient {
     for (const p of this.pendingOps) {
       applyOpToTree(this.tree, this.knownAbsentIds, p.op_type, p.payload)
     }
+    this.starsUnsure = false
     this.emit({ type: 'snapshot' })
   }
 
@@ -402,6 +508,18 @@ export class SyncClient {
       clearTimeout(this.resyncTimer)
       this.resyncTimer = null
     }
+    if (this.wantedTimer) {
+      clearTimeout(this.wantedTimer)
+      this.wantedTimer = null
+    }
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer)
+      this.saveTimer = null
+    }
+    if (this.dailyTimer) {
+      clearTimeout(this.dailyTimer)
+      this.dailyTimer = null
+    }
     if (this.eventSource) {
       this.eventSource.close()
       this.eventSource = null
@@ -411,6 +529,10 @@ export class SyncClient {
     this.deferredStreamFrames.length = 0
     this.snapshotInFlight = null
     this.snapshotFetchInFlight = false
+    this.ownDuringFetch.length = 0
+    this.touched.clear()
+    this.wantedRows.clear()
+    this.starsHeard = null
     this.setStatus('idle')
     this.listeners.clear()
   }
@@ -442,8 +564,9 @@ export class SyncClient {
     this.eventSource = es
 
     es.onopen = () => {
-      this.reconnectBackoff.reset()
       this.setStatus('connected')
+      this.armDailyResync()
+      void this.askWhatWasMissed(es)
     }
 
     es.onmessage = (msg: MessageEvent<string>) => {
@@ -473,9 +596,10 @@ export class SyncClient {
 
   private async reconnect(): Promise<void> {
     if (this.destroyed) return
-    // Always re-establish full coverage (task 1700): a disconnect can span
-    // more ops than the server's op log retains, so an ops-only catch-up is
-    // not guaranteed gapless.
+    // A server that numbers this user's ops is asked only for the changes
+    // missed; when that question cannot be answered the stream opens anyway
+    // and asks again (askWhatWasMissed). A first boot, an older server, or a
+    // contradiction takes the whole list.
     const firstCoverage = !this.covered
     try {
       await this.establishCoverage()
@@ -492,6 +616,110 @@ export class SyncClient {
     void this.openStream()
     // The boot failed before it could send the ops of a prior session.
     if (firstCoverage && this.queue.size > 0) void this.flushPending()
+  }
+
+  /**
+   * What was recorded between the last answer and this open stream came over
+   * neither: ask once more before trusting the stream. An answer that fails
+   * closes the stream and reconnects, without starting the wait over, so a
+   * server that keeps refusing is asked less and less often.
+   */
+  private async askWhatWasMissed(es: EventSource): Promise<void> {
+    if (this.destroyed) return
+    if (!this.coverageSnapshotMerged) {
+      this.reconnectBackoff.reset()
+      this.scheduleCoverageResync()
+      return
+    }
+    if (!this.userSeqMode) {
+      this.reconnectBackoff.reset()
+      return
+    }
+    if (this.snapshotInFlight) {
+      // A whole list is on its way: it can miss what changed while no stream was open, so the changes after it are asked too.
+      const unsure = this.starsUnsure
+      await this.snapshotInFlight.catch(() => {})
+      if (this.destroyed || this.eventSource !== es) return
+      if (unsure) this.starsUnsure = true
+    }
+    if (!this.gapFillInFlight && !this.snapshotFetchInFlight) {
+      let outcome: UserSeqCatchUp
+      try {
+        outcome = await this.catchUpByUserSeq()
+      } catch {
+        if (this.destroyed || this.eventSource !== es) return
+        es.close()
+        this.eventSource = null
+        this.scheduleReconnect()
+        return
+      }
+      if (this.destroyed || this.eventSource !== es) return
+      this.reconnectBackoff.reset()
+      if (outcome === 'contradiction' || outcome === 'truncated') {
+        if (outcome === 'contradiction') this.forgetNumbers()
+        this.coverageSnapshotMerged = false
+        this.setTreeComplete(false)
+        this.scheduleCoverageResync()
+      } else {
+        this.refreshCoverageFlag()
+      }
+    }
+    if (this.starsUnsure) void this.refreshStars(es)
+  }
+
+  /**
+   * Stars are no part of the numbered changes, so after a break they are read
+   * once the stream is open. An id whose star this tab set or heard while the
+   * question ran keeps that value.
+   */
+  private async refreshStars(es: EventSource): Promise<void> {
+    if (this.destroyed) return
+    const heard = new Set<string>()
+    this.starsHeard = heard
+    try {
+      const ids = await this.transport.starredIds()
+      if (this.destroyed || this.eventSource !== es) return
+      if (ids.length >= FILE_LIST_HARD_CAP) return
+      this.putStars(ids, heard)
+      this.starsUnsure = false
+    } catch {
+      // The next connection asks again.
+    } finally {
+      if (this.starsHeard === heard) this.starsHeard = null
+    }
+  }
+
+  /** The server's stars, or null when they do not come within the wait. */
+  private starsSoon(): Promise<string[] | null> {
+    return Promise.race([
+      this.transport.starredIds().catch(() => null),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), STARS_FIRST_WAIT_MS)),
+    ])
+  }
+
+  /** Puts the server's stars in the tree, except for the ids in `heard`. */
+  private putStars(ids: string[], heard: ReadonlySet<string>): void {
+    const starred = new Set(ids)
+    let changed = false
+    for (const [id, node] of this.tree) {
+      if (node.is_trashed || heard.has(id)) continue
+      const value = starred.has(id)
+      if (Boolean(node.is_starred) === value) continue
+      this.tree.set(id, { ...node, is_starred: value })
+      changed = true
+    }
+    if (!changed) return
+    this.emit({ type: 'tree' })
+    this.markSaveWanted()
+  }
+
+  /** Back to the global numbering; the next snapshot sets the real number. */
+  private forgetNumbers(): void {
+    // The copy in this browser has a number from before; it would stop the next one from being written.
+    void clearSavedTree()
+    this.userSeqMode = false
+    this.lastUserSeq = 0
+    this.rekeyReorderBuffer()
   }
 
   /**
@@ -570,6 +798,7 @@ export class SyncClient {
    * Stars are not sequenced sync ops, so this never touches `lastSeq`.
    */
   setNodeStarred(id: string, isStarred: boolean): void {
+    this.starsHeard?.add(id)
     this.starOrder.noteLocalWrite(id)
     this.writeStarred(id, isStarred)
   }
@@ -590,6 +819,7 @@ export class SyncClient {
    * correct even when another device toggles concurrently.
    */
   private applyStarredFrame(id: string, isStarred: boolean, at: number | undefined): void {
+    this.starsHeard?.add(id)
     if (!this.starOrder.applyFrame(id, at)) return
     this.writeStarred(id, isStarred)
   }
@@ -600,6 +830,7 @@ export class SyncClient {
     if (!existing || Boolean(existing.is_starred) === isStarred) return
     this.tree.set(id, { ...existing, is_starred: isStarred })
     this.emit({ type: 'tree' })
+    this.markSaveWanted()
   }
 
   /**
@@ -704,6 +935,13 @@ export class SyncClient {
    * being silently dropped (task 1700).
    */
   private applyOpNow(op: SyncOp): void {
+    const id = op.payload.id as string | undefined
+    if (id) {
+      if (this.touched.size > 5000) this.touched.clear()
+      this.touched.set(id, ++this.applied)
+      if (op.op_type === 'file_restore') this.knownAbsentIds.delete(id)
+      if (this.wantedRows.has(id)) this.wantRow(id)
+    }
     // Echo suppression.
     if (this.queue.confirm(op.client_op_id)) {
       // Tree already reflects the change locally — only update seq.
@@ -712,7 +950,7 @@ export class SyncClient {
       return
     }
 
-    const applied = applyOpToTree(this.tree, this.knownAbsentIds, op.op_type, op.payload)
+    const applied = applyOpToTree(this.tree, this.knownAbsentIds, op.op_type, op.payload, op.created_at)
     this.advanceCursor(op)
     this.emit({ type: 'op', op })
 
@@ -720,10 +958,13 @@ export class SyncClient {
       // The op targets a node the tree has never seen (restore/rename/move/
       // update/trash). The full snapshot is the only authoritative backfill —
       // do not fabricate node fields (task 1700).
-      const id = op.payload.id as string | undefined
       if (id && this.knownAbsentIds.has(id)) {
         // A completed snapshot already confirmed this id is absent
         // server-side — do not resync again for every repeat op.
+        return
+      }
+      if (id && this.userSeqMode) {
+        this.wantRow(id)
         return
       }
       if (id) this.pendingMissingIds.add(id)
@@ -731,6 +972,125 @@ export class SyncClient {
       this.setTreeComplete(false)
       this.scheduleCoverageResync()
     }
+  }
+
+  /** Count this mark: share and own changes at or before it are already in the tree. */
+  mark(): number {
+    return this.applied
+  }
+
+  /**
+   * Write changes the server says it has done into the tree at once. A row the
+   * stream already told something newer about (touched after `mark`) is left
+   * to the stream. While a whole list is fetching, the changes are written
+   * now and again right after its merge.
+   */
+  applyOwn(changes: readonly OwnChange[], mark: number): void {
+    if (this.destroyed) return
+    const kept = changes.filter((c) => {
+      const id = c.payload.id as string | undefined
+      return id === undefined || (this.touched.get(id) ?? 0) <= mark
+    })
+    if (this.snapshotFetchInFlight) this.ownDuringFetch.push(...kept)
+    this.writeOwn(kept)
+    this.emit({ type: 'tree' })
+  }
+
+  private writeOwn(changes: readonly OwnChange[]): void {
+    for (const change of changes) {
+      const id = change.payload.id as string | undefined
+      if (change.opType === 'folder_create' && id && this.tree.has(id)) continue
+      if (
+        (change.opType === 'file_trash' || change.opType === 'file_delete') &&
+        id
+      ) {
+        const below: string[] = []
+        const seen = new Set<string>([id])
+        const queue = this.tree.childrenOf(id).map((n) => n.id)
+        while (queue.length > 0) {
+          const next = queue.shift() as string
+          if (seen.has(next)) continue
+          seen.add(next)
+          below.push(next)
+          for (const child of this.tree.childrenOf(next)) queue.push(child.id)
+        }
+        applyOpToTree(this.tree, this.knownAbsentIds, change.opType, change.payload, change.at)
+        for (const childId of below) {
+          applyOpToTree(this.tree, this.knownAbsentIds, change.opType, { id: childId }, change.at)
+        }
+        continue
+      }
+      applyOpToTree(this.tree, this.knownAbsentIds, change.opType, change.payload, change.at)
+    }
+  }
+
+  /** Ask for one row the tree does not know, after a short wait for others. */
+  private wantRow(id: string): void {
+    this.wantedRows.set(id, (this.wantedRows.get(id) ?? 0) + 1)
+    this.setTreeComplete(false)
+    if (!this.wantedTimer && !this.wantedAsking) this.armWantedTimer()
+  }
+
+  private armWantedTimer(): void {
+    if (this.wantedTimer) return
+    this.wantedTimer = setTimeout(() => {
+      this.wantedTimer = null
+      void this.askWantedRows()
+    }, ROW_ASK_WAIT_MS)
+  }
+
+  private async askWantedRows(): Promise<void> {
+    if (this.destroyed || this.wantedAsking || this.wantedRows.size === 0) return
+    if (this.wantedRows.size > ROWS_ASKED_ONE_BY_ONE) {
+      this.askWholeListInstead()
+      return
+    }
+    const before = Array.from(this.wantedRows.entries())
+    this.wantedAsking = true
+    try {
+      const results = await Promise.allSettled(before.map(([id]) => this.transport.row(id)))
+      if (this.destroyed) return
+      let came = false
+      for (let i = 0; i < before.length; i++) {
+        const [id, count] = before[i]
+        const result = results[i]
+        if (result.status === 'rejected') {
+          this.askWholeListInstead()
+          return
+        }
+        if (this.snapshotFetchInFlight || this.wantedRows.get(id) !== count) continue
+        const row = result.value
+        if (row) {
+          this.tree.set(id, nodeOfRow(row))
+          this.knownAbsentIds.delete(id)
+          if (row.is_starred === undefined) this.starsUnsure = true
+          came = true
+        } else {
+          this.knownAbsentIds.add(id)
+        }
+        this.wantedRows.delete(id)
+      }
+      if (came) this.emit({ type: 'tree' })
+    } finally {
+      this.wantedAsking = false
+      if (!this.destroyed && this.wantedRows.size > 0 && !this.wantedTimer) this.armWantedTimer()
+    }
+    if (this.destroyed) return
+    this.refreshCoverageFlag()
+    if (this.starsUnsure && this.eventSource) void this.refreshStars(this.eventSource)
+  }
+
+  /** One whole list instead of rows asked one by one. */
+  private askWholeListInstead(): void {
+    for (const id of this.wantedRows.keys()) this.pendingMissingIds.add(id)
+    this.wantedRows.clear()
+    if (this.wantedTimer) {
+      clearTimeout(this.wantedTimer)
+      this.wantedTimer = null
+    }
+    this.coverageSnapshotMerged = false
+    this.setTreeComplete(false)
+    this.scheduleCoverageResync()
   }
 
   // ─── Coverage recovery (task 1700) ─────────────────────────────────────
@@ -862,12 +1222,18 @@ export class SyncClient {
    * before this fetch started or replayed after the merge, so an older
    * snapshot cannot overwrite newer op state.
    */
-  private resyncSnapshot(): Promise<void> {
+  private resyncSnapshot(quiet = false): Promise<void> {
     if (this.destroyed) return Promise.resolve()
     if (this.snapshotInFlight) return this.snapshotInFlight
     const run = (async () => {
-      this.setTreeComplete(false)
+      if (!quiet) this.setTreeComplete(false)
       this.snapshotFetchInFlight = true
+      for (const id of this.wantedRows.keys()) this.pendingMissingIds.add(id)
+      this.wantedRows.clear()
+      if (this.wantedTimer) {
+        clearTimeout(this.wantedTimer)
+        this.wantedTimer = null
+      }
       let snap: SyncSnapshot
       try {
         const bound = Math.min(this.snapshotTimeoutMs * 2 ** this.snapshotFailures, SNAPSHOT_TIMEOUT_MAX_MS)
@@ -887,6 +1253,10 @@ export class SyncClient {
       }
       if (this.destroyed) return
       this.mergeSnapshot(snap)
+      this.fromCopy = false
+      this.fullAt = Date.now()
+      this.markSaveWanted()
+      this.writeOwn(this.ownDuringFetch.splice(0))
       this.adoptSnapshotCursors(snap)
       // Snapshot is authoritative for the missing ids that scheduled it: a
       // node that is still absent is genuinely gone — never resync for it
@@ -903,6 +1273,7 @@ export class SyncClient {
         await run
       } finally {
         this.snapshotInFlight = null
+        this.ownDuringFetch.length = 0
         this.replayDeferredFrames()
         if (this.resyncQueued && !this.resyncInFlight) {
           // A resync was requested while this fetch ran (dropped held frames)
@@ -1169,6 +1540,112 @@ export class SyncClient {
       }
       console.warn('[SyncClient] Failed to flush pending ops', err)
     }
+  }
+
+  /** This browser's copy, at most 1.5 s: a store that does not answer holds nothing. */
+  private async readSavedTreeBounded(): Promise<SavedTree | null> {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    try {
+      const read = readSavedTree()
+      const timeout = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), START_READ_TIMEOUT_MS)
+      })
+      const saved = await Promise.race([read, timeout])
+      if (saved && this.destroyed) return null
+      if (saved) {
+        for (const node of saved.nodes) this.tree.set(node.id, node)
+        this.userSeqMode = true
+        this.lastUserSeq = saved.userSeq
+        this.lastSeq = Math.max(this.lastSeq, saved.seqId)
+        this.fullAt = saved.fullAt
+        this.fromCopy = true
+        this.starsUnsure = true
+        this.emit({ type: 'snapshot' })
+      }
+      return saved
+    } catch {
+      return null
+    } finally {
+      if (timer) clearTimeout(timer)
+    }
+  }
+
+  /** One change: a copy that is wanted is set back, and 200 changes want one. */
+  private noteChange(): void {
+    this.opsSinceSave += 1
+    if (this.saveWanted) this.armSaveTimer()
+    if (this.opsSinceSave >= SAVE_AFTER_OPS) this.markSaveWanted()
+  }
+
+  private markSaveWanted(): void {
+    if (this.destroyed) return
+    if (!this.saveWanted) {
+      this.saveWanted = true
+      this.saveDueBy = Date.now() + SAVE_LATEST_MS
+    }
+    this.armSaveTimer()
+  }
+
+  private armSaveTimer(): void {
+    if (this.destroyed || !this.saveWanted) return
+    if (this.saveTimer) clearTimeout(this.saveTimer)
+    const now = Date.now()
+    const at = Math.max(Math.min(now + SAVE_QUIET_MS, this.saveDueBy), this.lastSaveAt + SAVE_GAP_MS)
+    this.saveTimer = setTimeout(() => {
+      this.saveTimer = null
+      this.writeSavedTreeNow()
+    }, Math.max(0, at - now))
+  }
+
+  private writeSavedTreeNow(): void {
+    if (this.destroyed || !this.saveWanted) return
+    if (!this.treeComplete || !this.userSeqMode || this.queue.size !== 0) return
+    const scope = getOfflineCacheScope()
+    const userSeq = this.lastUserSeq
+    const seqId = this.lastSeq
+    const nodes: SyncNode[] = []
+    let ok = true
+    for (const node of this.tree.values()) {
+      if (node.is_trashed) continue
+      if (nodes.length >= SAVE_MOST_NODES || !isSealedName(node.name_encrypted)) {
+        ok = false
+        break
+      }
+      nodes.push(node)
+    }
+    this.saveWanted = false
+    this.opsSinceSave = 0
+    this.lastSaveAt = Date.now()
+    if (!ok) {
+      void clearSavedTree()
+      return
+    }
+    void saveTree({ nodes, userSeq, seqId, fullAt: this.fullAt }, scope)
+  }
+
+  /** Once a day, 30 s after the stream opens and the tab is in sight, one quiet read of the whole list. */
+  private armDailyResync(): void {
+    if (this.destroyed || this.dailyTimer) return
+    this.dailyTimer = setTimeout(() => {
+      this.dailyTimer = null
+      this.runDailyResync()
+    }, DAILY_AFTER_OPEN_MS)
+  }
+
+  private runDailyResync(): void {
+    if (this.destroyed) return
+    if (Date.now() - this.fullAt < DAY_MS) return
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      this.dailyTimer = setTimeout(() => {
+        this.dailyTimer = null
+        this.runDailyResync()
+      }, DAILY_RETRY_HIDDEN_MS)
+      return
+    }
+    // The token call names the account of the key: the list is read only when it is still the signed-in one.
+    void this.transport.streamToken()
+      .then(() => (this.destroyed ? undefined : this.resyncSnapshot(true)))
+      .catch(() => {})
   }
 }
 

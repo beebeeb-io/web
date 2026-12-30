@@ -8,6 +8,8 @@ import { useToast } from '../../components/toast'
 import { endOtherSessions, endSession, getConnectedStations, getSessions, removeConnectedStation } from '../api'
 import { AccountShell, PageHeader, Row, Spinner, useSignInSwitch } from '../shell'
 import { formatDocumentDate } from '../../lib/dates'
+import { needsConfirmation } from '../../lib/account-signin-changes'
+import { PasswordStepUp } from '../password-step-up'
 
 function kindIcon(kind: string): IconName {
   switch (kind) {
@@ -55,6 +57,7 @@ export function Sessions() {
   const [ending, setEnding] = useState<string | null>(null)
   const [endingAll, setEndingAll] = useState(false)
   const [confirmAll, setConfirmAll] = useState(false)
+  const [stepUpOpen, setStepUpOpen] = useState(false)
 
   useEffect(() => {
     if (switchOn) {
@@ -87,17 +90,23 @@ export function Sessions() {
     }
   }, [showToast, sessions, switchOn])
 
-  const endAll = useCallback(async () => {
+  const endAll = useCallback(async (confirmToken?: string) => {
     setEndingAll(true)
     try {
-      const n = await endOtherSessions()
+      const n = await endOtherSessions(confirmToken)
       setSessions((prev) => (Array.isArray(prev) ? prev.filter((s) => s.is_current || (switchOn && isStation(s))) : prev))
       setConfirmAll(false)
       showToast({
         icon: 'check',
-        title: switchOn ? `Signed out ${n} other ${n === 1 ? 'device' : 'devices'}` : `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}`,
+        title: n === null
+          ? switchOn ? 'Signed out your other devices' : 'Signed out of your other sessions'
+          : switchOn ? `Signed out ${n} other ${n === 1 ? 'device' : 'devices'}` : `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}`,
       })
-    } catch {
+    } catch (err) {
+      if (!confirmToken && needsConfirmation(err)) {
+        setStepUpOpen(true)
+        return
+      }
       showToast({
         icon: 'x',
         title: switchOn ? 'Could not sign out the other devices. Try again.' : 'Could not sign out the other sessions. Try again.',
@@ -222,6 +231,16 @@ export function Sessions() {
           )}
         </div>
       </Row>
+      <PasswordStepUp
+        open={stepUpOpen}
+        onConfirmed={(t) => {
+          setStepUpOpen(false)
+          void endAll(t)
+        }}
+        onClose={() => setStepUpOpen(false)}
+        description="Enter your password to sign out your other devices."
+        submitLabel="Sign out others"
+      />
     </AccountShell>
   )
 }

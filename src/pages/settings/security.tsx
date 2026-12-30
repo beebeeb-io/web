@@ -1,5 +1,5 @@
 // The settings security page: password, 2FA, and passkeys.
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { SettingsShell, SettingsHeader, SettingsRow } from '../../components/settings-shell'
 import { BBButton } from '@beebeeb/shared'
@@ -14,8 +14,8 @@ import { userFriendlyError } from '../../lib/user-friendly-error'
 import { ChangePasswordDialog } from '../../components/change-password-dialog'
 import { StepUpAuth } from '../../components/step-up-auth'
 import {
-  getAccountSessions, revokeAccountSession, revokeAllOtherSessions,
-  listPasskeys, deletePasskey,
+  getAccountSessions, revokeAccountSession,
+  listPasskeys,
   setup2fa, enable2fa, disable2fa,
   ApiError,
   getMe,
@@ -30,6 +30,7 @@ import QRCode from 'qrcode'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
 import { accountPageUrl } from '../../lib/account-signin'
 import { useSignInSwitch } from '../login'
+import { needsConfirmation, passkeyRemovalMessage, removePasskey, signOutEverywhereElse } from '../../lib/account-signin-changes'
 
 const SESSIONS_KEY = 'account-sessions'
 
@@ -215,9 +216,10 @@ function VaultTimeoutSection() {
 function PasskeysSection() {
   const { showToast } = useToast()
   const { getMasterKey, isUnlocked, forgetRemovedPasskeyVault } = useKeys()
-  const { value: stored, reload } = useKnown('passkeys', listPasskeys)
+  const { value: stored, loading, error: loadError, reload } = useKnown('passkeys', listPasskeys)
   const passkeys = stored ?? []
   const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [confirmFor, setConfirmFor] = useState<string | null>(null)
   const [removing, setRemoving] = useState(false)
 
   // Task 1493: adding a passkey now requires a fresh step-up (password, or
@@ -243,21 +245,22 @@ function PasskeysSection() {
     requestAddPasskey()
   }, [requestAddPasskey])
 
-  const handleDelete = useCallback(async (id: string) => {
+  const handleDelete = useCallback(async (id: string, confirmToken?: string) => {
     if (removing) return
     setRemoving(true)
     const epoch = knownEpoch()
     try {
-      await deletePasskey(id).catch((err) => {
-        // Already gone: the answer to an earlier try was lost.
-        if (!(err instanceof ApiError && err.status === 404)) throw err
-      })
+      await removePasskey(id, confirmToken)
       void forgetRemovedPasskeyVault()
       remember(epoch, 'passkeys', (known<PasskeyInfo[]>('passkeys') ?? []).filter((p) => p.id !== id))
       setDeletingId(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
-    } catch {
-      showToast({ icon: 'x', title: 'Failed to remove passkey', danger: true })
+    } catch (err) {
+      if (!confirmToken && needsConfirmation(err)) {
+        setConfirmFor(id)
+        return
+      }
+      showToast({ icon: 'x', title: 'Could not remove the passkey', description: passkeyRemovalMessage(err), danger: true })
     } finally {
       setRemoving(false)
     }
@@ -274,6 +277,17 @@ function PasskeysSection() {
         onClose={closeStepUp}
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
+      />
+      <StepUpAuth
+        open={confirmFor !== null}
+        onConfirmed={(token) => {
+          const id = confirmFor
+          setConfirmFor(null)
+          if (id) void handleDelete(id, token)
+        }}
+        onClose={() => setConfirmFor(null)}
+        description="Confirm it is you before removing this passkey."
+        submitLabel="Remove passkey"
       />
       <PasskeyCopyNotice {...copyNotice} />
       <div className="flex flex-col gap-2 max-w-[420px]">
@@ -314,6 +328,20 @@ function PasskeysSection() {
             )}
           </div>
         ))}
+        {stored === undefined && loading && (
+          <div className="h-8 flex items-center">
+            <span className="w-3.5 h-3.5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
+          </div>
+        )}
+        {stored === undefined && !loading && loadError !== null && (
+          <div className="flex items-center gap-2">
+            <span className="text-[12.5px] text-ink-3">Could not load your passkeys.</span>
+            <BBButton size="sm" variant="ghost" onClick={() => void reload()}>Try again</BBButton>
+          </div>
+        )}
+        {stored !== undefined && passkeys.length === 0 && (
+          <span className="text-[12.5px] text-ink-3">No passkeys yet.</span>
+        )}
         <BBButton size="sm" variant="ghost" onClick={handleAdd} disabled={adding}>
           <Icon name="plus" size={12} className="mr-1.5" />
           {adding ? 'Adding...' : 'Add passkey'}
@@ -374,6 +402,11 @@ export function TotpSection() {
   const [busy, setBusy] = useState(false)
   // Two-factor was off when this set-up began, so finding it on means this code turned it on.
   const [freshSetup, setFreshSetup] = useState(false)
+  // When this set-up was shown, and whether an earlier code try's answer was lost: the server
+  // keeps a set-up open for 15 minutes, so a second try within 14 minutes of a lost answer may
+  // find it already enabled by that first try.
+  const setupAt = useRef(0)
+  const answerLost = useRef(false)
 
   /** The secret, its code and the backup codes stay no longer than their step. */
   const forgetSetup = useCallback(() => {
@@ -392,6 +425,8 @@ export function TotpSection() {
     setBackupCodes(data.backup_codes)
     setQrDataUrl(url)
     setFreshSetup(!opts)
+    setupAt.current = Date.now()
+    answerLost.current = false
     setStep('setup')
   }, [])
 
@@ -453,10 +488,25 @@ export function TotpSection() {
   const handleVerify = useCallback(async () => {
     setError('')
     setBusy(true)
+    let ranOut = false
     try {
       await enable2fa(code).catch(async (err) => {
-        if (!(freshSetup && (await totpOnNow(err)) === true)) throw err
+        if (freshSetup && (await totpOnNow(err)) === true) return
+        if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) {
+          answerLost.current = true
+          throw err
+        }
+        if (!freshSetup && err instanceof ApiError && err.status === 400 && err.message.includes('already enabled')) {
+          if (answerLost.current && Date.now() - setupAt.current < 14 * 60_000) return
+          ranOut = true
+          return
+        }
+        throw err
       })
+      if (ranOut) {
+        setError('This set-up ran out. Press Cancel and start again.')
+        return
+      }
       setStep('backup')
       // Refresh AuthProvider's `user` so anything deriving live state from
       // `user.totp_enabled` (e.g. the drive's welcome checklist, task 1527)
@@ -750,6 +800,7 @@ function DevicesSessionsSection() {
   const [revoking, setRevoking] = useState<string | null>(null)
   const [signingOut, setSigningOut] = useState(false)
   const [revokingAll, setRevokingAll] = useState(false)
+  const [confirmAllOpen, setConfirmAllOpen] = useState(false)
 
   const confirmRevoke = useCallback(async (id: string) => {
     if (signingOut) return
@@ -775,16 +826,20 @@ function DevicesSessionsSection() {
   // rendered page — every logout affordance in the app only ever signed out
   // the current session, one at a time. A user who suspects their account is
   // compromised needs to kill every OTHER session in one action.
-  const handleRevokeAll = useCallback(async () => {
+  const handleRevokeAll = useCallback(async (confirmToken?: string) => {
     setRevokingAll(true)
     const epoch = knownEpoch()
     try {
-      const result = await revokeAllOtherSessions()
+      const result = await signOutEverywhereElse(confirmToken)
       keepSessions(epoch, (s) => s.is_current)
       const n = result.revoked
-      showToast({ icon: 'check', title: `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
-    } catch {
-      showToast({ icon: 'x', title: 'Could not sign out the other sessions', danger: true })
+      showToast({ icon: 'check', title: n === null ? 'Signed out of your other sessions' : `Signed out of ${n} other ${n === 1 ? 'session' : 'sessions'}` })
+    } catch (err) {
+      if (!confirmToken && needsConfirmation(err)) {
+        setConfirmAllOpen(true)
+        return
+      }
+      showToast({ icon: 'x', title: 'Could not sign out the other sessions', description: userFriendlyError(err), danger: true })
     } finally {
       setRevokingAll(false)
     }
@@ -884,6 +939,16 @@ function DevicesSessionsSection() {
             </div>
           ))
         )}
+        <StepUpAuth
+          open={confirmAllOpen}
+          onConfirmed={(token) => {
+            setConfirmAllOpen(false)
+            void handleRevokeAll(token)
+          }}
+          onClose={() => setConfirmAllOpen(false)}
+          description="Confirm it is you before signing out your other devices."
+          submitLabel="Sign out others"
+        />
       </div>
     </SettingsRow>
   )

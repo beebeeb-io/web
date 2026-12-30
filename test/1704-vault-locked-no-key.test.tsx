@@ -529,4 +529,25 @@ describe('task 1704 SLICE 2: VaultLockedNoKey copy + explicit confirmation gates
     expect(html).toContain('Unlock with master key')
     expect(html).not.toContain('sign in with your new password first')
   })
+
+  test('new-browser: own title and button, the three exits with their gates, and the words of a new browser', async () => {
+    const html = await renderSurface({ reason: 'new-browser', onUnlockWithPhrase: () => {} })
+    expect(html).toContain("We can&#x27;t restore your keys".replace('&#x27;', "'"))
+    expect(html).toContain('I found my master key')
+    expect(html).toContain('Still signed in to Beebeeb on another phone or computer?')
+    expect(html).toContain('What you can still do')
+    expect(html).toContain('Cancel subscription')
+    expect(html).toContain('I understand billing stops for this account.')
+    expect(html).toContain('Erase all files')
+    expect(html).toContain('Delete account')
+    expect(html).toContain('Type DELETE to confirm')
+    expect(html).not.toContain('Vault locked')
+    expect(html).not.toContain('The password you just set')
+  })
+
+  test('both reasons say how to start again with the same email address', async () => {
+    for (const props of [{}, { reason: 'new-password' }, { reason: 'new-browser', onUnlockWithPhrase: () => {} }]) {
+      expect(await renderSurface(props)).toContain('To start again, delete the account and make a new one')
+    }
+  })
 })

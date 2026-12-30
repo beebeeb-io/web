@@ -12,16 +12,12 @@ import type { ProvisionAuthMethod } from '../lib/device-provision-logic'
  * password. Used by the sign-in page (src/pages/login.tsx) and by the end of the
  * /set-password reset (src/pages/set-password.tsx).
  *
- * Task 1810 (P0): this used to render the "Vault locked" surface whenever the
- * post-reset marker was set, and that surface's phrase button opened
- * /recover-with-phrase — the PASSWORD RECOVERY ceremony (email + phrase + a
- * second new password) — so "unlock with master key" looped back to a
- * password reset. The phrase screen is now ALWAYS the first thing shown: the
- * password is already proven, so the phrase is the only thing missing. For a
- * person who has lost the phrase, "I've lost my master key" opens the
- * self-service exits (1704 slice 2: cancel billing, erase all files (task
- * 1918: a 72 h server-side request), delete account) and its phrase button
- * returns here.
+ * The phrase screen is the first thing shown: the password is already proven,
+ * so the phrase is the only thing missing. The exits are for everybody who is
+ * asked for the 12 words: "I've lost my master key" opens the self-service
+ * exits (cancel billing, erase all files (a 72 h server-side request), delete
+ * account), each behind its own confirmation, and the phrase button returns
+ * here. `reason` only picks the words on the exits page.
  *
  * Exported through login.tsx too (test/1713-post-reset-provisioning-routing).
  */
@@ -40,14 +36,18 @@ export function LoginProvisionBranch({ password, authMethod, email, onProvisione
   resumed?: { onStartOver: () => void }
 }) {
   const [showExits, setShowExits] = useState(false)
-  // The exits are for a person whose vault key is out of reach: this tab's
-  // reset marker says so, and so does a sign-in that just removed a vault sealed
-  // under the previous password (a reset/change made in another tab or on another
-  // device leaves no marker here — Codex P1 on web#141).
-  const offerExits = isPostResetLockedDevice() || !!staleVault
+  // The exits are for everybody who is asked for the 12 words. `reason` only
+  // picks the words: 'new-password' after a reset or a discarded vault,
+  // 'new-browser' for a browser that never held the key.
+  const afterReset = isPostResetLockedDevice() || !!staleVault
 
-  if (offerExits && showExits) {
-    return <VaultLockedNoKey onUnlockWithPhrase={() => setShowExits(false)} />
+  if (showExits) {
+    return (
+      <VaultLockedNoKey
+        reason={afterReset ? 'new-password' : 'new-browser'}
+        onUnlockWithPhrase={() => setShowExits(false)}
+      />
+    )
   }
   return (
     <DeviceProvision
@@ -57,7 +57,7 @@ export function LoginProvisionBranch({ password, authMethod, email, onProvisione
       onProvisioned={onProvisioned}
       notice={notice ?? (staleVault ? STALE_VAULT_NOTICE : undefined)}
       passkeyCopy={passkeyCopy}
-      onLostPhrase={offerExits ? () => setShowExits(true) : undefined}
+      onLostPhrase={() => setShowExits(true)}
       resumed={resumed}
     />
   )

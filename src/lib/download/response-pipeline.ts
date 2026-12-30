@@ -19,6 +19,9 @@ import type { FrameOpener } from '../direct/download'
 /** Emit at most once per 64 KiB received, plus on every part and phase change. */
 const PROGRESS_BYTES_STEP = 64 * 1024
 
+/** From this size on a whole-file read is kept in a Blob per part instead of one block of memory. */
+export const PARTS_FROM_BYTES = 256 * 1024 * 1024
+
 // Import/init failures only select the legacy transport before any bytes arrive.
 // Negotiation/auth/version failures retain their existing terminal semantics.
 export async function directResponse(
@@ -74,8 +77,16 @@ async function openRepairingStream(
  * Read a whole response body (the buffered path, C3), reporting the bytes
  * received on the first read and then every PROGRESS_BYTES_STEP.
  */
-async function readWholeBody(res: Response, onReceived: (receivedBytes: number) => void): Promise<Uint8Array> {
-  if (!res.body) return new Uint8Array(await res.arrayBuffer())
+async function readWholeBody(
+  res: Response,
+  onReceived: (receivedBytes: number) => void,
+  take?: (part: Uint8Array) => void,
+): Promise<Uint8Array> {
+  if (!res.body) {
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (take) { take(bytes); return new Uint8Array(0) }
+    return bytes
+  }
   const reader = res.body.getReader()
   const parts: Uint8Array[] = []
   let received = 0
@@ -85,7 +96,8 @@ async function readWholeBody(res: Response, onReceived: (receivedBytes: number) 
       const { done, value } = await reader.read()
       if (done) break
       if (!value || value.byteLength === 0) continue
-      parts.push(value)
+      if (take) take(value)
+      else parts.push(value)
       received += value.byteLength
       if (lastReported < 0 || received - lastReported >= PROGRESS_BYTES_STEP) {
         lastReported = received
@@ -99,6 +111,7 @@ async function readWholeBody(res: Response, onReceived: (receivedBytes: number) 
       // Released already.
     }
   }
+  if (take) return new Uint8Array(0)
   const out = new Uint8Array(received)
   let offset = 0
   for (const part of parts) {
@@ -117,25 +130,38 @@ export async function readDirectWholeFile(
   res: Response,
   chunkCount: number,
   opts?: WholeFileOptions,
-): Promise<Uint8Array> {
+): Promise<Uint8Array | Blob[]> {
   const totalBytes = parseHeaderInt(res.headers.get('Content-Length'))
-  const plaintext = await readWholeBody(res, (receivedBytes) => {
-    opts?.onProgress?.({
-      phase: 'downloading',
-      receivedBytes,
-      totalBytes,
-      decryptedChunks: 0,
-      totalChunks: chunkCount,
-    })
-  })
+  const partsFromBytes = opts?.partsFromBytes ?? PARTS_FROM_BYTES
+  const parts: Blob[] | null =
+    res.body && totalBytes !== null && totalBytes > partsFromBytes ? [] : null
+  const plaintext = await readWholeBody(
+    res,
+    (receivedBytes) => {
+      opts?.onProgress?.({
+        phase: 'downloading',
+        receivedBytes,
+        totalBytes,
+        decryptedChunks: 0,
+        totalChunks: chunkCount,
+      })
+    },
+    parts
+      ? (part) => {
+          parts.push(new Blob([part as BlobPart]))
+          part.fill(0)
+        }
+      : undefined,
+  )
+  const doneBytes = parts ? (totalBytes ?? 0) : plaintext.length
   opts?.onProgress?.({
     phase: 'done',
-    receivedBytes: plaintext.length,
-    totalBytes: plaintext.length,
+    receivedBytes: doneBytes,
+    totalBytes: doneBytes,
     decryptedChunks: chunkCount,
     totalChunks: chunkCount,
   })
-  return plaintext
+  return parts ?? plaintext
 }
 
 /**
@@ -190,7 +216,7 @@ export async function decryptWholeFileResponse(
   chunkCount: number,
   sizeBytes: number,
   opts?: WholeFileOptions,
-): Promise<Uint8Array> {
+): Promise<Uint8Array | Blob[]> {
   const effectiveChunkCount = parseHeaderInt(res.headers.get('X-Chunk-Count')) ?? chunkCount
   const effectiveChunkSize = parseHeaderInt(res.headers.get('X-Chunk-Size')) ?? CHUNK_SIZE
   const contentLength = parseHeaderInt(res.headers.get('Content-Length'))
@@ -207,8 +233,11 @@ export async function decryptWholeFileResponse(
 
   // Allocate the output BEFORE the body is read (round-2 review item 3): peak
   // memory is one plaintext copy plus one part, and an allocation failure now
-  // happens before any download starts.
-  const out = new Uint8Array(effectivePlaintextSize)
+  // happens before any download starts. From `partsFromBytes` on the file is
+  // kept in a Blob per part instead, so no block of its full size is made.
+  const partsFromBytes = opts?.partsFromBytes ?? PARTS_FROM_BYTES
+  const parts: Blob[] | null = effectivePlaintextSize > partsFromBytes ? [] : null
+  const out = parts ? null : new Uint8Array(effectivePlaintextSize)
   let writeOffset = 0
   let receivedBytes = 0
   let decryptedChunks = 0
@@ -257,7 +286,8 @@ export async function decryptWholeFileResponse(
       opts?.signal,
       async (part) => {
         try {
-          out.set(part, writeOffset)
+          if (parts) parts.push(new Blob([part as BlobPart]))
+          else out?.set(part, writeOffset)
         } finally {
           part.fill(0)
         }
@@ -272,8 +302,9 @@ export async function decryptWholeFileResponse(
     emitNow('done')
   } catch (err) {
     // A failed read never hands out a prefix: wipe everything already copied.
-    out.fill(0)
+    out?.fill(0)
     throw err
   }
-  return out
+  if (out) return out
+  return parts as Blob[]
 }

@@ -15,6 +15,13 @@ describe('a new version of a file in the sync tree', () => {
     applyOpToTree(tree, new Set(), 'file_update', { id: 'f1', name_encrypted: 'sealed-2', size_bytes: 36, version_number: 2 })
     expect(tree.get('f1')).toMatchObject({ name_encrypted: 'sealed-2', size_bytes: 36, version_number: 2 })
   })
+  it('takes the number of pieces along with the size, and keeps it when the change says nothing about it', () => {
+    const tree = new Map([['f1', file({ chunk_count: 1 })]])
+    applyOpToTree(tree, new Set(), 'file_update', { id: 'f1', size_bytes: 36, chunk_count: 5, version_number: 2 })
+    expect(tree.get('f1')).toMatchObject({ size_bytes: 36, chunk_count: 5 })
+    applyOpToTree(tree, new Set(), 'file_update', { id: 'f1', has_thumbnail: true })
+    expect(tree.get('f1')?.chunk_count).toBe(5)
+  })
   it('keeps the name when the change says nothing about it', () => {
     const tree = new Map([['f1', file()]])
     applyOpToTree(tree, new Set(), 'file_update', { id: 'f1', has_thumbnail: true })

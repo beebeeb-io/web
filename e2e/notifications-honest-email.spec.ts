@@ -10,7 +10,7 @@ import { test, expect, type Page } from '@playwright/test'
  *   - plan expiring             -> send_trial_will_end / send_card_expiring (always sent, billing)
  *   - new-device sign-in        -> push only (push_delivery::notify_new_login), NO email
  *   - 2FA enabled/disabled      -> no sender at all
- *   - master key used      -> no sender at all
+ *   - master key used           -> send_recovery_attempt (always sent)
  *   - every other event         -> no email sender
  * and no per-type email preference is read server-side (push_delivery.rs reads
  * flat booleans from users.push_preferences; the {email} field is never read).
@@ -37,19 +37,21 @@ test('security section does not promise emails the server never sends', async ({
   await expect(page.getByText(/always sent via email/i)).toHaveCount(0)
 
   // Not emailed today: switch reads OFF and cannot be turned on.
-  for (const label of ['New device sign-in', 'Two-factor changes', 'Master key used']) {
+  for (const label of ['New device sign-in', 'Two-factor changes']) {
     const sw = emailSwitch(page, label)
     await expect(sw, `${label} email switch`).toHaveAttribute('aria-checked', 'false')
     await expect(sw, `${label} email switch`).toBeDisabled()
   }
 
   // Emailed today, unconditionally: switch reads ON and locked.
-  const pw = emailSwitch(page, 'Password changed')
-  await expect(pw).toHaveAttribute('aria-checked', 'true')
-  await expect(pw).toBeDisabled()
+  for (const label of ['Password changed', 'Master key used']) {
+    const sw = emailSwitch(page, label)
+    await expect(sw, `${label} email switch`).toHaveAttribute('aria-checked', 'true')
+    await expect(sw).toBeDisabled()
+  }
 
   // The note says what actually happens instead.
-  await expect(page.getByText(/password changes are always emailed/i)).toBeVisible()
+  await expect(page.getByText(/we always email you when your password changes/i)).toBeVisible()
   await page.screenshot({ path: 'test-results/notifications-honest-email.png', fullPage: true })
 })
 

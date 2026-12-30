@@ -41,6 +41,8 @@ interface BillingInfoStepProps {
   netCentsFallback: number
   /** Called once the profile is persisted; the parent then redirects to Mollie. */
   onProceed: (profile: BillingProfile) => void | Promise<void>
+  /** True from the moment the details are saved until the payment page opens or an error shows. */
+  onBusy?: (busy: boolean) => void
   onBack?: () => void
   /** Primary button label (default "Order and pay"). Task 1037: the
    *  trial flow uses "Start {N}-day free trial" or "Confirm your card" and
@@ -85,6 +87,7 @@ export function BillingInfoStep({
   cycle,
   netCentsFallback,
   onProceed,
+  onBusy,
   onBack,
   proceedLabel = ORDER_AND_PAY_LABEL,
   summaryNote,
@@ -148,13 +151,24 @@ export function BillingInfoStep({
   }, [])
 
   // False once the person closed the dialog or went back.
-  const mountedRef = useRef(true)
+  const alive = useRef(true)
   useEffect(() => {
-    mountedRef.current = true
+    alive.current = true
     return () => {
-      mountedRef.current = false
+      alive.current = false
     }
   }, [])
+
+  // The browser can bring this page back as it was when the payment page is left with Back.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (!e.persisted) return
+      setSubmitting(false)
+      onBusy?.(false)
+    }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [onBusy])
 
   const isB2b = customerType === 'b2b'
   const crossBorderB2b = isB2b && country !== '' && country !== 'NL' && isEuCountry(country)
@@ -259,13 +273,15 @@ export function BillingInfoStep({
   }, [crossBorderB2b, vatNumber, vatKey, buildPayload])
 
   async function handleProceed() {
+    if (submitting) return
     if (!validate()) return
     setSubmitting(true)
     setError(null)
+    onBusy?.(true)
     try {
       const saved = await saveBillingProfile(buildPayload())
       // Closed while the details were being saved: the person stopped, so nothing is started.
-      if (!mountedRef.current) return
+      if (!alive.current) return
       if (reverseCharge && saved.vat_validated !== 'valid') {
         // The number could not be verified again: VAT is charged after all, so show that total before going on.
         const verdict = viesStateFromVerdict(saved.vat_validated)
@@ -273,12 +289,14 @@ export function BillingInfoStep({
         setVerifiedKey(null)
         setPreview(null)
         setSubmitting(false)
+        onBusy?.(false)
         return
       }
       await onProceed(saved)
     } catch (err) {
       setError(userFriendlyError(err))
       setSubmitting(false)
+      onBusy?.(false)
     }
   }
 
@@ -301,7 +319,15 @@ export function BillingInfoStep({
   }
 
   return (
-    <div className="space-y-[18px]" data-testid="billing-info-step">
+    <form
+      noValidate
+      className="space-y-[18px]"
+      data-testid="billing-info-step"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void handleProceed()
+      }}
+    >
       {/* Full name */}
       <BBInput
         label="Full name"
@@ -569,15 +595,15 @@ export function BillingInfoStep({
       {/* Actions */}
       <div className="flex items-center gap-2.5">
         {onBack && (
-          <BBButton variant="ghost" size="lg" onClick={onBack} disabled={submitting}>
+          <BBButton type="button" variant="ghost" size="lg" onClick={onBack} disabled={submitting}>
             Back
           </BBButton>
         )}
         <BBButton
+          type="submit"
           variant="amber"
           size="lg"
           className="flex-1 justify-center"
-          onClick={() => void handleProceed()}
           disabled={submitting}
           data-testid="billing-continue"
         >
@@ -588,6 +614,6 @@ export function BillingInfoStep({
       <p className="text-[11px] text-ink-3 text-center -mt-1">
         {footnote}
       </p>
-    </div>
+    </form>
   )
 }

@@ -24,6 +24,7 @@ import {
   type PayOverdueView,
 } from '../../lib/pay-overdue-return'
 import { PAY_NOW_POLL_INTERVAL_MS, safeCheckoutUrl } from '../../lib/trial-pay-now'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import type { BillingData } from './use-billing-data'
 
 type PayOverdueDeps = Pick<
@@ -35,8 +36,8 @@ type PayOverdueDeps = Pick<
   | 'loadData'
   | 'setPayOverdueLoading'
   | 'sub'
-  | 'loading'
-  | 'error'
+  | 'loadState'
+  | 'subRead'
 >
 
 export interface PayOverdueFlow {
@@ -58,12 +59,11 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
     searchParams,
     setSearchParams,
     showToast,
-    refreshPlanDetails,
     loadData,
     setPayOverdueLoading,
     sub,
-    loading,
-    error,
+    loadState,
+    subRead,
   } = data
   const [payOverdueReturn, setPayOverdueReturn] = useState<PayOverdueView | null>(null)
 
@@ -96,7 +96,6 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
       if (decision === 'paid') {
         setConfirmOverdueIntent(false)
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         void loadData()
       }
     }
@@ -142,7 +141,6 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
         setPayOverdueReturn(null)
         showToast({ icon: 'info', title: 'There is no open amount any more.' })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         void loadData()
         setPayOverdueLoading(false)
         return
@@ -155,7 +153,7 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
       showToast({
         icon: 'x',
         title: 'Could not start payment',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
       setPayOverdueLoading(false)
@@ -177,7 +175,7 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
       return
     }
     if (confirmIntentHandledRef.current) return
-    const action = confirmIntentAction(confirmIntentRaw, sub, { loading, loadFailed: error !== null })
+    const action = confirmIntentAction(confirmIntentRaw, sub, { loading: !subRead && loadState !== 'failed', loadFailed: loadState === 'failed' })
     // Not consumed while loading or after a failed load: the param stays, so Retry acts on it.
     if (action.kind === 'wait') return
     confirmIntentHandledRef.current = true
@@ -195,7 +193,7 @@ export function usePayOverdueFlow(data: PayOverdueDeps, handlePayNow: () => Prom
       void handlePayOverdue()
     } else if (action.kind === 'note') setConfirmNote(action.text)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [confirmIntentRaw, loading, error])
+  }, [confirmIntentRaw, loadState])
 
   return {
     payOverdueReturn,

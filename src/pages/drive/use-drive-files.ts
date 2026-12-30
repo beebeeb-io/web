@@ -10,6 +10,9 @@ import {decideSyncRows, EMPTY_CONFIRM_MS} from '../../lib/sync-rows'
 import {createScopedTimer} from '../../lib/scoped-timer'
 import {userFriendlyError} from '../../lib/user-friendly-error'
 import {useSync} from '../../lib/sync-context'
+import {FRESH_MS, takeFirstRows} from '../../lib/first-rows'
+import {createListingLine} from './folder-listing'
+import {createLeavingRows} from './leaving-rows'
 
 type DriveFilesParams = {
   isUnlocked: boolean
@@ -28,6 +31,11 @@ type DriveFilesParams = {
   myShares: MyShare[]
   setMyShares: (shares: MyShare[]) => void
   setFolderViewerCounts: (counts: Record<string, { count: number; emails: string[] }>) => void
+}
+
+/** The number of parts a file has, by id and version, as the last list told it. */
+function partsKey(id: string, version: number | undefined): string {
+  return `${id}:${version ?? ''}`
 }
 
 /**
@@ -60,6 +68,16 @@ useEffect(() => { filesRef.current = files }, [files])
 const currentParentIdRef = useRef<string | null>(null)
 useEffect(() => { currentParentIdRef.current = currentParentId ?? null }, [currentParentId])
 
+// The folder whose rows came from the server's list, readable without deps.
+const [listedFolder, setListedFolder] = useState<string | null | undefined>(undefined)
+const listedFolderRef = useRef<string | null | undefined>(undefined)
+useEffect(() => { listedFolderRef.current = listedFolder }, [listedFolder])
+
+// One list of a folder at a time, and the rows on their way out of a list.
+const [line] = useState(() => createListingLine())
+const [leavingRows] = useState(() => createLeavingRows())
+useEffect(() => () => line.stop(), [line])
+
 // Navigation scope for the delayed actions below (review S2): route + folder.
 // A timer scheduled for one scope must never fire against another — the
 // scope is re-checked at fire time and pending runs are cancelled on change.
@@ -69,10 +87,58 @@ const wsRefetchTimer = useRef(createScopedTimer(() => syncScopeRef.current)).cur
 // Empty-derive confirmation (task 1700): an all-empty derive from the tree
 // is deferred briefly so a delete+create burst cannot flash EmptyDrive.
 const emptyConfirmedRef = useRef(false)
+
+// The list for a start without a connection is written once, 1 s after the last change.
+type PendingList = {
+  parentId: string | null
+  rows: DriveFile[]
+  scope: ReturnType<typeof getOfflineCacheScope>
+  timer: ReturnType<typeof setTimeout>
+}
+const offlineListRef = useRef<PendingList | null>(null)
+const writeOfflineList = useCallback((entry: Omit<PendingList, 'timer'>) => {
+  if (!isCurrentOfflineCacheScope(entry.scope)) return
+  const names: Record<string, string> = {}
+  for (const [id, name] of Object.entries(externalDecryptedNamesRef.current)) {
+    if (typeof name === 'string') names[id] = name
+  }
+  void cacheFileList(entry.parentId, entry.rows, names)
+}, [externalDecryptedNamesRef])
+const flushOfflineList = useCallback(() => {
+  const pending = offlineListRef.current
+  if (!pending) return
+  clearTimeout(pending.timer)
+  offlineListRef.current = null
+  writeOfflineList(pending)
+}, [writeOfflineList])
+const keepOfflineList = useCallback((parentId: string | null, rows: DriveFile[]) => {
+  if (rows.length === 0) return
+  const pending = offlineListRef.current
+  if (pending && pending.parentId !== parentId) flushOfflineList()
+  else if (pending) clearTimeout(pending.timer)
+  const scope = getOfflineCacheScope()
+  if (!isCurrentOfflineCacheScope(scope)) return
+  const entry: PendingList = {
+    parentId,
+    rows,
+    scope,
+    timer: setTimeout(() => {
+      if (offlineListRef.current !== entry) return
+      offlineListRef.current = null
+      writeOfflineList(entry)
+    }, 1000),
+  }
+  offlineListRef.current = entry
+}, [flushOfflineList, writeOfflineList])
+const flushOfflineListRef = useRef(flushOfflineList)
+useEffect(() => { flushOfflineListRef.current = flushOfflineList }, [flushOfflineList])
+
 useEffect(() => {
   syncScopeRef.current = `${pathname}|${currentParentId ?? ''}`
-  // Scope change or unmount: drop delayed actions that belong to the old view.
+  // Scope change or unmount: write a waiting list of the folder left behind,
+  // and drop delayed actions that belong to the old view.
   return () => {
+    flushOfflineListRef.current()
     emptyConfirmTimer.cancel()
     wsRefetchTimer.cancel()
   }
@@ -94,6 +160,16 @@ const withKnownLargeThumbs = useCallback((next: DriveFile[]): DriveFile[] => {
 // lib/sync-storage-locations.ts). A pool never seen stays unknown.
 const poolLocationsRef = useRef(new Map<string, unknown>())
 
+// The number of parts of a file, as the list told it, per id and version.
+const partsRef = useRef(new Map<string, number>())
+const learnParts = useCallback((rows: readonly DriveFile[]) => {
+  for (const row of rows) {
+    const version = row.download_version?.version_number ?? row.version_number
+    const parts = row.download_version?.chunk_count ?? row.chunk_count
+    if (typeof parts === 'number' && parts > 0) partsRef.current.set(partsKey(row.id, version), parts)
+  }
+}, [])
+
 // Task 2237b: sync nodes carry no attribution (who added a row to a shared
 // folder), GET /files does. Learn it from API rows and overlay it, so a
 // guest's file pushed over the stream opens through the shared-folder path
@@ -103,13 +179,12 @@ const rowAttributionRef = useRef(new Map<string, RowAttribution>())
 // The same for the number of shares: only GET /files carries it, and the Shared
 // column must not empty when a row is derived from the tree again.
 const shareCountsRef = useRef(new Map<string, number>())
-const listingInFlightRef = useRef(false)
 const [attributionRefresher] = useState(() => createAttributionRefresher({
   known: rowAttributionRef.current,
   getFile,
   listFolder: () => listAllFiles(currentParentIdRef.current ?? undefined),
   onLearned: () => refreshFromSyncRef.current(),
-  listingInFlight: () => listingInFlightRef.current,
+  listingInFlight: () => line.busy(),
 }))
 useEffect(() => () => attributionRefresher.reset(), [currentParentId, attributionRefresher])
 
@@ -117,6 +192,7 @@ useEffect(() => () => attributionRefresher.reset(), [currentParentId, attributio
 const syncNodeToDriveFile = useCallback((n: SyncNode): DriveFile => {
   // Folders hold no chunks, so the API sends them no location either.
   const location = n.is_folder ? undefined : knownPoolLocation(poolLocationsRef.current, n)
+  const knownParts = partsRef.current.get(partsKey(n.id, n.version_number))
   return withAttribution({
     id: n.id,
     name_encrypted: n.name_encrypted,
@@ -131,7 +207,7 @@ const syncNodeToDriveFile = useCallback((n: SyncNode): DriveFile => {
     // LD-0113: the Backups root flag must survive every sync-derived refresh, or
     // the root drops out of its pinned place and loses its Read-only chip.
     system_role: n.system_role ?? null,
-    chunk_count: n.chunk_count ?? 1,
+    chunk_count: n.chunk_count ?? knownParts ?? 1,
     is_starred: n.is_starred,
     has_thumbnail: n.has_thumbnail,
     has_large_thumbnail: n.has_large_thumbnail,
@@ -144,12 +220,12 @@ const syncNodeToDriveFile = useCallback((n: SyncNode): DriveFile => {
 }, [])
 
 /** The rows of a folder as the tree knows them in this render; null when it knows nothing of it yet. */
-function rowsFromTree(parentId: string | undefined): DriveFile[] | null {
+const rowsFromTree = useCallback((parentId: string | undefined): DriveFile[] | null => {
   if (!isUnlocked || !sync.ready || pathname === '/trash') return null
   const nodes = sync.children(parentId ?? null).filter((n) => !n.is_trashed)
   if (nodes.length === 0 && !sync.treeComplete) return null
-  return withKnownLargeThumbs(nodes.map(syncNodeToDriveFile))
-}
+  return leavingRows.without(withKnownLargeThumbs(nodes.map(syncNodeToDriveFile)))
+}, [isUnlocked, sync, pathname, withKnownLargeThumbs, syncNodeToDriveFile, leavingRows])
 
 // refreshFromSync — reads sync.children() without an API call.
 // Used by the treeVersion effect so SSE-pushed updates don't hit the server
@@ -168,8 +244,10 @@ const refreshFromSync = useCallback(() => {
   // The rows on screen may still be API rows: learn their pools' cities
   // before they are replaced by sync-derived ones.
   learnPoolLocations(poolLocationsRef.current, rawNodes, filesRef.current)
+  // Rows from a saved copy or a partial tree never replace rows the server listed.
+  if (!syncTreeCompleteRef.current && (currentParentId ?? null) === listedFolderRef.current) return
   const syncNodes = rawNodes.map(syncNodeToDriveFile)
-  const nodes = withKnownLargeThumbs(syncNodes)
+  const nodes = leavingRows.without(withKnownLargeThumbs(syncNodes))
   const coverageComplete = syncTreeCompleteRef.current
   if (!trashed) attributionRefresher.request(rowsMissingAttribution(nodes, rowAttributionRef.current))
 
@@ -197,17 +275,11 @@ const refreshFromSync = useCallback(() => {
   setDriveOffline(false)
   setLoadError(null)
   if (!trashed && coverageComplete && nodes.length > 0) {
-    // Persist current decryptedNames map alongside so a cold offline reload
-    // can display names without re-running the crypto bootstrap. Only a
-    // complete tree may write the cache (task 1700).
-    const names: Record<string, string> = {}
-    for (const [id, name] of Object.entries(externalDecryptedNamesRef.current)) {
-      if (typeof name === 'string') names[id] = name
-    }
-    void cacheFileList(currentParentId ?? null, nodes, names)
+    // Persist the current decryptedNames map so a cold offline reload shows readable names.
+    keepOfflineList(currentParentId ?? null, nodes)
   }
 // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [currentParentId, pathname, isUnlocked, syncNodeToDriveFile, withKnownLargeThumbs, setDriveOffline])
+}, [currentParentId, pathname, isUnlocked, syncNodeToDriveFile, withKnownLargeThumbs, setDriveOffline, leavingRows, keepOfflineList])
 
 // fetchFiles — triggered on folder navigation (currentParentId change). The
 // rows the tree knows are on screen by then (drive.tsx puts them there with the
@@ -215,7 +287,7 @@ const refreshFromSync = useCallback(() => {
 // the API, so the list is right even when the stream missed an event. It never
 // puts tree rows back over newer API rows.
 const fetchFiles = useCallback(async () => {
-  if (!isUnlocked) return
+  if (!isUnlocked) { line.stop(); return }
   const cacheScope = getOfflineCacheScope()
   if (!isCurrentOfflineCacheScope(cacheScope)) return
   // A caller can hold this function from before the person opened another
@@ -229,87 +301,132 @@ const fetchFiles = useCallback(async () => {
   const emptyForSure = syncReadyRef.current && syncTreeCompleteRef.current && !trashed
   if (filesRef.current.length === 0 && !emptyForSure) setLoading(true)
 
-  listingInFlightRef.current = true
-  try {
-    const data = withKnownLargeThumbs(await listAllFiles(currentParentId ?? undefined, { trashed }))
-    learnAttribution(rowAttributionRef.current, data)
-    for (const row of data) if (row.share_count !== undefined) shareCountsRef.current.set(row.id, row.share_count)
-    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
-    if (syncReadyRef.current) {
-      learnPoolLocations(poolLocationsRef.current, sync.children(currentParentId ?? null), data)
-    }
-    setFiles(data)
-    setDriveOffline(false)
-    setLoadError(null)
-    if (!trashed) {
-      if (data.length === 0) {
-        // Authoritative empty list (the folder really is empty online) —
-        // clear any stale cache. The no-[]-write guard in offline-cache.ts
-        // exists to stop partial-tree clobbers, not genuine empties (review
-        // NIT: without this, deleted rows stay visible offline up to TTL).
-        void invalidateFileListCache(currentParentId ?? null)
-      } else {
-        // Persist alongside whatever decrypted names the previous render
-        // produced — the new file set may be a superset of the cached entries.
-        const names: Record<string, string> = {}
-        for (const [id, name] of Object.entries(externalDecryptedNamesRef.current)) {
-          if (typeof name === 'string') names[id] = name
+  await line.run(scope, async (signal, current) => {
+    const ok = () => isCurrentOfflineCacheScope(cacheScope) && onScreen() && current()
+    try {
+      // The first list of the folder, asked beside who is signed in.
+      const kept = trashed ? null : takeFirstRows('folder:' + (currentParentId ?? ''))
+      const first = kept
+        ? await Promise.race([kept.answer, new Promise<null>((r) => setTimeout(r, 4000, null))])
+        : null
+      if (!ok()) return
+      const without = leavingRows.without
+      const onPage = (rows: readonly DriveFile[], more: boolean) => {
+        if (!ok()) return
+        if (more && filesRef.current.length === 0) {
+          setFiles(without(withKnownLargeThumbs([...rows])))
+          setLoading(false)
         }
-        void cacheFileList(currentParentId ?? null, data, names)
       }
-    }
-    setSyncedAt(Date.now())
-  } catch (err) {
-    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
-    console.error('[Drive] Failed to load files:', err)
-    // 4xx errors are real failures (auth, permission, not found) — surface
-    // them. Network errors (status 0, TypeError, offline navigator) and
-    // transient 5xx fall back to the offline cache for this parent_id.
-    const apiStatus = (err instanceof Error && 'status' in err)
-      ? (err as { status?: number }).status
-      : undefined
-    const isNetworkOrServerError =
-      !navigator.onLine ||
-      apiStatus === 0 ||
-      apiStatus === undefined ||
-      (typeof apiStatus === 'number' && apiStatus >= 500)
-    // The rows the tree gave stay: only the refresh behind them did not come.
-    if (isNetworkOrServerError && filesRef.current.length > 0) {
-      setDriveOffline(true)
-      setLoadError(null)
-      return
-    }
-    const cached = isNetworkOrServerError
-      ? await getCachedFileList(currentParentId ?? null)
-      : null
-    // Treat stale entries as missing — task spec says > 7d entries become a
-    // "couldn't load files" error rather than misleadingly old data.
-    if (!isCurrentOfflineCacheScope(cacheScope) || !onScreen()) return
-    if (cached && !cached.stale) {
-      setFiles(withKnownLargeThumbs(cached.files))
-      setDriveOffline(true)
-      setLoadError(null)
-      if (Object.keys(cached.decryptedNames).length) {
-        // Hydrate decrypted names so the offline cold-reload doesn't need
-        // crypto bootstrap to show readable file names.
-        setExternalDecryptedNames((prev) => ({ ...cached.decryptedNames, ...prev }))
+      const data = without(withKnownLargeThumbs(await listAllFiles(currentParentId ?? undefined, {
+        trashed, signal, first: first ?? undefined, onPage,
+      })))
+      if (!ok()) return
+      learnAttribution(rowAttributionRef.current, data)
+      learnParts(data)
+      for (const row of data) if (row.share_count !== undefined) shareCountsRef.current.set(row.id, row.share_count)
+      if (syncReadyRef.current) {
+        learnPoolLocations(poolLocationsRef.current, sync.children(currentParentId ?? null), data)
       }
-    } else {
-      // Show an inline banner with a Try again button instead of (only)
-      // toasting — the page would otherwise be a silent empty state.
-      setLoadError(userFriendlyError(err))
-      setFiles([])
+      setFiles(data)
+      listedFolderRef.current = currentParentId ?? null
+      setListedFolder(currentParentId ?? null)
       setDriveOffline(false)
+      setLoadError(null)
+      if (!trashed) {
+        if (data.length === 0) {
+          // Authoritative empty list (the folder really is empty online) —
+          // clear any stale cache. The no-[]-write guard in offline-cache.ts
+          // exists to stop partial-tree clobbers, not genuine empties (review
+          // NIT: without this, deleted rows stay visible offline up to TTL).
+          void invalidateFileListCache(currentParentId ?? null)
+        } else {
+          keepOfflineList(currentParentId ?? null, data)
+        }
+      }
+      setSyncedAt(Date.now())
+      // An old first page is shown at once; a new list comes behind it.
+      if (kept && first && Date.now() - kept.askedAt > FRESH_MS) void fetchFilesRef.current()
+    } catch (err) {
+      if (!ok()) return
+      console.error('[Drive] Failed to load files:', err)
+      // 4xx errors are real failures (auth, permission, not found) — surface
+      // them. Network errors (status 0, TypeError, offline navigator) and
+      // transient 5xx fall back to the offline cache for this parent_id.
+      const apiStatus = (err instanceof Error && 'status' in err)
+        ? (err as { status?: number }).status
+        : undefined
+      const isNetworkOrServerError =
+        !navigator.onLine ||
+        apiStatus === 0 ||
+        apiStatus === undefined ||
+        (typeof apiStatus === 'number' && apiStatus >= 500)
+      // The rows the tree gave stay: only the refresh behind them did not come.
+      if (isNetworkOrServerError && filesRef.current.length > 0) {
+        setDriveOffline(true)
+        setLoadError(null)
+        return
+      }
+      const cached = isNetworkOrServerError
+        ? await getCachedFileList(currentParentId ?? null)
+        : null
+      // Treat stale entries as missing — task spec says > 7d entries become a
+      // "couldn't load files" error rather than misleadingly old data.
+      if (!ok()) return
+      if (cached && !cached.stale) {
+        learnParts(cached.files)
+        setFiles(leavingRows.without(withKnownLargeThumbs(cached.files)))
+        setDriveOffline(true)
+        setLoadError(null)
+        if (Object.keys(cached.decryptedNames).length) {
+          // Hydrate decrypted names so the offline cold-reload doesn't need
+          // crypto bootstrap to show readable file names.
+          setExternalDecryptedNames((prev) => ({ ...cached.decryptedNames, ...prev }))
+        }
+      } else {
+        // Show an inline banner with a Try again button instead of (only)
+        // toasting — the page would otherwise be a silent empty state.
+        setLoadError(userFriendlyError(err))
+        setFiles([])
+        setDriveOffline(false)
+      }
+    } finally {
+      if (ok()) setLoading(false)
     }
-  } finally {
-    listingInFlightRef.current = false
-    if (isCurrentOfflineCacheScope(cacheScope) && onScreen()) setLoading(false)
-  }
+  })
 // sync.ready intentionally read via syncReadyRef to avoid infinite re-fetch
 // loop: listing sync.ready as a dep would recreate fetchFiles on every sync
 // state transition and re-trigger this effect, hammering the API.
 // eslint-disable-next-line react-hooks/exhaustive-deps
-}, [currentParentId, pathname, isUnlocked, syncNodeToDriveFile, withKnownLargeThumbs, setDriveOffline])
+}, [currentParentId, pathname, isUnlocked, syncNodeToDriveFile, withKnownLargeThumbs, setDriveOffline, leavingRows, line, keepOfflineList, learnParts])
+
+/** Takes rows out of the list now or after `afterMs`; the returned function puts back what stayed. */
+const takeOut = useCallback((ids: readonly string[], afterMs = 0): ((stayed?: readonly string[]) => void) => {
+  const folder = currentParentIdRef.current
+  const leaving = new Set(ids)
+  const rows = filesRef.current.filter((f) => leaving.has(f.id))
+  const release = leavingRows.hold(ids)
+  const remove = () => {
+    if (currentParentIdRef.current === folder) setFiles((prev) => prev.filter((f) => !leaving.has(f.id)))
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  if (afterMs === 0) remove()
+  else timer = setTimeout(remove, afterMs)
+  return (stayed = []) => {
+    clearTimeout(timer)
+    release()
+    line.changed()
+    if (currentParentIdRef.current !== folder) return
+    const back = new Set(stayed)
+    setFiles((prev) => {
+      const listed = new Set(prev.map((f) => f.id))
+      return [
+        ...prev.filter((f) => !leaving.has(f.id) || back.has(f.id)),
+        ...rows.filter((f) => back.has(f.id) && !listed.has(f.id)),
+      ]
+    })
+  }
+}, [leavingRows, line])
 
 // Latest-callback refs for the scope-guarded timers (review S2): when the
 // scope still matches, the CURRENT callback must run, not the closure from
@@ -403,6 +520,6 @@ useEffect(() => {
   return {
     syncReadyRef, syncTreeCompleteRef, filesRef, currentParentIdRef, wsRefetchTimer,
     withKnownLargeThumbs, syncNodeToDriveFile, rowsFromTree, refreshFromSync, fetchFiles,
-    refreshFromSyncRef, fetchFilesRef, fetchMyShares,
+    refreshFromSyncRef, fetchFilesRef, fetchMyShares, takeOut, listedFolder,
   }
 }

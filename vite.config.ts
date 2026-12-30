@@ -50,6 +50,32 @@ export function preloadWasmPlugin(): Plugin {
 }
 
 /**
+ * Preload the two Inter latin faces of the first screen, so the page is not
+ * drawn in another letter while the CSS is still on its way.
+ */
+export function preloadFontsPlugin(): Plugin {
+  return {
+    name: 'beebeeb-preload-fonts',
+    apply: 'build',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const fonts = Object.keys(ctx.bundle ?? {})
+          .filter((name) => /^assets\/inter-latin-(400|600)-normal.*\.woff2$/.test(name))
+          .sort()
+        if (fonts.length === 0) return html
+        const tags = fonts
+          .map((name) => `<link rel="preload" as="font" type="font/woff2" crossorigin fetchpriority="low" href="/${name}">`)
+          .join('\n    ')
+        const wasmPreload = /^.*<link rel="preload" as="fetch" type="application\/wasm"[^\n]*\n/m
+        if (wasmPreload.test(html)) return html.replace(wasmPreload, (line) => `    ${tags}\n${line}`)
+        return html.replace('</head>', `    ${tags}\n  </head>`)
+      },
+    },
+  }
+}
+
+/**
  * The connection to the API is made while the script is still on its way: the first question (who is
  * signed in) then goes out at once.
  */
@@ -181,7 +207,7 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
   const apiUrl = env.VITE_API_URL || 'http://localhost:3001'
   return {
-    plugins: [react(), tailwindcss(), wasm(), preloadWasmPlugin(), preconnectApiPlugin(env.VITE_API_URL || 'https://api.beebeeb.io'), devCspPlugin(apiUrl), officeIsolationHeadersPlugin()],
+    plugins: [react(), tailwindcss(), wasm(), preloadWasmPlugin(), preloadFontsPlugin(), preconnectApiPlugin(env.VITE_API_URL || 'https://api.beebeeb.io'), devCspPlugin(apiUrl), officeIsolationHeadersPlugin()],
     worker: {
       format: 'es',
       plugins: () => [wasm()],

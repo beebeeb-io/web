@@ -10,7 +10,8 @@
  * row's CURRENT name before anything is sealed. A key that does not open it
  * (the shared path fell through) refuses the rename: a name is never destroyed.
  */
-import { getFile, updateFile, type DriveFile } from './api'
+import { ApiError, getFile, updateFile, type DriveFile } from './api'
+import { sha256Hex } from './sha256-hex'
 import {
   releaseWriteTarget,
   resolveWriteTarget,
@@ -20,6 +21,9 @@ import {
 } from './crypto'
 import { contentKeyBytes, isRequestUpload, RENAME_KEY_UNAVAILABLE, type ContentKey } from './request-row'
 export { RENAME_KEY_UNAVAILABLE } from './request-row'
+
+/** Shown when the row changed twice while a rename was being sealed. */
+export const NAME_CHANGED_ELSEWHERE = 'This item was changed somewhere else just now. Try again.'
 import { needsOwnership } from './owner-adoption'
 import { assertOwnerRepairWritable } from './owner-repair'
 import { assertCurrentVersionWritable, isForeignId } from './owner-write-guard'
@@ -104,16 +108,32 @@ async function openRow(args: RenameKeyArgs, file: DriveFile): Promise<{ key: Uin
  *
  * The answer is the row as the server keeps it now, with its new sealed name.
  */
-export async function renameOwnerRow(
-  args: RenameKeyArgs & {
-    newName: string
-    masterKey: Uint8Array | undefined
-    /** The account the resident key belongs to (`useKeys().getResidentUserId()`). */
-    residentUserId: string | null
-    deps?: Partial<RenameDeps>
-  },
-): Promise<DriveFile> {
+type RenameArgs = RenameKeyArgs & {
+  newName: string
+  masterKey: Uint8Array | undefined
+  /** The account the resident key belongs to (`useKeys().getResidentUserId()`). */
+  residentUserId: string | null
+  deps?: Partial<RenameDeps>
+}
+
+export async function renameOwnerRow(args: RenameArgs): Promise<DriveFile> {
   const deps: RenameDeps = { ...defaultDeps, ...args.deps }
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await renameOnce(args, deps)
+    } catch (err) {
+      // The row changed on the server after it was read: read it again and redo
+      // the whole thing once. Twice means someone else keeps changing it.
+      if (err instanceof ApiError && err.code === 'name_changed') {
+        if (attempt === 0) continue
+        throw new Error(NAME_CHANGED_ELSEWHERE)
+      }
+      throw err
+    }
+  }
+}
+
+async function renameOnce(args: RenameArgs, deps: RenameDeps): Promise<DriveFile> {
   assertOwnerRepairWritable(args.fileId)
   // The new name is sealed from the record as it is now; the listed row is only for a server that gives no answer.
   const listed = args.file?.id === args.fileId ? args.file : undefined
@@ -128,14 +148,14 @@ export async function renameOwnerRow(
   if (isRequestUpload(file)) {
     if (!args.sealRequestRename) throw new Error(RENAME_KEY_UNAVAILABLE)
     const sealed = await args.sealRequestRename(file, args.newName)
-    return await deps.updateFile(args.fileId, { name_encrypted: sealed })
+    return await deps.updateFile(args.fileId, { name_encrypted: sealed, was: await sha256Hex(file.name_encrypted ?? '') })
   }
   // A foreign row: the proven-key check, then core opens the current name with that key and carries its commitment.
   if (await hasOwnKey(file, args.viewerId)) {
     const { key: fileKey, mime } = await openRow(args, file)
     try {
       const sealed = await deps.sealRenameNameWithKey(fileKey, file.name_encrypted, args.newName, mime)
-      return await deps.updateFile(args.fileId, { name_encrypted: sealed })
+      return await deps.updateFile(args.fileId, { name_encrypted: sealed, was: await sha256Hex(file.name_encrypted ?? '') })
     } finally {
       fileKey.fill(0)
     }
@@ -158,7 +178,7 @@ export async function renameOwnerRow(
   }
   try {
     const sealed = await deps.sealRenameName(file.id, file.name_encrypted, args.newName, target.mime ?? undefined)
-    return await deps.updateFile(args.fileId, { name_encrypted: sealed })
+    return await deps.updateFile(args.fileId, { name_encrypted: sealed, was: await sha256Hex(file.name_encrypted ?? '') })
   } finally {
     await deps.releaseWriteTarget(target.handle)
   }

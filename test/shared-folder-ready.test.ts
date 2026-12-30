@@ -14,7 +14,7 @@ import { preserveGlobals, setGlobal } from './helpers/scoped-global'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 
 // Other files of the same run leave a window without events behind.
-preserveGlobals('window')
+preserveGlobals('window', 'localStorage')
 
 const MASTER = new Uint8Array(32).fill(7)
 const folder = (n: number) => `99999999-9999-4999-8999-${String(n).padStart(12, '0')}`
@@ -28,6 +28,12 @@ let runConversion: () => Promise<Uint8Array>
 let enabled = true
 let invites: { file_id: string; is_folder_share: boolean; status: string; created_at: string }[] = []
 let listed = 0
+/** Keys already stored per invite id, as `getFolderKeys` returns them. */
+let storedKeys: Record<string, { file_id: string; encrypted_file_key: string }[]> = {}
+let addedKeys: { inviteId: string; keys: { file_id: string; encrypted_file_key: string }[]; keyId: string; format?: string }[] = []
+let rootNameRows: string[] = []
+/** The browser storage the sent-name list lives in. */
+const store = new Map<string, string>()
 
 const invite = (file_id: string, status = 'approved', is_folder_share = true) => ({
   file_id, status, is_folder_share, created_at: '2026-12-01T00:00:00Z',
@@ -38,6 +44,29 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, {
     listed += 1
     return invites
   },
+  getFolderKeys: async (inviteId: string) => storedKeys[inviteId] ?? [],
+  addFolderKeys: async (
+    inviteId: string,
+    keys: { file_id: string; encrypted_file_key: string }[],
+    keyId: string,
+    format?: string,
+  ) => {
+    addedKeys.push({ inviteId, keys, keyId, format })
+  },
+})
+await mockModuleScoped('../src/lib/folder-share-crypto', import.meta.dir, {
+  activeFolderInvites: (list: typeof invites, id: string) =>
+    list.filter((i) => i.is_folder_share && i.file_id === id && ['invited', 'claimed', 'approved'].includes(i.status)),
+  custodyFolderKey: async () => ({ folderKey: new Uint8Array(32).fill(0x11), encryptedOwnerFolderKeyB64: 'owner' }),
+  folderKeyId: async () => 'folder-key-id',
+  sealChildKey: async (_folderKey: Uint8Array, child: { itemId: string; isFolder: boolean }) => {
+    if (child.itemId && child.isFolder) rootNameRows.push(child.itemId)
+    return 'sealed-root-name'
+  },
+  wireWrapFormat: () => 'l7',
+})
+await mockModuleScoped('../src/lib/crypto', import.meta.dir, {
+  deriveFileKey: async () => new Uint8Array(32).fill(0x22),
 })
 await mockModuleScoped('../src/lib/use-feature-flag', import.meta.dir, {
   sharedFoldersEnabled: async () => enabled,
@@ -65,6 +94,15 @@ const { hasSeenCustody, resetCustodyMemoryForTests } = await import('../src/lib/
 
 beforeEach(() => {
   setGlobal('window', undefined)
+  storedKeys = {}
+  addedKeys = []
+  rootNameRows = []
+  store.clear()
+  setGlobal('localStorage', {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value) },
+    removeItem: (key: string) => { store.delete(key) },
+  })
   resetCustodyMemoryForTests()
   format = 'legacy_invite'
   outdated = false
@@ -170,7 +208,7 @@ describe('makeSentFoldersReady', () => {
   test('nothing is asked while shared folders are off, and it runs once they are on', async () => {
     invites = [invite(folder(100))]
     enabled = false
-    expect(await makeSentFoldersReady(key)).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
     expect(listed).toBe(0)
     enabled = true
     expect(await makeSentFoldersReady(key)).toBe(1)
@@ -191,7 +229,7 @@ describe('makeSentFoldersReady', () => {
   test('a folder that had its record is not counted', async () => {
     format = 'l7'
     invites = [invite(folder(105))]
-    expect(await makeSentFoldersReady(key)).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
     expect(conversions).toEqual([])
   })
 
@@ -200,8 +238,8 @@ describe('makeSentFoldersReady', () => {
     runConversion = async () => {
       throw new FolderUpgradeRefusedError('key_unverified', 'refused')
     }
-    expect(await makeSentFoldersReady(key)).toBe(0)
-    expect(await makeSentFoldersReady(key)).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
     expect(listed).toBe(1)
     setAuthIdentity('user-b')
     await makeSentFoldersReady(key)
@@ -232,8 +270,8 @@ describe('makeSentFoldersReady', () => {
     runConversion = async () => {
       throw Object.assign(new Error('Not found.'), { status: 404 })
     }
-    expect(await makeSentFoldersReady(key)).toBe(0)
-    expect(await makeSentFoldersReady(key)).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
     expect(listed).toBe(1)
   })
 
@@ -257,5 +295,36 @@ describe('makeSentFoldersReady', () => {
     expect(makeSentFoldersReady(key)).toBe(first)
     expect(await first).toBe(1)
     expect(listed).toBe(1)
+  })
+})
+
+
+describe('the root name row of an older invite', () => {
+  const inviteWithId = (n: number, id: string, status = 'approved', is_folder_share = true) => ({
+    id, ...invite(folder(n), status, is_folder_share),
+  })
+
+  test('an invite without its own-folder row gets one, and not again', async () => {
+    format = 'l7'
+    invites = [inviteWithId(201, 'invite-a', 'approved')] as typeof invites
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
+    expect(addedKeys).toHaveLength(1)
+    expect(addedKeys[0].inviteId).toBe('invite-a')
+    expect(addedKeys[0].keys).toEqual([{ file_id: folder(201), encrypted_file_key: 'sealed-root-name' }])
+    expect(addedKeys[0].keyId).toBe('folder-key-id')
+    expect(addedKeys[0].format).toBe('l7')
+    expect(rootNameRows).toEqual([folder(201)])
+    resetSentFoldersReadyForTests()
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
+    expect(addedKeys).toHaveLength(1)
+  })
+
+  test('an invite that already has the row gets none', async () => {
+    format = 'l7'
+    invites = [inviteWithId(202, 'invite-b')] as typeof invites
+    storedKeys['invite-b'] = [{ file_id: folder(202), encrypted_file_key: 'already-there' }]
+    expect(await makeSentFoldersReady(() => MASTER.slice())).toBe(0)
+    expect(addedKeys).toHaveLength(0)
+    expect(rootNameRows).toEqual([])
   })
 })

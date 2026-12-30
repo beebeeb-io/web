@@ -6,6 +6,7 @@ import { BBButton, Icon } from '@beebeeb/shared'
 import { AuthShellFrame as AuthShell } from '../../components/auth-shell-frame'
 import { AccountKeyError, openAccountKey } from '../key'
 import { Notice, TextAction } from './card'
+import { DRIVE_URL } from '../shell'
 
 const WORDS = 12
 
@@ -124,7 +125,9 @@ export function KeyStep({
         <p className="text-[11px] text-ink-3 mt-4 leading-relaxed">This page keeps your key open for 10 minutes at most.</p>
         {lost ? (
           <Notice tone="neutral" icon="info" className="mt-4">
-            Nobody can give you your master key back, and we can't either. Still signed in on another device? Choose Use another device. If not, your data can't be opened any more. Questions? <a href="mailto:support@beebeeb.io" className="underline">support@beebeeb.io</a>
+            Nobody can give you your master key back, and we can't either. Still signed in on another device? Choose Use another device. Do you have a passkey for Beebeeb? Sign in to Drive with it first: it may open your files. If neither, your data can't be opened any more. You can still stop the billing, erase all files or delete the account: sign in to Drive and choose I've lost my master key.{' '}
+            <span className="block"><a href={`${DRIVE_URL}/login`} className="underline">Open Drive</a></span>
+            Questions? <a href="mailto:support@beebeeb.io" className="underline">support@beebeeb.io</a>
           </Notice>
         ) : (
           <TextAction onClick={() => setLost(true)}>I've lost my master key</TextAction>

@@ -1,5 +1,6 @@
 // Verifies a recovered key against the account and backfills the recovery check.
 import { ApiError } from '@beebeeb/shared'
+import { userFriendlyError } from './user-friendly-error'
 
 /**
  * Dependencies for {@link recoveredKeyMatchesAccount}, injected so the security
@@ -55,6 +56,14 @@ export async function recoveredKeyMatchesAccount(
     }
     throw err
   }
+}
+
+/** What to say when no key came from the 12 words: the words themselves, or something that can be tried again. */
+export function phraseErrorMessage(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err)
+  return /^invalid (master key|recovery phrase)/i.test(text)
+    ? 'Those words do not make a master key. Check each one and try again.'
+    : userFriendlyError(err)
 }
 
 /**

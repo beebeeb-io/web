@@ -27,6 +27,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { BBLogo, BBButton, Icon } from '@beebeeb/shared'
 import {
+  ApiError,
   getFileRequestPublic,
   uploadToFileRequest,
   type FileRequestPublic,
@@ -44,6 +45,7 @@ import {
 import { formatBytes } from '../lib/format'
 import { deliverFiles, type DeliveryState, type OpenAttempt } from '../lib/request-delivery'
 import { takenDayOf } from '../lib/taken-day'
+import { withNetworkRetry } from '../lib/net-retry'
 import { useLeaveWarning } from '../hooks/use-leave-warning'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
@@ -86,10 +88,19 @@ interface UploadItem {
 type Phase =
   | 'loading' // fetching request info
   | 'incomplete' // URL is missing/malformed R_pub fragment
+  | 'unreachable' // server could not be reached / was temporarily unavailable
   | 'error' // request not found / expired / closed
   | 'idle' // waiting for file pick
   | 'working' // encrypting + uploading
   | 'done' // success
+
+/** A failure to load that says nothing about the link itself. */
+function unreachableStatus(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 0 || error.status === 429 || error.status >= 500)
+  )
+}
 
 // ─── Page frame ───────────────────────────────────────────────────────────
 
@@ -124,6 +135,7 @@ export function UploadRequestPage() {
   const [items, setItems] = useState<UploadItem[]>([])
   const [addNotice, setAddNotice] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const loadRef = useRef<AbortController | null>(null)
   const dropRef = useRef<HTMLDivElement>(null)
   /** Files were dropped during a run and not taken. */
   const refusedDrop = useRef(false)
@@ -150,10 +162,29 @@ export function UploadRequestPage() {
     return () => window.removeEventListener('hashchange', reload)
   }, [isWorking])
 
+  const loadInfo = useCallback(async () => {
+    if (!token) return
+    const controller = new AbortController()
+    loadRef.current?.abort()
+    loadRef.current = controller
+    setPhase('loading')
+    setErrorMsg(null)
+    try {
+      const info = await withNetworkRetry(() => getFileRequestPublic(token), controller.signal)
+      if (controller.signal.aborted) return
+      setRequestInfo(info)
+      setPhase('idle')
+    } catch (e) {
+      if (controller.signal.aborted) return
+      setPhase(unreachableStatus(e) ? 'unreachable' : 'error')
+    } finally {
+      if (loadRef.current === controller) loadRef.current = null
+    }
+  }, [token])
+
   useEffect(() => {
     if (!token) {
       setPhase('error')
-      setErrorMsg('This link is invalid.')
       return
     }
     if (!rPub) {
@@ -163,16 +194,16 @@ export function UploadRequestPage() {
     // Warm up the crypto worker in parallel with the info fetch.
     // A failure shows on the file once it is sent, which tries again.
     initCrypto().catch(() => {})
-    getFileRequestPublic(token)
-      .then((info) => {
-        setRequestInfo(info)
-        setPhase('idle')
-      })
-      .catch((e) => {
-        setPhase('error')
-        setErrorMsg(e instanceof Error ? e.message : 'This link is not available.')
-      })
-  }, [token, rPub])
+    void loadInfo()
+    return () => loadRef.current?.abort()
+  }, [token, rPub, loadInfo])
+
+  useEffect(() => {
+    if (phase !== 'unreachable') return
+    const retry = () => void loadInfo()
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [phase, loadInfo])
 
   const isFull = useMemo(() => {
     if (!requestInfo) return false
@@ -391,6 +422,24 @@ export function UploadRequestPage() {
     )
   }
 
+  // ─── Unreachable (connection or temporary server failure) ─────────────────
+  if (phase === 'unreachable') {
+    return (
+      <Shell>
+        <div className="bg-paper border border-line-2 rounded-xl shadow-3 p-8 text-center">
+          <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-red/10 flex items-center justify-center">
+            <Icon name="shield" size={24} className="text-red-text" />
+          </div>
+          <h2 className="text-lg font-semibold text-ink mb-2">This page could not be loaded</h2>
+          <p className="text-sm text-ink-3 mb-4">Check your connection and try again.</p>
+          <BBButton type="button" onClick={() => void loadInfo()}>
+            Try again
+          </BBButton>
+        </div>
+      </Shell>
+    )
+  }
+
   // ─── Error (dead link) ─────────────────────────────────────────────────────
   if (phase === 'error') {
     return (
@@ -400,9 +449,7 @@ export function UploadRequestPage() {
             <Icon name="shield" size={24} className="text-red-text" />
           </div>
           <h2 className="text-lg font-semibold text-ink mb-2">Link unavailable</h2>
-          <p className="text-sm text-ink-3">
-            {errorMsg ?? 'This link has expired or is no longer active.'}
-          </p>
+          <p className="text-sm text-ink-3">This link has expired or is no longer active.</p>
         </div>
       </Shell>
     )

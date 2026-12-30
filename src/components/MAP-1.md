@@ -6,7 +6,6 @@ Modules 1–55, sorted by path.
 
 | Module | Purpose | Public API |
 |---|---|---|
-| `account-activity-panel.tsx` | The account activity panel: recent sign-ins and security events with device detail. | — |
 | `account-inactive.tsx` | Task 1948 (1c) — the two surfaces for a login whose account is no longer active. | — |
 | `account-notice-banner.tsx` | The dismissible account notice shown above the drive for billing/security prompts. | — |
 | `announcement-banner.tsx` | AnnouncementBanner — admin-broadcast banner shown across the web client. | — |
@@ -22,7 +21,7 @@ Modules 1–55, sorted by path.
 | `billing-suspended-overlay.tsx` | The blocking overlay shown when billing suspension locks the account. | — |
 | `breadcrumb.tsx` | The drive breadcrumb trail with folder navigation and overflow collapse. | — |
 | `change-password-dialog.tsx` | The change-password dialog: current/new password with ceremony feedback. | — |
-| `checkout-dialog.tsx` | The last step before the payment page when somebody buys outside the billing page (pricing, the storage prompt): the same billing details st | — |
+| `checkout-dialog.tsx` | The last step before the payment page when somebody buys outside the billing page (pricing, the storage prompt), and when somebody adds a pa | — |
 | `command-palette.tsx` | The command palette: file search, navigation commands, and keyboard actions. | — |
 | `confirm-password-modal.tsx` | The re-authentication modal shown before sensitive account actions. | — |
 | `context-menu.tsx` | The reusable positioned context menu for file and folder actions. | — |
@@ -47,10 +46,12 @@ Modules 1–55, sorted by path.
 | `file-icon.tsx` | Maps a file type to its icon and accent color. | — |
 | `file-list-sort.ts` | ─── File list sort catalog ───────────────────────── The one place the list's sort options, their persisted key prefix and the type-group ra | — |
 | `file-list.tsx` | The drive file list: rows, selection, and per-row actions. | timeAgo |
+| `file-preview-later.tsx` | The preview's code comes after the first list: its frame shows the wait, then the preview itself. | — |
 | `icons.tsx` | The web icon set and IconName union. | — |
 | `impersonation-banner.tsx` | The persistent banner shown while an admin is impersonating the account. | — |
 | `incident-banner.tsx` | Incident notification banner. | — |
 | `ios-app-banner.tsx` | IosAppBanner — sticky amber banner shown only on iPhone/iPad Safari. | — |
+| `late-spinner.tsx` | The full-page wait: a spinner that comes only when the wait can be noticed. | — |
 | `live-note.tsx` | Task 2162 — a status note that announces. | — |
 | `login-provision-branch.tsx` | The login branch that provisions vault keys for an account without them. | — |
 | `move-modal.tsx` | The move dialog: pick a destination folder for the selected items. | — |
@@ -60,4 +61,3 @@ Modules 1–55, sorted by path.
 | `no-card-trial.tsx` | The no-card trial, drawn (task 1757; spec 4b.3, 4b.4, 4b.7). | — |
 | `notification-inbox.tsx` | The notification inbox and its polling hook. | — |
 | `offline-banner.tsx` | The top banner shown while the connection is offline. | — |
-| `onboarding-guide.tsx` | Onboarding guide overlay — spec 024 steps 6-9. | — |

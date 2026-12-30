@@ -11,7 +11,7 @@
  * Must not: render, or redefine the state and math the data hook owns.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   cancelDowngrade,
   updatePaymentMethod,
@@ -36,6 +36,7 @@ import { mustReactivateFirst } from '../../lib/pricing-action'
 import { trialBillingRefusalCopy } from '../../lib/no-card-trial'
 import { isTrialCapped } from '../../lib/trial-limits-copy'
 import { userFriendlyError } from '../../lib/user-friendly-error'
+import { ANSWER_LOST_TOAST, answerLost } from './lost-answer'
 import { handleBillingResetTestMode } from '../../lib/billing-reset'
 import {
   switchesDuringTrial,
@@ -104,6 +105,15 @@ export function useBillingActions(data: BillingData) {
   /** The billing-details dialog for "Add payment method" during a free period. */
   const [convertOpen, setConvertOpen] = useState(false)
 
+  // The browser can bring this page back as it was when the payment page is left with Back.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (e.persisted) setConvertLoading(false)
+    }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [setConvertLoading])
+
   const {
     payNowState,
     payNowReturn,
@@ -168,11 +178,17 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       if (showedPaymentPending(err)) return
       showToast({
         icon: 'x',
         title: 'Could not keep your plan',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -227,13 +243,26 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       if (showedPaymentPending(err)) return
+      if (err instanceof ApiError && err.status === 404) {
+        // Cancelled already, here or on another device: the page is out of date.
+        showToast({ icon: 'info', title: 'There is no running plan to cancel' })
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       showToast({
         icon: 'x',
         // Task 1757: a trial without a card has no subscription (409 no_subscription_to_cancel):
         // say so plainly rather than "could not cancel".
         title: err instanceof ApiError && err.code === 'no_subscription_to_cancel' ? 'Nothing to cancel' : 'Could not cancel plan',
-        description: trialBillingRefusalCopy(err) ?? (err instanceof Error ? err.message : 'Please try again.'),
+        description: trialBillingRefusalCopy(err) ?? userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -263,10 +292,16 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       showToast({
         icon: 'x',
         title: 'Could not pause plan',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -282,10 +317,16 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       showToast({
         icon: 'x',
         title: 'Could not resume plan',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -321,6 +362,12 @@ export function useBillingActions(data: BillingData) {
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
       await loadData()
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       // 404: no cancelled plan is running any more, because it ended or was reactivated elsewhere.
       const changed = err instanceof ApiError && err.status === 404
       showToast({
@@ -328,7 +375,7 @@ export function useBillingActions(data: BillingData) {
         title: 'Could not reactivate plan',
         description: changed
           ? 'Your plan has changed since this page was loaded. The page now shows its current state.'
-          : err instanceof Error ? err.message : 'Please try again.',
+          : userFriendlyError(err),
         danger: true,
       })
       if (changed) await loadData()
@@ -355,7 +402,7 @@ export function useBillingActions(data: BillingData) {
       showToast({
         icon: 'x',
         title: 'Could not update payment method',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
       setPortalLoading(false)
@@ -393,7 +440,7 @@ export function useBillingActions(data: BillingData) {
       showToast({
         icon: 'x',
         title: 'Could not export payment history',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -457,6 +504,12 @@ export function useBillingActions(data: BillingData) {
         showToast({ icon: 'info', title: 'Subscription reset', description: resetMessage })
         return
       }
+      if (answerLost(e)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       if (showedPaymentPending(e)) return
       // Task 1604 — a trial cancelled before its first charge (server #128)
       // answers 409 `trial_cancelled`, never the bare "not found" it used to.
@@ -466,7 +519,7 @@ export function useBillingActions(data: BillingData) {
       showToast({
         icon: 'x',
         title: cancelled ? 'Your trial is cancelled' : 'Failed to switch billing cycle',
-        description: cancelled ? trialCancelledSwitchNote() : e instanceof Error ? e.message : 'Please try again.',
+        description: cancelled ? trialCancelledSwitchNote() : userFriendlyError(e),
         danger: true,
       })
     } finally {
@@ -581,7 +634,7 @@ export function useBillingActions(data: BillingData) {
       showToast({
         icon: 'x',
         title: 'Could not resume checkout',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
       setResumeCheckoutLoading(false)

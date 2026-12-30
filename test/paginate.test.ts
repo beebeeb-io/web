@@ -45,4 +45,22 @@ describe('collectPaged — keyset pagination loop (0739)', () => {
     const { fetchPage } = pagedSource([[]])
     expect(await collectPaged(fetchPage, 1000)).toEqual([])
   })
+
+  test('first takes the place of the first page', async () => {
+    const { fetchPage, calls } = pagedSource([[99], [3, 4]])
+    const all = await collectPaged(fetchPage, 1000, 'test', {
+      first: { items: [1, 2], nextCursor: '1' },
+    })
+    expect(all).toEqual([1, 2, 3, 4])
+    expect(calls).toEqual(['1'])
+  })
+
+  test('onPage is called after each page with all rows so far', async () => {
+    const { fetchPage } = pagedSource([[1, 2], [3]])
+    const seen: Array<[number[], boolean]> = []
+    await collectPaged(fetchPage, 1000, 'test', {
+      onPage: (all, more) => seen.push([[...all], more]),
+    })
+    expect(seen).toEqual([[[1, 2], true], [[1, 2, 3], false]])
+  })
 })

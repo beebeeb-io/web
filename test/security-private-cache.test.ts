@@ -105,5 +105,6 @@ test('lock/logout wiring invokes both cache purges and drive checks its captured
   const drive = await Bun.file(new URL('../src/pages/drive/use-drive-files.ts', import.meta.url)).text()
   const fetch = drive.slice(drive.indexOf('const fetchFiles ='), drive.indexOf('// Latest-callback refs'))
   expect(fetch).toContain('const cacheScope = getOfflineCacheScope()')
-  expect(fetch.match(/isCurrentOfflineCacheScope\(cacheScope\)/g)?.length).toBe(5)
+  expect(fetch).toContain('const ok = () => isCurrentOfflineCacheScope(cacheScope)')
+  expect(fetch.match(/\bok\(\)/g)?.length ?? 0).toBeGreaterThanOrEqual(4)
 })

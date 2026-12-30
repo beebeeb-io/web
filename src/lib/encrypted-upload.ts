@@ -94,6 +94,8 @@ export interface UploadProgress {
    * session (task 2083); null for an old record and for an unknown pool. Never a city.
    */
   country?: string | null
+  /** The request waits for the connection before it tries again. */
+  waiting?: boolean
 }
 
 /**
@@ -278,7 +280,22 @@ async function uploadFileWith(
     }
     await ownedItem.resume(masterKey, options.newItemId.idText, options.newItemId.tag)
   }
-  onProgress?.({ stage: 'Preparing', progress: 0 })
+  // How many requests of this upload wait for the connection, and what was said last.
+  let waits = 0
+  let last: UploadProgress | null = null
+  const report = (p: UploadProgress) => {
+    last = p
+    onProgress?.(p)
+  }
+  const watch = (waiting: boolean) => {
+    const before = waits > 0
+    waits = Math.max(0, waits + (waiting ? 1 : -1))
+    if (last && before !== (waits > 0)) {
+      last = { ...last, waiting: waits > 0 }
+      onProgress?.(last)
+    }
+  }
+  report({ stage: 'Preparing', progress: 0 })
 
   const mimeType = file.type || null
   const metadataPlain = JSON.stringify({ name: file.name, mime_type: mimeType })
@@ -564,7 +581,7 @@ async function uploadFileWith(
             : {}),
           upload_session_id: proposed,
         }, signal, sharedWrite)
-      }, signal, { patient })
+      }, signal, { patient, onWait: watch })
     } catch (err) {
       if (err instanceof ApiError && err.status === 0) rememberLeftOpen(requestedFileId, proposed)
       // The session the init may have opened is abandoned under the id this
@@ -943,7 +960,7 @@ async function uploadFileWith(
 
     let completedChunks = skipChunks.size
 
-    onProgress?.({
+    report({
       stage: 'Uploading',
       progress: Math.round((completedChunks / totalChunks) * 95),
       bytesUploaded: Math.min(completedChunks * chunkBytes, file.size),
@@ -957,7 +974,7 @@ async function uploadFileWith(
     function reportProgress() {
       completedChunks++
       const bytesUploaded = Math.min(completedChunks * chunkBytes, file.size)
-      onProgress?.({
+      report({
         stage: 'Uploading',
         progress: Math.round((completedChunks / totalChunks) * 95),
         bytesUploaded,
@@ -972,7 +989,7 @@ async function uploadFileWith(
     // Report initial progress for skipped chunks
     if (skipChunks.size > 0) {
       const bytesUploaded = Math.min(skipChunks.size * chunkBytes, file.size)
-      onProgress?.({
+      report({
         stage: 'Uploading',
         progress: Math.round((skipChunks.size / totalChunks) * 95),
         bytesUploaded,
@@ -1077,7 +1094,7 @@ async function uploadFileWith(
           const put: Promise<void> = withNetworkRetry(() => {
             throwIfCancelled()
             return uploadChunk(serverFileId, i, frame, uploadSessionId, stop.signal, sharedWrite)
-          }, stop.signal, { patient, busy: true })
+          }, stop.signal, { patient, busy: true, onWait: watch })
             .then(reportProgress)
             .catch(fail)
             .finally(() => { onTheWay.delete(put) })
@@ -1119,7 +1136,7 @@ async function uploadFileWith(
     }
     // Without a session (the older route) a second one is not known to be harmless.
     if (!uploadSessionId) return complete()
-    const completed = await withNetworkRetry(complete, signal, { patient, busy: true })
+    const completed = await withNetworkRetry(complete, signal, { patient, busy: true, onWait: watch })
     // The first one did arrive and only its answer was lost: this answer names the file and nothing else of it.
     if (!(completed as { already_completed?: boolean }).already_completed) return completed
     return getFile(serverFileId).catch(() => completed)
@@ -1192,9 +1209,9 @@ async function uploadFileWith(
   // Clean up IndexedDB state on success. The file is in, whatever this browser does with its record.
   await removeUploadState(serverFileId).catch(() => {})
 
-  await uploadThumbnails(serverFileId, file, activeFileKey)
+  await uploadThumbnails(serverFileId, file, activeFileKey, fileMeta.version_number)
 
-  onProgress?.({ stage: 'Done', progress: 100 })
+  report({ stage: 'Done', progress: 100 })
   return fileMeta
 }
 
@@ -1273,20 +1290,22 @@ export async function addSharedFolderKey(
   }, signal)
 }
 
-/** Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort. */
-export async function uploadThumbnails(fileId: string, file: File, fileKey: Uint8Array): Promise<void> {
+/**
+ * Makes and uploads the encrypted thumbnails of an image file (medium + large); best effort.
+ * `version`: which version of the file `file` is, when it is known.
+ */
+export async function uploadThumbnails(fileId: string, file: File, fileKey: Uint8Array, version?: number): Promise<void> {
   try {
-    const { isImageType, generateThumbnail, encryptAndUploadThumbnail, generateLargeThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
+    const { isImageType, generateThumbnails, encryptAndUploadThumbnail, encryptAndUploadLargeThumbnail } = await import('./thumbnail')
     if (!isImageType(file.type)) return
     await previewWork.run(async () => {
-      const thumbBlob = await generateThumbnail(file)
-      const largeThumbPromise = generateLargeThumbnail(file).then(async (largeBlob) => {
-        if (largeBlob) await encryptAndUploadLargeThumbnail(fileId, largeBlob, fileKey)
-      }).catch(() => {})
-      if (thumbBlob) {
-        await encryptAndUploadThumbnail(fileId, thumbBlob, fileKey)
-      }
-      await largeThumbPromise
+      const { medium, large } = await generateThumbnails(file)
+      try {
+        if (medium) await encryptAndUploadThumbnail(fileId, medium, fileKey, version)
+      } catch { /* best effort */ }
+      try {
+        if (large) await encryptAndUploadLargeThumbnail(fileId, large, fileKey, version)
+      } catch { /* best effort */ }
     })
   } catch {
     // Thumbnail generation is best-effort

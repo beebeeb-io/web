@@ -6,11 +6,14 @@ import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { SharedLinkCard } from '../src/pages/shared/share-link-card'
 import { SharedInviteRow } from '../src/pages/shared/shared-invite-row'
+import { SharedContextMenu } from '../src/components/shared-context-menu'
 import { isSharedFolder, sharedItemFile, sharedItemOf } from '../src/pages/shared/shared-item'
 import { bundleChipLabel, formatExpiry, formatExpiryDate, isExpired, timeAgo } from '../src/pages/shared/format'
 import type { DriveFile, MyShare, ShareInvite } from '../src/lib/api'
 
 const html = (el: React.ReactElement) => renderToStaticMarkup(el)
+/** The words only, without the tags. */
+const plain = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
 
 function share(over: Partial<MyShare> = {}): MyShare {
   return {
@@ -147,5 +150,38 @@ describe('SharedInviteRow', () => {
     const out = html(<SharedInviteRow variant="waiting-approval" invite={invite({ status: 'claimed' })} />)
     expect(out).toContain('owner@example.com')
     expect(out).toContain('Waiting for approval')
+  })
+})
+
+
+describe('a folder in Shared', () => {
+  test('the menu of a folder has no Download and no Save copy to my drive', () => {
+    const menu = (isFolder?: boolean) => html(
+      <SharedContextMenu
+        open
+        x={0}
+        y={0}
+        tab="with-me"
+        inviteId="i1"
+        canReshare
+        isFolder={isFolder}
+        onClose={() => {}}
+        onAction={() => {}}
+      />,
+    )
+    const folder = plain(menu(true))
+    expect(folder).not.toContain('Download')
+    expect(folder).not.toContain('Save copy to my drive')
+    expect(folder).toContain('Forward to')
+    const file = plain(menu(false))
+    expect(file).toContain('Download')
+    expect(file).toContain('Save copy to my drive')
+  })
+
+  test('a claim row says when a folder was shared', () => {
+    const folder = plain(html(<SharedInviteRow variant="claim" invite={invite({ is_folder_share: true } as Partial<ShareInvite>)} />))
+    expect(folder).toContain('shared a folder')
+    const file = plain(html(<SharedInviteRow variant="claim" invite={invite()} />))
+    expect(file).toContain('shared a file')
   })
 })

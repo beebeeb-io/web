@@ -4,8 +4,10 @@ import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { listAllFiles, type DriveFile } from '../lib/api'
+import { listAllFiles, type DriveFile, type SyncNode } from '../lib/api'
 import { createNamedOwnerFolder, folderCreateFailureToast } from '../lib/new-folder'
+import { foldersOf } from '../lib/move-dialog-folders'
+import { useOptionalSync } from '../lib/sync-context'
 import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
 import { encryptFilename } from '../lib/crypto'
@@ -28,32 +30,35 @@ interface MoveModalProps {
 interface FolderNode {
   id: string
   name: string
-  row: DriveFile
+  row: DriveFile | SyncNode
   children: FolderNode[]
   loaded: boolean
   expanded: boolean
 }
 
-export function MoveModal({
-  open,
-  onClose,
-  items,
-  mode: initialMode = 'move',
-  onConfirm,
-}: MoveModalProps) {
+function toFolderNodes(rows: readonly (DriveFile | SyncNode)[]): FolderNode[] {
+  return rows.map((row) => ({ id: row.id, name: row.name_encrypted, row, children: [], loaded: false, expanded: false }))
+}
+
+export function MoveModal({ open, onClose, items, mode: initialMode = 'move', onConfirm }: MoveModalProps) {
   const { getFileKey, getFileKeyForFile, getMasterKey, isUnlocked, cryptoReady } = useKeys()
   const { showToast } = useToast()
   const [folders, setFolders] = useState<FolderNode[]>([])
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>([
-    { id: null, name: 'All files' },
-  ])
+  const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>([{ id: null, name: 'All files' }])
   const [search, setSearch] = useState('')
   const [loading, setLoading] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [creatingFolder, setCreatingFolder] = useState(false)
   const searchRef = useRef<HTMLInputElement>(null)
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+  const sync = useOptionalSync()
+  const syncRef = useRef(sync)
+  syncRef.current = sync
+  // The tree is read again whenever it is complete and moves; with ready only the server answers once.
+  const treeKey = sync?.treeComplete ? sync.treeVersion : 0
+  const wasOpenRef = useRef(false)
 
   /** The name of a folder; empty for the moment it is still being opened, never its sealed text. */
   function displayName(folder: FolderNode): string {
@@ -65,39 +70,56 @@ export function MoveModal({
   const fetchFolders = useCallback(async (parentId?: string) => {
     // Another folder can be opened before this answer comes: only the last one is shown.
     const listing = ++listingRef.current
-    setLoading(true)
+    const current = syncRef.current
+    const parent = parentId ?? null
+    setLoadFailed(false)
+    if (current?.treeComplete) {
+      // The tree holds every folder: no request goes out.
+      setFolders(toFolderNodes(foldersOf(current.allNodes(), parent)))
+      setLoading(false)
+      return
+    }
+    if (current?.ready) {
+      // What the tree has shows at once; the server's list takes its place when it comes.
+      setFolders(toFolderNodes(foldersOf(current.allNodes(), parent)))
+      setLoading(false)
+    } else {
+      setLoading(true)
+    }
     try {
       // Every page: a folder further down is a destination too.
       const files = await listAllFiles(parentId, { trashed: false })
       if (listing !== listingRef.current) return
-      const folderFiles = files.filter((f) => f.is_folder)
-      setFolders(
-        folderFiles.map((f) => ({
-          id: f.id,
-          name: f.name_encrypted,
-          row: f,
-          children: [],
-          loaded: false,
-          expanded: false,
-        })),
-      )
+      setFolders(toFolderNodes(files.filter((f) => f.is_folder)))
     } catch (err) {
       if (listing !== listingRef.current) return
       console.error('[MoveModal] Failed to load folders:', err)
-      setFolders([])
+      // Folders already shown stay; with nothing to show the list says so.
+      setLoadFailed(true)
     } finally {
       if (listing === listingRef.current) setLoading(false)
     }
   }, [])
 
   useEffect(() => {
-    if (open) {
-      const currentParent = breadcrumbs[breadcrumbs.length - 1]?.id ?? undefined
-      fetchFolders(currentParent)
+    if (!open) {
+      wasOpenRef.current = false
+      return
+    }
+    const opening = !wasOpenRef.current
+    wasOpenRef.current = true
+    if (opening) {
       setSelectedId(null)
       setSearch('')
+      if (breadcrumbs.length !== 1 || breadcrumbs[0]?.id !== null) {
+        // The next run fetches All files.
+        setBreadcrumbs([{ id: null, name: 'All files' }])
+        return
+      }
     }
-  }, [open, breadcrumbs, fetchFolders])
+    const currentParent = breadcrumbs[breadcrumbs.length - 1]?.id ?? undefined
+    fetchFolders(currentParent)
+  }, [open, breadcrumbs, fetchFolders, treeKey])
 
   // Decrypt folder names when folders or unlock state change
   useEffect(() => {
@@ -113,19 +135,22 @@ export function MoveModal({
     return () => { cancelled = true }
   }, [folders, isUnlocked, getFileKeyForFile])
 
-  // Close on escape
+  // Escape empties the search first, then closes
   useEffect(() => {
     if (!open) return
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      if (search) {
+        setSearch('')
+        return
+      }
+      onClose()
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [open, onClose])
+  }, [open, onClose, search])
 
-  const handleBreadcrumbNav = (index: number) => {
-    setBreadcrumbs((prev) => prev.slice(0, index + 1))
-  }
+  const handleBreadcrumbNav = (index: number) => setBreadcrumbs((prev) => prev.slice(0, index + 1))
 
   const handleFolderOpen = (folder: FolderNode) => {
     setBreadcrumbs((prev) => [...prev, { id: folder.id, name: displayName(folder) }])
@@ -141,6 +166,7 @@ export function MoveModal({
       // before anything is sent; with the vault locked nothing is sent
       // (src/lib/new-folder.ts). Inside a shared folder its name-key wrap is
       // published too.
+      const mark = syncRef.current?.mark() ?? 0
       const created = await createNamedOwnerFolder({
         name,
         parentId,
@@ -151,6 +177,8 @@ export function MoveModal({
         say: showToast,
       })
       setDecryptedNames((prev) => ({ ...prev, [created.id]: name }))
+      // In the tree at once, so that the list below has it.
+      syncRef.current?.applyOwn([{ opType: 'folder_create', payload: { id: created.id, name_encrypted: created.name_encrypted, parent_id: parentId ?? null }, at: created.created_at }], mark)
       setSearch('')
       fetchFolders(parentId)
     } catch (err) {
@@ -217,15 +245,9 @@ export function MoveModal({
             <div className="text-sm font-semibold text-ink">
               {initialMode === 'move' ? 'Move' : 'Copy'} {items.length} item{items.length !== 1 ? 's' : ''}
             </div>
-            <div className="text-[11px] text-ink-3">
-              Destination will re-encrypt with the folder's key
-            </div>
+            <div className="text-[11px] text-ink-3">Destination will re-encrypt with the folder's key</div>
           </div>
-          <button
-            onClick={onClose}
-            aria-label="Close"
-            className="w-7 h-7 rounded-md bg-paper-2 flex items-center justify-center text-ink-3 hover:text-ink transition-colors"
-          >
+          <button onClick={onClose} aria-label="Close" className="w-7 h-7 rounded-md bg-paper-2 flex items-center justify-center text-ink-3 hover:text-ink transition-colors">
             <Icon name="x" size={13} />
           </button>
         </div>
@@ -246,21 +268,15 @@ export function MoveModal({
         <div className="px-xl py-2.5 flex items-center gap-1.5 text-xs border-b border-line">
           {breadcrumbs.map((crumb, i) => {
             const isLast = i === breadcrumbs.length - 1
+            const label = crumb.id ? pickerFolderLabel(crumb.id, crumb.name) : crumb.name
             return (
               <span key={i} className="flex items-center gap-1.5">
-                {i > 0 && (
-                  <Icon name="chevron-right" size={11} className="text-ink-4" />
-                )}
+                {i > 0 && <Icon name="chevron-right" size={11} className="text-ink-4" />}
                 {isLast ? (
-                  <span className="font-semibold text-ink">
-                    {crumb.id ? pickerFolderLabel(crumb.id, crumb.name) : crumb.name}
-                  </span>
+                  <span className="font-semibold text-ink">{label}</span>
                 ) : (
-                  <button
-                    onClick={() => handleBreadcrumbNav(i)}
-                    className="text-amber-deep font-medium hover:underline cursor-pointer"
-                  >
-                    {crumb.id ? pickerFolderLabel(crumb.id, crumb.name) : crumb.name}
+                  <button onClick={() => handleBreadcrumbNav(i)} className="text-amber-deep font-medium hover:underline cursor-pointer">
+                    {label}
                   </button>
                 )}
               </span>
@@ -286,6 +302,19 @@ export function MoveModal({
         <div className="max-h-60 overflow-y-auto" role="listbox" aria-label="Folders">
           {loading ? (
             <div className="px-xl py-6 text-center text-sm text-ink-3">Loading...</div>
+          ) : loadFailed && folders.length === 0 ? (
+            <div className="px-xl py-6 text-center text-sm text-ink-3">
+              <p>The folders could not be loaded.</p>
+              <BBButton
+                type="button"
+                variant="default"
+                size="sm"
+                className="mt-2"
+                onClick={() => void fetchFolders(breadcrumbs[breadcrumbs.length - 1]?.id ?? undefined)}
+              >
+                Try again
+              </BBButton>
+            </div>
           ) : filteredFolders.length === 0 ? (
             <div className="px-xl py-6 text-center text-sm text-ink-3">
               {search ? 'No folders found' : 'Empty folder'}
@@ -295,54 +324,46 @@ export function MoveModal({
               const isMoved = movedFolderIds.has(folder.id)
               const isSelected = !isMoved && selectedId === folder.id
               return (
-                <button
+                <div
                   key={folder.id}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  aria-disabled={isMoved}
-                  disabled={isMoved}
-                  className={`w-full text-left flex items-center gap-2.5 px-xl py-2.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-deep ${
-                    isMoved ? 'cursor-not-allowed text-ink-4' : 'cursor-pointer'
-                  }`}
+                  className={`w-full flex items-center transition-colors ${isMoved ? 'cursor-not-allowed text-ink-4' : 'cursor-pointer'}`}
                   style={{
                     opacity: isMoved ? 0.5 : 1,
                     background: isSelected ? 'var(--color-amber-bg)' : 'transparent',
-                    borderLeft: isSelected
-                      ? '3px solid var(--color-amber-deep)'
-                      : '3px solid transparent',
-                  }}
-                  onClick={() => {
-                    if (isMoved) return
-                    setSelectedId(folder.id)
-                  }}
-                  onDoubleClick={() => {
-                    if (isMoved) return
-                    handleFolderOpen(folder)
+                    borderLeft: isSelected ? '3px solid var(--color-amber-deep)' : '3px solid transparent',
                   }}
                 >
-                  <Icon
-                    name="folder"
-                    size={14}
-                    className={
-                      isMoved ? 'text-ink-4' : isSelected ? 'text-amber-deep' : 'text-ink-3'
-                    }
-                  />
-                  <span
-                    className={`flex-1 text-[13px] ${isSelected ? 'font-semibold' : ''}`}
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    aria-disabled={isMoved}
+                    disabled={isMoved}
+                    className="flex-1 min-w-0 text-left flex items-center gap-2.5 px-xl py-2.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-amber-deep"
+                    onClick={() => { if (!isMoved) setSelectedId(folder.id) }}
+                    onDoubleClick={() => { if (!isMoved) handleFolderOpen(folder) }}
                   >
-                    {pickerFolderLabel(folder.id, displayName(folder))}
-                  </span>
-                  {isMoved ? (
-                    <span className="text-[10.5px] text-ink-4 whitespace-nowrap">
-                      Can't move here
+                    <Icon name="folder" size={14} className={isMoved ? 'text-ink-4' : isSelected ? 'text-amber-deep' : 'text-ink-3'} />
+                    <span className={`flex-1 text-[13px] ${isSelected ? 'font-semibold' : ''}`}>
+                      {pickerFolderLabel(folder.id, displayName(folder))}
                     </span>
-                  ) : (
-                    isSelected && (
-                      <Icon name="check" size={13} className="text-amber-deep" />
-                    )
+                    {isMoved ? (
+                      <span className="text-[10.5px] text-ink-4 whitespace-nowrap">Can't move here</span>
+                    ) : (
+                      isSelected && <Icon name="check" size={13} className="text-amber-deep" />
+                    )}
+                  </button>
+                  {!isMoved && (
+                    <button
+                      type="button"
+                      aria-label={`Open ${displayName(folder)}`}
+                      className="p-2 text-ink-3 hover:text-ink"
+                      onClick={() => handleFolderOpen(folder)}
+                    >
+                      <Icon name="chevron-right" size={13} />
+                    </button>
                   )}
-                </button>
+                </div>
               )
             })
           )}
@@ -363,11 +384,7 @@ export function MoveModal({
             {/* "Copy here" removed (QA #1): there is no server-side copy — the
                 button performed a MOVE, silently losing the original. Re-add only
                 alongside a real copy/duplicate endpoint. */}
-            <BBButton
-              size="sm"
-              variant="amber"
-              onClick={() => void handleConfirm('move')}
-            >
+            <BBButton size="sm" variant="amber" onClick={() => void handleConfirm('move')}>
               Move here
             </BBButton>
           </div>

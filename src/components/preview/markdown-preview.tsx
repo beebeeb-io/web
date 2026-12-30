@@ -2,19 +2,28 @@
 import { useEffect, useState } from 'react'
 import Markdown from 'react-markdown'
 import { MarkdownSafeLink } from './markdown-safe-link'
+import { HEAD_BYTES, textHead, type TextHead } from '../../lib/text-head'
 
 interface MarkdownPreviewProps {
   blob: Blob
 }
 
 export function MarkdownPreview({ blob }: MarkdownPreviewProps) {
-  const [text, setText] = useState<string | null>(null)
+  const [head, setHead] = useState<TextHead | null>(null)
 
   useEffect(() => {
-    blob.text().then(setText)
+    let live = true
+    setHead(null)
+    blob.slice(0, HEAD_BYTES).text().then((raw) => {
+      if (!live) return
+      setHead(textHead(raw, blob.size > HEAD_BYTES))
+    })
+    return () => {
+      live = false
+    }
   }, [blob])
 
-  if (text === null) return null
+  if (!head) return null
 
   return (
     <div
@@ -91,8 +100,13 @@ export function MarkdownPreview({ blob }: MarkdownPreviewProps) {
           ),
         }}
       >
-        {text}
+        {head.read}
       </Markdown>
+      {blob.size > HEAD_BYTES && (
+        <p className="mt-6 border-t border-line pt-3 text-center text-[11px] text-ink-3">
+          Showing the first part. Download the file for the full version.
+        </p>
+      )}
     </div>
   )
 }

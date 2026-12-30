@@ -27,7 +27,7 @@ ARG GIT_SHA=unknown
 ENV GIT_SHA=$GIT_SHA
 
 # Same two steps as `bun run build:account`, run the way Dockerfile runs Drive's (bunx): `bun run` crashed Bun 1.4.5 in this image.
-RUN bunx vite build -c vite.account.config.ts && node gen-wasm-sri.mjs dist-account && \
+RUN bunx vite build -c vite.account.config.ts && node gen-wasm-sri.mjs dist-account && node scripts/precompress-assets.mjs dist-account && \
     printf '{"sha":"%s","built_at":"%s"}\n' "$GIT_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist-account/version.json
 
 FROM nginx:1.27-alpine AS runner

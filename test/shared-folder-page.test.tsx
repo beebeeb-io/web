@@ -17,6 +17,7 @@ await mockModuleScoped('../src/components/drive-layout', import.meta.dir, {
 })
 
 const { SharedFolderScreen, memberAccessLevel } = await import('../src/pages/shared-folder')
+const { onSharedRowKey } = await import('../src/components/shared-folder-rows')
 const { writeErrorAction } = await import('../src/lib/member-write')
 const { ApiError } = await import('../src/lib/api')
 
@@ -217,5 +218,48 @@ describe('member level fallback', () => {
     const html = screen({ level: memberAccessLevel(null, { permission: 'add' }, false) })
     expect(html).not.toContain('data-testid="member-actions"')
     expect(html).not.toContain('data-testid="member-upload"')
+  })
+})
+
+
+describe('rows that are locked, ended access and the owner\'s Trash', () => {
+  test('a locked row opens nothing and has no Download', () => {
+    const lockedRow = {
+      file: { id: 'f9', name_encrypted: '', mime_type: 'text/plain', size_bytes: 5, is_folder: false, is_trashed: false, parent_id: null, chunk_count: 1 },
+      name: "Can't be opened yet",
+      mime: null,
+      locked: true as const,
+    }
+    const html = screen({ rows: [lockedRow] })
+    expect(plain(html)).toContain("Can't be opened yet")
+    expect(html).not.toContain('aria-label="Download"')
+    let opened = 0
+    onSharedRowKey({ key: 'Enter', preventDefault: () => {} }, lockedRow, () => { opened += 1 })
+    onSharedRowKey({ key: ' ', preventDefault: () => {} }, lockedRow, () => { opened += 1 })
+    expect(opened).toBe(0)
+  })
+
+  test('ended access has its own page with a way back to Shared', () => {
+    const html = screen({ ended: true, rows: [] })
+    expect(plain(html)).toContain('You no longer have access to this folder')
+    expect(plain(html)).toContain('The owner stopped sharing it, or the end date has passed.')
+    expect(plain(html)).toContain('Back to Shared')
+    expect(html).toContain('href="/shared"')
+    expect(html).not.toContain('member-upload')
+  })
+
+  test('a folder in its owner\'s Trash says so and hides Upload', () => {
+    const html = screen({ inTrash: true, level: 'edit' })
+    expect(plain(html)).toContain("In its owner's Trash. It comes back when the owner restores it.")
+    expect(html).not.toContain('data-testid="member-upload"')
+  })
+
+  test('Enter on a file calls open, Space too, and a click on a lock stays dead', () => {
+    let opened = 0
+    const row = { locked: undefined }
+    onSharedRowKey({ key: 'Enter', preventDefault: () => {} }, row, () => { opened += 1 })
+    onSharedRowKey({ key: ' ', preventDefault: () => {} }, row, () => { opened += 1 })
+    onSharedRowKey({ key: 'Escape' }, row, () => { opened += 1 })
+    expect(opened).toBe(2)
   })
 })

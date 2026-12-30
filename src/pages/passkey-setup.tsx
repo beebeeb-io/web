@@ -8,9 +8,7 @@ import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import {
-  ApiError,
   listPasskeys,
-  deletePasskey,
   type PasskeyInfo,
 } from '../lib/api'
 import { known, knownEpoch, remember, useKnown } from '../lib/account-known'
@@ -18,6 +16,7 @@ import { useKeys } from '../lib/key-context'
 import { useAddPasskeyFlow } from '../hooks/use-add-passkey-flow'
 import { PASSKEY_SIGNS_IN_ONLY, passkeyAddedMessage } from '../lib/passkey-errors'
 import { formatDocumentDate } from '../lib/dates'
+import { needsConfirmation, passkeyRemovalMessage, removePasskey } from '../lib/account-signin-changes'
 
 // ─── Device detection ──────────────────────────────
 
@@ -78,6 +77,7 @@ export function PasskeySetup() {
   const { value, reload } = useKnown('passkeys', listPasskeys)
   const passkeys = value ?? []
   const [removing, setRemoving] = useState(false)
+  const [confirmFor, setConfirmFor] = useState<string | null>(null)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
@@ -106,19 +106,20 @@ export function PasskeySetup() {
     requestAddPasskey(device.name)
   }
 
-  async function handleDelete(id: string) {
+  async function handleDelete(id: string, confirmToken?: string) {
     if (removing) return
     setRemoving(true)
     const epoch = knownEpoch()
     try {
-      await deletePasskey(id).catch((err) => {
-        // Already gone: the answer to an earlier try was lost.
-        if (!(err instanceof ApiError && err.status === 404)) throw err
-      })
+      await removePasskey(id, confirmToken)
       void forgetRemovedPasskeyVault()
       remember(epoch, 'passkeys', (known<PasskeyInfo[]>('passkeys') ?? []).filter((p) => p.id !== id))
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove passkey')
+      if (!confirmToken && needsConfirmation(err)) {
+        setConfirmFor(id)
+        return
+      }
+      setError(passkeyRemovalMessage(err))
     } finally {
       setRemoving(false)
     }
@@ -132,6 +133,17 @@ export function PasskeySetup() {
         onClose={closeStepUp}
         description="Confirm your identity before adding a new passkey."
         submitLabel="Continue"
+      />
+      <StepUpAuth
+        open={confirmFor !== null}
+        onConfirmed={(token) => {
+          const id = confirmFor
+          setConfirmFor(null)
+          if (id) void handleDelete(id, token)
+        }}
+        onClose={() => setConfirmFor(null)}
+        description="Confirm it is you before removing this passkey."
+        submitLabel="Remove passkey"
       />
       <PasskeyCopyNotice {...copyNotice} />
       <SettingsHeader

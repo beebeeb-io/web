@@ -4,7 +4,7 @@ export const STATE_ON = 'On: sign-ins and file actions are recorded'
 export const STATE_OFF = 'Off: sign-ins and file actions are not recorded'
 
 export const TURNED_ON =
-  'We now record your sign-ins and account changes (with a shortened IP address and your device) and what you do with files: uploads, downloads, shares and deletes. You can turn this off at any time.'
+  'Keeps your sign-ins (shortened IP address and device, and the country when you approve a device) and what you do in your account (uploads, downloads, shares, deletes, security changes), never what is in the files. File names stay encrypted. You can turn this off at any time.'
 
 export const TURN_OFF_TITLE = 'Turn off activity tracking?'
 export const TURN_OFF_TEXT =

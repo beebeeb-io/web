@@ -19,6 +19,7 @@ import {
 } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { useAuth } from '../../lib/auth-context'
 import { known, knownEpoch, readKnown, remember, useKnown } from '../../lib/account-known'
 import { DELETE_AFTER_CONFIRM } from '../../lib/account-delete-link'
@@ -192,7 +193,7 @@ function DataExportCard() {
         const running = await readKnown(EXPORT_KEY, readExport, 0).catch(() => null)
         if (running && running.status !== 'failed') return
       }
-      showToast({ icon: 'x', title: 'Export request failed', danger: true })
+      showToast({ icon: 'x', title: 'Export request failed', description: userFriendlyError(err), danger: true })
     } finally {
       setAsking(false)
     }
@@ -371,7 +372,7 @@ function RestrictProcessingCard() {
       if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
         setEndpointMissing(true)
       } else {
-        showToast({ icon: 'x', title: 'Failed to freeze account', danger: true })
+        showToast({ icon: 'x', title: 'Failed to freeze account', description: userFriendlyError(err), danger: true })
       }
     } finally {
       setLoading(false)
@@ -388,7 +389,7 @@ function RestrictProcessingCard() {
       if (err instanceof ApiError && (err.status === 404 || err.status === 501)) {
         setEndpointMissing(true)
       } else {
-        showToast({ icon: 'x', title: 'Failed to unfreeze account', danger: true })
+        showToast({ icon: 'x', title: 'Failed to unfreeze account', description: userFriendlyError(err), danger: true })
       }
     } finally {
       setLoading(false)

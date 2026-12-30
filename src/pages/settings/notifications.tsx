@@ -1,10 +1,11 @@
 // The settings notifications page.
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
-import { BBToggle, Icon } from '@beebeeb/shared'
+import { BBButton, BBToggle, Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import { known, knownEpoch, remember, sameAccount, useKnown } from '../../lib/account-known'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import {
   getNotificationPreferences,
   setNotificationPreferences,
@@ -21,19 +22,21 @@ import {
  *
  * This is the ONLY source of truth for the Email column. It mirrors the
  * senders that exist in beebeeb-api's EmailService and are called on main:
- *   - password_changed -> send_password_changed (routes/password.rs)
- *   - payment_failed   -> dunning flow: send_billing_confirm_payment /
- *                         send_billing_grace_reminder (billing_lifecycle.rs)
- *   - plan_expiring    -> send_no_card_trial_reminder (trial.rs) /
- *                         send_coupon_ending_soon (coupon.rs)
+ *   - password_changed      -> send_password_changed (routes/password.rs)
+ *   - recovery_phrase_used  -> send_recovery_attempt (routes/recovery.rs)
+ *   - payment_failed        -> dunning flow: send_billing_confirm_payment /
+ *                              send_billing_grace_reminder (billing_lifecycle.rs)
+ *   - plan_expiring         -> send_no_card_trial_reminder (trial.rs) /
+ *                              send_coupon_ending_soon (coupon.rs)
  * Every other event has no email sender (new sign-ins are push-only via
- * push_delivery::notify_new_login; 2FA and recovery-phrase events send
- * nothing), and the server never reads a per-type `email` preference. So the
+ * push_delivery::notify_new_login; turning two-factor on or off is not
+ * emailed), and the server never reads a per-type `email` preference. So the
  * Email switch is read-only: ON + locked for these, OFF + locked for the rest.
  * Add a type here only in the same change that ships its server sender.
  */
 const EMAILED_ALWAYS: ReadonlySet<NotificationType> = new Set([
   'password_changed',
+  'recovery_phrase_used',
   'payment_failed',
   'plan_expiring',
 ])
@@ -108,7 +111,7 @@ const SECTIONS: NotificationSection[] = [
     title: 'Security',
     icon: 'shield',
     note:
-      'Password changes are always emailed to you. New sign-ins arrive as a push notification on devices with the Beebeeb app. Two-factor and master key alerts are not emailed yet.',
+      'We always email you when your password changes, when somebody starts to recover this account with your master key, and when your backup codes are replaced. New sign-ins arrive as a push notification on devices with the Beebeeb app. Turning two-factor on or off is not emailed.',
     rows: [
       {
         key: 'new_device_login',
@@ -128,7 +131,7 @@ const SECTIONS: NotificationSection[] = [
       {
         key: 'recovery_phrase_used',
         label: 'Master key used',
-        description: 'Your master key was used to access your account.',
+        description: 'Somebody started to recover this account with your master key.',
       },
     ],
   },
@@ -239,7 +242,7 @@ const PREFS_KEY = 'notification-preferences'
 
 export function SettingsNotifications() {
   const { showToast } = useToast()
-  const { value: answer, loading, error } = useKnown(PREFS_KEY, getNotificationPreferences)
+  const { value: answer, loading, error, reload } = useKnown(PREFS_KEY, getNotificationPreferences)
   const saved = useMemo(() => migratePreferences(answer ?? DEFAULTS), [answer])
   /** Switches moved here whose answer is still on its way. */
   const [moved, setMoved] = useState<Partial<Record<NotificationType, boolean>>>({})
@@ -277,7 +280,7 @@ export function SettingsNotifications() {
             showToast({
               icon: 'x',
               title: 'Failed to save preferences',
-              description: err instanceof Error ? err.message : 'Please try again.',
+              description: userFriendlyError(err),
               danger: true,
             })
           }
@@ -316,6 +319,11 @@ export function SettingsNotifications() {
         <div className="px-7 py-6 flex items-center gap-2 text-ink-3">
           <span className="w-3.5 h-3.5 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin shrink-0" />
           <span className="text-[13px]">Loading preferences...</span>
+        </div>
+      ) : !answer && !endpointMissing ? (
+        <div className="px-7 py-6 flex flex-col items-start gap-2">
+          <p className="text-[13px] text-ink-2">Could not load your choices.</p>
+          <BBButton variant="ghost" size="sm" onClick={() => void reload()}>Try again</BBButton>
         </div>
       ) : (
         <div className="pb-6">

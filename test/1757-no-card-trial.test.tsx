@@ -293,7 +293,7 @@ describe('refusals while uploading, sharing, cancelling', () => {
     const msg = "You've reached the 10 GB trial storage cap. Subscribe to unlock your full plan storage."
     expect(msg.length).toBeGreaterThan(80)
     expect(userFriendlyError(cap(msg))).toBe(msg)
-    expect(userFriendlyError(new ApiError('over', 413, 'quota_exceeded', { is_trial_cap: false }))).toContain('Storage full')
+    expect(userFriendlyError(new ApiError('over', 413, 'quota_exceeded', { is_trial_cap: false, limit_bytes: 10, used_bytes: 10 }))).toContain('Storage full')
   })
 
   test('trial_ended is a lapsed-style refusal with its own words', () => {

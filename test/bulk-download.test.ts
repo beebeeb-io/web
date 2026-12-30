@@ -5,6 +5,7 @@
  * through an injected sink instead of the service worker / anchor download.
  */
 import { describe, expect, test } from 'bun:test'
+import { strFromU8, unzipSync } from 'fflate'
 import { mockModuleScoped } from './helpers/scoped-module-mock'
 import { preserveGlobals, setGlobal } from './helpers/scoped-global'
 import type { BulkDownloadPorts, ZipSink } from '../src/lib/bulk-download'
@@ -56,6 +57,11 @@ await mockModuleScoped('../src/lib/encrypted-download', import.meta.dir, {
     plaintext: new Blob([`bytes:${fileId}`]),
     filename: names[fileId] ?? `file-${fileId}`,
   }),
+  openFileMetadata: async (fileId: string) => ({
+    name: names[fileId] ?? `file-${fileId}`,
+    mimeType: null,
+    content: null,
+  }),
 })
 
 const {
@@ -106,6 +112,23 @@ function entryNames(bytes: Uint8Array): string[] {
     found.push(new TextDecoder().decode(bytes.subarray(i + 30, i + 30 + nameLength)))
   }
   return found
+}
+
+/** The DOS date and time words of `name`'s local header. */
+function headerDate(bytes: Uint8Array, name: string): { date: number; time: number } | null {
+  for (let i = 0; i + 30 <= bytes.length; i++) {
+    if (bytes[i] !== 0x50 || bytes[i + 1] !== 0x4b || bytes[i + 2] !== 0x03 || bytes[i + 3] !== 0x04) {
+      continue
+    }
+    const nameLength = bytes[i + 26] | (bytes[i + 27] << 8)
+    if (nameLength <= 0 || i + 30 + nameLength > bytes.length) continue
+    if (new TextDecoder().decode(bytes.subarray(i + 30, i + 30 + nameLength)) !== name) continue
+    return {
+      time: bytes[i + 10] | (bytes[i + 11] << 8),
+      date: bytes[i + 12] | (bytes[i + 13] << 8),
+    }
+  }
+  return null
 }
 
 function portsFor(
@@ -182,10 +205,171 @@ describe('bulk download ports', () => {
     expect(entryNames(sink.bytes())).toEqual(['_errors.txt'])
   })
 
-  test('an empty folder packs nothing and says so', async () => {
+  test('an empty folder goes in the archive as its own entry', async () => {
     const sink = recordingSink()
     const result = await downloadAsZipWith({ ...portsFor(), listChildren: async () => [] }, [root], { sink: sink.sink })
-    expect(result).toMatchObject({ errorCount: 0, fileCount: 0 })
+    expect(result).toMatchObject({ errorCount: 0, fileCount: 1 })
+    expect(entryNames(sink.bytes())).toEqual(['Holiday/'])
+    expect(Object.keys(unzipSync(sink.bytes()))).toEqual(['Holiday/'])
+  })
+
+  test('a stop while a file is fetched rejects with AbortError, aborts the destination once and never closes it', async () => {
+    const controller = new AbortController()
+    let abortCalls = 0
+    let closeCalls = 0
+    const sink: ZipSink = {
+      write: async () => {},
+      close: async () => { closeCalls += 1 },
+      abort: async () => { abortCalls += 1 },
+    }
+    let began!: () => void
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const made = packageZip([
+      {
+        pathFor: (name) => name,
+        fallbackName: 'a.jpg',
+        load: (signal) => {
+          began()
+          return new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+              reject(new DOMException('The download was cancelled.', 'AbortError'))
+            }, { once: true })
+          })
+        },
+      },
+    ], { sink, signal: controller.signal })
+    const outcome = made.then(() => null, (err: unknown) => err)
+    await started
+    controller.abort()
+    const err = await outcome
+    expect(err instanceof Error && err.name).toBe('AbortError')
+    expect(abortCalls).toBe(1)
+    expect(closeCalls).toBe(0)
+  })
+
+  test('sink.stopped does the same: AbortError, destination aborted once, never closed', async () => {
+    const stopped = new AbortController()
+    let abortCalls = 0
+    let closeCalls = 0
+    const sink: ZipSink = {
+      stopped: stopped.signal,
+      write: async () => {},
+      close: async () => { closeCalls += 1 },
+      abort: async () => { abortCalls += 1 },
+    }
+    let began!: () => void
+    const started = new Promise<void>((resolve) => { began = resolve })
+    const made = packageZip([
+      {
+        pathFor: (name) => name,
+        fallbackName: 'a.jpg',
+        load: (signal) => {
+          began()
+          return new Promise((_, reject) => {
+            signal?.addEventListener('abort', () => {
+              reject(new DOMException('The download was cancelled.', 'AbortError'))
+            }, { once: true })
+          })
+        },
+      },
+    ], { sink })
+    const outcome = made.then(() => null, (err: unknown) => err)
+    await started
+    stopped.abort()
+    const err = await outcome
+    expect(err instanceof Error && err.name).toBe('AbortError')
+    expect(abortCalls).toBe(1)
+    expect(closeCalls).toBe(0)
+  })
+
+  test('a stop during the listing rejects with AbortError and lists no folder after it', async () => {
+    const controller = new AbortController()
+    const inner = file('f-inner', 'Inner', { is_folder: true, parent_id: 'f-dir', size_bytes: 0 })
+    const listed: string[] = []
+    const ports: BulkDownloadPorts = {
+      ...portsFor(),
+      listChildren: async (folderId) => {
+        listed.push(folderId)
+        if (folderId === 'f-dir') {
+          controller.abort()
+          return [inner]
+        }
+        return []
+      },
+    }
+    const err = await expandDownloadEntries(
+      [file('f-dir', 'Dir', { is_folder: true, size_bytes: 0 })],
+      ports,
+      '',
+      undefined,
+      undefined,
+      controller.signal,
+    ).then(() => null, (e: unknown) => e)
+    expect(err instanceof Error && err.name).toBe('AbortError')
+    expect(listed).toEqual(['f-dir'])
+  })
+
+  test('a file that fails is named in the error list under its own name, with a plain sentence', async () => {
+    const ports: BulkDownloadPorts = {
+      ...portsFor(),
+      decryptToBlob: async (f) => {
+        if (f.id === 'f-photo') throw new Error('network dropped')
+        return { plaintext: new Blob(['ok']), filename: names[f.id] ?? f.id }
+      },
+    }
+    const sink = recordingSink()
+    const result = await downloadAsZipWith(ports, [root], { sink: sink.sink })
+    expect(result.errorCount).toBe(1)
+    const manifest = strFromU8(unzipSync(sink.bytes())['_errors.txt'])
+    expect(manifest).toContain('Holiday/2019/x.jpg: Check your connection and try again.')
+  })
+
+  test('files and empty folders keep their dates in their headers', async () => {
+    const when = '2025-06-15T13:24:30'
+    const d = new Date(when)
+    const expected = {
+      date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+      time: (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1),
+    }
+    const sink = recordingSink()
+    const ports: BulkDownloadPorts = {
+      ...portsFor(),
+      listChildren: async (folderId) => (folderId === 'f-empty' ? [] : tree[folderId] ?? []),
+    }
+    const packed = await downloadAsZipWith(
+      ports,
+      [
+        { ...photo, updated_at: when },
+        { ...root, id: 'f-empty', name_encrypted: 'Empty', updated_at: when },
+      ],
+      { sink: sink.sink },
+    )
+    expect(packed.fileCount).toBe(2)
+    expect(headerDate(sink.bytes(), 'x.jpg')).toEqual(expected)
+    expect(headerDate(sink.bytes(), 'Empty/')).toEqual(expected)
+  })
+
+  test('a signal that is aborted already throws before anything is fetched', async () => {
+    let aborts = 0
+    let loads = 0
+    const sink: ZipSink = {
+      write: async () => {},
+      close: async () => {},
+      abort: async () => { aborts += 1 },
+    }
+    const err = await packageZip([
+      {
+        pathFor: (name) => name,
+        fallbackName: 'a',
+        load: async () => {
+          loads += 1
+          return { plaintext: new Blob(['a']), filename: 'a' }
+        },
+      },
+    ], { sink, signal: AbortSignal.abort() }).then(() => null, (e: unknown) => e)
+    expect(err instanceof Error && err.name).toBe('AbortError')
+    expect(loads).toBe(0)
+    expect(aborts).toBe(0)
   })
 
   test('expandDownloadEntries walks the tree once and keeps zip prefixes', async () => {

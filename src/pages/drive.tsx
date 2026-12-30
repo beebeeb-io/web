@@ -56,7 +56,7 @@ import {noteDriveUrlFolder} from '../lib/drive-anchors'
 import {useKeyboardShortcuts} from '../hooks/use-keyboard-shortcuts'
 import {useFrozen} from '../hooks/use-frozen'
 import {useAuth} from '../lib/auth-context'
-import {getFile, getPendingApprovals, type DriveFile, type MyShare, type StorageUsage} from '../lib/api'
+import {getFile, getPendingApprovals, type DriveFile, type MyShare, type StorageUsage, type SyncNode} from '../lib/api'
 
 
 import {usePlanBlock} from '../hooks/use-plan-block'
@@ -72,8 +72,8 @@ import {shouldShowUpgradeNudge} from '../components/upgrade-nudge-modal'
 
 import {getActiveUploads, removeUploadState, type UploadState} from '../lib/upload-resume'
 import {runningUploads} from '../lib/running-uploads'
-import {decryptFileMetadata} from '../lib/crypto'
 import {cachedName} from '../lib/name-cache'
+import {readNames} from '../lib/read-names'
 import {incomingInviteAbove} from '../lib/shared-parent-context'
 
 
@@ -86,6 +86,14 @@ import {useSearchIndex} from '../hooks/use-search-index'
 
 
 
+const FOLDER_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+
+/** The folder the address names, when it gives a folder id; else null. */
+function folderInUrl(search: string): string | null {
+  const folder = new URLSearchParams(search).get('folder')
+  return folder && FOLDER_ID.test(folder) ? folder : null
+}
+
 // ─── Drive component ────────────────────────────────
 // Folders are always grouped before files; the chosen key only orders
 // within each group. localStorage key: 'bb_drive_sort'.
@@ -94,7 +102,7 @@ export function Drive() {
   const { isFrozen } = useFrozen()
   const { user } = useAuth()
   const keys = useKeys()
-  const { getFileKey, isUnlocked, cryptoError } = keys
+  const { isUnlocked, cryptoError } = keys
   const driveData = useDriveData()
   const { usage: driveUsage, planDetails: drivePlanDetails, incomingCount: driveIncomingCount, setOffline: setDriveOffline, accountDocument: driveAccountDocument } = driveData
   const search = useSearchIndex()
@@ -121,10 +129,19 @@ export function Drive() {
     }
     return [{ id: null, name: 'All files' }, ...trail]
   }, [getNode])
+  const keysRef = useRef(keys)
+  useEffect(() => { keysRef.current = keys }, [keys])
+  const urlFolder = folderInUrl(location.search)
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string | null; name: string }[]>(
-    // Coming back to a folder starts in that folder, not in the root.
-    () => knownTrail(new URLSearchParams(location.search).get('folder')) ?? [{ id: null, name: 'All files' }],
+    // Coming back to a folder starts in that folder, not in the root, and its
+    // own list is the first one asked.
+    () => {
+      if (!urlFolder) return [{ id: null, name: 'All files' }]
+      return knownTrail(urlFolder) ?? [{ id: null, name: 'All files' }, { id: urlFolder, name: '' }]
+    },
   )
+  // True when the trail in the address bar is whole, out of the tree or a read.
+  const trailWholeRef = useRef(!urlFolder || knownTrail(urlFolder) !== null)
   const [folderDialogOpen, setFolderDialogOpen] = useState(false)
   // "+ New" document (task 1582): the type whose name prompt is open, and the
   // id of a just-created text file whose preview should open in edit mode.
@@ -140,6 +157,10 @@ export function Drive() {
   } = useDriveUploadsState()
   const [syncedAt, setSyncedAt] = useState(() => Date.now())
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
+  // Rows in the order they are drawn, for the preview arrows.
+  const [ordered, setOrdered] = useState<DriveFile[] | null>(null)
+  // A file to bring into view: opened from Search or the palette.
+  const [revealId, setRevealId] = useState<string | null>(null)
   const [shareFileId, setShareFileId] = useState<string | null>(null)
   // Bundle share (task 0417): the ordered set of file ids selected for a single
   // "Share with Beebeeb" link. Non-empty (length > 1) ⇒ the ShareDialog opens
@@ -314,7 +335,7 @@ export function Drive() {
 
   const {
     syncReadyRef, syncTreeCompleteRef, currentParentIdRef, wsRefetchTimer,
-    rowsFromTree, refreshFromSync, fetchFiles, fetchFilesRef, fetchMyShares,
+    rowsFromTree, refreshFromSync, fetchFiles, fetchFilesRef, fetchMyShares, listedFolder, takeOut,
   } = useDriveFiles({
     isUnlocked,
     sync,
@@ -418,17 +439,15 @@ export function Drive() {
       openFolderName?: string
       openFileId?: string | null
     } | null
-    if (state?.openFileId) {
-      // Auto-select the file so the detail panel opens
-      setSelectedFileId(state.openFileId)
-    }
     if (state?.openFolderId) {
-      // Route through the URL (task 0839) so the full breadcrumb chain rebuilds
-      // and the location is shareable / Back-navigable, instead of setting a
-      // flat [root, folder] pair directly.
-      navigate(`/?folder=${state.openFolderId}`, { replace: true, state: null })
-    } else if (state?.openFileId) {
-      // Clear location state so refreshing doesn't re-navigate
+      // Through the URL, so the path above it is rebuilt and the file is shown together with its folder.
+      const found = state.openFileId ? `&highlight=${state.openFileId}` : ''
+      navigate(`/?folder=${state.openFolderId}${found}`, { replace: true, state: null })
+      return
+    }
+    if (state?.openFileId) {
+      setSelectedFileId(state.openFileId)
+      setRevealId(state.openFileId)
       navigate(location.pathname + location.search, { replace: true, state: null })
     }
   }, [location.state, navigate, location.pathname, location.search])
@@ -438,10 +457,10 @@ export function Drive() {
   // Access Link writes ?folder=<id>, this effect resolves the folder name and
   // sets breadcrumbs accordingly.
   const lastResolvedFolderRef = useRef<string | null>(breadcrumbs[breadcrumbs.length - 1].id)
+  // Rows from getNode or getFile, and the key of a row that was read from the API.
   useLayoutEffect(() => {
     if (!isUnlocked) return
-    const params = new URLSearchParams(location.search)
-    const folderId = params.get('folder')
+    const folderId = folderInUrl(location.search)
     // L15 (b)3: this effect renders what the URL says (a deep link, ?folder=, a
     // reload, Back/forward, the Quick Access jump). It NEVER anchors — it only
     // tells the trail where the URL is, so a navigation still in flight blocks
@@ -453,58 +472,69 @@ export function Drive() {
     // root file the parent is empty (?folder=&highlight=<id>), so apply this
     // regardless of whether folderId is set. The folder breadcrumb rebuild below
     // still runs as before.
+    const params = new URLSearchParams(location.search)
     const highlightId = params.get('highlight')
     if (highlightId) {
       setSelectedFileId(highlightId)
-      // Best-effort scroll the row into view once it renders.
-      requestAnimationFrame(() => {
-        document
-          .querySelector(`[data-file-id="${CSS.escape(highlightId)}"]`)
-          ?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-      })
+      setRevealId(highlightId)
     }
 
     // Already in sync with this folder — covers optimistic in-app navigation
     // (handleFolderOpen / breadcrumb clicks set the ref before pushing the URL),
     // so we don't fight the optimistic breadcrumbs by rebuilding them.
-    if (lastResolvedFolderRef.current === folderId) return
+    if (lastResolvedFolderRef.current === folderId && trailWholeRef.current) return
 
     if (!folderId) {
       // Navigated to the drive root (e.g. Back out of every folder).
       lastResolvedFolderRef.current = null
+      trailWholeRef.current = true
       setBreadcrumbs([{ id: null, name: 'All files' }])
       return
     }
 
+    // What the tree already knows shows at once, with its whole path.
     const known = knownTrail(folderId)
     if (known) {
       lastResolvedFolderRef.current = folderId
+      trailWholeRef.current = true
       setBreadcrumbs(known)
       return
     }
+
+    // Opening without the whole path: the folder itself opens at once and its
+    // own list is asked, while the path above it is read behind.
+    if (lastResolvedFolderRef.current !== folderId) {
+      lastResolvedFolderRef.current = folderId
+      setBreadcrumbs([{ id: null, name: 'All files' }, { id: folderId, name: '' }])
+    }
+    trailWholeRef.current = false
 
     let cancelled = false
     ;(async () => {
       // Rebuild the FULL breadcrumb trail by walking parent_id from the target
       // up to the root, so a pasted deep-link URL or a Back/forward jump restores
       // the complete path — not a flat [root, folder] pair (task 0839).
-      const chain: { id: string | null; name: string }[] = []
+      const rows: (DriveFile | SyncNode)[] = []
+      const ids: string[] = []
       let currentId: string | null = folderId
       const MAX_DEPTH = 50
       try {
         for (let depth = 0; depth < MAX_DEPTH && currentId; depth++) {
-          const file: Pick<DriveFile, 'name_encrypted' | 'parent_id'> = getNode(currentId) ?? await getFile(currentId)
-          let name = 'Folder'
-          try {
-            const fileKey = await getFileKey(currentId)
-            const decrypted = await decryptFileMetadata(fileKey, file.name_encrypted)
-            if (decrypted.name) name = decrypted.name
-          } catch { /* unreadable ancestor (e.g. share boundary) — keep placeholder */ }
-          chain.unshift({ id: currentId, name })
-          currentId = file.parent_id ?? null
+          const node = getNode(currentId)
+          const row: DriveFile | SyncNode = node ?? await getFile(currentId)
+          rows.push(row)
+          ids.push(currentId)
+          currentId = row.parent_id ?? null
         }
         if (cancelled) return
+        const names = await readNames(rows, (row) => keysRef.current.getFileKeyForFile(row))
+        if (cancelled) return
+        const chain = ids.map((id, i) => {
+          const name = names.get(id)?.name ?? cachedName(rows[i].id, rows[i].name_encrypted)?.name
+          return { id, name: name || 'Folder' }
+        }).reverse()
         setBreadcrumbs([{ id: null, name: 'All files' }, ...chain])
+        trailWholeRef.current = true
         // Mark resolved ONLY after committing the breadcrumbs. Setting it earlier
         // is unsafe: if this run is cancelled (deps changed during crypto warm-up)
         // before the commit, the next run would see ref === folderId and skip the
@@ -512,19 +542,24 @@ export function Drive() {
         lastResolvedFolderRef.current = folderId
       } catch (err) {
         if (cancelled) return
-        // Target folder deleted/unshared, or an ancestor is unreadable. Fall back
-        // to a flat crumb so the view is still usable.
+        // Target folder deleted/unshared, or an ancestor is unreadable. Show the
+        // part that was read, or the folder alone, so the view is still usable.
         // eslint-disable-next-line no-console
         console.error('[drive] Failed to resolve ?folder= deep link', err)
+        const part = ids.map((id, i) => ({
+          id,
+          name: cachedName(rows[i].id, rows[i].name_encrypted)?.name || 'Folder',
+        })).reverse()
         setBreadcrumbs([
           { id: null, name: 'All files' },
-          { id: folderId, name: 'Folder' },
+          ...(part.length > 0 ? part : [{ id: folderId, name: 'Folder' }]),
         ])
+        trailWholeRef.current = true
         lastResolvedFolderRef.current = folderId
       }
     })()
     return () => { cancelled = true }
-  }, [location.search, isUnlocked, getFileKey, getNode, knownTrail])
+  }, [location.search, isUnlocked, getNode, knownTrail, sync.ready])
 
   useEffect(() => {
     const mine = sameAccount()
@@ -612,6 +647,9 @@ export function Drive() {
             return
           }
         }
+        // The rows already come from the tree; the list is only a quiet check.
+        wsRefetchTimer.schedule(2000, () => fetchFilesRef.current(), 30_000)
+        return
       }
       wsRefetchTimer.schedule(500, () => fetchFilesRef.current(), 5_000)
     }, [sync, wsRefetchTimer]),
@@ -874,6 +912,7 @@ export function Drive() {
     setUploads,
     uploadAbortRef,
     uploadFilesRef,
+    takeOut,
   })
   const {
     handleMoveConfirm,
@@ -885,6 +924,7 @@ export function Drive() {
     handleBulkMoveConfirm,
     handleBulkShare,
     handleBulkDownload,
+    cancelBulkDownload,
   } = useDriveActions({
     keys,
     search,
@@ -919,6 +959,7 @@ export function Drive() {
     isBackupsRoot,
     fetchFiles,
     fetchMyShares,
+    takeOut,
   })
   // ─── Keyboard shortcuts ─────────────────────────────
 
@@ -971,19 +1012,24 @@ export function Drive() {
   // Bundle share (task 0417): resolve the selected ids to ordered file objects,
   // preserving the SELECTION order (positions 0..N-1 in the bundle). Filtered to
   // non-folder files that still exist.
-  const bundleFiles = bundleFileIds
-    .map((id) => files.find((f) => f.id === id))
-    .filter((f): f is DriveFile => !!f && !f.is_folder)
-    // The row travels with each entry: a bundle must wrap the key that opens
-    // it, not an id-derived one (2326 review2 P2-2).
-    .map((f) => ({ id: f.id, name: displayName(f), size: f.size_bytes, file: f }))
+  const bundleFiles = bundleFileIds.length === 0
+    ? []
+    : (() => {
+      const byId = new Map(files.map((f) => [f.id, f] as const))
+      return bundleFileIds
+        .map((id) => byId.get(id))
+        .filter((f): f is DriveFile => !!f && !f.is_folder)
+        // The row travels with each entry: a bundle must wrap the key that opens
+        // it, not an id-derived one (2326 review2 P2-2).
+        .map((f) => ({ id: f.id, name: displayName(f), size: f.size_bytes, file: f }))
+    })()
 
   // Task 1700: while the sync client exists but its tree coverage is not
   // complete, an empty list is not proof of an empty vault — keep the boot
   // skeleton rather than rendering EmptyDrive. Only when there is nothing
   // else to show and no explicit load error.
   const syncHydrating =
-    sync.ready && !sync.treeComplete && files.length === 0 && !loadError
+    sync.ready && !sync.treeComplete && files.length === 0 && !loadError && listedFolder !== openFolderId
 
   return (
     <DriveLayout>
@@ -1070,7 +1116,8 @@ export function Drive() {
           onBulkTrash={handleBulkTrash}
           onBulkMove={(ids) => {
             // LD-0113: the server refuses to move its flagged Backups root.
-            if (files.some((f) => ids.includes(f.id) && isProtectedBackupsRoot(f))) {
+            const rowsById = new Map(files.map((f) => [f.id, f] as const))
+            if (ids.some((id) => { const f = rowsById.get(id); return !!f && isProtectedBackupsRoot(f) })) {
               showToast({ icon: 'lock', title: 'Not allowed', description: BACKUPS_ROOT_REFUSAL.move, danger: true })
               return
             }
@@ -1083,6 +1130,7 @@ export function Drive() {
           }}
           onBulkShare={handleBulkShare}
           onBulkDownload={handleBulkDownload}
+          onCancelBulkDownload={cancelBulkDownload}
           bulkZipProgress={bulkZipProgress}
           trashingIds={trashingIds}
           starPulseId={starPulseId}
@@ -1096,6 +1144,10 @@ export function Drive() {
           unlocked={isUnlocked}
           hasCryptoError={!!cryptoError}
           syncedAt={syncedAt}
+          onOrderChange={setOrdered}
+          revealFileId={revealId}
+          moreRowsComing={listedFolder !== openFolderId && !sync.treeComplete}
+          onRevealed={() => setRevealId(null)}
         />
 
       {/* ─── Overlays ────────────────────────── */}
@@ -1171,6 +1223,7 @@ export function Drive() {
         }}
         previewFile={previewFile}
         externalDecryptedNames={externalDecryptedNames}
+        orderedFiles={ordered ?? files}
         previewEditFileId={previewEditFileId}
         onClosePreview={() => {
           setPreviewEditFileId(null)

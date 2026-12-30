@@ -25,6 +25,8 @@ export interface NetworkRetryOptions {
   patient?: boolean
   /** Also wait for a busy server. Only for a request that is harmless to send twice. */
   busy?: boolean
+  /** Told when the call is waiting before another try, and when the wait is over. */
+  onWait?: (waiting: boolean) => void
 }
 
 const isOffline = () => typeof window !== 'undefined' && typeof navigator !== 'undefined' && navigator.onLine === false
@@ -65,21 +67,44 @@ function busySeconds(err: unknown): number | null {
 export async function withNetworkRetry<T>(
   fn: () => Promise<T>,
   signal?: AbortSignal,
-  { patient = false, busy = false }: NetworkRetryOptions = {},
+  { patient = false, busy = false, onWait }: NetworkRetryOptions = {},
 ): Promise<T> {
   const waits = patient ? PATIENT_WAITS : SHORT_WAITS
+  let waiting = false
+  const setWait = (value: boolean) => {
+    if (waiting === value) return
+    waiting = value
+    onWait?.(value)
+  }
   for (let attempt = 0; ; attempt++) {
     try {
-      return await fn()
+      const result = await fn()
+      setWait(false)
+      return result
     } catch (err) {
       const asked = err instanceof ApiError && err.status === 0 ? 0 : busy ? busySeconds(err) : null
-      if (asked === null || signal?.aborted || attempt >= waits.length) throw err
+      if (asked === null || signal?.aborted || attempt >= waits.length) {
+        setWait(false)
+        throw err
+      }
       if (patient && isOffline()) {
-        await untilOnline(signal)
+        setWait(true)
+        try {
+          await untilOnline(signal)
+        } catch (waitErr) {
+          setWait(false)
+          throw waitErr
+        }
         continue
       }
       const seconds = Math.max(asked, waits[attempt] * (1 + (Math.random() * 2 - 1) * JITTER))
-      await sleepAbortable(Math.round(seconds * 1000), signal)
+      setWait(true)
+      try {
+        await sleepAbortable(Math.round(seconds * 1000), signal)
+      } catch (waitErr) {
+        setWait(false)
+        throw waitErr
+      }
     }
   }
 }

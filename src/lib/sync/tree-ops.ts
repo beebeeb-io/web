@@ -15,11 +15,13 @@ export function applyOpToTree(
   knownAbsent: Set<string>,
   opType: string,
   payload: Record<string, unknown>,
+  at?: string,
 ): 'applied' | 'missing-node' {
+  const when = () => at || new Date().toISOString()
   switch (opType) {
     case 'file_create':
     case 'folder_create': {
-      const node = payloadToNode(payload, opType === 'folder_create')
+      const node = payloadToNode(payload, opType === 'folder_create', at)
       if (node) {
         tree.set(node.id, node)
         // The id exists now — a later missing-node op must resync again.
@@ -38,8 +40,11 @@ export function applyOpToTree(
         // older one the new content does not open.
         name_encrypted: (payload.name_encrypted as string | undefined) || existing.name_encrypted,
         size_bytes: (payload.size_bytes as number | undefined) ?? existing.size_bytes,
-        version_number:
-          (payload.version_number as number | undefined) ?? existing.version_number,
+        // Belongs to the size: a download asks for that many pieces.
+        chunk_count: (payload.chunk_count as number | undefined) ?? existing.chunk_count,
+        version_number: ('version_number' in payload
+          ? payload.version_number
+          : existing.version_number) as number,
         content_hash:
           (payload.content_hash as string | undefined) ?? existing.content_hash,
         has_thumbnail:
@@ -52,7 +57,7 @@ export function applyOpToTree(
           'storage_pool_id' in payload
             ? ((payload.storage_pool_id as string | null | undefined) ?? null)
             : existing.storage_pool_id,
-        updated_at: new Date().toISOString(),
+        updated_at: when(),
       })
       return 'applied'
     }
@@ -65,7 +70,7 @@ export function applyOpToTree(
       tree.set(id, {
         ...existing,
         parent_id: (payload.new_parent_id as string | null | undefined) ?? null,
-        updated_at: new Date().toISOString(),
+        updated_at: when(),
       })
       return 'applied'
     }
@@ -79,7 +84,7 @@ export function applyOpToTree(
         ...existing,
         name_encrypted:
           (payload.new_name_encrypted as string | undefined) ?? existing.name_encrypted,
-        updated_at: new Date().toISOString(),
+        updated_at: when(),
       })
       return 'applied'
     }
@@ -101,7 +106,8 @@ export function applyOpToTree(
       const id = payload.id as string | undefined
       if (!id) return 'applied'
       const existing = tree.get(id)
-      if (!existing) return 'missing-node'
+      // A row in Trash needs no node in the tree.
+      if (!existing) return 'applied'
       tree.set(id, { ...existing, is_trashed: true })
       return 'applied'
     }

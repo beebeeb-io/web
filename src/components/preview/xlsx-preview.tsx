@@ -3,10 +3,11 @@
  * Sheets are converted to HTML tables and rendered with sheet tab navigation.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import DOMPurify from 'dompurify'
 import { Icon } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
+import { saveBlobAs } from '../../lib/encrypted-download'
 
 // ── Preview banner ────────────────────────────────────────────────────────────
 
@@ -15,7 +16,7 @@ function PreviewBanner({ onDownload }: { onDownload: () => void }) {
     <div className="flex items-center gap-3 px-4 py-2 bg-paper-2 border-b border-line shrink-0">
       <Icon name="eye" size={12} className="text-ink-3 shrink-0" />
       <span className="text-[11.5px] text-ink-3 flex-1">
-        Preview — some formatting may differ from the original.
+        Some formatting may differ from the original.
       </span>
       <button
         onClick={onDownload}
@@ -44,7 +45,7 @@ function SheetTabs({
     <div className="flex gap-0 border-t border-line bg-paper-2 shrink-0 overflow-x-auto">
       {names.map((name, i) => (
         <button
-          key={name}
+          key={i}
           onClick={() => onChange(i)}
           className={`px-3.5 py-2 text-[12px] border-r border-line whitespace-nowrap transition-colors ${
             i === active
@@ -95,9 +96,47 @@ const TABLE_STYLES = `
 
 // ── Component ─────────────────────────────────────────────────────────────────
 
-interface SheetData {
-  name: string
+const SHEET_ROWS = 2000
+const EMPTY_SHEET = '<p style="padding:16px">This sheet is empty.</p>'
+
+interface SheetView {
   html: string
+  more: boolean
+  /** This sheet cannot be drawn; the others still can. */
+  failed?: boolean
+}
+
+interface SheetData {
+  names: string[]
+  sheet(at: number): SheetView
+}
+
+type XlsxModule = typeof import('@e965/xlsx')
+
+function sheetsOf(XLSX: XlsxModule, workbook: import('@e965/xlsx').WorkBook): SheetData {
+  const cache = new Map<number, SheetView>()
+  const names = workbook.SheetNames
+  return {
+    names,
+    sheet(at: number) {
+      const had = cache.get(at)
+      if (had) return had
+      const sheet = workbook.Sheets[names[at] ?? '']
+      let view: SheetView
+      try {
+        view = {
+          html: sheet?.['!ref']
+            ? DOMPurify.sanitize(XLSX.utils.sheet_to_html(sheet))
+            : EMPTY_SHEET,
+          more: Boolean(sheet && sheet['!fullref'] && sheet['!fullref'] !== sheet['!ref']),
+        }
+      } catch {
+        view = { html: '', more: false, failed: true }
+      }
+      cache.set(at, view)
+      return view
+    },
+  }
 }
 
 interface XlsxPreviewProps {
@@ -106,31 +145,29 @@ interface XlsxPreviewProps {
 }
 
 export function XlsxPreview({ blob, filename }: XlsxPreviewProps) {
-  const [sheets, setSheets] = useState<SheetData[] | null>(null)
+  const [sheets, setSheets] = useState<SheetData | null>(null)
   const [activeSheet, setActiveSheet] = useState(0)
-  const [error, setError] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setSheets(null)
+    setFailed(false)
 
     async function render() {
       try {
         const arrayBuffer = await blob.arrayBuffer()
         // Lazy-load xlsx (community-maintained @e965/xlsx fork) — only fetched when a spreadsheet is opened
         const XLSX = await import('@e965/xlsx')
-        const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array' })
-
-        const parsed: SheetData[] = workbook.SheetNames.map(name => ({
-          name,
-          html: XLSX.utils.sheet_to_html(workbook.Sheets[name]),
-        }))
+        const workbook = XLSX.read(new Uint8Array(arrayBuffer), { type: 'array', sheetRows: SHEET_ROWS })
+        const parsed = sheetsOf(XLSX, workbook)
 
         if (!cancelled) {
           setSheets(parsed)
           setActiveSheet(0)
         }
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : 'Failed to render spreadsheet')
+      } catch {
+        if (!cancelled) setFailed(true)
       }
     }
 
@@ -138,30 +175,30 @@ export function XlsxPreview({ blob, filename }: XlsxPreviewProps) {
     return () => { cancelled = true }
   }, [blob])
 
+  const current = useMemo(
+    () => (sheets ? sheets.sheet(activeSheet) : null),
+    [sheets, activeSheet],
+  )
+  const currentName = sheets?.names[activeSheet] ?? 'Sheet'
+
   function handleDownload() {
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    a.click()
-    URL.revokeObjectURL(url)
+    saveBlobAs(blob, filename)
   }
 
-  if (error) {
-    return (
-      <div className="flex flex-col items-center gap-4 text-center py-16">
-        <Icon name="file-spreadsheet" size={36} className="text-ink-3" />
-        <p className="text-sm text-ink-2">Could not render this spreadsheet.</p>
-        <p className="text-xs text-ink-3 font-mono">{error}</p>
-        <BBButton variant="amber" size="md" onClick={handleDownload}>
-          <Icon name="download" size={14} className="mr-1.5" />
-          Download
-        </BBButton>
-      </div>
-    )
-  }
+  const cannotShow = (
+    <div className="flex flex-col items-center gap-4 text-center py-16">
+      <Icon name="file-spreadsheet" size={36} className="text-ink-3" />
+      <p className="text-sm text-ink-2">Could not render this spreadsheet.</p>
+      <BBButton variant="amber" size="md" onClick={handleDownload}>
+        <Icon name="download" size={14} className="mr-1.5" />
+        Download
+      </BBButton>
+    </div>
+  )
 
-  if (!sheets) {
+  if (failed) return cannotShow
+
+  if (!sheets || !current) {
     return (
       <div className="flex flex-col items-center gap-3 py-16">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-line border-t-amber" />
@@ -170,11 +207,7 @@ export function XlsxPreview({ blob, filename }: XlsxPreviewProps) {
     )
   }
 
-  const currentSheet = sheets[activeSheet]
-  const sanitizedHtml = currentSheet ? DOMPurify.sanitize(currentSheet.html) : ''
-  const srcDoc = currentSheet
-    ? `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${TABLE_STYLES}</style></head><body>${sanitizedHtml}</body></html>`
-    : ''
+  const srcDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>${TABLE_STYLES}</style></head><body>${current.html}</body></html>`
 
   return (
     <div className="flex flex-col h-full w-full">
@@ -183,18 +216,29 @@ export function XlsxPreview({ blob, filename }: XlsxPreviewProps) {
       {/* Sheet iframe — scrollable */}
       <div className="flex-1 overflow-hidden">
         {/* No allow-same-origin: static srcDoc HTML does not need origin access. */}
-        <iframe
-          key={activeSheet}
-          srcDoc={srcDoc}
-          sandbox="allow-popups"
-          className="w-full h-full border-0 bg-white"
-          title={`${currentSheet?.name ?? 'Sheet'} — ${filename}`}
-        />
+        {current.failed ? cannotShow : (
+          <iframe
+            key={activeSheet}
+            srcDoc={srcDoc}
+            sandbox="allow-popups"
+            className="w-full h-full border-0 bg-white"
+            title={`${currentName}, ${filename}`}
+          />
+        )}
       </div>
+
+      {current.more && (
+        <div className="flex items-center gap-3 px-4 py-2 bg-paper-2 border-t border-line shrink-0">
+          <Icon name="eye" size={12} className="text-ink-3 shrink-0" />
+          <span className="text-[11.5px] text-ink-3 flex-1">
+            Showing the first {SHEET_ROWS.toLocaleString('en-US')} rows. Download the file to see them all.
+          </span>
+        </div>
+      )}
 
       {/* Sheet tabs at bottom */}
       <SheetTabs
-        names={sheets.map(s => s.name)}
+        names={sheets.names}
         active={activeSheet}
         onChange={setActiveSheet}
       />

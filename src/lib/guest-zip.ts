@@ -42,6 +42,15 @@ export interface GuestZipFile extends ZipSource {
   sizeBytes: number
 }
 
+export interface GuestZipEmptyFolder {
+  path: string
+  modified?: string
+}
+
+export interface GuestZipOptions extends BulkDownloadOptions {
+  emptyFolders?: GuestZipEmptyFolder[]
+}
+
 /** One segment under `parentPath`; a name that carries separators keeps only its last segment. */
 export function zipPathFor(parentPath: string, name: string): string {
   const parent = parentPath.replace(/[/\\]+$/, '')
@@ -83,19 +92,25 @@ export interface CollectGuestZipArgs {
  */
 export async function collectGuestZipEntries(
   args: CollectGuestZipArgs,
-): Promise<{ files: GuestZipFile[]; errorCount: number }> {
+): Promise<{ files: GuestZipFile[]; errorCount: number; emptyFolders: GuestZipEmptyFolder[] }> {
   const { token, folderKey, rootId, proof, rootPath, signal } = args
   const itemsById = new Map<string, PublicFolderItem>()
+
+  const checkAborted = () => {
+    if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
+  }
 
   async function listAll(parentId: string | null): Promise<DriveFile[]> {
     const rows: DriveFile[] = []
     let cursor: string | null = null
     do {
+      checkAborted()
       const page = await listFolderItems(
         token,
         { parentId, cursor, limit: GUEST_ZIP_PAGE_LIMIT },
         proof,
       )
+      checkAborted()
       for (const item of page.items) {
         itemsById.set(item.id, item)
         rows.push(toDriveFile(item))
@@ -129,7 +144,9 @@ export async function collectGuestZipEntries(
   let errorCount = 0
   const used = new Set<string>()
   const files: GuestZipFile[] = []
+  const emptyFolders: GuestZipEmptyFolder[] = []
 
+  checkAborted()
   const rootItems = await listAll(null)
   const entries = await expandDownloadEntries(
     rootItems,
@@ -138,10 +155,14 @@ export async function collectGuestZipEntries(
     () => {
       errorCount += 1
     },
+    (path, folder) => {
+      emptyFolders.push({ path, modified: folder.updated_at })
+    },
+    signal,
   )
 
   for (const entry of entries) {
-    if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
+    checkAborted()
     let key: Uint8Array | null = null
     try {
       key = contentKeyBytes(await ports.getFileKey(entry.file))
@@ -149,6 +170,7 @@ export async function collectGuestZipEntries(
       const path = uniqueZipPath(zipPathFor(entry.prefix, name), used)
       files.push({
         path, fileId: entry.file.id, sizeBytes: entry.file.size_bytes,
+        modified: entry.file.updated_at,
         pathFor: () => path,
         fallbackName: name,
         // rv-web198c P2-6: an entry is written only once its WHOLE plaintext
@@ -156,13 +178,14 @@ export async function collectGuestZipEntries(
         // archive, so a decrypt that failed midway left a truncated entry;
         // now a failed file contributes nothing but its error line.
         load: async () => {
-          if (signal?.aborted) throw new DOMException('Download cancelled', 'AbortError')
+          checkAborted()
           const fileKey = contentKeyBytes(await ports.getFileKey(entry.file))
           try { return await ports.decryptToBlob(entry.file, fileKey) }
           finally { fileKey.fill(0) }
         },
       })
-    } catch {
+    } catch (error) {
+      if (signal?.aborted || (error as { name?: string })?.name === 'AbortError') throw error
       errorCount++
     } finally {
       // rv-web198c P3: zeroized on the error path too.
@@ -170,14 +193,14 @@ export async function collectGuestZipEntries(
     }
   }
 
-  return { files, errorCount }
+  return { files, errorCount, emptyFolders }
 }
 
 /** Package collected entries with the shared zip packager and start the download. */
 export async function downloadGuestZip(
   entries: GuestZipFile[],
   zipFilename: string,
-  options: BulkDownloadOptions = {},
+  options: GuestZipOptions = {},
 ): Promise<BulkDownloadResult> {
   return packageZip(
     entries,

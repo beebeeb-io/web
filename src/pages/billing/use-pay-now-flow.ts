@@ -27,6 +27,7 @@ import {
   payNowReturnView,
   type PayNowReturnView,
 } from '../../lib/trial-pay-now'
+import { answerLost } from './lost-answer'
 import type { BillingData } from './use-billing-data'
 
 type PayNowDeps = Pick<
@@ -46,7 +47,7 @@ export interface PayNowFlow {
 }
 
 export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
-  const { searchParams, setSearchParams, showToast, refreshPlanDetails, loadData, setSub, meta } = data
+  const { searchParams, setSearchParams, showToast, loadData, setSub, meta } = data
 
   // Task 1605 — "pay now" to end a mandated trial's 25 GB cap early. See
   // ../lib/trial-pay-now.ts for the phase/poll state machine.
@@ -112,8 +113,7 @@ export function usePayNowFlow(data: PayNowDeps): PayNowFlow {
       // again. Refetch so the real current state (no longer trialing, or a
       // fresh trial state) replaces it immediately, same as a settled
       // pay-now already does via onPayNowSettled().
-      if (e.code === 'trial_not_active') {
-        refreshPlanDetails()
+      if (e.code === 'trial_not_active' || answerLost(err)) {
         void loadData()
       }
     }

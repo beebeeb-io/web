@@ -34,7 +34,7 @@
  * mono (it reads like data); honest copy, no emojis.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Icon, type Plan } from '@beebeeb/shared'
 import { useDriveData } from '../lib/drive-data-context'
@@ -151,6 +151,16 @@ function ConvertTrialBanner({ sub, remaining, plan }: { sub: Subscription; remai
   const navigate = useNavigate()
   const [converting, setConverting] = useState(false)
   const [open, setOpen] = useState(false)
+
+  // The browser can bring this page back as it was when the payment page is left with Back.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (e.persisted) setConverting(false)
+    }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [])
+
   const { access } = useCanBuy()
   const gate = purchaseGate(access, holdsWebPlan(sub, access))
 
@@ -200,6 +210,7 @@ function ConvertTrialBanner({ sub, remaining, plan }: { sub: Subscription; remai
           title: 'Your plan is activated',
           description: 'This plan is free right now — nothing was charged.',
         })
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
         navigate('/billing')
         setOpen(false)
         setConverting(false)
@@ -237,6 +248,7 @@ function ConvertTrialBanner({ sub, remaining, plan }: { sub: Subscription; remai
             title: 'Your trial has ended',
             description: 'Choose a plan to keep your extra storage.',
           })
+          window.dispatchEvent(new Event('beebeeb:plan-changed'))
           navigate('/billing')
           setOpen(false)
           setConverting(false)
@@ -248,6 +260,7 @@ function ConvertTrialBanner({ sub, remaining, plan }: { sub: Subscription; remai
             title: 'You are already subscribed',
             description: 'Manage your plan from billing.',
           })
+          window.dispatchEvent(new Event('beebeeb:plan-changed'))
           navigate('/billing')
           setOpen(false)
           setConverting(false)

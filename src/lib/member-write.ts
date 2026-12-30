@@ -225,7 +225,7 @@ async function landed(masterKey: Uint8Array, task: MemberUploadTask): Promise<bo
   if (!sent) return false
   const row = await withNetworkRetry(() => newFileThatLanded(sent))
   if (!row) return false
-  await uploadThumbnails(row.id, task.file, await deriveFileKey(masterKey, row.id))
+  await uploadThumbnails(row.id, task.file, await deriveFileKey(masterKey, row.id), 1)
   return true
 }
 

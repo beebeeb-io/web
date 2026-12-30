@@ -10,8 +10,9 @@ import { shouldShowPilotKeyField, buildOnboardingState, pilotKeyBlocksSubmit } f
 import { signupEmailStart } from '../lib/api'
 import { isLegacyFallbackError } from '../lib/signup-email-code'
 import { userFriendlyError } from '../lib/user-friendly-error'
+import { readPlans } from '../lib/account-plans'
 import { parsePlanIntent, readPlanIntent, savePlanIntent, type BillingCycle, type PlanIntent } from '../lib/plan-intent'
-import { getPlans, type Plan } from '../lib/api'
+import { type Plan } from '../lib/api'
 import {
   DEFAULT_TRIAL_PLAN,
   buildTrialPlanOptions,
@@ -75,7 +76,7 @@ export function Signup() {
   }, [])
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   useEffect(() => {
-    getPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
+    readPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
   }, [])
   const planOptions = useMemo(() => buildTrialPlanOptions(apiPlans), [apiPlans])
   const trialDays = planOptions.find((o) => o.id === plan)?.trialDays ?? planOptions[0].trialDays

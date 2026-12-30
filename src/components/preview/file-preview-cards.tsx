@@ -19,6 +19,16 @@ export const UNSUPPORTED_TYPE_COPY = 'Preview not available for this file type'
 export interface SavedProgress {
   written: number
   total: number | null
+  /** The file and version this download is of: only its own card shows it. */
+  of: string
+}
+
+/** What the Download button of the prompts says while it saves. */
+function downloadLabel(downloading: boolean, savedProgress?: SavedProgress | null): string {
+  if (!downloading) return 'Download'
+  return savedProgress && savedProgress.total
+    ? `Downloading ${formatSize(savedProgress.written)} of ${formatSize(savedProgress.total)}`
+    : 'Downloading…'
 }
 
 /** The whole-file loading state: what is arriving, and which part is opening. */
@@ -81,25 +91,31 @@ export function OverCapCard({
       <p className="max-w-[320px] text-sm text-ink-2">{copy}</p>
       <BBButton variant="amber" size="md" onClick={onDownload} disabled={downloading}>
         <Icon name="download" size={14} className="mr-2" />
-        {downloading
-          ? savedProgress && savedProgress.total
-            ? `Downloading ${formatSize(savedProgress.written)} of ${formatSize(savedProgress.total)}`
-            : 'Downloading…'
-          : 'Download'}
+        {downloadLabel(downloading, savedProgress)}
       </BBButton>
     </div>
   )
 }
 
 /** "This file must be downloaded" — the streaming download card and the unsupported-type card. */
-export function DownloadPromptCard({ copy, onDownload }: { copy: string; onDownload: () => void }) {
+export function DownloadPromptCard({
+  copy,
+  downloading = false,
+  savedProgress,
+  onDownload,
+}: {
+  copy: string
+  downloading?: boolean
+  savedProgress?: SavedProgress | null
+  onDownload: () => void
+}) {
   return (
     <div className="flex flex-col items-center gap-4 text-center">
       <Icon name="file" size={40} className="text-ink-3" />
       <p className="max-w-[360px] text-sm text-ink-2">{copy}</p>
-      <BBButton variant="amber" size="md" onClick={onDownload}>
+      <BBButton variant="amber" size="md" onClick={onDownload} disabled={downloading}>
         <Icon name="download" size={14} className="mr-2" />
-        Download
+        {downloadLabel(downloading, savedProgress)}
       </BBButton>
     </div>
   )
@@ -141,11 +157,13 @@ export function PreviewErrorCard({
   shareSourced,
   onClose,
   onDelete,
+  onRetry,
 }: {
   message: string
   shareSourced: boolean
   onClose: () => void
   onDelete?: () => void
+  onRetry?: () => void
 }) {
   return (
     <div className="flex flex-col items-center gap-3 text-center">
@@ -157,6 +175,11 @@ export function PreviewErrorCard({
         </p>
       )}
       <div className="flex items-center gap-2">
+        {onRetry && (
+          <BBButton variant="default" size="sm" onClick={onRetry}>
+            Try again
+          </BBButton>
+        )}
         <BBButton variant="default" size="sm" onClick={onClose}>
           Close
         </BBButton>

@@ -10,6 +10,7 @@ import { Icon } from '@beebeeb/shared'
 import { BBButton } from '@beebeeb/shared'
 import { FileIcon, getFileType } from '../file-icon'
 import { formatBinarySize as formatSize } from '../../lib/format'
+import { saveBlobAs } from '../../lib/encrypted-download'
 
 interface UnsupportedPreviewProps {
   blob: Blob
@@ -50,14 +51,7 @@ export function UnsupportedPreview({ blob, filename, thumbnailUrl }: Unsupported
   const mimeLabel = getMimeLabel(filename)
 
   function handleDownload() {
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
+    saveBlobAs(blob, filename)
   }
 
   return (

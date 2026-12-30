@@ -3,7 +3,7 @@
 // client reasons about: a classified stream frame, an op's user_seq, and a node
 // built from a create op's payload.
 
-import type { SyncNode, SyncOp, UserSeqSyncOp } from '../api'
+import type { DriveFile, SyncNode, SyncOp, UserSeqSyncOp } from '../api'
 
 /**
  * Task 1973: the op's number in its user's own gap-free sequence, or null when
@@ -57,10 +57,11 @@ export function classifyStreamFrame(frame: unknown): StreamFrame {
 export function payloadToNode(
   payload: Record<string, unknown>,
   isFolder: boolean,
+  at?: string,
 ): SyncNode | null {
   const id = payload.id as string | undefined
   if (!id) return null
-  const now = new Date().toISOString()
+  const now = at || new Date().toISOString()
   return {
     id,
     name_encrypted: (payload.name_encrypted as string | undefined) ?? '',
@@ -78,10 +79,43 @@ export function payloadToNode(
     storage_pool_id: (payload.storage_pool_id as string | null | undefined) ?? null,
     is_trashed: false,
     is_starred: false,
-    chunk_count: (payload.chunk_count as number | undefined) ?? 1,
+    chunk_count: payload.chunk_count as number | undefined,
     system_role: (payload.system_role as string | null | undefined) ?? null,
     created_at: now,
     updated_at: now,
+  }
+}
+
+/**
+ * A row read on its own, turned into the node the tree holds. A server that
+ * does not name the pool of a file still has one: that gets a key of its own,
+ * and the list teaches its country.
+ */
+export function nodeOfRow(
+  row: DriveFile & { storage_pool_id?: string | null; thumbnail_bytes?: number | null },
+): SyncNode {
+  return {
+    id: row.id,
+    name_encrypted: row.name_encrypted,
+    file_request_id: row.file_request_id ?? null,
+    sender_ephemeral_pubkey: row.sender_ephemeral_pubkey ?? null,
+    wrapped_content_key: row.wrapped_content_key ?? null,
+    parent_id: row.parent_id,
+    is_folder: row.is_folder,
+    size_bytes: row.size_bytes,
+    mime_type: row.mime_type,
+    content_hash: null,
+    version_number: row.version_number ?? row.download_version?.version_number ?? 1,
+    has_thumbnail: row.has_thumbnail ?? row.thumbnail_bytes != null,
+    has_large_thumbnail: row.has_large_thumbnail ?? false,
+    storage_pool_id:
+      row.storage_pool_id !== undefined ? row.storage_pool_id : 'row:' + row.id,
+    is_trashed: row.is_trashed,
+    is_starred: row.is_starred ?? false,
+    chunk_count: row.chunk_count,
+    system_role: row.system_role ?? null,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
   }
 }
 

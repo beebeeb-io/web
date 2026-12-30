@@ -992,9 +992,10 @@ export interface paths {
         post?: never;
         /**
          * `DELETE /api/v1/files/previews`: clear every preview of the caller's
-         *     account (the "turn off" path). Columns first, in one statement; then the
-         *     blobs, then one `file_update` op per file in one round-trip. Idempotent: a
-         *     second call finds nothing and answers `{"removed": 0}`.
+         *     account (the "turn off" path). First the columns, with one `file_update` op
+         *     per file in the same transaction, a portion of the account at a time; then
+         *     the blobs. Idempotent: a second call finds nothing and answers
+         *     `{"removed": 0}`.
          */
         delete: operations["delete_all_previews"];
         options?: never;
@@ -1187,7 +1188,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["download_thumbnail"];
         put: operations["upload_thumbnail"];
         post?: never;
         delete?: never;
@@ -1219,7 +1220,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        get: operations["download_thumbnail_variant"];
         put: operations["upload_thumbnail_variant"];
         post?: never;
         delete?: never;
@@ -1922,6 +1923,15 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The optional body of `POST /files/{id}/upload/abandon`. */
+        AbandonUploadRequest: {
+            /**
+             * Format: uuid
+             * @description The one upload to end, by the id its init answered with. When the file has another upload by now, that one
+             *     goes on and the answer is `not_uploading`. Absent: whatever upload the file has.
+             */
+            upload_session_id?: string | null;
+        };
         /** @description The result of abandoning an upload (`POST /files/{id}/upload/abandon`). */
         AbandonUploadResponse: {
             deleted: boolean;
@@ -1993,7 +2003,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             requested_at: string;
-            /** @description `pending`, `processing` or `ready`. */
+            /** @description `pending`, `processing`, `ready` or `failed`. */
             status: string;
             /** Format: int64 */
             total_bytes?: number | null;
@@ -2012,7 +2022,7 @@ export interface components {
             recently_sent: components["schemas"]["AdminDsarSentExport"][];
             /**
              * Format: int64
-             * @description How many of those waited more than 30 days.
+             * @description How many of those, and of the failed ones, waited more than 30 days.
              */
             sla_breach_count: number;
             /**
@@ -2620,9 +2630,11 @@ export interface components {
             folder_count?: number | null;
             has_large_thumbnail: boolean;
             has_preview: boolean;
+            has_thumbnail: boolean;
             /** Format: uuid */
             id: string;
             is_folder: boolean;
+            is_starred?: boolean | null;
             is_trashed: boolean;
             is_uploading: boolean;
             /**
@@ -2651,6 +2663,8 @@ export interface components {
             /** Format: int64 */
             size_bytes: number;
             storage_location?: null | components["schemas"]["StorageLocation"];
+            /** Format: uuid */
+            storage_pool_id?: string | null;
             /**
              * @description LD-0113: `"backups_root"` on the account's Backups root, `null` on every other row. Always present.
              * @example backups_root
@@ -2674,6 +2688,8 @@ export interface components {
             uploaded_at: string;
             /** Format: uuid */
             uploaded_by?: string | null;
+            /** Format: int32 */
+            version_number: number;
             wrapped_content_key?: string | null;
         };
         /** @description `GET /files/index` — the index hash and, when it changed, the entries. */
@@ -2937,6 +2953,8 @@ export interface components {
             file_name_encrypted: string;
             /** Format: uuid */
             id: string;
+            /** @description The owner has put the item in the Trash; it comes back when the owner restores it. */
+            in_trash: boolean;
             is_folder: boolean;
             is_folder_share: boolean;
             permission: string;
@@ -3165,6 +3183,8 @@ export interface components {
              *     is not known; a file at version 1 only has pictures of version 1.
              */
             thumbnail_version?: number | null;
+            /** @description When the item went into the Trash. On every item that lies there, absent on every other. */
+            trashed_at?: string | null;
             updated_at: string;
             uploaded_at: string;
             /** Format: uuid */
@@ -3205,6 +3225,11 @@ export interface components {
             email_verified: boolean;
             /** @description Set while the account is frozen; null otherwise. */
             frozen_at?: string | null;
+            /**
+             * Format: uuid
+             * @description The same as `user_id`: `bb sync` reads the account under this name since 0.15.0.
+             */
+            id: string;
             /** @description True when the calling session was minted by an admin impersonation. */
             is_impersonation: boolean;
             /**
@@ -3620,6 +3645,13 @@ export interface components {
         RevokeShareResponse: {
             message: string;
         };
+        /** @description The optional body of `POST /files/{id}/upload/complete`: what an app seals after its first chunk, for this content. */
+        SealedAtCompleteRequest: {
+            /** @description The name, sealed again with the version of this content in it. Absent: the name of the init stays. */
+            name_encrypted?: string | null;
+            /** @description The same record, kept with this version. Content of chunk format 2 opens only with it. */
+            version_metadata_encrypted?: string | null;
+        };
         /** @description One invite I sent, in any state. */
         SentInvite: {
             approved_at?: string | null;
@@ -3871,6 +3903,11 @@ export interface components {
         /** @description Active subscription details. */
         SubscriptionResponse: {
             billing_cycle: string;
+            /**
+             * @description The bank took a payment back: RFC 3339 day the plan ends unless the open amount is paid. Also for a plan that
+             *     was cancelled since: that ends on this day at the latest. Else null.
+             */
+            charged_back_ends_at?: string | null;
             current_period_end?: string | null;
             /**
              * @description RFC 3339 end of the period in which the billing cycle was switched, while that switch waits:
@@ -3891,6 +3928,8 @@ export interface components {
              * @description Extra storage in use now, in TB.
              */
             extra_storage_tb: number;
+            /** @description End of a running free period from a coupon, RFC 3339. Else null. */
+            gift_ends_at?: string | null;
             last_trial?: null | components["schemas"]["LastTrial"];
             /**
              * Format: int32
@@ -5268,7 +5307,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Mailbox proven */
+            /** @description Mailbox proven, now or before */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6214,7 +6253,7 @@ export interface operations {
             query?: {
                 /** @description Filter by parent folder ID */
                 parent_id?: string;
-                /** @description List trashed files instead */
+                /** @description List the Trash instead, newest in the Trash first; every row carries `trashed_at`, and `parent_id` when it lay in a folder */
                 trashed?: boolean;
                 /** @description Max results per page (default 200, max 500) */
                 limit?: number;
@@ -6732,7 +6771,7 @@ export interface operations {
                     "application/json": components["schemas"]["InitUploadResponse"];
                 };
             };
-            /** @description Invalid request */
+            /** @description Invalid request. `version_metadata_required`: new content for a protected file goes through `POST /uploads/init` */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -6875,7 +6914,7 @@ export interface operations {
                     "application/json": components["schemas"]["UpdateFileResponse"];
                 };
             };
-            /** @description `step_up_required` (LD-0113 Amendment 11): moving a device or category folder under the Backups root needs `X-Confirm-Token` with a fresh `password_step_up` token. `shared_write_unsupported`: the item is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed */
+            /** @description `step_up_required` (LD-0113 Amendment 11): moving a device or category folder under the Backups root needs `X-Confirm-Token` with a fresh `password_step_up` token. `shared_write_unsupported`: the item is somebody else's and the call does not declare `shared-write-v1` in `X-Beebeeb-Capabilities`; nothing was changed. `share_root`: the item is what was shared itself, only its owner renames it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -6893,7 +6932,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description `protected_folder` (LD-0113): the Backups root is never renamed or moved (core's words), and a folder that is shared, linked or has a file request never moves into Backups */
+            /** @description `protected_folder` (LD-0113): the Backups root is never renamed or moved (core's words), and a folder that is shared, linked or has a file request never moves into Backups. `stale_base_version`, with the current `version_number`: the optional `base_version_number` beside a new `name_encrypted` is older than the file's content. `name_changed`: `was` was sent and is not the hash of the stored name; nothing was changed. `owner_key_missing`: something somebody else added would leave its shared folder before the owner has a copy of its key (`POST /files/{id}/owner-key`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6950,7 +6989,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Concatenated encrypted chunks. Decrypt with the file key derived from the master key. */
+            /** @description Concatenated encrypted chunks of the finished content, also while new content goes up. Decrypt with the file key derived from the master key. X-Object-Version-Id names the version of the content when it has one: a download that breaks off can go on with GET /api/v1/files/{id}/chunks/{index}?object_version_id=. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -6970,6 +7009,15 @@ export interface operations {
             };
             /** @description File not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The file's first content is still going up */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7068,8 +7116,61 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description erase_in_progress: an erase of this account is moving files to the trash right now */
+            /** @description `erase_in_progress`: an erase of this account is moving files to the trash right now. `owner_key_missing`: the folder it was in is in the trash, somebody else added something in it, and the owner has no copy of its key; restore that folder first */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    download_thumbnail: {
+        parameters: {
+            query?: {
+                /** @description small, medium or large. Read only together with `or`; without it this address gives the medium one. */
+                variant?: string;
+                /** @description medium: when the variant is not there, the medium one comes in the same answer. X-Thumbnail-Variant says which one it is. */
+                or?: string;
+            };
+            header?: never;
+            path: {
+                /** @description File ID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sealed thumbnail, for whoever may read the file. X-Thumbnail-Variant names the variant, X-Thumbnail-Version the version of the file it was made from when that is known */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description The client holds this thumbnail (If-None-Match) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another word than the ones named here */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found, or the caller may not read the file */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -7162,6 +7263,59 @@ export interface operations {
             };
         };
     };
+    download_thumbnail_variant: {
+        parameters: {
+            query?: {
+                /** @description medium: when the variant is not there, the medium one comes in the same answer. X-Thumbnail-Variant says which one it is. */
+                or?: string;
+            };
+            header?: never;
+            path: {
+                /** @description File ID */
+                id: string;
+                /** @description small, medium or large */
+                variant: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sealed thumbnail, for whoever may read the file. X-Thumbnail-Variant names the variant, X-Thumbnail-Version the version of the file it was made from when that is known */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": unknown;
+                };
+            };
+            /** @description The client holds this thumbnail (If-None-Match) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Another word than the ones named here */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found, or the caller may not read the file */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     upload_thumbnail_variant: {
         parameters: {
             query?: {
@@ -7220,7 +7374,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: the one upload session to end */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["AbandonUploadRequest"];
+            };
+        };
         responses: {
             /** @description Upload abandoned */
             200: {
@@ -7229,6 +7388,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AbandonUploadResponse"];
+                };
+            };
+            /** @description The body is not the one asked for; nothing is ended */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Not found */
@@ -7252,7 +7420,12 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        /** @description Optional: the name and the version metadata, sealed for this content */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["SealedAtCompleteRequest"];
+            };
+        };
         responses: {
             /** @description Upload completed */
             200: {
@@ -7263,8 +7436,26 @@ export interface operations {
                     "application/json": components["schemas"]["CompleteUploadResponse"];
                 };
             };
+            /** @description The body is not the one asked for, or a chunk is missing; the upload stays open */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
             /** @description Not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The upload ended meanwhile, or the file is in the trash */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

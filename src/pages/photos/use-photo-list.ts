@@ -2,6 +2,7 @@
 // days this browser kept of them, then their names.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, getMediaFiles, listFiles, type DriveFile, type SyncNode } from '../../lib/api'
+import { FRESH_MS, takeFirstRows } from '../../lib/first-rows'
 import { useKeys } from '../../lib/key-context'
 import { keepPhotoVisit, lastPhotoVisit } from '../../lib/last-visit'
 import { cachedName, type ReadName } from '../../lib/name-cache'
@@ -29,7 +30,20 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  * Media files via /api/v1/files/media: every file the client flagged as media at the upload, also those whose type
  * is encrypted. The fallback sees only the root: it stands in for a missing endpoint, never for a failed request.
  */
-async function fetchList(): Promise<DriveFile[]> {
+async function fetchList(line: { again: boolean }): Promise<DriveFile[]> {
+  const kept = takeFirstRows('media')
+  if (kept) {
+    try {
+      const first = await kept.answer
+      if (first) {
+        // An old answer is used at once; a new list comes behind it.
+        if (Date.now() - kept.askedAt > FRESH_MS) line.again = true
+        return first.files
+      }
+    } catch {
+      // Falls back to the questions of today.
+    }
+  }
   try {
     return await getMediaFiles()
   } catch (err) {
@@ -185,11 +199,18 @@ export function usePhotoList(picturesFirst: () => Promise<void>): PhotoList {
     return keptRef.current
   }, [takeNames])
 
+  /** One list at a time, with a rest after it: the list of a large library is heavy, and a burst asks for many. */
+  const lineRef = useRef<{ running: boolean; again: boolean; gone: boolean; rest?: ReturnType<typeof setTimeout> }>({
+    running: false,
+    again: false,
+    gone: false,
+  })
+
   const load = useCallback(async () => {
     const from = { scope: getOfflineCacheScope(), treeVersion: syncRef.current.treeVersion }
     const kept = readKept()
     try {
-      const list = await fetchList()
+      const list = await fetchList(lineRef.current)
       await Promise.race([kept, pause(KEPT_DAYS_MS)])
       fromRef.current = from
       setLoadFailed(false)
@@ -207,12 +228,6 @@ export function usePhotoList(picturesFirst: () => Promise<void>): PhotoList {
     }
   }, [readKept, show, keep])
 
-  /** One list at a time, with a rest after it: the list of a large library is heavy, and a burst asks for many. */
-  const lineRef = useRef<{ running: boolean; again: boolean; gone: boolean; rest?: ReturnType<typeof setTimeout> }>({
-    running: false,
-    again: false,
-    gone: false,
-  })
   const reload = useCallback(async () => {
     const line = lineRef.current
     if (line.running || line.rest !== undefined) {
@@ -247,8 +262,9 @@ export function usePhotoList(picturesFirst: () => Promise<void>): PhotoList {
   }, [before, reload])
 
   // The first visit: the kept days say which files of the tree are photos, so they are there before the server's list.
+  // The saved copy of the tree is enough: the whole list comes later.
   useEffect(() => {
-    if (filesRef.current || !isUnlocked || !sync.ready || !sync.treeComplete) return
+    if (filesRef.current || !isUnlocked || !sync.ready) return
     let here = true
     void readKept().then(() => {
       if (!here || filesRef.current) return
@@ -258,7 +274,7 @@ export function usePhotoList(picturesFirst: () => Promise<void>): PhotoList {
       if (rows.length > 0) show(rows)
     })
     return () => { here = false }
-  }, [isUnlocked, sync.ready, sync.treeComplete, readKept, show])
+  }, [isUnlocked, sync.ready, readKept, show])
 
   useEffect(() => {
     if (!sync.ready) return

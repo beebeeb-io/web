@@ -6,17 +6,17 @@ import {
   setPreference,
   getStorageUsage,
   fetchUsage,
-  getPlans,
   getSubscription,
   getIncomingInvites,
   type StorageUsage,
   type Plan,
   type Subscription,
 } from './api'
+import { readPlans } from './account-plans'
 import { useAuth } from './auth-context'
 import { useKeys } from './key-context'
 import { sameAccount } from './account-known'
-import { useWsEvent } from './ws-context'
+import { useWsEvent, useCoalescedWsEvent } from './ws-context'
 import { FEATURE_ONBOARDING_DOCUMENT } from './flags'
 import { fetchOnboardingDocument } from './onboarding/client'
 import type { OnboardingDocument } from './onboarding/types'
@@ -300,7 +300,7 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
       })
       .catch(() => {})
       .finally(() => { if (accountRef.current === account) setSubSettled(true) })
-    Promise.all([getPlans(), subPromise])
+    Promise.all([readPlans(), subPromise])
       .then(([plans, subscription]) => {
         if (accountRef.current !== account) return
         const plan = plans.find((p) => p.id === subscription.plan) ?? null
@@ -434,6 +434,17 @@ export function DriveDataProvider({ children }: { children: ReactNode }) {
     refreshPlanDetails()
     refreshUsage()
   }, [refreshPlanDetails, refreshUsage]))
+
+  // ── Shares that arrive, end or change: the sidebar and its count follow ──
+  useCoalescedWsEvent(
+    ['share.created', 'share.revoked', 'share_invite.changed', 'share_invite.ended'],
+    300,
+    refreshIncoming,
+  )
+  useEffect(() => {
+    window.addEventListener('beebeeb:shares-changed', refreshIncoming)
+    return () => window.removeEventListener('beebeeb:shares-changed', refreshIncoming)
+  }, [refreshIncoming])
 
   // ── React to pin changes so all consumers stay in sync ───────────────────
 

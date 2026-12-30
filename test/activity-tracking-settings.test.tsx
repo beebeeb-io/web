@@ -63,6 +63,14 @@ function mount(initial: boolean, fail?: Error, loadFailures = 0, after: boolean 
   return { writes, tokens, toasts, find, flush, render }
 }
 
+describe('activity tracking says in one sentence what it keeps', () => {
+  test('the turned-on text is the exact sentence', () => {
+    expect(words.TURNED_ON).toBe(
+      'Keeps your sign-ins (shortened IP address and device, and the country when you approve a device) and what you do in your account (uploads, downloads, shares, deletes, security changes), never what is in the files. File names stay encrypted. You can turn this off at any time.',
+    )
+  })
+})
+
 describe('activity tracking keeps the existing consent boundary', () => {
   test('turning off requires confirmation; cancel writes nothing', async () => {
     const m = mount(true); await m.flush()

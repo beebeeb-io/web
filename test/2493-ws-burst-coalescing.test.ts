@@ -155,6 +155,7 @@ describe('pages coalesce file-event refetches', () => {
     const handler = src.slice(start, src.indexOf('\n  )\n', start))
     expect(handler).toMatch(/wsRefetchTimer\.schedule\(\d+, \(\) => fetchFilesRef\.current\(\), [\d_]+\)/)
     expect(handler).not.toMatch(/\bfetchFiles\(\)/)
+    expect(handler).toMatch(/wsRefetchTimer\.schedule\(2000, \(\) => fetchFilesRef\.current\(\), 30_000\)/)
   })
 })
 

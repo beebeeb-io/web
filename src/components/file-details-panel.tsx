@@ -232,9 +232,74 @@ function EncryptedNoteSection({
   // SF-0002: the honest copy when the row is read-only or could not be checked.
   const [writeRefusal, setWriteRefusal] = useState<string | null>(null)
   const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const savingRef = useRef(false)
+  const savingTextRef = useRef('')
+  const againRef = useRef(false)
+  /** The note of this file as the save reads it, also from the clean-up after this component is gone. */
+  const noteRef = useRef({
+    text,
+    stored,
+    writeTarget,
+    nameEncrypted,
+    isUnlocked,
+    getMasterKey,
+    getResidentUserId,
+    getFileKey,
+  })
 
   const getFileKeyRef = useRef(getFileKey)
   useEffect(() => { getFileKeyRef.current = getFileKey }, [getFileKey])
+
+  // After the clean-up of the effect on fileId: what it saves are the values of the file they belonged to.
+  useEffect(() => {
+    noteRef.current = { text, stored, writeTarget, nameEncrypted, isUnlocked, getMasterKey, getResidentUserId, getFileKey }
+  }, [text, stored, writeTarget, nameEncrypted, isUnlocked, getMasterKey, getResidentUserId, getFileKey])
+
+  const save = useCallback(async () => {
+    const note = noteRef.current
+    if (note.stored === null || note.text === note.stored) return
+    if (savingRef.current) {
+      // A save runs and the text changed again: it saves once more after.
+      if (note.text !== savingTextRef.current) againRef.current = true
+      return
+    }
+    savingRef.current = true
+    const textToSave = note.text
+    savingTextRef.current = textToSave
+    setSaving(true)
+    setRefused(false)
+    setWriteRefusal(null)
+    try {
+      // SF-0002 round 2 (W4): the write-time read-only check runs before the
+      // note is sealed or cleared (lib/file-note.ts writeFileNote).
+      await writeFileNote({
+        target: note.writeTarget,
+        text: textToSave,
+        owner: { nameEncrypted: note.nameEncrypted },
+        masterKey: note.isUnlocked ? note.getMasterKey() : undefined,
+        residentUserId: note.getResidentUserId(),
+        getFileKey: note.getFileKey,
+      })
+      noteRef.current.stored = textToSave
+      setStored(textToSave)
+      setSaved(true)
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
+      savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
+    } catch (err) {
+      // A refused owner is permanent: say so. A read-only or unchecked row
+      // says so too. Anything else (no connection, no key here) can be tried
+      // again by leaving the box once more.
+      if (err instanceof UnverifiedFileMetadataError) setRefused(true)
+      else setWriteRefusal(ownerWriteRefusal(err) ?? NOTE_NOT_SAVED)
+    } finally {
+      savingRef.current = false
+      setSaving(false)
+      if (againRef.current) {
+        againRef.current = false
+        void save()
+      }
+    }
+  }, [])
 
   // The note comes from the server's row: a row built from the sync tree carries none.
   useEffect(() => {
@@ -257,6 +322,13 @@ function EncryptedNoteSection({
     return () => { cancelled = true }
   }, [fileId])
 
+  // A note still typed in when the panel closes or shows another file is saved with that file's values.
+  useEffect(() => {
+    return () => {
+      void save()
+    }
+  }, [fileId, save])
+
   // Clean up saved timer on unmount
   useEffect(() => {
     return () => {
@@ -264,36 +336,9 @@ function EncryptedNoteSection({
     }
   }, [])
 
-  const handleBlur = useCallback(async () => {
-    if (saving || stored === null || text === stored) return
-    setSaving(true)
-    setRefused(false)
-    setWriteRefusal(null)
-    try {
-      // SF-0002 round 2 (W4): the write-time read-only check runs before the
-      // note is sealed or cleared (lib/file-note.ts writeFileNote).
-      await writeFileNote({
-        target: writeTarget,
-        text,
-        owner: { nameEncrypted },
-        masterKey: isUnlocked ? getMasterKey() : undefined,
-        residentUserId: getResidentUserId(),
-        getFileKey,
-      })
-      setStored(text)
-      setSaved(true)
-      if (savedTimerRef.current) clearTimeout(savedTimerRef.current)
-      savedTimerRef.current = setTimeout(() => setSaved(false), 1500)
-    } catch (err) {
-      // A refused owner is permanent: say so. A read-only or unchecked row
-      // says so too. Anything else (no connection, no key here) can be tried
-      // again by leaving the box once more.
-      if (err instanceof UnverifiedFileMetadataError) setRefused(true)
-      else setWriteRefusal(ownerWriteRefusal(err) ?? NOTE_NOT_SAVED)
-    } finally {
-      setSaving(false)
-    }
-  }, [nameEncrypted, text, stored, saving, writeTarget, isUnlocked, getMasterKey, getResidentUserId, getFileKey])
+  const handleBlur = useCallback(() => {
+    void save()
+  }, [save])
 
   return (
     <div className="px-xl pt-lg pb-lg border-b border-line">
@@ -306,7 +351,10 @@ function EncryptedNoteSection({
           value={text}
           maxLength={254}
           readOnly={stored === null}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            noteRef.current.text = e.target.value
+            setText(e.target.value)
+          }}
           onBlur={() => { void handleBlur() }}
           placeholder={stored !== null ? 'Add a note...' : openFailed ? '' : 'Opening note...'}
           className="w-full resize-none rounded-md border border-line bg-paper-2 px-2.5 py-2 font-sans text-[11.5px] text-ink placeholder:text-ink-4"
@@ -483,11 +531,17 @@ export function FileDetailsPanel({
     return () => { cancelled = true }
   }, [file?.id, file?.hasThumbnail, isUnlocked, open, getFileKey])
 
-  // Close on Escape
+  // Escape leaves the note first (which saves it), then closes the panel
   useEffect(() => {
     if (!open) return
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key !== 'Escape') return
+      const active = document.activeElement
+      if (active instanceof HTMLTextAreaElement && panelRef.current?.contains(active)) {
+        active.blur()
+        return
+      }
+      onClose()
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)

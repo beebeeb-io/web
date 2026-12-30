@@ -8,6 +8,8 @@ export const SECURITY_EVENT_TYPES = new Set([
   // Sign-in / account creation
   'user.login',
   'auth.login.success',
+  'auth.signin',
+  'auth.login',
   'user.signup',
   'user.signup.passkey',
   'auth.opaque_silent_upgrade',
@@ -42,6 +44,7 @@ export const SECURITY_EVENT_TYPES = new Set([
   'auth.device.rename',
   // Two-factor
   'auth.2fa.enabled',
+  'auth.mfa.setup',
   'auth.2fa.disabled',
   'auth.2fa.recovered',
   'auth.2fa.backup_codes_regenerated',
@@ -85,6 +88,8 @@ export const ACTIVITY_EVENT_TYPES = new Set([
 export const ALARMING_EVENTS = new Set([
   'user.login',
   'auth.login.success',
+  'auth.signin',
+  'auth.login',
   'user.signup',
   'user.signup.passkey',
   'auth.signin.passkey',
@@ -96,6 +101,8 @@ export const ALARMING_EVENTS = new Set([
   'auth.2fa.recovered',
   'account.passkey_added',
   'account.email_changed',
+  'account.email_change',
+  'account.email_recovered',
   'account.delete_requested',
   'account.delete_confirmed',
   'account.erase_request.created',
@@ -165,6 +172,8 @@ export function actionMeta(type: string): ActionMeta {
       return { label: 'Password reset', icon: 'key', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'auth.2fa.enabled':
       return { label: 'Two-factor on', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
+    case 'auth.mfa.setup':
+      return { label: 'Authenticator app set up', icon: 'shield', badgeClass: 'bg-green/10 text-green-text' }
     case 'auth.2fa.disabled':
       return { label: 'Two-factor off', icon: 'shield', badgeClass: 'bg-amber-bg text-amber-deep' }
     case 'auth.2fa.recovered':

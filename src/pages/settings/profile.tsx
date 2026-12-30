@@ -8,6 +8,7 @@ import { Icon } from '@beebeeb/shared'
 import { useAuth } from '../../lib/auth-context'
 import { knownEpoch, readKnown, remember, sameAccount, useKnown } from '../../lib/account-known'
 import { useToast } from '../../components/toast'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import {
   getPreference, setPreference,
   getMyProfile, updatePublicProfile,
@@ -98,7 +99,7 @@ export function SettingsProfile() {
       if (msg.toLowerCase().includes('taken') || msg.toLowerCase().includes('already')) {
         setUsernameError('Username is already taken. Choose a different one.')
       } else {
-        showToast({ icon: 'x', title: 'Failed to save', danger: true })
+        showToast({ icon: 'x', title: 'Failed to save', description: userFriendlyError(err), danger: true })
       }
     } finally {
       setSavingProfile(false)

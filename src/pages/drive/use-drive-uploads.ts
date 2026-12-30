@@ -39,6 +39,7 @@ import { resolveParentUploadContext, sharedParentFailureMessage } from '../../li
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { inferMimeFromName } from '../../lib/mime-from-name'
 import { getRemainingBytes } from '../../components/quota-warning'
+import { settleUpload, UploadBatches } from './upload-batches'
 
 /** Where an upload goes. Kept with it: a retry can come after the person opened another folder. */
 export interface UploadPlace {
@@ -184,6 +185,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
     return () => { onScreenRef.current-- }
   }, [onScreenRef, dismissToast])
 
+  // Which uploads were started together, so that they end in one message.
+  const batches = useRef(new UploadBatches())
   const [progress] = useState(() => createCardProgress<Partial<UploadItem>>((newest) => {
     setUploads((prev) => prev.map((u) => (newest.has(u.id) ? { ...u, ...newest.get(u.id) } : u)))
   }))
@@ -475,14 +478,17 @@ export function useDriveUploads(params: DriveUploadsParams) {
     // encryption starts, so it covers all of them.
     markTourStepDone('upload')
 
+    const group = resolved.length > 3 ? { id: crypto.randomUUID(), files: resolved.length } : undefined
     const newUploads: UploadItem[] = resolved.map((r, i) => ({
       id: `upload-${Date.now()}-${i}`,
       name: r.finalName ?? r.file.name,
       size: r.file.size,
       progress: 0,
       stage: 'Queued' as const,
+      ...(group ? { group } : {}),
     }))
     setUploads((prev) => [...prev, ...newUploads])
+    batches.current.begin(newUploads.map((u) => u.id))
 
     resolved.forEach((r, i) => {
       const uploadId = newUploads[i].id
@@ -681,13 +687,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setPendingConflict(null)
   }
 
+  /** One upload of a selection is over; the last one says what arrived. */
+  function endBatch(uploadId: string, name: string | null) {
+    const names = batches.current.settle(uploadId, name)
+    if (names && names.length > 0) {
+      showToast({ icon: 'check', title: 'Uploaded', description: names.length === 1 ? names[0] : `${names.length} files` })
+    }
+  }
+
   /** The file to replace is no longer the one the person saw: nothing is sent, they choose again. */
   function askAboutReplacing(uploadId: string, upload: FileUpload, fileId: string, current: ReplacedVersion) {
     uploadAbortRef.current.delete(uploadId)
     uploadFilesRef.current.delete(uploadId)
     quotaLedgerRef.current.release(uploadId)
     releaseFailed(uploadId)
-    setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+    setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
+    endBatch(uploadId, null)
     const { file, parentId, path, anchor, names } = upload
     const conflict = {
       newFile: file,
@@ -730,11 +745,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
         description: 'Sign in again to unlock encryption before uploading.',
         danger: true,
       })
-      setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
       uploadFilesRef.current.delete(uploadId)
       releaseFailed(uploadId)
       // Never started — nothing to hold reserved (task 1544 finding 2a).
       quotaLedgerRef.current.release(uploadId)
+      endBatch(uploadId, null)
       return
     }
 
@@ -749,7 +765,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // proposes the id core minted for it (L13), never a JS-made one. Inside
       // the try: a failure here must show as failed, not stay "Queued".
       const landed = upload.sent && !replaceFileId ? await newFileThatLanded(upload.sent) : null
-      if (accountChanged()) return
+      if (accountChanged()) {
+        batches.current.settle(uploadId, null)
+        return
+      }
       // The earlier attempt is settled: from here this attempt holds its own file.
       if (!replaceFileId) releaseFailed(uploadId)
       const identity = replaceFileId || landed ? null : await mintUploadIdentity(getMasterKey(), upload.memberUpload ? 'foreign' : 'owner')
@@ -759,16 +778,22 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const parent = upload.memberUpload && !landed ? await resolveParentUploadContext(parentId, getMasterKey()) : null
       if (parent?.kind === 'own') throw new Error('This folder is no longer shared with you.')
       let arrived = landed !== null
+      // Which version of the file the one that arrived is: the first of a new file.
+      let arrivedVersion: number | undefined = arrived ? 1 : undefined
       let replaceOf: { nameEncrypted: string } | undefined
       let baseVersionNumber: number | undefined
       if (replaceFileId) {
         if (upload.sent) await endSentUpload(upload.sent)
         releaseFailed(uploadId)
         const { row, current, versionIds } = await readReplacedFile(replaceFileId, fileKey)
-        if (accountChanged()) return
+        if (accountChanged()) {
+          batches.current.settle(uploadId, null)
+          return
+        }
         const sentVersion = upload.sent?.versionId
         if (sentVersion && (sentVersion === current.versionId || versionIds.has(sentVersion))) {
           arrived = true
+          arrivedVersion = sentVersion === current.versionId ? current.versionNumber : undefined
         } else {
           abortController.signal.throwIfAborted()
           // A paused upload from before it kept what it replaces always asks.
@@ -777,7 +802,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
             if (upload.path === null) {
               upload.names = await namesIn(parentId).catch(() => upload.names)
               abortController.signal.throwIfAborted()
-              if (accountChanged()) return
+              if (accountChanged()) {
+                batches.current.settle(uploadId, null)
+                return
+              }
             }
             askAboutReplacing(uploadId, upload, replaceFileId, current)
             return
@@ -797,7 +825,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       }
       let uploadStartedAt: number | undefined
       if (identity) upload.sent = { fileId, isNew: true }
-      if (arrived) await uploadThumbnails(fileId, file, fileKey)
+      if (arrived) await uploadThumbnails(fileId, file, fileKey, arrivedVersion)
       else await encryptedUpload(file, fileId, fileKey, getMasterKey(), parentId, (p) => {
         if (p.stage === 'Uploading' && !uploadStartedAt) {
           uploadStartedAt = Date.now()
@@ -812,6 +840,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
           storageRegion: p.region,
           storageCountry: p.country ?? undefined,
           startedAt: uploadStartedAt,
+          waiting: p.waiting,
         })
       }, undefined, parent?.context, abortController.signal, {
         conflictCreated,
@@ -825,7 +854,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
           void dropEndedPaused()
         },
       })
-      if (accountChanged()) return
+      if (accountChanged()) {
+        batches.current.settle(uploadId, null)
+        return
+      }
       // L15 (2275): publish only from an anchored call site — this tab's click
       // trail at the drop must lead to the destination; otherwise nothing is sent
       // and nothing is queued (the item stays owner-only). Only an anchored
@@ -838,7 +870,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
           anchor,
           say: showToast,
         })
-        if (accountChanged()) return
+        if (accountChanged()) {
+          batches.current.settle(uploadId, null)
+          return
+        }
       }
 
       if (path !== null) indexFile(fileId, {
@@ -853,7 +888,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
         tags: [],
       })
 
-      setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      // What still waits to be shown is older than the file that arrived.
+      progress.drop(uploadId)
+      setUploads((prev) => settleUpload(prev, uploadId, 'arrived'))
       uploadAbortRef.current.delete(uploadId)
       uploadFilesRef.current.delete(uploadId)
       // Settled successfully — the refresh below will make storageUsage
@@ -862,7 +899,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
       quotaLedgerRef.current.release(uploadId)
       releaseFailed(uploadId)
       keepPaused((u) => u.fileId !== fileId)
-      showToast({ icon: 'check', title: 'Uploaded', description: file.name })
+      endBatch(uploadId, file.name)
       // Notify sidebar badge that a file was uploaded
       window.dispatchEvent(new CustomEvent('beebeeb:file-uploaded'))
       // For the duplicate question of this session; kept per account, and only while it is open.
@@ -889,8 +926,9 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const cancelled = abortController.signal.aborted
       if (cancelled || (err instanceof DOMException && err.name === 'AbortError')) {
         // Cancelled by user — silently remove from list, drop the cached File
-        setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+        setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
         uploadFilesRef.current.delete(uploadId)
+        endBatch(uploadId, null)
         if (cancelled && upload.sent) {
           // The upload has settled, so what it left on the server can go.
           await forgetSentUpload(upload.sent)
@@ -899,7 +937,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
         releaseFailed(uploadId)
         return
       }
-      if (accountChanged()) return
+      if (accountChanged()) {
+        batches.current.settle(uploadId, null)
+        return
+      }
       holdFailed(uploadId, upload.sent ? [upload.sent.fileId] : [])
       const errorMessage = userFriendlyError(err)
       // Task 1037 — 409 plan_required / account_lapsed get the plan notice
@@ -924,10 +965,11 @@ export function useDriveUploads(params: DriveUploadsParams) {
       setUploads((prev) =>
         prev.map((u) =>
           u.id === uploadId
-            ? { ...u, stage: 'Error' as const, progress: 0, errorMessage }
+            ? { ...u, stage: 'Error' as const, progress: 0, errorMessage, waiting: false }
             : u,
         ),
       )
+      endBatch(uploadId, null)
     }
   }
 
@@ -938,7 +980,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
       // Cached File was lost (e.g. page reload between failure and retry click).
       // Just drop the stale card — the user will need to re-pick the file.
       releaseFailed(uploadId)
-      setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
+      endBatch(uploadId, null)
       return
     }
     // Reset the card to Queued so the existing UI re-engages (prevents a flash
@@ -954,10 +997,12 @@ export function useDriveUploads(params: DriveUploadsParams) {
               bytesUploaded: undefined,
               startedAt: undefined,
               errorMessage: undefined,
+              waiting: false,
             }
           : u,
       ),
     )
+    batches.current.begin([uploadId])
     if (upload.kind === 'folder') void runFolderUpload(uploadId, upload)
     else void doEncryptedUpload(uploadId, upload)
   }
@@ -993,15 +1038,16 @@ export function useDriveUploads(params: DriveUploadsParams) {
     const remaining = getRemainingBytes(storageUsage?.used_bytes, storageUsage?.plan_limit_bytes)
     if (remaining !== null) {
       const totalSize = folderFiles.reduce((sum, ff) => sum + ff.file.size, 0)
-      if (totalSize > remaining) {
-        const trialNotice = trialCapShortfallNotice(noCardTrial, totalSize, remaining, 'folder')
+      if (quotaLedgerRef.current.wouldExceed([{ sizeBytes: totalSize }], remaining)) {
+        const effectiveRemaining = Math.max(0, remaining - quotaLedgerRef.current.reservedBytes)
+        const trialNotice = trialCapShortfallNotice(noCardTrial, totalSize, effectiveRemaining, 'folder')
         showToast(
           trialNotice
             ? { icon: 'shield', ...trialNotice, danger: true }
             : {
                 icon: 'shield',
                 title: 'Not enough storage',
-                description: `This folder needs ${formatBytes(totalSize)} but you only have ${formatBytes(remaining)} remaining.`,
+                description: `This folder needs ${formatBytes(totalSize)} but you only have ${formatBytes(effectiveRemaining)} remaining.`,
                 href: '/billing',
                 danger: true,
               },
@@ -1110,9 +1156,13 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setUploads((prev) => (prev.some((u) => u.id === uploadId)
       ? prev.map((u) => (u.id === uploadId ? card : u))
       : [...prev, card]))
+    quotaLedgerRef.current.reserve(uploadId, { sizeBytes: card.size })
 
+    try {
     // How far the files are that are being sent now, and what all of them add up to.
     const sending = new Map<FolderFile, { percent: number; sent: number; of: number }>()
+    // The files being sent whose request waits for the connection.
+    const waiting = new Set<FolderFile>()
     const sum = { percent: 0, sent: 0, of: 0 }
     // What the card says of the whole folder; it never goes back to the step of a next file.
     const shown: Partial<UploadItem> = {}
@@ -1120,6 +1170,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
       const was = sending.get(ff) ?? { percent: 0, sent: 0, of: 0 }
       const now = { percent: p.progress, sent: p.uploadedChunks ?? was.sent, of: p.totalChunks ?? was.of }
       sending.set(ff, now)
+      if (p.waiting) waiting.add(ff)
+      else waiting.delete(ff)
       sum.percent += now.percent - was.percent
       sum.sent += now.sent - was.sent
       sum.of += now.of - was.of
@@ -1127,6 +1179,8 @@ export function useDriveUploads(params: DriveUploadsParams) {
       shown.chunkSizeBytes = p.chunkSizeBytes ?? shown.chunkSizeBytes
       shown.storageRegion = p.region ?? shown.storageRegion
       shown.storageCountry = p.country ?? shown.storageCountry
+      // The folder waits only when every file that is being sent waits.
+      shown.waiting = sending.size > 0 && [...sending.keys()].every((k) => waiting.has(k))
       progress.push(uploadId, {
         ...shown,
         progress: Math.round(sum.percent / total),
@@ -1155,6 +1209,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         // One that failed counts as done too.
         sum.percent += 100 - (sending.get(ff)?.percent ?? 0)
         sending.delete(ff)
+        waiting.delete(ff)
       }
     }, UPLOADS_AT_ONCE)
     progress.drop(uploadId)
@@ -1189,7 +1244,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
 
     const complete = failed.length === 0 && upload.emptyFolders.length === 0
     if (complete || abortController.signal.aborted) {
-      setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
       uploadFilesRef.current.delete(uploadId)
     } else {
       upload.files = failed.map((f) => f.item)
@@ -1199,7 +1254,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
         ...failedFolders.map((f) => f.item.split('/').pop()),
       ])}`
       setUploads((prev) =>
-        prev.map((u) => (u.id === uploadId ? { ...u, stage: 'Error' as const, progress: 0, errorMessage } : u)),
+        prev.map((u) => (u.id === uploadId ? { ...u, stage: 'Error' as const, progress: 0, errorMessage, waiting: false } : u)),
       )
     }
 
@@ -1227,6 +1282,10 @@ export function useDriveUploads(params: DriveUploadsParams) {
       [...failed.map((f) => ({ ...f, item: f.item.relativePath })), ...failedFolders],
       unreadable,
     )
+    } finally {
+      quotaLedgerRef.current.release(uploadId)
+      batches.current.settle(uploadId, null)
+    }
   }
 
   async function uploadFolderFile(
@@ -1244,7 +1303,7 @@ export function useDriveUploads(params: DriveUploadsParams) {
     let fileId = before ? (await newFileThatLanded(before))?.id : undefined
     if (accountChanged()) return
     if (fileId) {
-      await uploadThumbnails(fileId, ff.file, await getFileKey(fileId))
+      await uploadThumbnails(fileId, ff.file, await getFileKey(fileId), 1)
     } else {
       const newItemId = await ownedItem.mint(getMasterKey(), 'owner')
       fileId = newItemId.idText

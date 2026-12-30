@@ -186,7 +186,7 @@ export async function classifyOutcome(page: Page): Promise<{ outcome: Outcome; d
     // DOCX / XLSX: the shared PreviewBanner only mounts once mammoth/SheetJS
     // has actually produced content (it's absent during the "Rendering…"
     // spinner and the error card shows different copy).
-    if (/Preview — some formatting may differ from the original/.test(text)) {
+    if (/Some formatting may differ from the original/.test(text)) {
       return { outcome: 'render' as const, detail: 'office PreviewBanner + iframe present' }
     }
     if (/Could not render this (document|spreadsheet)/.test(text)) {

@@ -1,24 +1,8 @@
-// The HEIC image preview with browser-support fallback.
+// The HEIC image preview, decoded in a background worker.
 import { useEffect, useState } from 'react'
+import { heicToJpeg } from '../../lib/heic-decode-worker-client'
 import { ImagePreview, type StandIn } from './image-preview'
 import { UnsupportedPreview } from './unsupported-preview'
-
-type HeicDecodeModule = typeof import('@discourse/heic/decode')
-
-let heicDecodeModulePromise: Promise<HeicDecodeModule> | null = null
-
-async function loadHeicDecodeModule(): Promise<HeicDecodeModule> {
-  if (!heicDecodeModulePromise) {
-    heicDecodeModulePromise = Promise.all([
-      import('@discourse/heic/decode'),
-      import('@discourse/heic/codec/dec/heic_dec.wasm?url'),
-    ]).then(([module, wasm]) => {
-      module.init({ locateFile: () => wasm.default })
-      return module
-    })
-  }
-  return heicDecodeModulePromise
-}
 
 interface HeicPreviewProps {
   blob: Blob
@@ -55,34 +39,14 @@ export function HeicPreview({
     setConvertedBlob(null)
     setFailed(false)
 
-    async function convert() {
-      try {
-        const { default: decode } = await loadHeicDecodeModule()
-        const imageData = await decode(await blob.arrayBuffer())
-        if (cancelled) return
+    heicToJpeg(blob).then((jpegBlob) => {
+      if (cancelled) return
+      if (jpegBlob) setConvertedBlob(jpegBlob)
+      else setFailed(true)
+    }, () => {
+      if (!cancelled) setFailed(true)
+    })
 
-        const canvas = document.createElement('canvas')
-        canvas.width = imageData.width
-        canvas.height = imageData.height
-        const ctx = canvas.getContext('2d')
-        if (!ctx) {
-          setFailed(true)
-          return
-        }
-        ctx.putImageData(imageData, 0, 0)
-        const jpegBlob = await new Promise<Blob | null>((resolve) => {
-          canvas.toBlob(resolve, 'image/jpeg', 0.92)
-        })
-        if (!cancelled) {
-          if (jpegBlob) setConvertedBlob(jpegBlob)
-          else setFailed(true)
-        }
-      } catch {
-        if (!cancelled) setFailed(true)
-      }
-    }
-
-    convert()
     return () => {
       cancelled = true
     }

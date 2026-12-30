@@ -55,6 +55,15 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
   return headers
 }
 
+function readHeaders(): Record<string, string> {
+  // Reads carry only the bearer when there is one: no custom header, so the
+  // browser sends the GET directly instead of an OPTIONS first.
+  const headers: Record<string, string> = {}
+  const token = getToken()
+  if (token) headers['Authorization'] = `Bearer ${token}`
+  return headers
+}
+
 /**
  * `GET /shards` — the manifest the client diffs against `searchIndexSyncPlan`.
  * Returns every shard's `(bucket, page, version)` for this user (empty array
@@ -62,7 +71,7 @@ function authHeaders(extra?: Record<string, string>): Record<string, string> {
  */
 export async function fetchShardManifest(): Promise<ShardRef[]> {
   const res = await fetch(`${getApiUrl()}/api/v1/search-index/shards`, {
-    headers: authHeaders(),
+    headers: readHeaders(),
     credentials: 'include',
   })
   if (!res.ok) {
@@ -78,7 +87,7 @@ export async function fetchShardManifest(): Promise<ShardRef[]> {
  */
 export async function getShard(bucket: number, page: number): Promise<Uint8Array | null> {
   const res = await fetch(`${getApiUrl()}/api/v1/search-index/shards/${bucket}/${page}`, {
-    headers: authHeaders(),
+    headers: readHeaders(),
     credentials: 'include',
   })
   if (res.status === 404) return null

@@ -115,7 +115,7 @@ export function RawPreview({
       />
       {previewBlob && (
         <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-ink/60 px-3 py-1.5 text-[11px] font-mono text-white">
-          Embedded preview — download for full quality
+          Embedded preview. Download for full quality.
         </div>
       )}
     </div>

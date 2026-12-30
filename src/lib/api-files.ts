@@ -25,6 +25,7 @@ export async function listFilesPage(
     recent?: boolean
     limit?: number
     cursor?: string
+    signal?: AbortSignal
   } = {},
 ): Promise<{ files: DriveFile[]; next_cursor: string | null }> {
   const params = new URLSearchParams()
@@ -37,6 +38,7 @@ export async function listFilesPage(
   const qs = params.toString()
   const data = await request<{ files: DriveFile[]; next_cursor?: string | null }>(
     `/api/v1/files${qs ? `?${qs}` : ''}`,
+    opts.signal ? { signal: opts.signal } : undefined,
   )
   return { files: data.files, next_cursor: data.next_cursor ?? null }
 }
@@ -59,7 +61,17 @@ export async function listFiles(
  */
 export async function listAllFiles(
   parentId?: string,
-  options?: { trashed?: boolean; starred?: boolean; recent?: boolean; maxTotal?: number },
+  options?: {
+    trashed?: boolean
+    starred?: boolean
+    recent?: boolean
+    maxTotal?: number
+    signal?: AbortSignal
+    /** Rows already asked for the first page; the first page is not asked again. */
+    first?: { files: DriveFile[]; nextCursor: string | null }
+    /** Called after each page with every row so far and whether more are coming. */
+    onPage?: (rows: readonly DriveFile[], more: boolean) => void
+  },
 ): Promise<DriveFile[]> {
   return collectPaged<DriveFile>(
     async (cursor) => {
@@ -71,11 +83,16 @@ export async function listAllFiles(
         // The largest page the server gives: a big folder takes as few trips as it can.
         limit: 500,
         cursor,
+        signal: options?.signal,
       })
       return { items: page.files, nextCursor: page.next_cursor }
     },
     options?.maxTotal ?? FILE_LIST_HARD_CAP,
     'listAllFiles',
+    {
+      first: options?.first ? { items: options.first.files, nextCursor: options.first.nextCursor } : undefined,
+      onPage: options?.onPage,
+    },
   )
 }
 
@@ -412,7 +429,7 @@ function uploadStepHeaders(versioned: boolean, sharedWrite: boolean): Record<str
 
 export async function updateFile(
   fileId: string,
-  updates: { parent_id?: string | null; name_encrypted?: string; note_encrypted?: string | null },
+  updates: { parent_id?: string | null; name_encrypted?: string; note_encrypted?: string | null; was?: string },
   signal?: AbortSignal,
   sharedWrite = false,
 ): Promise<DriveFile> {
@@ -546,7 +563,13 @@ export async function toggleStar(
  * Callers in the encrypted upload path encrypt the blob with the file
  * key before calling this — the server never sees thumbnail plaintext.
  */
-export async function uploadThumbnail(fileId: string, blob: Blob): Promise<void> {
+/** Which version of the file a picture was made from, for the address of its upload; nothing when it is not known. */
+function madeFromVersion(version: number | undefined): string {
+  return version ? `?version_number=${version}` : ''
+}
+
+/** `version`: the version of the file that the picture was made from. The server shows it to others only for that one. */
+export async function uploadThumbnail(fileId: string, blob: Blob, version?: number): Promise<void> {
   // SF-0002: no thumbnail write on a repaired read-only row (reads stay fine).
   assertOwnerRepairWritable(fileId)
   const token = getToken()
@@ -555,7 +578,7 @@ export async function uploadThumbnail(fileId: string, blob: Blob): Promise<void>
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${API_URL}/api/v1/files/${fileId}/thumbnail`, {
+  const res = await fetch(`${API_URL}/api/v1/files/${fileId}/thumbnail${madeFromVersion(version)}`, {
     method: 'PUT',
     headers,
     body: blob,
@@ -571,7 +594,8 @@ export async function uploadThumbnail(fileId: string, blob: Blob): Promise<void>
   }
 }
 
-export async function uploadThumbnailLarge(fileId: string, blob: Blob): Promise<void> {
+/** The large one of `uploadThumbnail`. */
+export async function uploadThumbnailLarge(fileId: string, blob: Blob, version?: number): Promise<void> {
   // SF-0002: no thumbnail write on a repaired read-only row (reads stay fine).
   assertOwnerRepairWritable(fileId)
   const token = getToken()
@@ -580,7 +604,7 @@ export async function uploadThumbnailLarge(fileId: string, blob: Blob): Promise<
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${API_URL}/api/v1/files/${fileId}/thumbnail/large`, {
+  const res = await fetch(`${API_URL}/api/v1/files/${fileId}/thumbnail/large${madeFromVersion(version)}`, {
     method: 'PUT',
     headers,
     body: blob,
@@ -595,8 +619,18 @@ export async function uploadThumbnailLarge(fileId: string, blob: Blob): Promise<
   }
 }
 
-export async function getSnapshot(signal?: AbortSignal): Promise<SyncSnapshot> {
-  return request<SyncSnapshot>('/api/v1/sync/snapshot', { signal })
+export async function getSnapshot(
+  signal?: AbortSignal,
+  page?: { limit: number; cursor?: string },
+): Promise<SyncSnapshot & { next_cursor?: string | null }> {
+  let qs = ''
+  if (page) {
+    const params = new URLSearchParams()
+    params.set('limit', String(page.limit))
+    if (page.cursor) params.set('cursor', page.cursor)
+    qs = `?${params.toString()}`
+  }
+  return request<SyncSnapshot & { next_cursor?: string | null }>(`/api/v1/sync/snapshot${qs}`, { signal })
 }
 
 export async function getSyncOps(since: number): Promise<SyncOp[]> {

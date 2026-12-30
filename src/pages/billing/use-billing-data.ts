@@ -24,7 +24,6 @@ import {
   getBillingCreditNotes,
   type BillingCreditNote,
   getBillingTransactions,
-  getPlans,
   listFiles,
   getPaymentMethod,
   getPreference,
@@ -45,7 +44,9 @@ import { noCardTrialStatus, trialEndedStatus, trialOfferView } from '../../lib/n
 import { useWsEvent } from '../../lib/ws-context'
 import { type BillingResetNavigationState } from '../../lib/billing-reset'
 import { holdsWebPlan, purchaseGate } from '../../lib/can-buy'
-import { sameAccount } from '../../lib/account-known'
+import { known, knownEpoch, remember, sameAccount } from '../../lib/account-known'
+import { readPlans } from '../../lib/account-plans'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { formatMoneyCents } from '../../lib/billing/money'
 import {
   lowestExtraTB,
@@ -119,6 +120,18 @@ interface InvoicePreference {
   invoice_email: string
 }
 
+const BILLING_KEY = 'billing-page'
+
+/** What the page last showed in this sign-in, so a return to it opens at once. */
+interface BillingSeen {
+  invoices?: BillingInvoice[]
+  creditNotes?: BillingCreditNote[]
+  transactions?: BillingTransaction[]
+  plans?: Plan[]
+  addons?: StorageAddonState
+  paymentMethod?: PaymentMethod | null
+}
+
 /** Every field, also those a stored value leaves out. */
 const wholeInvoicePref = (stored: Partial<InvoicePreference> | null): InvoicePreference => ({
   send_email: stored?.send_email ?? true,
@@ -126,6 +139,7 @@ const wholeInvoicePref = (stored: Partial<InvoicePreference> | null): InvoicePre
 })
 
 export function useBillingData() {
+  const [opened] = useState(() => known<BillingSeen>(BILLING_KEY))
   const [searchParams, setSearchParams] = useSearchParams()
   const { showToast } = useToast()
   const navigate = useNavigate()
@@ -168,13 +182,14 @@ export function useBillingData() {
   }, [contextUsage])
   // sub comes from context; re-synced after cancel/reactivate via loadData
   const [sub, setSub] = useState<Subscription | null>(contextPlanDetails.subscription)
-  const [invoices, setInvoices] = useState<BillingInvoice[]>([])
-  const [creditNotes, setCreditNotes] = useState<BillingCreditNote[]>([])
-  const [transactions, setTransactions] = useState<BillingTransaction[]>([])
-  const [plans, setPlans] = useState<Plan[] | null>(null)
+  const [invoices, setInvoices] = useState<BillingInvoice[]>(opened?.invoices ?? [])
+  const [creditNotes, setCreditNotes] = useState<BillingCreditNote[]>(opened?.creditNotes ?? [])
+  const [transactions, setTransactions] = useState<BillingTransaction[]>(opened?.transactions ?? [])
+  const [plans, setPlans] = useState<Plan[] | null>(opened?.plans ?? null)
   const [files, setFiles] = useState<DriveFile[] | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loadState, setLoadState] = useState<'reading' | 'read' | 'failed'>('reading')
+  const [failText, setFailText] = useState<string | null>(null)
+  const [shown, setShown] = useState(opened !== undefined && contextPlanDetails.subscription !== null)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
   const [upgradePlan, setUpgradePlan] = useState<string>('pro')
   const [upgradeCycle, setUpgradeCycle] = useState<BillingCycle | null>(null)
@@ -424,7 +439,7 @@ export function useBillingData() {
   }, [showUpgraded])
 
   // Storage add-on state
-  const [addonState, setAddonState] = useState<StorageAddonState | null>(null)
+  const [addonState, setAddonState] = useState<StorageAddonState | null>(opened?.addons ?? null)
   /** The slider position the person chose; null while they have not moved it. */
   const [pickedTB, setPickedTB] = useState<number | null>(null)
   const [addonSaving, setAddonSaving] = useState(false)
@@ -479,21 +494,27 @@ export function useBillingData() {
   // Payment method on file (task 0925). `null` = no card (server 404) or not yet
   // loaded; `pmLoaded` distinguishes "fetched, none on file" from "still loading"
   // so the card only renders an honest state once the fetch settles.
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(null)
-  const [pmLoaded, setPmLoaded] = useState(false)
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod | null>(opened?.paymentMethod ?? null)
+  const [pmLoaded, setPmLoaded] = useState(opened?.paymentMethod !== undefined)
   // CSV export of the payment history (#7 "Export all", task 0942).
   const [exportingTransactions, setExportingTransactions] = useState(false)
 
   /** Only the load that began last fills the page. */
   const loadTurn = useRef(0)
 
+  // The page stays while it is read again: only a first load has nothing to show.
+  const loading = !shown && loadState === 'reading'
+  const error = !shown && loadState === 'failed' ? failText : null
+  const refreshFailed = shown && loadState === 'failed'
+  const subRead = loadState === 'read'
+
   const loadData = useCallback(async () => {
     const turn = ++loadTurn.current
-    setLoading(true)
-    setError(null)
+    const epoch = knownEpoch()
+    setLoadState('reading')
     try {
       // getSubscription is fetched fresh here so cancel/reactivate flows see
-      // the updated status immediately. getPlans is needed for the upgrade
+      // the updated status immediately. readPlans is for the upgrade
       // cards section (context only stores the matched current-user plan).
       // A part that could not be read is null and leaves what the page has.
       const [subData, invData, cnData, txnData, prefData, plansData, addonsData, pmData] = await Promise.all([
@@ -502,7 +523,7 @@ export function useBillingData() {
         getBillingCreditNotes().catch(() => null),
         getBillingTransactions().catch(() => null),
         getPreference<InvoicePreference>('invoice_settings').catch(() => null),
-        getPlans().catch(() => null),
+        readPlans().catch(() => null),
         getStorageAddons().catch(() => null),
         // 404 = no card on file (not an error). Any other failure never breaks the page,
         // and never reads as "no card" either.
@@ -526,11 +547,20 @@ export function useBillingData() {
       }
       setPickedTB(null)
       if (prefData) setStoredInvoicePref(prefData)
+      const parts: BillingSeen = {}
+      if (invData) parts.invoices = invData
+      if (cnData) parts.creditNotes = cnData
+      if (txnData) parts.transactions = txnData
+      if (plansData) parts.plans = plansData
+      if (addonsData) parts.addons = addonsData
+      if (pmData) parts.paymentMethod = pmData.onFile
+      remember(epoch, BILLING_KEY, { ...known<BillingSeen>(BILLING_KEY), ...parts })
+      setShown(true)
+      setLoadState('read')
     } catch (err) {
       if (turn !== loadTurn.current) return
-      setError(err instanceof Error ? err.message : 'Failed to load billing data')
-    } finally {
-      if (turn === loadTurn.current) setLoading(false)
+      setFailText(userFriendlyError(err))
+      setLoadState('failed')
     }
   }, [])
 
@@ -1071,9 +1101,10 @@ export function useBillingData() {
     files,
     setFiles,
     loading,
-    setLoading,
     error,
-    setError,
+    refreshFailed,
+    subRead,
+    loadState,
     upgradeOpen,
     setUpgradeOpen,
     upgradePlan,

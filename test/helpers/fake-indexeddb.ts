@@ -67,15 +67,54 @@ class FakeObjectStore {
 }
 
 class FakeTransaction {
-  constructor(private readonly store: FakeObjectStore) {}
+  private readonly snapshot = new Map<string, Map<string, unknown>>()
+  private completeListener: Listener = null
+  private abortListener: Listener = null
+  private aborted = false
+
+  constructor(
+    private readonly db: FakeIDBDatabase,
+    private readonly names: string[],
+    private readonly mode: 'readonly' | 'readwrite',
+  ) {
+    if (mode === 'readwrite') {
+      for (const name of names) this.snapshot.set(name, new Map(db.rowsOf(name)))
+    }
+  }
 
   /** Every write above is done at once, so the transaction completes as soon as somebody listens. */
   set oncomplete(listener: Listener) {
-    queueMicrotask(() => listener?.())
+    this.completeListener = listener
+    queueMicrotask(() => {
+      if (!this.aborted) this.completeListener?.()
+    })
   }
 
-  objectStore(_name: string): FakeObjectStore {
-    return this.store
+  set onabort(listener: Listener) {
+    this.abortListener = listener
+  }
+
+  set onerror(listener: Listener) {
+    this.abortListener = listener
+  }
+
+  objectStore(name: string): FakeObjectStore {
+    if (!this.names.includes(name)) throw new Error(`FakeIndexedDB: no object store "${name}"`)
+    return new FakeObjectStore(this.db.rowsOf(name), this.db.keyPathOf(name))
+  }
+
+  /** Puts back the rows of the beginning and calls `onabort`. */
+  abort(): void {
+    if (this.aborted) return
+    this.aborted = true
+    if (this.mode === 'readwrite') {
+      for (const [name, rows] of this.snapshot) {
+        const live = this.db.rowsOf(name)
+        live.clear()
+        for (const [k, v] of rows) live.set(k, v)
+      }
+    }
+    queueMicrotask(() => this.abortListener?.())
   }
 }
 
@@ -94,11 +133,22 @@ class FakeIDBDatabase {
     return new FakeObjectStore(rows, opts.keyPath)
   }
 
-  transaction(name: string, _mode: 'readonly' | 'readwrite'): FakeTransaction {
+  rowsOf(name: string): Map<string, unknown> {
     const rows = this.stores.get(name)
-    const keyPath = this.keyPaths.get(name) ?? 'id'
     if (!rows) throw new Error(`FakeIndexedDB: no object store "${name}"`)
-    return new FakeTransaction(new FakeObjectStore(rows, keyPath))
+    return rows
+  }
+
+  keyPathOf(name: string): string {
+    return this.keyPaths.get(name) ?? 'id'
+  }
+
+  transaction(names: string | string[], mode: 'readonly' | 'readwrite'): FakeTransaction {
+    const list = Array.isArray(names) ? names : [names]
+    for (const name of list) {
+      if (!this.stores.has(name)) throw new Error(`FakeIndexedDB: no object store "${name}"`)
+    }
+    return new FakeTransaction(this, list, mode)
   }
 
   // vault.ts calls db.close() in a `finally` after every operation.

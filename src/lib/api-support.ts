@@ -56,6 +56,7 @@ export async function createSupportTicket(params: {
 }): Promise<{ id: string; status: SupportTicketStatus }> {
   return request(`/api/v1/support/tickets`, {
     method: 'POST',
+    once: true,
     body: JSON.stringify(params),
   })
 }
@@ -85,6 +86,7 @@ export async function replyToSupportTicket(
 ): Promise<{ id: string }> {
   return request(`/api/v1/support/tickets/${encodeURIComponent(id)}/reply`, {
     method: 'POST',
+    once: true,
     body: JSON.stringify({ body }),
   })
 }

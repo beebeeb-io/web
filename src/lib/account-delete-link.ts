@@ -97,6 +97,8 @@ export interface DeleteLinkCheck {
   stores: Store[]
   /** The deletion is confirmed already, and this link can still stop it. */
   scheduled: boolean
+  /** False when the server says the deletion can no longer be stopped. */
+  canCancel: boolean
   /** Null when the server does not say. */
   shredAfter: string | null
   cancelUntil: string | null
@@ -112,6 +114,7 @@ export async function checkDeleteLink(token: string, deps: DeleteLinkDeps = {}):
   return {
     stores: storesOf(body),
     scheduled: body.scheduled === true,
+    canCancel: body.can_cancel !== false,
     shredAfter: isDate(body.shred_after) ? body.shred_after : null,
     cancelUntil: isDate(body.cancel_until) ? body.cancel_until : null,
   }

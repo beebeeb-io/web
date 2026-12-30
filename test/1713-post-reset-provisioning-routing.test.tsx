@@ -30,8 +30,8 @@
  *   1. marker present → the locked no-key surface (with the exits), NOT
  *      device setup;
  *   2. its phrase CTA targets the canonical /recover-with-phrase route;
- *   3. no marker → device setup, byte-for-byte unchanged (fresh device on a
- *      normal login);
+ *   3. no marker → device setup, also with "I've lost my master key" and the
+ *      exits behind it (a browser that never held the key);
  *   4. the 1693 impersonation pin (test/1704-vault-locked-no-key.test.tsx,
  *      'impersonated session + (even) a reset marker → the 1693 view') keeps
  *      passing — ProtectedRoute's impersonation-first priority is NOT
@@ -198,10 +198,10 @@ describe('task 1713 FIX B / task 1810: post-login provisioning is the phrase scr
     expect(html).toContain('sealed under your previous password, so it was removed')
   })
 
-  test('no marker → device setup, UNTOUCHED (fresh device on a normal login)', async () => {
+  test('no marker → device setup with the lost-phrase exits (a browser that never held the key)', async () => {
     const html = await renderProvisionBranch({})
     expect(html).toContain('Set up this device')
-    expect(html).not.toContain("I've lost my master key")
+    expect(html).toContain("I've lost my master key")
     expect(html).not.toContain('Cancel subscription')
     expect(html).not.toContain('Vault locked')
   })

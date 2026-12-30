@@ -1,5 +1,6 @@
 // The audio preview player.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { seekTo } from './player-keys'
 
 interface AudioPreviewProps {
   /** A whole-file blob (the non-streaming paths). */
@@ -153,7 +154,26 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
     if (!audio || !duration) return
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    audio.currentTime = ratio * duration
+    const to = ratio * duration
+    audio.currentTime = to
+    setCurrentTime(to)
+  }
+
+  function handleSeekKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const audio = audioRef.current
+    if (!audio) return
+    if (e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      togglePlay()
+      return
+    }
+    const to = seekTo(e.key, audio.currentTime, duration)
+    if (to === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    audio.currentTime = to
+    setCurrentTime(to)
   }
 
   if (!url) return null
@@ -210,13 +230,15 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
 
             {/* Seek bar */}
             <div
-              className="group mb-3 flex cursor-pointer items-center"
+              className="group mb-3 flex cursor-pointer items-center rounded-sm focus-visible:ring-2 focus-visible:ring-amber outline-none"
               onClick={handleSeek}
+              onKeyDown={handleSeekKey}
               role="slider"
               aria-label="Seek"
-              aria-valuenow={currentTime}
+              aria-valuenow={Math.round(currentTime)}
               aria-valuemin={0}
-              aria-valuemax={duration}
+              aria-valuemax={Math.round(duration)}
+              aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
               tabIndex={0}
             >
               <div className="relative h-[4px] flex-1 rounded-full bg-ink/10">
@@ -240,6 +262,7 @@ export function AudioPreview({ blob, src, filename, onElement }: AudioPreviewPro
               <button
                 type="button"
                 onClick={togglePlay}
+                aria-label={playing ? 'Pause' : 'Play'}
                 className="flex h-10 w-10 items-center justify-center rounded-full bg-amber text-on-amber transition-transform hover:scale-105 active:scale-95"
               >
                 {playing ? (

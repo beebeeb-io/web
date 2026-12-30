@@ -1,5 +1,5 @@
 // The /pricing route: plan comparison and checkout entry.
-import { useState, useEffect, useMemo, useCallback } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -9,13 +9,13 @@ import type { Subscription } from '@beebeeb/shared'
 import { useToast } from '../components/toast'
 import {
   createCheckoutSession,
-  getPlans,
   getSubscription,
   validatePromo,
   type CheckoutResult,
   type Plan,
   type PromoQuote,
 } from '../lib/api'
+import { readPlans } from '../lib/account-plans'
 import { CheckoutDialog } from '../components/checkout-dialog'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
 import { useDriveData } from '../lib/drive-data-context'
@@ -349,7 +349,7 @@ export function Pricing() {
   const isLoggedIn = isAuthenticated(user)
 
   useEffect(() => {
-    getPlans().then(setApiPlans).catch(() => {})
+    readPlans().then(setApiPlans).catch(() => {})
   }, [])
 
   // Task 1550 — `/pricing` is NOT behind <WasmGuard> (unlike every
@@ -461,6 +461,7 @@ export function Pricing() {
   const [promoInput, setPromoInput] = useState('')
   const [promoApplying, setPromoApplying] = useState(false)
   const [promoInvalid, setPromoInvalid] = useState(false)
+  const [promoProblem, setPromoProblem] = useState<string | null>(null)
   const [promoAppliedCode, setPromoAppliedCode] = useState<string | null>(null)
   const [promoQuotes, setPromoQuotes] = useState<Record<string, PromoQuote>>({})
 
@@ -469,6 +470,7 @@ export function Pricing() {
     if (!code) return
     setPromoApplying(true)
     setPromoInvalid(false)
+    setPromoProblem(null)
     try {
       const purchasable = plans.filter((p) => !p.comingSoon)
       const results = await Promise.all(
@@ -489,8 +491,8 @@ export function Pricing() {
         setPromoQuotes(quotes)
         setPromoAppliedCode(code)
       }
-    } catch {
-      setPromoInvalid(true)
+    } catch (err) {
+      setPromoProblem(userFriendlyError(err))
       setPromoQuotes({})
       setPromoAppliedCode(null)
     } finally {
@@ -510,6 +512,7 @@ export function Pricing() {
   function handlePromoInputChange(value: string) {
     setPromoInput(value)
     if (promoInvalid) setPromoInvalid(false)
+    if (promoProblem) setPromoProblem(null)
   }
 
   // Gate on the PER-PLAN quote, not just "some code is applied" — a promo
@@ -523,6 +526,7 @@ export function Pricing() {
   /** Nothing is charged for this plan now: its price is 0, or the code covers the first payments. */
   const costsNothing = (plan: PlanDef) => priceFor(plan) === 0 || promoQuotes[plan.id]?.first_charge_cents === 0
 
+  const activatingRef = useRef(false)
   function handleSelect(plan: PlanDef, action: PricingAction) {
     // Task 1471 — while the auth boot effect is still resolving, `user` (and
     // therefore `isLoggedIn`) is null regardless of what it will settle to,
@@ -550,9 +554,15 @@ export function Pricing() {
       case 'checkout':
         if (costsNothing(plan)) {
           // No payment, so no billing details to ask for.
-          void buy(plan).catch((err) => {
-            showToast({ icon: 'x', title: 'Could not activate the plan', description: userFriendlyError(err), danger: true })
-          })
+          if (activatingRef.current) return
+          activatingRef.current = true
+          void buy(plan)
+            .catch((err) => {
+              showToast({ icon: 'x', title: 'Could not activate the plan', description: userFriendlyError(err), danger: true })
+            })
+            .finally(() => {
+              activatingRef.current = false
+            })
           return
         }
         setCheckout({ plan, title: action.label })
@@ -583,7 +593,6 @@ export function Pricing() {
           description: 'This plan is free right now — nothing was charged.',
         })
         window.dispatchEvent(new Event('beebeeb:plan-changed'))
-        refreshPlanDetails()
         navigate('/billing')
         return
       }
@@ -706,7 +715,7 @@ export function Pricing() {
                       }
                     }}
                     placeholder="Promo code"
-                    error={promoInvalid ? "This code isn't valid." : undefined}
+                    error={promoInvalid ? "This code isn't valid." : promoProblem ?? undefined}
                     trailing={
                       <BBButton
                         size="sm"

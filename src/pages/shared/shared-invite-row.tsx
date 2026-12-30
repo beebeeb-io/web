@@ -38,7 +38,7 @@ export function SharedInviteRow({ variant, invite, onClaim, onDecline, onDismiss
       </div>
       <div className="flex-1 min-w-0">
         <div className="text-[13px] font-medium text-ink truncate">
-          {variant === 'claim' && `${invite.sender_email ?? 'Someone'} shared a file`}
+          {variant === 'claim' && `${invite.sender_email ?? 'Someone'} ${invite.is_folder_share ? 'shared a folder' : 'shared a file'}`}
           {(variant === 'waiting-to-claim' || variant === 'declined') && (
             <span className="font-mono text-xs">{invite.recipient_email}</span>
           )}

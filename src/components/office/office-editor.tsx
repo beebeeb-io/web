@@ -235,6 +235,8 @@ export function OfficeEditor({
     [],
   )
   const inFlightUploadPromiseRef = useRef<Promise<unknown> | null>(null)
+  // A change that arrived after the save took its bytes (typing during the upload) keeps the editor dirty.
+  const changedSinceSave = useRef(false)
   const imageInputRef = useRef<HTMLInputElement>(null)
   const canvasAreaRef = useRef<HTMLDivElement>(null)
 
@@ -293,6 +295,7 @@ export function OfficeEditor({
       // that window to one round trip; it does not close it completely.
       try {
         const unsubMod = await bridge.onModifiedChange((modified) => {
+          if (modified) changedSinceSave.current = true
           reportDirty(modified)
           refreshDocStats()
         })
@@ -657,8 +660,9 @@ export function OfficeEditor({
           }
         }
         const savedBytes = await bridgeRef.current!.save()
+        changedSinceSave.current = false
         const updated = await performUpload(file.id, false, controller.signal, savedBytes, baseVersionNumber)
-        reportDirty(false)
+        reportDirty(changedSinceSave.current)
         setLastSavedAt(new Date())
         if (updated.id === file.id) {
           setVersionNumber(updated.version_number ?? versionNumber + 1)
@@ -734,9 +738,10 @@ export function OfficeEditor({
       const runSave = (async () => {
         try {
           const savedBytes = await bridgeRef.current!.save()
+          changedSinceSave.current = false
           const nameOverride = resolution.nameSuffix ? insertBeforeExtension(decryptedName, resolution.nameSuffix) : undefined
           const updated = await performUpload(resolution.fileId, resolution.conflictCreated, controller.signal, savedBytes, conflict.latestVersionNumber, nameOverride)
-          reportDirty(false)
+          reportDirty(changedSinceSave.current)
           setConflict(null)
           if (updated.id === file.id) {
             setVersionNumber(updated.version_number ?? conflict.latestVersionNumber + 1)

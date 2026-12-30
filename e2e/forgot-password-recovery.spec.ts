@@ -16,6 +16,11 @@ test('the recovery-failure state offers a working support path and no dead docs 
 
   await expect(page.getByText('We cannot recover your account')).toBeVisible()
 
+  const emailButton = page.getByRole('button', { name: 'Email me the link' })
+  await expect(emailButton).toBeVisible()
+  await emailButton.click()
+  await expect(page.getByLabel('Email address')).toBeVisible()
+
   // The one link that used to be here pointed at a host with no DNS record.
   await expect(page.locator('a[href*="docs.beebeeb.io"]')).toHaveCount(0)
 

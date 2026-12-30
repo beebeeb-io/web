@@ -8,7 +8,7 @@
  * drive) — Keep both / Save as a new version / Show differences.
  */
 
-import { Fragment, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import { Icon, BBButton } from '@beebeeb/shared'
 import {
   diffLines,
@@ -81,9 +81,14 @@ export function ConflictDialog({
   // diff it already has the data for.
   const [differencesShown, setDifferencesShown] = useState(false)
 
-  const diff: DiffLine[] | null = latestText !== null ? diffLines(latestText, localText) : null
-  const changedLines = diff?.filter((l) => l.type !== 'same') ?? []
-  const sideBySideRows = diff !== null ? toSideBySideRows(diff) : []
+  const { diff, changedLines, sideBySideRows } = useMemo(() => {
+    const diff: DiffLine[] | null = latestText !== null ? diffLines(latestText, localText) : null
+    return {
+      diff,
+      changedLines: diff?.filter((l) => l.type !== 'same') ?? [],
+      sideBySideRows: diff !== null ? toSideBySideRows(diff) : [],
+    }
+  }, [latestText, localText])
 
   function handleShowDifferences() {
     setDifferencesShown(true)

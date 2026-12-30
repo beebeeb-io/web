@@ -18,8 +18,9 @@
 import React from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { AuthShell } from '../components/auth-shell'
-import { ApiError, BBButton, BBInput, Icon, type IconName } from '@beebeeb/shared'
+import { BBButton, BBInput, Icon, type IconName } from '@beebeeb/shared'
 import { forgotPassword } from '../lib/api'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 interface OptionCardProps {
   icon: IconName
@@ -133,11 +134,7 @@ export function ForgotPassword() {
       const message = await submitEmailReset(trimmed)
       setResetMessage(message)
     } catch (err) {
-      setEmailError(
-        err instanceof ApiError
-          ? err.message
-          : 'We could not send the reset request. Check the address and try again.',
-      )
+      setEmailError(userFriendlyError(err))
     } finally {
       setSubmitting(false)
     }
@@ -172,11 +169,23 @@ export function ForgotPassword() {
           <div className="pt-2 space-y-2 border-t border-line mt-1">
             <p className="text-[12.5px] font-semibold text-ink pt-3">What we can still do</p>
             <p className="text-[12.5px] text-ink-2 leading-relaxed">
-              We cannot decrypt your files or reset your vault — that is the
-              architecture, not a policy we can make an exception to. We can help
-              you close the account, confirm what was stored, and answer questions
-              about billing.
+              We can't open your files or reset your master key. You can still close
+              things out yourself: we email you a link, you set a new password and
+              sign in, and then you choose I've lost my master key. There you can
+              stop the billing, erase all files or delete the account.
             </p>
+            <p className="text-[12.5px] text-ink-2 leading-relaxed">
+              Still signed in to Beebeeb on another phone or computer? Save your
+              files there first: a new password can sign that device out.
+            </p>
+            <BBButton
+              type="button"
+              className="w-full"
+              onClick={() => setShowNoRecovery(false)}
+            >
+              Email me the link
+            </BBButton>
+            <p className="text-[12.5px] font-semibold text-ink pt-1">Questions about billing or your account?</p>
             <a
               href="mailto:support@beebeeb.io"
               className="flex items-center gap-1.5 text-[12.5px] text-amber-deep hover:underline underline-offset-2"

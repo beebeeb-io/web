@@ -614,7 +614,7 @@ export async function updatePaymentMethod(): Promise<{ url: string }> {
 }
 
 export async function cancelSubscription(): Promise<{ message: string; cancel_at?: string }> {
-  return request<{ message: string; cancel_at?: string }>('/api/v1/billing/cancel', { method: 'POST' })
+  return request<{ message: string; cancel_at?: string }>('/api/v1/billing/cancel', { method: 'POST', once: true })
 }
 
 /** Either the server reactivated, or it needs a new payment first and returns its hosted checkout. */
@@ -623,7 +623,7 @@ export type ReactivateResult =
   | { requires_payment: true; url: string; payment_id: string }
 
 export async function reactivateSubscription(): Promise<ReactivateResult> {
-  return request<ReactivateResult>('/api/v1/billing/reactivate', { method: 'POST' })
+  return request<ReactivateResult>('/api/v1/billing/reactivate', { method: 'POST', once: true })
 }
 
 /** POST /api/v1/billing/pause — pause billing for 30, 60, or 90 days (task 0544, B3). */
@@ -632,13 +632,14 @@ export async function pauseSubscription(
 ): Promise<{ message: string; duration_days: number; pause_until: string }> {
   return request('/api/v1/billing/pause', {
     method: 'POST',
+    once: true,
     body: JSON.stringify({ duration_days }),
   })
 }
 
 /** POST /api/v1/billing/resume — clear pause_collection and restart billing now. */
 export async function resumeSubscription(): Promise<{ message: string }> {
-  return request('/api/v1/billing/resume', { method: 'POST' })
+  return request('/api/v1/billing/resume', { method: 'POST', once: true })
 }
 
 export async function switchBillingCycle(
@@ -648,6 +649,7 @@ export async function switchBillingCycle(
     '/api/v1/billing/switch-cycle',
     {
       method: 'POST',
+      once: true,
       body: JSON.stringify({ billing_cycle }),
     },
   )
@@ -672,5 +674,5 @@ export async function downgradePlan(params: {
 }
 
 export async function cancelDowngrade(): Promise<{ plan: string; message: string }> {
-  return request('/api/v1/billing/downgrade/cancel', { method: 'POST' })
+  return request('/api/v1/billing/downgrade/cancel', { method: 'POST', once: true })
 }

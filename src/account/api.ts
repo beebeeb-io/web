@@ -106,8 +106,24 @@ export async function listPasskeys(): Promise<PasskeyInfo[]> {
   return data.passkeys
 }
 
-export async function deletePasskey(id: string): Promise<void> {
-  await request<void>(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
+/** No answer, or one from a server in trouble: the change may have gone through. */
+const unanswered = (err: unknown): boolean => err instanceof ApiError && (err.status === 0 || err.status >= 500)
+
+/** Removes one passkey. A 404 counts as removed: an earlier try went through and its answer was lost. */
+export async function deletePasskey(id: string, confirmToken?: string): Promise<void> {
+  await request<void>(`/api/v1/auth/passkeys/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    once: confirmToken !== undefined,
+    ...(confirmToken ? { headers: { 'X-Confirm-Token': confirmToken } } : {}),
+  }).catch(async (err) => {
+    if (err instanceof ApiError && err.status === 404) return
+    // A confirmation counts for one call, so the list says whether that call arrived.
+    if (confirmToken && unanswered(err)) {
+      const now = await listPasskeys().catch(() => null)
+      if (now && !now.some((p) => p.id === id)) return
+    }
+    throw err
+  })
 }
 
 export async function getMySignIns(): Promise<MySignInsResponse> {
@@ -209,11 +225,22 @@ export async function endSession(id: string): Promise<void> {
   await request<void>(`/api/v1/account/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' })
 }
 
-export async function endOtherSessions(): Promise<number> {
-  const data = await request<{ revoked: number }>('/api/v1/account/sessions/revoke-all-others', {
-    method: 'POST',
-  })
-  return data.revoked
+/** Signs out every other session and says how many; null when the answer was lost and the list shows none left. */
+export async function endOtherSessions(confirmToken?: string): Promise<number | null> {
+  try {
+    const data = await request<{ revoked: number }>('/api/v1/account/sessions/revoke-all-others', {
+      method: 'POST',
+      once: confirmToken !== undefined,
+      ...(confirmToken ? { headers: { 'X-Confirm-Token': confirmToken } } : {}),
+    })
+    return data.revoked
+  } catch (err) {
+    if (confirmToken && unanswered(err)) {
+      const now = await getSessions().catch(() => null)
+      if (now && now.every((s) => s.is_current)) return null
+    }
+    throw err
+  }
 }
 
 // ── The account key's copies ───────────────────────────────────────────
