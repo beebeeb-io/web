@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterAll, beforeEach, describe, expect, test } from 'bun:test'
 
 class MemoryStorage {
   private store = new Map<string, string>()
@@ -11,21 +11,17 @@ class MemoryStorage {
   removeItem(key: string): void {
     this.store.delete(key)
   }
-  clear(): void {
-    this.store.clear()
-  }
 }
 
 const realStorage = (globalThis as { localStorage?: unknown }).localStorage
-;(globalThis as { localStorage?: unknown }).localStorage = new MemoryStorage()
 
 const { gateWasOpenFor, rememberGate } = await import('../src/lib/plan-gate-memory')
 
 beforeEach(() => {
-  ;(globalThis.localStorage as unknown as MemoryStorage).clear()
+  ;(globalThis as { localStorage?: unknown }).localStorage = new MemoryStorage()
 })
 
-afterEach(() => {
+afterAll(() => {
   ;(globalThis as { localStorage?: unknown }).localStorage = realStorage
 })
 
@@ -44,12 +40,8 @@ describe('the plan gate memory', () => {
 
   test('a browser without localStorage reads none and keeps none', () => {
     ;(globalThis as { localStorage?: unknown }).localStorage = undefined
-    try {
-      expect(gateWasOpenFor()).toBeNull()
-      expect(() => rememberGate('user-a')).not.toThrow()
-      expect(() => rememberGate(null)).not.toThrow()
-    } finally {
-      ;(globalThis as { localStorage?: unknown }).localStorage = new MemoryStorage()
-    }
+    expect(gateWasOpenFor()).toBeNull()
+    expect(() => rememberGate('user-a')).not.toThrow()
+    expect(() => rememberGate(null)).not.toThrow()
   })
 })
