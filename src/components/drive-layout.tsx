@@ -1,6 +1,6 @@
 // The drive shell: sidebar, header, and the content outlet.
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import type { ReactNode, DragEvent } from 'react'
+import type { ReactNode, DragEvent, MouseEvent as ReactMouseEvent } from 'react'
 import { Link, Outlet, useLocation } from 'react-router-dom'
 import { useFrozen } from '../hooks/use-frozen'
 import { useFocusTrap } from '../hooks/use-focus-trap'
@@ -327,9 +327,16 @@ const NAMELESS = 'Shared folder'
 function useSharedFolders(isUnlocked: boolean, getMasterKey: () => Uint8Array, round: number): SharedFolderEntry[] {
   const [sharedFolders, setSharedFolders] = useState<SharedFolderEntry[]>([])
   const [changes, setChanges] = useState(0)
-  useCoalescedWsEvent(['share.created', 'share.revoked'], 300, () => setChanges((n) => n + 1))
+  useCoalescedWsEvent(['share.created', 'share.revoked', 'share_invite.changed', 'share_invite.ended'], 300, () => setChanges((n) => n + 1))
+  useEffect(() => {
+    const onSharesChanged = () => setChanges((n) => n + 1)
+    window.addEventListener('beebeeb:shares-changed', onSharesChanged)
+    return () => window.removeEventListener('beebeeb:shares-changed', onSharesChanged)
+  }, [])
   /** The invites the list was made of, when every folder in it has its name: the same invites give the same list. */
   const madeOf = useRef<string | null>(null)
+  /** The opened folder entry of an invite asked before: keys and custody are not asked again. */
+  const opened = useRef<Map<string, SharedFolderEntry>>(new Map())
 
   useEffect(() => {
     if (!isUnlocked) return
@@ -342,6 +349,9 @@ function useSharedFolders(isUnlocked: boolean, getMasterKey: () => Uint8Array, r
       const content = JSON.stringify(folderInvites)
       if (outdated || content === madeOf.current) return
       const withNames = await Promise.all(folderInvites.map(async (invite) => {
+        const key = JSON.stringify(invite)
+        const known = opened.current.get(key)
+        if (known) return known
         try {
           if (!invite.sender_public_key || !invite.file_name_encrypted) {
             return { ...invite, decryptedName: NAMELESS }
@@ -365,7 +375,9 @@ function useSharedFolders(isUnlocked: boolean, getMasterKey: () => Uint8Array, r
               folderEntry.encrypted_file_key,
             )
             const { name } = await decryptFileMetadata(fileKey, invite.file_name_encrypted)
-            return { ...invite, decryptedName: name }
+            const entry = { ...invite, decryptedName: name }
+            opened.current.set(key, entry)
+            return entry
           }
           return { ...invite, decryptedName: NAMELESS }
         } catch {
@@ -427,7 +439,7 @@ function Frame({ children }: { children: ReactNode }) {
   // banner + spurious session-expired logouts.
   const isAdmin = user?.role === 'admin' || user?.role === 'superadmin'
   const recentUploadCount = useRecentUploadBadge(location.pathname)
-  const { notifications, unreadCount, markRead, markAllRead, refresh: refreshNotifications } = useNotifications()
+  const { notifications, unreadCount, markRead, markAllRead, refresh: refreshNotifications } = useNotifications(user?.user_id)
   useEffect(() => {
     if (askAgain > 0) void refreshNotifications()
   }, [askAgain, refreshNotifications])
@@ -436,6 +448,14 @@ function Frame({ children }: { children: ReactNode }) {
   useEffect(() => {
     setSidebarOpen(false)
   }, [location.pathname])
+
+  function handleSidebarLinkClick(e: ReactMouseEvent<HTMLElement>) {
+    const target = e.target as HTMLElement
+    const link = target.closest('a[href]')
+    const button = target.closest('button')
+    // A button inside a link does its own work and opens no page.
+    if (link && !(button && link.contains(button))) setSidebarOpen(false)
+  }
 
   // Full-vault search backfill (task 0840). The on-upload indexFile path only
   // ever indexes files created in THIS web client, so files from desktop/CLI/
@@ -452,7 +472,7 @@ function Frame({ children }: { children: ReactNode }) {
   // foreign op storm without re-encrypting the whole index every window.
   const backfillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
-    if (!isUnlocked || !cryptoReady || !sync.ready) return
+    if (!isUnlocked || !cryptoReady || !sync.treeComplete) return
     if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current)
     backfillTimerRef.current = setTimeout(() => {
       const resolveName: NodeNamesResolver = async (nodes) => {
@@ -463,7 +483,7 @@ function Frame({ children }: { children: ReactNode }) {
     }, 1500)
     return () => { if (backfillTimerRef.current) clearTimeout(backfillTimerRef.current) }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isUnlocked, cryptoReady, sync.ready, sync.treeVersion, reconcileFromTree])
+  }, [isUnlocked, cryptoReady, sync.treeComplete, sync.treeVersion, reconcileFromTree])
 
   // Files from older apps get their day in their sealed record. What runs lives outside React: a second call for the
   // same account does nothing.
@@ -556,6 +576,7 @@ function Frame({ children }: { children: ReactNode }) {
 
       <aside
         ref={sidebarTrapRef}
+        onClickCapture={handleSidebarLinkClick}
         className={`fixed inset-y-0 left-0 z-50 w-[220px] border-r border-line bg-paper-2 flex flex-col transition-transform duration-200 md:static md:translate-x-0 md:shrink-0 ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
@@ -643,7 +664,7 @@ function Frame({ children }: { children: ReactNode }) {
                     <span className="flex-1 truncate">{folder.decryptedName}</span>
                     <button
                       onClick={(e) => { e.preventDefault(); e.stopPropagation(); togglePin(folder.file_id) }}
-                      className={`shrink-0 transition-opacity ${pinnedFolderIds.includes(folder.file_id) ? 'opacity-100 text-amber-deep' : 'opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink'}`}
+                      className={`shrink-0 transition-opacity focus-visible:opacity-100 [@media(hover:none)]:opacity-100 ${pinnedFolderIds.includes(folder.file_id) ? 'opacity-100 text-amber-deep' : 'opacity-0 group-hover:opacity-100 text-ink-3 hover:text-ink'}`}
                       title={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
                       aria-label={pinnedFolderIds.includes(folder.file_id) ? 'Unpin from sidebar' : 'Pin to sidebar'}
                     >

@@ -118,6 +118,82 @@ function buildZip(entries: SyntheticEntry[], opts: { comment?: string } = {}): U
   return new Uint8Array([...localHeaders, ...centralHeaders, ...eocd])
 }
 
+function u64le(n: number): number[] {
+  const lo = n % 0x100000000
+  const hi = Math.floor(n / 0x100000000)
+  return [...u32le(lo), ...u32le(hi)]
+}
+
+function buildCentralEntry(name: string, compressedSize: number, uncompressedSize: number, extra: number[] = []): number[] {
+  const nameBytes = ascii(name)
+  return [
+    ...u32le(0x02014b50),
+    ...u16le(20),
+    ...u16le(20),
+    ...u16le(0),
+    ...u16le(0),
+    ...u16le(0),
+    ...u16le(0),
+    ...u32le(0),
+    ...u32le(compressedSize),
+    ...u32le(uncompressedSize),
+    ...u16le(nameBytes.length),
+    ...u16le(extra.length),
+    ...u16le(0),
+    ...u16le(0),
+    ...u16le(0),
+    ...u32le(0),
+    ...u32le(0),
+    ...nameBytes,
+    ...extra,
+  ]
+}
+
+function buildZipWithExtra(name: string, compressedSize: number, uncompressedSize: number, extra: number[]): Uint8Array {
+  const cd = buildCentralEntry(name, compressedSize, uncompressedSize, extra)
+  return new Uint8Array([
+    ...cd,
+    ...buildEocd({ totalEntries: 1, cdSize: cd.length, cdOffset: 0 }),
+  ])
+}
+
+function buildZip64Record(v: { totalEntries: number; cdSize: number; cdOffset: number }): number[] {
+  return [
+    ...u32le(0x06064b50),
+    ...u64le(44),
+    ...u16le(45),
+    ...u16le(45),
+    ...u32le(0),
+    ...u32le(0),
+    ...u64le(v.totalEntries),
+    ...u64le(v.totalEntries),
+    ...u64le(v.cdSize),
+    ...u64le(v.cdOffset),
+  ]
+}
+
+function buildZip64Locator(zip64RecordOffset: number): number[] {
+  return [
+    ...u32le(0x07064b50),
+    ...u32le(0),
+    ...u64le(zip64RecordOffset),
+    ...u32le(1),
+  ]
+}
+
+function buildEocd(v: { totalEntries: number; cdSize: number; cdOffset: number }): number[] {
+  return [
+    ...u32le(0x06054b50),
+    ...u16le(0),
+    ...u16le(0),
+    ...u16le(v.totalEntries),
+    ...u16le(v.totalEntries),
+    ...u32le(v.cdSize),
+    ...u32le(v.cdOffset),
+    ...u16le(0),
+  ]
+}
+
 describe('findEocdInTail', () => {
   test('finds a well-formed EOCD with no comment', () => {
     const zip = buildZip([{ name: 'a.txt' }, { name: 'b.txt' }])
@@ -154,7 +230,7 @@ describe('findEocdInTail', () => {
     expect(findEocdInTail(new Uint8Array(10))).toBeNull()
   })
 
-  test('returns null (ZIP64, unsupported) when total entries is the 0xFFFF sentinel', () => {
+  test('finds the EOCD and marks it wide when total entries is the 0xFFFF sentinel', () => {
     const zip = buildZip([{ name: 'a' }])
     // Patch the EOCD's "total entries" field (last 22 bytes minus comment,
     // offset +10 from the EOCD signature which is the very start of the
@@ -162,17 +238,21 @@ describe('findEocdInTail', () => {
     const eocdStart = zip.length - 22
     zip[eocdStart + 10] = 0xff
     zip[eocdStart + 11] = 0xff
-    expect(findEocdInTail(zip)).toBeNull()
+    const eocd = findEocdInTail(zip)
+    expect(eocd).not.toBeNull()
+    expect(eocd!.wide).toBe(true)
   })
 
-  test('returns null (ZIP64, unsupported) when central directory size is the 0xFFFFFFFF sentinel', () => {
+  test('finds the EOCD and marks it wide when central directory size is the 0xFFFFFFFF sentinel', () => {
     const zip = buildZip([{ name: 'a' }])
     const eocdStart = zip.length - 22
     zip[eocdStart + 12] = 0xff
     zip[eocdStart + 13] = 0xff
     zip[eocdStart + 14] = 0xff
     zip[eocdStart + 15] = 0xff
-    expect(findEocdInTail(zip)).toBeNull()
+    const eocd = findEocdInTail(zip)
+    expect(eocd).not.toBeNull()
+    expect(eocd!.wide).toBe(true)
   })
 })
 
@@ -297,18 +377,101 @@ describe('readZipListing (Blob-based, bounded reads)', () => {
   // readZipListing returned that sentinel itself as if it were the real
   // size (4294967295 bytes, ~4.0GB) instead of the honest unsupported
   // fallback.
-  test('returns null (ZIP64 per-entry sentinel, unsupported) when an entry\'s uncompressedSize is the 0xFFFFFFFF sentinel', async () => {
+  test('gives null as the uncompressed size when the entry\'s 0xFFFFFFFF sentinel has no extra field', async () => {
     const zip = buildZip([
       { name: 'huge.bin', compressedSize: 123, uncompressedSize: 0xffffffff },
       { name: 'normal.txt', compressedSize: 10, uncompressedSize: 20 },
     ])
     const blob = new Blob([zip])
-    expect(await readZipListing(blob)).toBeNull()
+    const listing = await readZipListing(blob)
+    expect(listing).not.toBeNull()
+    expect(listing!.entries).toEqual([
+      { name: 'huge.bin', isDirectory: false, compressedSize: 123, uncompressedSize: null },
+      { name: 'normal.txt', isDirectory: false, compressedSize: 10, uncompressedSize: 20 },
+    ])
   })
 
-  test('returns null (ZIP64 per-entry sentinel, unsupported) when an entry\'s compressedSize is the 0xFFFFFFFF sentinel', async () => {
+  test('gives null as the compressed size when the entry\'s 0xFFFFFFFF sentinel has no extra field', async () => {
     const zip = buildZip([{ name: 'huge.bin', compressedSize: 0xffffffff, uncompressedSize: 5_000_000_000 & 0xffffffff }])
     const blob = new Blob([zip])
-    expect(await readZipListing(blob)).toBeNull()
+    const listing = await readZipListing(blob)
+    expect(listing).not.toBeNull()
+    expect(listing!.entries[0]!.compressedSize).toBeNull()
+    expect(listing!.entries[0]!.uncompressedSize).toBe(5_000_000_000 & 0xffffffff)
+  })
+
+  test('reads a size of 5 GB from the entry\'s ZIP64 extra field (id 1)', async () => {
+    const big = 5_000_000_000
+    const packed = 4_500_000_000
+    const extra = [
+      ...u16le(0x0001),
+      ...u16le(16),
+      ...u64le(big),
+      ...u64le(packed),
+    ]
+    const zip = buildZipWithExtra('video.mov', 0xffffffff, 0xffffffff, extra)
+    const listing = await readZipListing(new Blob([zip]))
+    expect(listing).not.toBeNull()
+    expect(listing!.entries).toEqual([
+      { name: 'video.mov', isDirectory: false, compressedSize: packed, uncompressedSize: big },
+    ])
+  })
+
+  test('reads the real values through the large-archive record and its pointer', async () => {
+    const cd = buildCentralEntry('big.bin', 10, 20)
+    const prefixSize = 1000
+    const zip64At = prefixSize + cd.length
+    const full = new Uint8Array([
+      ...new Array(prefixSize).fill(0),
+      ...cd,
+      ...buildZip64Record({ totalEntries: 1, cdSize: cd.length, cdOffset: prefixSize }),
+      ...buildZip64Locator(zip64At),
+      ...buildEocd({ totalEntries: 0xffff, cdSize: 0xffffffff, cdOffset: 0xffffffff }),
+    ])
+    const listing = await readZipListing(new Blob([full]))
+    expect(listing).not.toBeNull()
+    expect(listing!.totalEntries).toBe(1)
+    expect(listing!.truncated).toBe(false)
+    expect(listing!.entries.every((e) => e.name === 'big.bin')).toBe(true)
+  })
+
+  test('returns null when the EOCD points at a large record that is missing', async () => {
+    const full = new Uint8Array([
+      ...buildEocd({ totalEntries: 0xffff, cdSize: 0xffffffff, cdOffset: 0xffffffff }),
+    ])
+    expect(await readZipListing(new Blob([full]))).toBeNull()
+  })
+
+  test('reads a large archive through ArchiveBytes and counts what it reads', async () => {
+    const cd = buildCentralEntry('big.bin', 10, 20)
+    const size = 5_000_000_000
+    const tailParts = [
+      ...cd,
+      ...buildZip64Record({ totalEntries: 1, cdSize: cd.length, cdOffset: size - cd.length - 56 - 20 - 22 }),
+      ...buildZip64Locator(size - 56 - 20 - 22),
+      ...buildEocd({ totalEntries: 0xffff, cdSize: 0xffffffff, cdOffset: 0xffffffff }),
+    ]
+    const tailBytes = new Uint8Array(tailParts)
+    const base = size - tailBytes.length
+    const calls: Array<{ offset: number; length: number }> = []
+    let totalRead = 0
+    const source = {
+      size,
+      async read(offset: number, length: number) {
+        calls.push({ offset, length })
+        totalRead += length
+        const out = new Uint8Array(length)
+        const from = Math.max(offset, base)
+        const to = Math.min(offset + length, size)
+        if (to > from) out.set(tailBytes.subarray(from - base, to - base), from - offset)
+        return out
+      },
+    }
+    const listing = await readZipListing(source)
+    expect(listing).not.toBeNull()
+    expect(listing!.entries.map((e) => e.name)).toEqual(['big.bin'])
+    expect(calls.length).toBeLessThan(10)
+    expect(totalRead).toBeLessThan(MAX_CENTRAL_DIRECTORY_BYTES)
+    expect(calls.every((c) => c.offset >= 0 && c.offset + c.length <= size)).toBe(true)
   })
 })

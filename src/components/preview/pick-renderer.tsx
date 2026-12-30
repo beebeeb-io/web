@@ -21,40 +21,25 @@ import {
   TIFF_EXTS,
   TIFF_MIMES,
   ZIP_EXTS,
+  isDocx,
+  isMarkdown,
+  isXlsx,
 } from './file-kinds'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
 import { ImagePreview, type StandIn } from './image-preview'
 import { PdfPreview } from './pdf-preview'
 import { VideoPreview } from './video-preview'
 import { AudioPreview } from './audio-preview'
-import { MarkdownPreview } from './markdown-preview'
-import { TextPreview } from './text-preview'
-import { DocxPreview } from './docx-preview'
-import { XlsxPreview } from './xlsx-preview'
+import { lazyPart } from './lazy-part'
+const MarkdownPreview = lazyPart(() => import('./markdown-preview').then((m) => m.MarkdownPreview))
+const TextPreview = lazyPart(() => import('./text-preview').then((m) => m.TextPreview))
+const DocxPreview = lazyPart(() => import('./docx-preview').then((m) => m.DocxPreview))
+const XlsxPreview = lazyPart(() => import('./xlsx-preview').then((m) => m.XlsxPreview))
 import { UnsupportedPreview } from './unsupported-preview'
 import { RawPreview } from './raw-preview'
 import { HeicPreview } from './heic-preview'
 import { TiffPreview } from './tiff-preview'
 import { ZipListingPreview } from './zip-listing-preview'
-
-function isDocx(mimeType: string | null | undefined, filename: string): boolean {
-  return (
-    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
-    getExtension(filename) === 'docx'
-  )
-}
-
-function isXlsx(mimeType: string | null | undefined, filename: string): boolean {
-  return (
-    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
-    getExtension(filename) === 'xlsx'
-  )
-}
-
-function isMarkdown(mimeType: string | null | undefined, filename: string): boolean {
-  const ext = getExtension(filename)
-  return mimeType === 'text/markdown' || ext === 'md' || ext === 'mdx'
-}
 
 export interface ImageControlProps {
   /** The small picture that is on screen until the photo can take its place. */

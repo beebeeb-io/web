@@ -54,13 +54,13 @@ import { flushDeferredWelcomeFile } from '../lib/welcome-file-upload'
 import {
   createCheckoutSession,
   getPaymentStatus,
-  getPlans,
   getSubscription,
   startTrialCheckout,
   type Plan,
   type Subscription,
   type ZeroPriceActivation,
 } from '../lib/api'
+import { readPlans } from '../lib/account-plans'
 import { resolveAccountState, PAID_CHECKOUT_PATH, payNowPath } from '../lib/account-state'
 import { resolveHasUsedTrial } from '../lib/trial-eligibility'
 import {
@@ -165,7 +165,7 @@ export function ChoosePlan() {
   const [activating, setActivating] = useState(false)
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   useEffect(() => {
-    getPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
+    readPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
   }, [])
   const options = useMemo(() => buildTrialPlanOptions(apiPlans), [apiPlans])
   const selected = options.find((o) => o.id === plan) ?? options[0]
@@ -218,7 +218,7 @@ export function ChoosePlan() {
     // server-confirmed mandate evidence reconciles; anything else is a normal arrival.
     void getSubscription().then(
       (fresh) => decide(hasServerTrialEvidence(fresh)),
-      () => decide(false),
+      () => setStep('reconcile'),
     )
   }, [sub, returned, fromBilling, navigate, searchParams, initialIntent])
 
@@ -252,7 +252,6 @@ export function ChoosePlan() {
       // BEFORE navigating, or "/" would bounce straight back here.
       applySubscription(latest)
       window.dispatchEvent(new Event('beebeeb:plan-changed'))
-      refreshPlanDetails()
       const days = latest.trial_ends_at
         ? Math.max(1, Math.ceil((new Date(latest.trial_ends_at).getTime() - Date.now()) / 86_400_000))
         : trialDays
@@ -263,7 +262,7 @@ export function ChoosePlan() {
       })
       navigate('/', { replace: true })
     },
-    [applySubscription, refreshPlanDetails, showToast, navigate, trialDays, user, getMasterKey],
+    [applySubscription, showToast, navigate, trialDays, user, getMasterKey],
   )
 
   /** One reconcile pass. Returns true once it reached a final outcome. */
@@ -314,22 +313,37 @@ export function ChoosePlan() {
     let timer: ReturnType<typeof setTimeout> | null = null
     const deadline = Date.now() + RECONCILE_WINDOW_MS
     let attempt = 0
+    const SLOW_EVERY_MS = 15_000
     setReconcile({ kind: 'checking' })
+    const schedule = (delay: number) => {
+      if (timer) clearTimeout(timer)
+      timer = setTimeout(() => void tick(), delay)
+    }
     const tick = async () => {
       if (cancelled) return
       const done = await checkOnce()
       if (cancelled || done) return
       if (Date.now() >= deadline) {
         setReconcile({ kind: 'slow' })
+        if (document.visibilityState === 'visible') schedule(SLOW_EVERY_MS)
         return
       }
       attempt += 1
-      timer = setTimeout(() => void tick(), Math.min(1500 + attempt * 250, 4000))
+      schedule(Math.min(1500 + attempt * 250, 4000))
     }
+    const onVisibility = () => {
+      if (cancelled || document.visibilityState !== 'visible') return
+      if (Date.now() >= deadline) {
+        if (timer) clearTimeout(timer)
+        void tick()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     void tick()
     return () => {
       cancelled = true
       if (timer) clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
     }
   }, [step, pollRun, checkOnce])
 
@@ -396,8 +410,9 @@ export function ChoosePlan() {
         if (latest) {
           applySubscription(latest)
           window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        } else {
+          refreshPlanDetails()
         }
-        refreshPlanDetails()
       } catch {
         /* refetch raced — the account is active server-side regardless */
       }
@@ -570,7 +585,7 @@ export function ChoosePlan() {
       >
         <div data-testid="choose-plan-reconcile">
           {reconcile.kind === 'checking' && (
-            <div className="flex items-center gap-3 rounded-md border border-line bg-paper-2 px-4 py-3.5">
+            <div role="status" className="flex items-center gap-3 rounded-md border border-line bg-paper-2 px-4 py-3.5">
               <span className="inline-block w-4 h-4 border-2 border-ink/15 border-t-amber rounded-full animate-spin shrink-0" />
               <span className="text-[13px] text-ink-2">Checking with Mollie…</span>
             </div>

@@ -4,6 +4,7 @@ import { BBButton, BBChip, Icon } from '@beebeeb/shared'
 import { downloadCreditNotePdf, type BillingCreditNote } from '../../lib/api'
 import { formatMoneyCents } from '../../lib/billing/money'
 import { formatDocumentDate } from '../../lib/format'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 
 interface CreditNoteListProps {
   creditNotes: BillingCreditNote[]
@@ -46,7 +47,7 @@ export function CreditNoteList({ creditNotes, onError }: CreditNoteListProps) {
         a.remove()
         setTimeout(() => URL.revokeObjectURL(objectUrl), 4000)
       } catch (err) {
-        onError?.(err instanceof Error ? err.message : 'Could not download credit note.')
+        onError?.(userFriendlyError(err))
       } finally {
         setDownloading(null)
       }

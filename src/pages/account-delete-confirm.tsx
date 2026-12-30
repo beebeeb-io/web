@@ -41,7 +41,7 @@ export type DeleteConfirmView =
   | { kind: 'ready'; keep: KeepState; unsure: boolean }
   | { kind: 'working' }
   /** The dates are null when the server did not say them. */
-  | { kind: 'scheduled'; shredAfter: string | null; cancelUntil: string | null; storeRenews?: Store[]; keep: KeepState; unsure: boolean }
+  | { kind: 'scheduled'; shredAfter: string | null; cancelUntil: string | null; canCancel?: boolean; storeRenews?: Store[]; keep: KeepState; unsure: boolean }
   | { kind: 'subscription' }
   | { kind: 'on-hold' }
   | { kind: 'invalid'; keep: KeepState; unsure: boolean }
@@ -138,6 +138,7 @@ export function viewAfterCheck(view: DeleteConfirmView, check: DeleteLinkCheck):
     kind: 'scheduled',
     shredAfter: check.shredAfter,
     cancelUntil: check.cancelUntil,
+    canCancel: check.canCancel,
     ...(check.stores.length > 0 && { storeRenews: check.stores }),
     keep: 'idle',
     unsure: false,
@@ -229,9 +230,10 @@ export function deleteConfirmAnnouncement(
 ): string {
   switch (view.kind) {
     case 'scheduled':
-      return view.keep === 'idle'
-        ? `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${keepUntil(view.cancelUntil)}.${view.storeRenews?.length ? ` ${storeWords(view.storeRenews)}` : ''}`
-        : ''
+      if (view.keep !== 'idle') return ''
+      return view.canCancel === false
+        ? `Deletion scheduled. Nothing is deleted yet. This account is being deleted. It can't be stopped any more.${view.storeRenews?.length ? ` ${storeWords(view.storeRenews)}` : ''}`
+        : `Deletion scheduled. Nothing is deleted yet. You can keep your account until ${keepUntil(view.cancelUntil)}.${view.storeRenews?.length ? ` ${storeWords(view.storeRenews)}` : ''}`
     case 'subscription':
       return 'Nothing changed. Cancel your subscription first.'
     case 'on-hold':
@@ -326,8 +328,9 @@ function content(
         ),
       }
 
-    case 'scheduled':
-      if (view.keep === 'invalid') {
+    case 'scheduled': {
+      const canKeep = view.canCancel !== false
+      if (canKeep && view.keep === 'invalid') {
         return { title: REFUSED_TITLE, body: <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} /> }
       }
       return {
@@ -348,15 +351,22 @@ function content(
                 <StoreRenewalText stores={view.storeRenews} onLink={onLink} />
               </p>
             )}
-            <p>
-              Changed your mind? You can keep your account until{' '}
-              <span className="text-ink font-medium">{keepUntil(view.cancelUntil)}</span>, here or by opening the same
-              link in our email again.
-            </p>
-            <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
+            {canKeep ? (
+              <>
+                <p>
+                  Changed your mind? You can keep your account until{' '}
+                  <span className="text-ink font-medium">{keepUntil(view.cancelUntil)}</span>, here or by opening the same
+                  link in our email again.
+                </p>
+                <KeepAccount state={view.keep} unsure={view.unsure} onKeep={onKeep} />
+              </>
+            ) : (
+              <p>This account is being deleted. It can't be stopped any more.</p>
+            )}
           </>
         ),
       }
+    }
 
     case 'subscription':
       return {

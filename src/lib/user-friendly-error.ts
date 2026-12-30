@@ -259,6 +259,14 @@ export function userFriendlyError(err: unknown): string {
       if (err.details?.is_trial_cap === true && err.message.length > 0 && err.message.length <= 200) {
         return err.message
       }
+      if (
+        typeof err.details?.limit_bytes !== 'number' &&
+        err.details?.is_trial_cap !== true &&
+        err.message.length > 0 &&
+        err.message.length <= 200
+      ) {
+        return err.message
+      }
       return 'Storage full. Free up space or upgrade your plan to keep uploading.'
     }
     if (err.code === 'downgrade_blocked_over_quota') {

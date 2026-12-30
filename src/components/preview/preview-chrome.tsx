@@ -15,6 +15,8 @@ interface PreviewChromeProps {
   belowTopBar?: ReactNode
   /** Action callbacks — wired from the parent file preview */
   onDownload?: () => void
+  /** A download of this file is underway: its buttons wait and say so. */
+  downloading?: boolean
   onShare?: () => void
   onStar?: () => void
   isStarred?: boolean
@@ -53,6 +55,7 @@ export function PreviewChrome({
   decrypted = false,
   belowTopBar,
   onDownload,
+  downloading = false,
   onShare,
   onStar,
   isStarred = false,
@@ -198,10 +201,16 @@ export function PreviewChrome({
               <button
                 type="button"
                 onClick={onDownload}
+                disabled={downloading}
+                aria-busy={downloading}
                 className="flex h-7 w-7 items-center justify-center rounded-md bg-paper-2 text-ink-2 transition-colors hover:bg-paper-3"
-                aria-label="Download"
+                aria-label={downloading ? 'Downloading' : 'Download'}
               >
-                <Icon name="download" size={13} />
+                {downloading ? (
+                  <span className="h-3 w-3 animate-spin rounded-full border-2 border-line border-t-amber" />
+                ) : (
+                  <Icon name="download" size={13} />
+                )}
               </button>
             )}
             {onStar && (
@@ -271,11 +280,17 @@ export function PreviewChrome({
             <button
               type="button"
               onClick={onDownload}
+              disabled={downloading}
+              aria-busy={downloading}
               className="flex flex-col items-center gap-1 text-ink-2 active:text-ink"
-              aria-label="Download"
+              aria-label={downloading ? 'Downloading' : 'Download'}
             >
-              <Icon name="download" size={20} />
-              <span className="text-[10px]">Download</span>
+              {downloading ? (
+                <span className="h-5 w-5 animate-spin rounded-full border-2 border-line border-t-amber" />
+              ) : (
+                <Icon name="download" size={20} />
+              )}
+              <span className="text-[10px]">{downloading ? 'Downloading' : 'Download'}</span>
             </button>
           )}
           {onStar && (

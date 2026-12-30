@@ -13,10 +13,6 @@
  * flow adds a step 2b (2FA code, the same prompt as sign-in) before the vault
  * is re-wrapped and the success screen shows. The derived master key and the
  * new password stay in component state across that step.
- *
- * Server endpoints are not yet live (rust-engineer task 0034). If start
- * returns null (404 / unavailable), show a friendly "try later" message
- * rather than an error.
  */
 
 import { type FormEvent, useState, useCallback } from 'react'
@@ -33,6 +29,8 @@ import {
   clearLegacyBearer,
   setEmail as setStoredEmail,
 } from '../lib/api'
+import { phraseErrorMessage } from '../lib/recovery-validation'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import {
   recoverFromPhrase,
   computeRecoveryCheck,
@@ -194,7 +192,7 @@ export function RecoverWithPhrase() {
       } else if (err instanceof ApiError && err.status === 404) {
         setStep('unavailable')
       } else {
-        setPhraseError(err instanceof Error ? err.message : 'Verification failed. Try again.')
+        setPhraseError(phraseErrorMessage(err))
       }
     } finally {
       setPhraseSubmitting('')
@@ -261,10 +259,10 @@ export function RecoverWithPhrase() {
       } else if (err instanceof ApiError && err.status === 404) {
         setStep('unavailable')
       } else if (err instanceof ApiError && err.status === 400) {
-        setPhraseError('Recovery token expired. Please start the process again.')
+        setPhraseError('This step ran out, or it went through already. Try to sign in with your new password first, or enter your 12 words again.')
         setStep('phrase')
       } else {
-        setPasswordError(err instanceof Error ? err.message : 'Recovery failed. Please try again.')
+        setPasswordError(userFriendlyError(err))
       }
     } finally {
       setPasswordSubmitting(false)
@@ -298,8 +296,7 @@ export function RecoverWithPhrase() {
         <div className="flex items-start gap-2.5 p-3 rounded-md bg-paper-2 border border-line mb-4">
           <Icon name="cloud" size={14} className="text-ink-3 shrink-0 mt-0.5" />
           <p className="text-[12.5px] text-ink-2 leading-relaxed">
-            The recovery service is not available right now. This feature is currently
-            being deployed. Please try again in a few minutes.
+            Recovery is not available right now. Try again in a few minutes.
           </p>
         </div>
         <BBButton

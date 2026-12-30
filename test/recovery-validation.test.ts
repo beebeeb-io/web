@@ -8,7 +8,7 @@ import {
   compute_recovery_check,
 } from 'beebeeb-wasm'
 import { ApiError } from '@beebeeb/shared'
-import { recoveredKeyMatchesAccount } from '../src/lib/recovery-validation'
+import { phraseErrorMessage, recoveredKeyMatchesAccount } from '../src/lib/recovery-validation'
 
 // device-provision's gate (task 0874): a WRONG master key used to "unlock"
 // the vault because `recoverFromPhrase` derives *a* valid key from any
@@ -141,4 +141,20 @@ describe('recovery-phrase unlock validation (task 0874)', () => {
 
     await expect(recoveredKeyMatchesAccount(accountKey, deps)).rejects.toThrow()
   }, CRYPTO_TIMEOUT_MS)
+
+  test('phraseErrorMessage: the real error for twelve times "abandon" asks to check the words', () => {
+    let err: unknown
+    try {
+      recover_from_phrase('abandon '.repeat(12).trim())
+    } catch (e) {
+      err = e
+    }
+    expect(err).toBeDefined()
+    expect(phraseErrorMessage(err)).toBe('Those words do not make a master key. Check each one and try again.')
+  }, CRYPTO_TIMEOUT_MS)
+
+  test('phraseErrorMessage: a network failure (status 0) and a longer message come through as user-friendly text', () => {
+    expect(phraseErrorMessage(new ApiError('request failed', 0))).toBe('Check your connection and try again.')
+    expect(phraseErrorMessage(new Error('Another account signed in on this browser. Reload the page.'))).toBe('Another account signed in on this browser. Reload the page.')
+  })
 })

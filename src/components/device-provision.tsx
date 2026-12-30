@@ -4,7 +4,7 @@ import { AuthShell } from './auth-shell'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { recoverFromPhrase, computeRecoveryCheck, toBase64, zeroize } from '../lib/crypto'
-import { recoveredKeyMatchesAccount } from '../lib/recovery-validation'
+import { phraseErrorMessage, recoveredKeyMatchesAccount } from '../lib/recovery-validation'
 import { useKeys } from '../lib/key-context'
 import { useAuth } from '../lib/auth-context'
 import { confirmAction, getMe, verifyRecoveryCheck } from '../lib/api'
@@ -188,11 +188,7 @@ export function DeviceProvision({ password, authMethod, onProvisioned, notice, p
       masterKey = null // ownership transferred — do not zero below
       onProvisioned()
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Invalid master key. Check your words and try again.',
-      )
+      setError(phraseErrorMessage(err))
     } finally {
       if (masterKey) zeroize(masterKey)
       setSubmitting(false)

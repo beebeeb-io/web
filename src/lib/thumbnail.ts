@@ -166,45 +166,58 @@ export function isImageType(mimeType: string | null | undefined): boolean {
   return !!mimeType && IMAGE_TYPES.has(mimeType)
 }
 
-async function encodeThumbnailVariant(
-  file: File,
+async function encodeVariantFromBitmap(
+  bitmap: ImageBitmap,
   variant: ThumbnailVariant,
 ): Promise<Blob | null> {
-  if (!isImageType(file.type)) return null
-
   try {
     await ensureThumbnailWasm()
     const policy = thumbnailPolicyFor(variant)
     const mime = thumbnailMime(thumbnailFormatFor(variant, 'web'))
 
-    const bitmap = await createImageBitmap(file)
-    try {
-      let best: Blob | null = null
-      for (const step of policy.steps) {
-        const size = fitWithin(bitmap.width, bitmap.height, step.maxDimension)
-        if (!size) return null
+    let best: Blob | null = null
+    for (const step of policy.steps) {
+      const size = fitWithin(bitmap.width, bitmap.height, step.maxDimension)
+      if (!size) return null
 
-        const canvas = new OffscreenCanvas(size.width, size.height)
-        const ctx = canvas.getContext('2d')
-        if (!ctx) continue
+      const canvas = new OffscreenCanvas(size.width, size.height)
+      const ctx = canvas.getContext('2d')
+      if (!ctx) continue
 
-        ctx.drawImage(bitmap, 0, 0, size.width, size.height)
-        const blob = await canvas.convertToBlob({ type: mime, quality: step.quality / 100 })
-        best = blob
-        const verdict = thumbnailBudgetFor(variant, blob.size)
-        if (verdict === 'target') return blob
-      }
-      return best
-    } finally {
-      bitmap.close()
+      ctx.drawImage(bitmap, 0, 0, size.width, size.height)
+      const blob = await canvas.convertToBlob({ type: mime, quality: step.quality / 100 })
+      best = blob
+      const verdict = thumbnailBudgetFor(variant, blob.size)
+      if (verdict === 'target') return blob
     }
+    return best
   } catch {
     return null
   }
 }
 
-export async function generateThumbnail(file: File): Promise<Blob | null> {
-  return encodeThumbnailVariant(file, 'medium')
+/**
+ * Both pictures of an image file from one decoded bitmap. A failure of one
+ * leaves the other; a value of null means that picture could not be made.
+ */
+export async function generateThumbnails(
+  file: File,
+): Promise<{ medium: Blob | null; large: Blob | null }> {
+  if (!isImageType(file.type)) return { medium: null, large: null }
+  let bitmap: ImageBitmap
+  try {
+    await ensureThumbnailWasm()
+    bitmap = await createImageBitmap(file)
+  } catch {
+    return { medium: null, large: null }
+  }
+  try {
+    const medium = await encodeVariantFromBitmap(bitmap, 'medium')
+    const large = await encodeVariantFromBitmap(bitmap, 'large')
+    return { medium, large }
+  } finally {
+    bitmap.close()
+  }
 }
 
 /**
@@ -241,27 +254,25 @@ export async function encryptAndUploadThumbnail(
   fileId: string,
   thumbnailBlob: Blob,
   fileKey: Uint8Array,
+  version?: number,
 ): Promise<void> {
   const scope = getOfflineCacheScope()
   const encrypted = await encryptThumbnailBlob(thumbnailBlob, fileKey)
-  await uploadThumbnail(fileId, new Blob([encrypted.buffer as ArrayBuffer]))
+  await uploadThumbnail(fileId, new Blob([encrypted.buffer as ArrayBuffer]), version)
   // It takes the place of the picture that this browser has of the file.
   if (!isCurrentOfflineCacheScope(scope)) return
   replaceOpen(memoryKeyOf(scope, fileId))
   void putStored(fileId, encrypted, undefined, scope)
 }
 
-export async function generateLargeThumbnail(file: File): Promise<Blob | null> {
-  return encodeThumbnailVariant(file, 'large')
-}
-
 export async function encryptAndUploadLargeThumbnail(
   fileId: string,
   thumbnailBlob: Blob,
   fileKey: Uint8Array,
+  version?: number,
 ): Promise<void> {
   const encrypted = await encryptThumbnailBlob(thumbnailBlob, fileKey)
-  await uploadThumbnailLarge(fileId, new Blob([encrypted.buffer as ArrayBuffer]))
+  await uploadThumbnailLarge(fileId, new Blob([encrypted.buffer as ArrayBuffer]), version)
 }
 
 /** How long the sealed small picture of a list row is, when the list says it. */

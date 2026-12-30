@@ -10,6 +10,7 @@ import { startPasskeyRegistration } from '../../lib/api-passkeys'
 import { formatDocumentDate } from '../../lib/dates'
 import { PASSKEY_SIGNS_IN_ONLY, PASSKEY_TOOK_TOO_LONG, passkeyAddedMessage, passkeyErrorMessage } from '../../lib/passkey-errors'
 import { deletePasskey, listPasskeys } from '../api'
+import { needsConfirmation, passkeyRemovalMessage } from '../../lib/account-signin-changes'
 import { AccountKeyError, addPasskeyWithFlow, heldAccountKey } from '../key'
 import { PasswordStepUp } from '../password-step-up'
 import { AccountShell, PageHeader, Row, Spinner } from '../shell'
@@ -57,6 +58,7 @@ function PasskeysPage({
   const [removing, setRemoving] = useState<string | null>(null)
   const [removeBusy, setRemoveBusy] = useState(false)
   const [stepUpOpen, setStepUpOpen] = useState(false)
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
   const [noticeOpen, setNoticeOpen] = useState(false)
   /** The registration that waits for Continue. The server keeps its challenge for 5 minutes. */
   const started = useRef<{ start: PasskeyRegisterStartResponse; at: number } | null>(null)
@@ -69,15 +71,20 @@ function PasskeysPage({
     load()
   }, [load])
 
-  async function handleRemove(id: string) {
+  async function handleRemove(id: string, confirmToken?: string) {
+    if (removeBusy) return
     setRemoveBusy(true)
     try {
-      await deletePasskey(id)
+      await deletePasskey(id, confirmToken)
       setPasskeys((prev) => (Array.isArray(prev) ? prev.filter((p) => p.id !== id) : prev))
       setRemoving(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
-    } catch {
-      showToast({ icon: 'x', title: 'Could not remove the passkey. Try again.', danger: true })
+    } catch (err) {
+      if (!confirmToken && needsConfirmation(err)) {
+        setConfirmRemove(id)
+        return
+      }
+      showToast({ icon: 'x', title: 'Could not remove the passkey', description: passkeyRemovalMessage(err), danger: true })
     } finally {
       setRemoveBusy(false)
     }
@@ -219,6 +226,17 @@ function PasskeysPage({
         onClose={() => setStepUpOpen(false)}
         description="Enter your password to add a passkey."
         submitLabel="Continue"
+      />
+      <PasswordStepUp
+        open={confirmRemove !== null}
+        onConfirmed={(t) => {
+          const id = confirmRemove
+          setConfirmRemove(null)
+          if (id) void handleRemove(id, t)
+        }}
+        onClose={() => setConfirmRemove(null)}
+        description="Enter your password to remove this passkey."
+        submitLabel="Remove passkey"
       />
       <PasskeyCopyNotice open={noticeOpen} onContinue={onCopyContinue} onCancel={onCopyCancel} />
     </AccountShell>

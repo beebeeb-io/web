@@ -10,12 +10,15 @@
  *    legacy localStorage token still exists. After `upgrade-session` runs
  *    once at app startup, the localStorage half is gone and the cookie does
  *    all the work.
- *  - Single retry on raw network failure (no retry on HTTP error responses).
+ *  - Single retry on raw network failure (no retry on HTTP error responses);
+ *    none for a call marked `once`.
  *  - Surfaces "flaky" connection state after CONNECTION_FAILURE_THRESHOLD
  *    consecutive failures and clears the flag on the first success.
- *  - A 429 is NOT retried here: `src/lib/rate-limit-backoff.ts` (a `fetch` wrapper)
- *    owns the backoff, idempotent methods only. A 429 reaching this point is a
- *    final answer and throws an ApiError whose `code` is the body's `error`.
+ *  - A 429 is final here, except `server_busy` on a read: `src/lib/rate-limit-backoff.ts`
+ *    (a `fetch` wrapper) owns the backoff, idempotent methods only. A read that
+ *    answers `429 server_busy` waits and asks again up to SERVER_BUSY_READ_RETRIES
+ *    times; any other 429 reaching this point throws an ApiError whose `code` is
+ *    the body's `error`.
  *  - On 401 with an authenticated request: clears the token and triggers the
  *    registered session-expired handler. Unauthenticated 401s (e.g. wrong-
  *    password login) fall through so the caller sees the actual server
@@ -44,6 +47,7 @@ import {
 const CONNECTION_FAILURE_THRESHOLD = 2
 const RETRY_DELAY_MS = 800
 const RATE_PACE_THRESHOLD = 0.2
+const SERVER_BUSY_READ_RETRIES = 3
 
 // This client's policies. The ladder, the jitter bounds and the decision are
 // core's (`./retry`); what stays here is the transport's choice — how many
@@ -95,16 +99,47 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+function delayAbortable(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Cancelled', 'AbortError'))
+      return
+    }
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Cancelled', 'AbortError'))
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+/** Reads whose answer depends on which client asks: the device's name and the reason of a sign-out, the prices, the document. */
+const NAMED_READS = new Set(['/api/v1/auth/me', '/api/v1/billing/plans', '/api/v1/onboarding'])
+
+export interface RequestOptions extends RequestInit {
+  /** Sent one time only: a repeat would find the change done or the confirmation used. A drop then gives status 0. */
+  once?: boolean
+}
+
 export async function request<T>(
   path: string,
-  options: RequestInit = {},
+  { once = false, ...options }: RequestOptions = {},
 ): Promise<T> {
   const token = getToken()
   // Task 1948 (web#169 review): which login this request is issued under. A
   // 403 account_suspended only applies to THAT login (see the handler below).
   const authStamp = getAuthStamp()
+  const method = (options.method ?? 'GET').toUpperCase()
+  const isRead = method === 'GET' || method === 'HEAD'
+  // A read carries no header that makes the browser ask permission first:
+  // `Content-Type` and `X-Beebeeb-Client` are not simple headers, so each
+  // cross-origin read would cost an OPTIONS round trip before the GET.
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    ...(isRead ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string> | undefined),
   }
   if (token) {
@@ -113,15 +148,13 @@ export async function request<T>(
   // Writer-provenance headers (task 1436) — only sent once the consuming app
   // has opted in via `setClientInfo()`. Admin never calls it, so admin
   // traffic carries neither header (see `setClientInfo`'s doc comment).
-  Object.assign(headers, provenanceHeaders())
-
-  const method = (options.method ?? 'GET').toUpperCase()
+  if (!isRead || NAMED_READS.has(path.split('?')[0])) Object.assign(headers, provenanceHeaders())
   // Task 1531 (web #85 round 2): the expected-user defence header only makes
   // sense on a MUTATING request (server task 1554 only checks those) — a GET
   // carries no risk of writing under the wrong account, and omitting it
   // there keeps the header's blast radius exactly as small as the threat it
   // defends against.
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!isRead) {
     Object.assign(headers, expectedUserHeaders())
   }
 
@@ -133,45 +166,75 @@ export async function request<T>(
   // Access-Control-Allow-Credentials: true to match (task 0447).
   const init: RequestInit = { ...options, headers, credentials: 'include' }
 
-  if (method !== 'GET' && method !== 'HEAD') {
+  if (!isRead) {
     await paceIfNeeded()
   }
 
-  let res: Response
-  try {
-    res = await fetch(`${apiUrl}${path}`, init)
-  } catch (firstErr) {
-    // A caller-provided AbortSignal firing mid-request is a deliberate
-    // cancellation, not a transient network blip — surface it immediately
-    // as the same AbortError `fetch` itself throws, with no artificial
-    // 800ms retry delay and no second fetch attempt (task 1571 web PR
-    // #106, Codex P1: initUpload previously never wired its signal into
-    // this call at all, so an aborted save's init request ran to
-    // completion server-side regardless of the abort). Callers rely on
-    // `err instanceof DOMException && err.name === 'AbortError'` to tell
-    // a deliberate cancel apart from a genuine save failure — wrapping it
-    // in `ApiError(_, 0)` like an ordinary network failure would defeat
-    // that check and also risk a retry re-issuing the same request after
-    // the caller has already moved on.
-    if (options.signal?.aborted) throw firstErr
-    await delay((await decideRetry(NETWORK_RETRY_POLICY, 1, 'network', null)) ?? RETRY_DELAY_MS)
+  const unreachable = (): ApiError => {
+    consecutiveFailures += 1
+    if (consecutiveFailures >= CONNECTION_FAILURE_THRESHOLD) reportConnection('flaky')
+    const message = 'Could not reach the server. Check your connection and try again.'
+    // A caller that sends once says itself what a lost answer means.
+    if (!once) fireErrorNotifier(message)
+    return new ApiError(message, 0)
+  }
+
+  const send = async (): Promise<Response> => {
     try {
-      res = await fetch(`${apiUrl}${path}`, init)
-    } catch (secondErr) {
-      if (options.signal?.aborted) throw secondErr
-      consecutiveFailures += 1
-      if (consecutiveFailures >= CONNECTION_FAILURE_THRESHOLD) {
-        reportConnection('flaky')
+      return await fetch(`${apiUrl}${path}`, init)
+    } catch (firstErr) {
+      // A caller-provided AbortSignal firing mid-request is a deliberate
+      // cancellation, not a transient network blip — surface it immediately
+      // as the same AbortError `fetch` itself throws, with no artificial
+      // 800ms retry delay and no second fetch attempt (task 1571 web PR
+      // #106, Codex P1: initUpload previously never wired its signal into
+      // this call at all, so an aborted save's init request ran to
+      // completion server-side regardless of the abort). Callers rely on
+      // `err instanceof DOMException && err.name === 'AbortError'` to tell
+      // a deliberate cancel apart from a genuine save failure — wrapping it
+      // in `ApiError(_, 0)` like an ordinary network failure would defeat
+      // that check and also risk a retry re-issuing the same request after
+      // the caller has already moved on.
+      if (options.signal?.aborted) throw firstErr
+      if (once) throw unreachable()
+      const from = Date.now()
+      const planned = await Promise.race([
+        decideRetry(NETWORK_RETRY_POLICY, 1, 'network', null).catch(() => null),
+        delay(RETRY_DELAY_MS).then(() => null),
+      ])
+      await delay(Math.max(0, (planned ?? RETRY_DELAY_MS) - (Date.now() - from)))
+      if (options.signal?.aborted) throw firstErr
+      try {
+        return await fetch(`${apiUrl}${path}`, init)
+      } catch (secondErr) {
+        if (options.signal?.aborted) throw secondErr
+        throw unreachable()
       }
-      const message = 'Could not reach the server. Check your connection and try again.'
-      fireErrorNotifier(message)
-      throw new ApiError(message, 0)
     }
   }
 
-  consecutiveFailures = 0
-  reportConnection('ok')
-  updateRateLimitState(res)
+  let res: Response
+  let busyWaits = 0
+  for (;;) {
+    res = await send()
+    consecutiveFailures = 0
+    reportConnection('ok')
+    updateRateLimitState(res)
+    if (!isRead || res.status !== 429 || busyWaits >= SERVER_BUSY_READ_RETRIES) break
+    let body: { error?: unknown; retry_after?: unknown } = {}
+    try {
+      body = (await res.clone().json()) as typeof body
+    } catch {
+      body = {}
+    }
+    if (!body || body.error !== 'server_busy') break
+    busyWaits += 1
+    const waitSeconds = Math.min(
+      30,
+      Math.max(1, Number(res.headers.get('Retry-After')) || 0, Number(body.retry_after) || 0),
+    )
+    await delayAbortable(waitSeconds * 1000, options.signal)
+  }
 
   if (!res.ok) {
     const { body, code, message } = await readErrorResponse(res)
@@ -228,10 +291,9 @@ export async function request<T>(
       if (code === 'opaque_ksf_outdated') {
         throw new ApiError(message, 401, code)
       }
-      // This device was signed out from another one, and the app already acted on that (it moved
-      // the login stamp): not an expiry on top of it. An app that does not act on it, or a login
-      // that is still current, takes the ordinary path below.
-      if (code === 'device_revoked' && !isCurrentAuthStamp(authStamp)) {
+      // An answer for an earlier sign-in says nothing about the current one: the app already acted on
+      // it (it moved the login stamp). A login that is still current takes the ordinary path below.
+      if (!isCurrentAuthStamp(authStamp)) {
         throw new ApiError(message, 401, code)
       }
       // Only treat a 401 as session EXPIRY (→ global handler → /login) when a

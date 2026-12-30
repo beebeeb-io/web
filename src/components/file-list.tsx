@@ -15,7 +15,7 @@ import { ContextMenu } from './context-menu'
 import { FileRowSkeleton } from '@beebeeb/shared'
 import { useKeys } from '../lib/key-context'
 import { readFileMetadata } from '../lib/crypto'
-import { renameOwnerRow } from '../lib/owner-rename'
+import { NAME_CHANGED_ELSEWHERE, renameOwnerRow } from '../lib/owner-rename'
 import { contentKeyBytes } from '../lib/request-row'
 import { ownerWriteRefusal } from '../lib/owner-write-guard'
 import { onDecrypted } from '../lib/decrypt-events'
@@ -29,7 +29,7 @@ import {
 } from '../lib/pending-select-timer'
 import { modKey } from '../hooks/use-keyboard-shortcuts'
 import { ensureWasm, isWasmReady, timeAgo } from '../lib/format'
-import { cachedName } from '../lib/name-cache'
+import { cachedName, showNameAtOnce } from '../lib/name-cache'
 import { useDriveData } from '../lib/drive-data-context'
 import { SharePopover } from './share-popover'
 import { useToast } from './toast'
@@ -179,11 +179,16 @@ export interface FileListProps {
   // Custom row actions (replaces the kebab button)
   renderActions?: (file: DriveFile) => ReactNode
 
+  /** A chip behind the name, e.g. where a shared folder is now. */
+  renderNameChip?: (file: DriveFile) => ReactNode
+
   // Bulk action callbacks (showing bulk bar requires at least one non-undefined)
   onBulkTrash?: (ids: string[]) => Promise<void>
   onBulkMove?: (ids: string[]) => void
   onBulkShare?: (ids: string[]) => void
   onBulkDownload?: (ids: string[]) => Promise<void>
+  /** Stops the ZIP being made. */
+  onCancelBulkDownload?: () => void
   /** When set, shows ZIP progress in the bulk action bar and disables the download button. */
   bulkZipProgress?: { done: number; total: number } | null
 
@@ -209,6 +214,15 @@ export interface FileListProps {
    * Shape: { [folderId]: { count: number; emails: string[] } }
    */
   folderViewerCounts?: Record<string, { count: number; emails: string[] }>
+
+  /** The rows in the order they are drawn, for the arrows beside the preview. */
+  onOrderChange?: (files: DriveFile[]) => void
+  /** A file to bring into view once its row is in the list. */
+  revealFileId?: string | null
+  /** More rows of this folder are on their way: a file that is not there yet is waited for. */
+  moreRowsComing?: boolean
+  /** The row to reveal has been shown, or is not in the list. */
+  onRevealed?: () => void
 }
 
 // ─── Component ───────────────────────────────────────
@@ -229,10 +243,12 @@ export function FileList({
   onDropToFolder,
   onToggleStar,
   renderActions,
+  renderNameChip,
   onBulkTrash,
   onBulkMove,
   onBulkShare,
   onBulkDownload,
+  onCancelBulkDownload,
   bulkZipProgress = null,
   trashingIds = NO_IDS,
   starPulseId = null,
@@ -244,6 +260,10 @@ export function FileList({
   folderViewerCounts,
   parentId,
   onRefresh,
+  onOrderChange,
+  revealFileId,
+  moreRowsComing = false,
+  onRevealed,
 }: FileListProps) {
   const { getFileKeyForFile, sealRequestRename, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const { showToast } = useToast()
@@ -293,13 +313,14 @@ export function FileList({
   // ─── Decrypted names ───────────────────────────────
   const openedNames = useDecryptedNames(files, externalDecryptedNames)
   const lastNamesRef = useRef<DecryptedNames>({})
+  const [nameTick, setNameTick] = useState(0)
   const decryptedNames = useMemo(() => {
     if (externalDecryptedNames !== undefined) return externalDecryptedNames
     const names = isUnlocked ? namesOf(files, openedNames) : {}
     // The same names are the same object: nothing below is sorted or drawn again for them.
     if (!sameNames(lastNamesRef.current, names)) lastNamesRef.current = names
     return lastNamesRef.current
-  }, [files, openedNames, isUnlocked, externalDecryptedNames])
+  }, [files, openedNames, isUnlocked, externalDecryptedNames, nameTick])
 
   useEffect(() => {
     onDecryptedNamesChange?.(decryptedNames)
@@ -773,6 +794,95 @@ export function FileList({
     redraw((n) => n + 1)
   }, [folderKey, rowsShown, rowVirtualizer])
 
+  // ─── The order on the screen ───────────────────────
+  // The preview arrows follow the rows as they are drawn: date groups move a row
+  // to its group's place.
+  useEffect(() => {
+    if (!onOrderChange) return
+    onOrderChange(grouped ? virtualItems.flatMap((item) => (item.kind === 'row' ? [item.file] : [])) : sortedFiles)
+  }, [onOrderChange, grouped, virtualItems, sortedFiles])
+
+  // ─── Bring a found file into view ──────────────────
+  // A file opened from Search or the palette is scrolled to the middle of the
+  // list, once when its row is there and again when all names are read (their
+  // order can change). The person's own scroll, wheel or key stops it.
+  const revealKey = revealFileId ? `${revealFileId}:${folderKey ?? ''}` : null
+  const revealedRef = useRef<{ key: string; count: number; allNames: boolean } | null>(null)
+  const onRevealedRef = useRef(onRevealed)
+  onRevealedRef.current = onRevealed
+  const allNamesRead = useMemo(
+    () => files.every((file) => decryptedNames[file.id] !== undefined),
+    [files, decryptedNames],
+  )
+  const revealIndex = revealFileId ? sortedFiles.findIndex((file) => file.id === revealFileId) : -1
+  const revealVirtualIndex = revealIndex >= 0 ? fileIndexToVirtualIndex.get(revealIndex) ?? null : null
+  const scrollingForRevealRef = useRef(false)
+  useLayoutEffect(() => {
+    if (!revealKey) {
+      revealedRef.current = null
+      return
+    }
+    if (loading) return
+    const key = revealKey
+    let state = revealedRef.current
+    if (!state || state.key !== key) {
+      state = { key, count: 0, allNames: allNamesRead }
+      revealedRef.current = state
+    }
+    const done = () => {
+      revealedRef.current = null
+      onRevealedRef.current?.()
+    }
+    if (revealIndex < 0) { if (!moreRowsComing) done(); return }
+    if (revealVirtualIndex == null) return
+    if (state.count === 0) {
+      scrollingForRevealRef.current = true
+      rowVirtualizer.scrollToIndex(revealVirtualIndex, { align: 'center' })
+      state.count = 1
+      if (allNamesRead) done()
+      return
+    }
+    if (allNamesRead && !state.allNames) {
+      state.allNames = true
+      state.count = 2
+      scrollingForRevealRef.current = true
+      rowVirtualizer.scrollToIndex(revealVirtualIndex, { align: 'center' })
+      done()
+    }
+  }, [revealKey, loading, revealIndex, revealVirtualIndex, moreRowsComing, allNamesRead, rowVirtualizer])
+  useEffect(() => {
+    if (!revealKey) return
+    const el = scrollContainerRef.current
+    if (!el) return
+    const stop = () => {
+      if (!revealedRef.current) return
+      revealedRef.current = null
+      onRevealedRef.current?.()
+    }
+    const onScroll = () => {
+      if (scrollingForRevealRef.current) {
+        scrollingForRevealRef.current = false
+        return
+      }
+      stop()
+    }
+    const onPointerDown = (e: PointerEvent) => { if (e.target === el) stop() }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('wheel', stop, { passive: true })
+    el.addEventListener('touchmove', stop, { passive: true })
+    el.addEventListener('pointerdown', onPointerDown)
+    el.addEventListener('keydown', stop)
+    window.addEventListener('keydown', stop)
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', stop)
+      el.removeEventListener('touchmove', stop)
+      el.removeEventListener('pointerdown', onPointerDown)
+      el.removeEventListener('keydown', stop)
+      window.removeEventListener('keydown', stop)
+    }
+  }, [revealKey])
+
   function openFolder(folder: DriveFile) {
     forgetFolderPlace(folder.id)
     onNavigateFolder?.(folder)
@@ -804,6 +914,9 @@ export function FileList({
       showToast({ icon: 'lock', title: 'Vault is locked', description: 'Unlock to rename files.', danger: true })
       return
     }
+    const mark = syncCtx?.mark() ?? 0
+    const shown = showNameAtOnce(file, newName)
+    setNameTick((n) => n + 1)
     try {
       // Use the content key for request-uploaded files so the renamed name stays
       // decryptable via the same (request-key) path that reads it.
@@ -811,7 +924,7 @@ export function FileList({
       // proven to open its current name (never the derived fall-through).
       // SF-0002 round 2 (W4): the same write-time read-only check as the
       // dialog rename runs first; a refused row is not PATCHed.
-      await renameOwnerRow({
+      const saved = await renameOwnerRow({
         fileId: file.id,
         file,
         newName,
@@ -823,14 +936,21 @@ export function FileList({
         readName: readFileMetadata,
         sealRequestRename,
       })
+      shown.keep(saved.name_encrypted)
+      syncCtx?.applyOwn([{ opType: 'file_rename', payload: { id: file.id, new_name_encrypted: saved.name_encrypted }, at: saved.updated_at }], mark)
       onRefresh?.()
     } catch (err) {
+      shown.undo()
+      setNameTick((n) => n + 1)
       showToast({
         icon: 'x',
         title: 'Rename failed',
-        description: ownerWriteRefusal(err) ?? 'Could not rename the file.',
+        description: err instanceof Error && err.message === NAME_CHANGED_ELSEWHERE
+          ? err.message
+          : ownerWriteRefusal(err) ?? 'Could not rename the file.',
         danger: true,
       })
+      onRefresh?.()
     }
   }
 
@@ -880,6 +1000,7 @@ export function FileList({
         cancel: () => setInlineRenameId(null),
       },
       renderActions,
+      renderNameChip,
       age,
       handlers: latestRowHandlers(rowHandlersRef, file, rowIndex, name),
     }
@@ -1112,17 +1233,23 @@ export function FileList({
       </div>
 
       {/* Bulk action bar */}
-      {hasBulkBar && selectedIds.size > 0 && (
+      {((hasBulkBar && selectedIds.size > 0) || !!bulkZipProgress) && (
         <div className="relative z-[10000] px-3 md:px-5 py-2.5 border-t border-line bg-ink [--color-amber-deep:var(--color-paper)] flex items-center gap-2 md:gap-3.5 animate-slide-in-up">
-          <span className="text-sm font-medium text-paper">{selectedIds.size} selected</span>
-          <button
-            onClick={clearSelection}
-            className="text-xs text-paper/60 hover:text-paper transition-colors cursor-pointer"
-          >
-            Clear
-          </button>
+          {selectedIds.size > 0 ? (
+            <>
+              <span className="text-sm font-medium text-paper">{selectedIds.size} selected</span>
+              <button
+                onClick={clearSelection}
+                className="text-xs text-paper/60 hover:text-paper transition-colors cursor-pointer"
+              >
+                Clear
+              </button>
+            </>
+          ) : (
+            <span className="text-sm font-medium text-paper">Creating ZIP…</span>
+          )}
           <div className="ml-auto flex items-center gap-1.5">
-            {onBulkMove && (
+            {selectedIds.size > 0 && onBulkMove && (
               <BBButton
                 size="sm"
                 variant="ghost"
@@ -1132,7 +1259,7 @@ export function FileList({
                 <Icon name="folder" size={13} /> Move
               </BBButton>
             )}
-            {onBulkTrash && (
+            {selectedIds.size > 0 && onBulkTrash && (
               <BBButton
                 size="sm"
                 variant="ghost"
@@ -1146,7 +1273,7 @@ export function FileList({
                 <Icon name="trash" size={13} /> Move to Trash
               </BBButton>
             )}
-            {onBulkShare && (
+            {selectedIds.size > 0 && onBulkShare && (
               <BBButton
                 size="sm"
                 variant="ghost"
@@ -1156,7 +1283,7 @@ export function FileList({
                 <Icon name="share" size={13} /> Share
               </BBButton>
             )}
-            {onBulkDownload && (
+            {onBulkDownload && (selectedIds.size > 0 || bulkZipProgress) && (
               <BBButton
                 size="sm"
                 variant="amber"
@@ -1184,6 +1311,17 @@ export function FileList({
                     {selectedIds.size > 1 ? 'Download ZIP' : 'Download'}
                   </>
                 )}
+              </BBButton>
+            )}
+            {bulkZipProgress && onCancelBulkDownload && (
+              <BBButton
+                size="sm"
+                variant="ghost"
+                className="text-paper/80 hover:text-paper hover:bg-white/10"
+                aria-label="Cancel download"
+                onClick={onCancelBulkDownload}
+              >
+                Cancel
               </BBButton>
             )}
           </div>

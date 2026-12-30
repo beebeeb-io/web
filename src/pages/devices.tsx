@@ -7,6 +7,7 @@ import { BBToggle } from '../components/bb-toggle'
 import { useToast } from '../components/toast'
 import { useAuth, isAuthenticated } from '../lib/auth-context'
 import { amendKnown, forgetKnown, useKnown } from '../lib/account-known'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { useClientNames } from '../lib/client-names'
 import {
   ApiError,
@@ -66,16 +67,17 @@ function resolveHeartbeatStatus(session: ClientSession): HeartbeatStatus {
   return 'active'
 }
 
-function statusDot(status: HeartbeatStatus) {
-  const colors: Record<HeartbeatStatus, string> = {
+function statusDot(status: HeartbeatStatus | 'none') {
+  const colors: Record<HeartbeatStatus | 'none', string> = {
     active: 'bg-green',
     stale: 'bg-amber',
     offline: 'bg-red',
+    none: 'bg-line-2',
   }
   return (
     <span
       className={`inline-block size-2 rounded-full shrink-0 ${colors[status]}`}
-      aria-label={status}
+      aria-label={status === 'none' ? 'no sync' : status}
     />
   )
 }
@@ -283,9 +285,9 @@ const NO_DEVICES: DeviceLists = { devices: [], sessions: [] }
 
 export function DevicesPage() {
   const { showToast } = useToast()
-  const { value: lists, loading, error: loadError } = useKnown(DEVICES_KEY, readDevices)
+  const { value: lists, loading, error: loadError, reload } = useKnown(DEVICES_KEY, readDevices)
   const { devices, sessions } = lists ?? NO_DEVICES
-  const error = lists || !loadError ? null : loadError instanceof Error ? loadError.message : 'Failed to load devices'
+  const error = lists || !loadError ? null : userFriendlyError(loadError)
   const [showStopped, setShowStopped] = useState(false)
   const [forgettingId, setForgettingId] = useState<string | null>(null)
   const [forgettingDeviceId, setForgettingDeviceId] = useState<string | null>(null)
@@ -309,7 +311,7 @@ export function DevicesPage() {
         showToast({
           icon: 'x',
           title: 'Failed to forget session',
-          description: err instanceof Error ? err.message : 'Please try again.',
+          description: userFriendlyError(err),
           danger: true,
         })
       } finally {
@@ -342,7 +344,7 @@ export function DevicesPage() {
         showToast({
           icon: 'x',
           title: 'Failed to forget device',
-          description: err instanceof Error ? err.message : 'Please try again.',
+          description: userFriendlyError(err),
           danger: true,
         })
       } finally {
@@ -370,7 +372,7 @@ export function DevicesPage() {
         showToast({
           icon: 'x',
           title: 'Failed to update notifications',
-          description: err instanceof Error ? err.message : 'Please try again.',
+          description: userFriendlyError(err),
           danger: true,
         })
       } finally {
@@ -469,7 +471,14 @@ export function DevicesPage() {
           {/* Error */}
           {error && !loading && (
             <div className="rounded-lg border border-red/20 bg-red/5 px-4 py-3 text-[13px] text-red-text">
-              {error}
+              <div>{error}</div>
+              <button
+                type="button"
+                onClick={() => void reload()}
+                className="mt-2 text-[12px] font-medium underline underline-offset-2 hover:opacity-80 cursor-pointer"
+              >
+                Try again
+              </button>
             </div>
           )}
 
@@ -481,7 +490,7 @@ export function DevicesPage() {
               </div>
               <h2 className="text-[15px] font-medium text-ink mb-1">No devices registered</h2>
               <p className="text-[13px] text-ink-3 max-w-[24rem] mx-auto">
-                Install the Beebeeb CLI and run <span className="font-mono text-ink-2">bb sync</span> to register your first device.
+                Sign in to Beebeeb on a phone or computer, or run <span className="font-mono text-ink-2">bb sync</span> with the CLI. The device then shows here.
               </p>
             </div>
           )}
@@ -490,13 +499,16 @@ export function DevicesPage() {
           {!loading && !error && deviceEntries.length > 0 && (
             <div className="space-y-4">
               {deviceEntries.map(({ device, sessions: deviceSessions }) => {
-                // Determine worst-case status across all sessions for the device
-                const statuses = deviceSessions.map(resolveHeartbeatStatus)
-                const worstStatus: HeartbeatStatus = statuses.includes('offline')
-                  ? 'offline'
-                  : statuses.includes('stale')
-                    ? 'stale'
-                    : 'active'
+                // Determine worst-case status across all sessions that are not stopped for the device
+                const liveSessions = deviceSessions.filter((s) => s.status !== 'stopped')
+                const statuses = liveSessions.map(resolveHeartbeatStatus)
+                const worstStatus: HeartbeatStatus | 'none' = statuses.length === 0
+                  ? 'none'
+                  : statuses.includes('offline')
+                    ? 'offline'
+                    : statuses.includes('stale')
+                      ? 'stale'
+                      : 'active'
 
                 return (
                   <div
@@ -505,7 +517,7 @@ export function DevicesPage() {
                   >
                     {/* Device header */}
                     <div className="flex items-center gap-3 px-4 py-3 border-b border-line bg-paper-2">
-                      {statusDot(deviceSessions.length > 0 ? worstStatus : 'offline')}
+                      {statusDot(worstStatus)}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-2">
                           <span className="font-medium text-[14px] text-ink truncate">
@@ -520,7 +532,9 @@ export function DevicesPage() {
                             <span className="font-mono">v{device.bb_version}</span>
                           )}
                           <span>Last seen {timeAgo(device.last_seen)}</span>
-                          <span>{deviceSessions.length} session{deviceSessions.length !== 1 ? 's' : ''}</span>
+                          {liveSessions.length > 0 && (
+                            <span>{liveSessions.length} session{liveSessions.length !== 1 ? 's' : ''}</span>
+                          )}
                         </div>
                       </div>
                       {/* Notifications toggle */}

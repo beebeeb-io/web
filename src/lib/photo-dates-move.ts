@@ -11,6 +11,7 @@ import { getClientDates, moveClientDates, type ClientDateMove, type ClientDateRo
 import { addNameDay } from './crypto'
 import { isSupportSession } from './impersonation-context'
 import { nameCacheEpoch, type ReadName } from './name-cache'
+import { sha256Hex } from './sha256-hex'
 import { isOwnerRepairReadOnly } from './owner-repair'
 import { readNames } from './read-names'
 import { isRequestContentSource, type ContentKey } from './request-row'
@@ -120,11 +121,6 @@ async function rowOf(dated: ClientDateRow, deps: PhotoDatesDeps): Promise<Row | 
     }
   }
   return { ...row, name_encrypted: dated.name_encrypted }
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 /** The account of the last start, and the vault session it was in: `nameCacheEpoch` counts the locks. */

@@ -1,7 +1,7 @@
 // The preview overlay that picks and hosts the right renderer for a file.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ComponentType, type Ref } from 'react'
 import { listVersions, type DriveFile, type FileVersion, type VersionListItem } from '../../lib/api'
-import { decryptToBlob, decryptVersionToBlob, streamOverCapDownload, type TransferProgress } from '../../lib/encrypted-download'
+import { decryptToBlob, decryptVersionToBlob, encryptedDownload, saveBlobAs, streamOverCapDownload, TooLargeToDownloadHereError, type TransferProgress } from '../../lib/encrypted-download'
 import { OWNER_REPAIR_READ_ONLY, isOwnerRepairReadOnly } from '../../lib/owner-repair'
 import { ownerWriteRefusal, restoreOwnerVersion } from '../../lib/owner-write-guard'
 import {
@@ -9,6 +9,7 @@ import {
   WHOLE_FILE_MEDIA_CAP_BYTES,
   chooseDownloadAction,
   getExtension,
+  wholeFileMediaCapCopy,
 } from '../../lib/preview-load-policy'
 import { formatSize } from '../../lib/format-size'
 import { userFriendlyError } from '../../lib/user-friendly-error'
@@ -18,7 +19,9 @@ import {
   IMAGE_EXTENSIONS_SET,
   RAW_IMAGE_EXTS,
   RAW_IMAGE_MIMES,
+  ZIP_EXTS,
   getKindLabel,
+  hasPreview,
   resolveEditableKind,
 } from './file-kinds'
 import {
@@ -46,6 +49,10 @@ import { AudioPreview } from './audio-preview'
 import { useMediaStream } from '../../lib/media-stream/use-media-stream'
 import { DOWNLOAD_CARD_COPY, mediaKindFor } from '../../lib/media-stream/path'
 import { MAX_ZOOM, MIN_ZOOM, ZOOM_STEP, pickRenderer, type ImageControlProps } from './pick-renderer'
+import { ZipListingPreview } from './zip-listing-preview'
+import { lazyPart } from './lazy-part'
+import { listZipInPieces } from '../../lib/preview-zip'
+import type { ZipListing } from '../../lib/zip-listing'
 import type { StandIn } from './image-preview'
 import { preparePictures, standInFrom } from './preview-pictures'
 import type { RawExifInfo } from '../../lib/raw-embedded-jpeg'
@@ -59,12 +66,21 @@ import { sharedFoldersEnabled } from '../../lib/use-feature-flag'
 import { useAuth } from '../../lib/auth-context'
 import { decryptFileMetadata } from '../../lib/crypto'
 import { checkEditability, type EditabilityResult } from '../../lib/text-editability'
-import { FileEditor, type FileEditorHandle } from '../editor/file-editor'
+import type { FileEditorHandle } from '../editor/file-editor'
+type EditorPartProps = { ref?: Ref<FileEditorHandle> } & Record<string, unknown>
+const FileEditor = lazyPart<EditorPartProps>(
+  () => import('../editor/file-editor').then((m) => m.FileEditor as unknown as ComponentType<EditorPartProps>),
+)
+import { readText, type TextForm } from '../editor/draft'
+import { useLeaveWarning } from '../../hooks/use-leave-warning'
+import { useStayQuestion } from '../editor/use-stay-question'
 import { UnsavedChangesDialog } from '../editor/unsaved-changes-dialog'
 import { resolveOfficeFileKind } from '../../lib/office/office-file-kind'
 import { isOfficeLabsEnabled } from '../../lib/office/office-labs'
 import { rawInfoRowsOf } from '../../lib/raw-info-rows'
 import { formatDocumentDate } from '../../lib/dates'
+import { SharedItemNotReadyError } from '../../lib/shared-item-key'
+import { remakePictures } from '../../lib/restored-picture'
 
 interface FilePreviewProps {
   file: DriveFile
@@ -87,6 +103,8 @@ interface FilePreviewProps {
   folderId?: string
   /** Trash this file — offered on the "can't open" card so the row is actionable. */
   onDelete?: (file: DriveFile) => void | Promise<void>
+  /** Set for a file in a folder that somebody else shared: its key, and nothing that only an owner can do is offered. */
+  memberKey?: (file: DriveFile) => Promise<Uint8Array>
 }
 
 /** A file this soon after the one before it is only passed: what it needs is fetched when it stays. */
@@ -119,7 +137,12 @@ export function shouldFetchVersions(file: { version_number?: number | null }): b
   return file.version_number == null || file.version_number > 1
 }
 
-export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, neighbours, startInEditMode, folderId, onDelete }: FilePreviewProps) {
+/** The version a row is of: the lists give it inside download_version, the tree as version_number. */
+function versionOf(file: DriveFile): number | null {
+  return file.version_number ?? file.download_version?.version_number ?? null
+}
+
+export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, onVersionRestored, onPrev, onNext, hasPrev, hasNext, neighbours, startInEditMode, folderId, onDelete, memberKey }: FilePreviewProps) {
   const { getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   // SF-0002: the row's name or a version was sealed under the iOS Files-app
   // convention, so it is openable/downloadable but not writable in place.
@@ -130,26 +153,22 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
    *  path). The toolbar Download must always save the original — never a
    *  downscaled thumbnail — so it fetches the original when this is false. */
   const [blobIsOriginal, setBlobIsOriginal] = useState(false)
-  const [downloading, setDownloading] = useState(false)
-  /** Bytes saved so far by the over-cap card's stream-to-disk (C4). */
-  const [savedProgress, setSavedProgress] = useState<{ written: number; total: number | null } | null>(null)
-  /** The over-cap download in flight: closing the preview aborts it (C4). */
-  const overCapAbortRef = useRef<AbortController | null>(null)
-  const mountedRef = useRef(true)
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
+  /** The Downloads in flight, by file and version: each one shows only where it started. */
+  const [saving, setSaving] = useState<ReadonlySet<string>>(new Set())
+  /** Bytes saved so far by the download in flight, and which file and version it is of. */
+  const [savedProgress, setSavedProgress] = useState<{ written: number; total: number | null; of: string } | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** The file has no preview: it is not fetched at all. */
+  const [noPreview, setNoPreview] = useState(false)
+  /** An archive's list, read from its first and last pieces. */
+  const [archive, setArchive] = useState<ZipListing | null>(null)
   /** Live whole-file transfer progress (LD-0001 PR-C); null before the first event. */
   const [transfer, setTransfer] = useState<TransferProgress | null>(null)
   /** Set when this load was skipped because the media is over the 2 GiB cap. */
   const [capCopy, setCapCopy] = useState<string | null>(null)
   /** The small picture of a photo, until the picture or the file it opens with takes its place. */
   const [standIn, setStandIn] = useState<StandIn | null>(null)
-  /** The file whose pictures this browser can't show; it is read itself. */
+  /** The file whose stored pictures are not used (this browser can't show them, or it was just restored); it is read itself. */
   const [unreadableId, setUnreadableId] = useState<string | null>(null)
   /** Name and MIME type from the encrypted metadata (no MIME type for legacy files), and the file they are of. */
   const [localMeta, setLocalMeta] = useState<{ of: string; name: string; mimeType: string | null } | null>(null)
@@ -178,10 +197,10 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       // there is no cross-file unsaved draft to guard here since a plain
       // navigation only happens when nothing was dirty (the close/nav guard
       // below blocks it otherwise).
-      setEditing(false)
+      setOpened(null)
       setDirty(false)
       setEditability(null)
-      setDecodedText(null)
+      setDecoded(null)
       // Reset the save-conflict baseline to the NEW file's own version
       // immediately (PR #103 review thread) — the version-list-fetch effect
       // below only corrects it when the destination file has > 1 version
@@ -192,18 +211,26 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       // conflict shown, silent overwrite. Reproduced live: see
       // e2e/1563-text-editor.spec.ts "prev/next resets the save-conflict
       // baseline".
-      setCurrentVersionNumber(file.version_number ?? 1)
+      setCurrentVersionNumber(versionOf(file))
+      setShareOrigin(undefined)
       prevFileIdRef.current = file.id
     }
   }, [file.id])
 
   // ── Text/markdown/code editor (task 1563) ────────────────────────────────
-  const [editing, setEditing] = useState(false)
+  const [opened, setOpened] = useState<{ id: string; text: string; form: TextForm } | null>(null)
+  const editing = opened?.id === file.id
   const [dirty, setDirty] = useState(false)
   const [editability, setEditability] = useState<EditabilityResult | null>(null)
-  const [decodedText, setDecodedText] = useState<string | null>(null)
-  const [unsavedGuard, setUnsavedGuard] = useState<'close' | 'exit-edit' | null>(null)
+  const [decoded, setDecoded] = useState<{ text: string; form: TextForm } | null>(null)
+  const [unsavedGuard, setUnsavedGuard] = useState<'close' | 'exit-edit' | 'leave' | null>(null)
+  const leaveRef = useRef<(() => void) | null>(null)
   const editorRef = useRef<FileEditorHandle>(null)
+  /** What is on screen: whether it is the full saved content, and its version number when that is known. */
+  const contentRef = useRef<{ id: string; bytes: number; saved: boolean; version: number | null } | null>(null)
+  /** Something came while the editor was open: read it once the editor closes. */
+  const waitingRef = useRef(false)
+  const [loadRound, setLoadRound] = useState(0)
   // The DOM node PreviewChrome's merged top bar renders while editing — the
   // editor's own Split preview / Wrap / Save controls portal into it (PR
   // #103 review: "double header" — see preview-chrome.tsx `onToolbarSlotReady`
@@ -232,13 +259,16 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   useEffect(() => {
     versionsRef.current = versions
   }, [versions])
-  const [currentVersionNumber, setCurrentVersionNumber] = useState<number>(file.version_number ?? 1)
+  const [currentVersionNumber, setCurrentVersionNumber] = useState<number | null>(versionOf(file))
   // null = viewing the live current version; otherwise a historical version id.
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
   const [versionLoading, setVersionLoading] = useState(false)
   // Bumped on every successful blob swap so the canvas key changes and
   // the renderer re-mounts with the decrypt-fade-in animation.
   const [renderKey, setRenderKey] = useState(0)
+  const saveKey = `${file.id}/${selectedVersionId ?? ''}`
+  const downloading = saving.has(saveKey)
+  const progress = savedProgress?.of === saveKey ? savedProgress : null
   // Task 2237b: set when this row was added through a folder link and neither
   // the owner wrap nor the folder key opens it. `undefined` = not applicable,
   // `null` = cannot open with no known label.
@@ -260,6 +290,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     mimeType: string | null
     ownerDerived: boolean
   }> => {
+    if (memberKey) { const key = await memberKey(file); return { key, nameKey: key, name: null, mimeType: null, ownerDerived: false } }
     // 2275 §15: a request row comes back from core as metadata plus a
     // decrypt-only content source — there is no key. Checked before the shared
     // walk: a request uploader's row is not a guest/member-added row.
@@ -283,7 +314,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     const label = root ? await getSharedFileOrigin(file, root) : null
     setShareOrigin(label)
     throw new Error(label ? `Can't open this file (added via ${label})` : "Can't open this file")
-  }, [sharedFile, getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, file, folderId])
+  }, [sharedFile, getFileKeyForFile, getRequestRow, getFileKeyForSharedFile, getSharedFileOrigin, file, folderId, memberKey])
 
   // Display name: use prop, then locally decrypted, then raw
   const localMetaNow = localMeta?.of === file.id ? localMeta : null
@@ -315,6 +346,11 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // Fetch the version list once per file (only if there's actually history).
   useEffect(() => {
     if (!isUnlocked) return
+    // A file in somebody else's folder has no owner version history here.
+    if (memberKey) {
+      setVersions(null)
+      return
+    }
     if (!shouldFetchVersions(file)) {
       setVersions(null)
       return
@@ -335,7 +371,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       cancelled = true
       clearTimeout(later)
     }
-  }, [file.id, file.version_number, isUnlocked])
+  }, [file.id, file.version_number, isUnlocked, file.size_bytes, loadRound, memberKey])
 
   // Effective MIME: prefer server value (legacy), then encrypted metadata, then null
   const effectiveMime = file.mime_type ?? localMetaNow?.mimeType ?? null
@@ -346,8 +382,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // through this ref, so the name resolving, or a parent re-render with a new
   // file object, never restarts a download (progress used to jump back to 0).
   const nameIsKnown = decryptedNameProp !== undefined || localMetaNow !== null
-  const loadInputsRef = useRef({ file, name, nameIsKnown, effectiveMime, resolveFileKey })
-  loadInputsRef.current = { file, name, nameIsKnown, effectiveMime, resolveFileKey }
+  const loadInputsRef = useRef({ file, name, nameIsKnown, effectiveMime, resolveFileKey, editing })
+  loadInputsRef.current = { file, name, nameIsKnown, effectiveMime, resolveFileKey, editing }
 
   /** The streaming reader's key resolver: the same lookup, key only. A request
    *  row has no raw key: its content source reaches the worker as-is and every
@@ -378,7 +414,16 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // downloading the full original (spec 031 — thumbnail-first viewing). Until
   // it is there the small one of the lists stands in.
   useEffect(() => {
-    const { file, resolveFileKey } = loadInputsRef.current
+    const { file, resolveFileKey, editing } = loadInputsRef.current
+    const on = contentRef.current
+    if (
+      on?.id === file.id &&
+      (editing || (isUnlocked && selectedVersionId === null && on.saved && on.bytes === file.size_bytes && (on.version ?? 0) >= (versionOf(file) ?? 0)))
+    ) {
+      waitingRef.current = editing
+      return
+    }
+    contentRef.current = null
     let cancelled = false
     setBlob(null)
     setBlobIsOriginal(false)
@@ -386,6 +431,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     setError(null)
     setTransfer(null)
     setCapCopy(null)
+    setNoPreview(false)
+    setArchive(null)
     // Every run starts (and every cleanup ends) with the version spinner off:
     // an aborted version load used to leave it spinning forever (item 7).
     setVersionLoading(false)
@@ -406,6 +453,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     let onScreen = false
     function show(next: Blob, isOriginal: boolean) {
       if (cancelled) return
+      contentRef.current = { id: file.id, bytes: file.size_bytes, saved: false, version: selectedVersionId === null ? versionOf(file) : null }
       setBlob(next)
       setBlobIsOriginal(isOriginal)
       if (!onScreen) setRenderKey((k) => k + 1)
@@ -454,15 +502,21 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         const resolved = await resolveFileKey()
         const { key: fileKey, nameKey, ownerDerived } = resolved
 
-        // The name says which kind of file it is; opened before the list had read it, it is read here.
+        // The name says which kind of file it is. When it does not, the type in the sealed details does.
         let { name, effectiveMime } = loadInputsRef.current
-        if (!loadInputsRef.current.nameIsKnown && !cancelled) {
+        let known = loadInputsRef.current.nameIsKnown
+        if ((!known || (!effectiveMime && !hasPreview(null, name))) && !cancelled) {
           const meta = resolved.name !== null || !nameKey
             ? resolved
             : await decryptFileMetadata(nameKey, file.name_encrypted).catch(() => null)
-          name = meta?.name ?? name
-          effectiveMime ??= meta?.mimeType ?? null
+          if (!known && meta?.name) { name = meta.name; known = true }
+          if (!effectiveMime && meta?.mimeType) {
+            effectiveMime = meta.mimeType
+            if (!cancelled) setLocalMeta({ of: file.id, name, mimeType: meta.mimeType })
+          }
         }
+        if (cancelled) return
+        if (known && !hasPreview(effectiveMime, name)) { setNoPreview(true); return }
 
         // Thumbnail-first path for images (current version only)
         const start = hasPictures ? startOf(name, effectiveMime) : null
@@ -504,6 +558,28 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         // newer run is already rendering the thumbnail — wasting bandwidth and
         // defeating thumbnail-first viewing (spec 031).
         if (cancelled) return
+
+        // An archive shows its list from its first and last pieces. The rest is not downloaded.
+        if (selectedVersionId === null && ZIP_EXTS.has(getExtension(name))) {
+          const listing = await listZipInPieces(file, fileKey, nameKey, abort.signal).catch(() => undefined)
+          if (cancelled) return
+          if (listing) {
+            setArchive(listing)
+            setRenderKey((k) => k + 1)
+            return
+          }
+          if (listing === null) {
+            setNoPreview(true)
+            return
+          }
+        }
+
+        // Nothing over the cap is read into the page: the card offers the download.
+        const bytes = selectedVersionId === null ? file.size_bytes : versionsRef.current?.find((x) => x.id === selectedVersionId)?.size_bytes ?? 0
+        if (bytes > WHOLE_FILE_MEDIA_CAP_BYTES) {
+          setCapCopy(wholeFileMediaCapCopy(effectiveMime, name) ?? 'This file is too large to show here. Download it to open it.')
+          return
+        }
 
         // Full download path (non-images, historical versions, or thumbnail fallback)
         let plaintext: Blob
@@ -586,6 +662,11 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
           return
         } catch (err: unknown) {
           if (cancelled) return
+          // The owner's app has not sent this item's key yet: say so as it is.
+          if (err instanceof SharedItemNotReadyError) {
+            setError(err.message)
+            return
+          }
           // An over-cap card is a decision, not a failure: show the card.
           if (err instanceof TooLargeToPreviewError) {
             setCapCopy(err.message)
@@ -612,10 +693,30 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     }
     // `versions` is intentionally NOT a dependency — see versionsRef above.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- C6: keyed on content identity; inputs via loadInputsRef
-  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile, picturesUnreadable])
+  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile, picturesUnreadable, loadRound])
+
+  const wasEditingRef = useRef(false)
+  // Once the editor closes, what another device saved meanwhile is read.
+  useEffect(() => {
+    const was = wasEditingRef.current
+    wasEditingRef.current = editing
+    if (was && !editing && waitingRef.current && contentRef.current?.bytes !== loadInputsRef.current.file.size_bytes) {
+      waitingRef.current = false
+      setLoadRound((n) => n + 1)
+    }
+  }, [editing])
+
+  const rowVersion = versionOf(file)
+  // A newer version of the same length is read again too: the text and its number belong together.
+  useEffect(() => {
+    const on = contentRef.current
+    if (editing || selectedVersionId !== null || on?.id !== file.id || on.version === null) return
+    if (on.version >= (rowVersion ?? 0)) return
+    setLoadRound((n) => n + 1)
+  }, [file.id, rowVersion, selectedVersionId, editing, blob])
 
   const handleRestore = useCallback(async () => {
-    if (selectedVersionId === null) return
+    if (memberKey || selectedVersionId === null) return
     const version = versions?.find((v) => v.id === selectedVersionId)
     if (!version) return
     if (!confirm('Restore this version? The current version becomes a previous one.')) return
@@ -632,24 +733,56 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       // After restore: refetch versions, refresh the file the caller holds (its size and sealed name
       // are the restored version's now), then snap back to live.
       const res = await listVersions(file.id)
-      setVersions(res.versions)
-      setCurrentVersionNumber(res.current_version)
+      // Previous and next can put another file on the screen meanwhile: these belong to this one only.
+      const here = () => prevFileIdRef.current === file.id
+      if (here()) {
+        setVersions(res.versions)
+        setCurrentVersionNumber(res.current_version)
+      }
       // The restore is done; a failed list refresh must not read as a failed restore.
       try {
         await onVersionRestored?.()
       } catch {
         /* the list refetches on its own */
       }
-      setSelectedVersionId(null)
+      // Its stored pictures are still those of the version before it: read the file itself.
+      if (here()) {
+        setUnreadableId(file.id)
+        setSelectedVersionId(null)
+      }
+      // A restored photo still has the small pictures of the version before it.
+      void (async () => {
+        try {
+          const { key, ownerDerived } = await resolveFileKey()
+          if (key instanceof Uint8Array) {
+            await remakePictures({
+              fileId: file.id,
+              name,
+              mimeType: effectiveMime ?? null,
+              fileKey: key,
+              masterKey: ownerDerived && isUnlocked ? getMasterKey() : undefined,
+            })
+            // The lists pick up the new small picture.
+            await onVersionRestored?.()
+          }
+        } catch {
+          // Best effort: the old small picture stays until the list is read again.
+        }
+      })()
     } catch (err) {
-      setError(ownerWriteRefusal(err) ?? 'Restore failed. The version may have been deleted.')
+      showToast({
+        icon: 'x',
+        title: 'Restore failed',
+        description: ownerWriteRefusal(err) ?? userFriendlyError(err),
+        danger: true,
+      })
     }
-  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, getFileKeyForFile, onVersionRestored])
+  }, [file, versions, selectedVersionId, isUnlocked, getMasterKey, getResidentUserId, getFileKeyForFile, onVersionRestored, showToast, memberKey, resolveFileKey, name, effectiveMime])
 
   // ── Text/markdown/code editor (task 1563) ─────────────────────────────────
   // Editing is only offered for the LIVE version — editing a historical
   // version directly isn't supported (restore it first, then edit).
-  const editKind = selectedVersionId === null ? resolveEditableKind(effectiveMime, name) : null
+  const editKind = !memberKey && selectedVersionId === null ? resolveEditableKind(effectiveMime, name) : null
 
   // ── Office editor (task 1567) — docx/doc/odt/xlsx/xls/ods/pptx/ppt/odp,
   // feature-flagged off by default (see src/lib/flags.ts). Same LIVE-version-
@@ -662,7 +795,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // Gated by the build flag only (isOfficeLabsEnabled() aliases
   // FEATURE_OFFICE_EDITOR since the Labs opt-in was dropped — office-labs.ts).
   const officeKind =
-    isOfficeLabsEnabled() && selectedVersionId === null ? resolveOfficeFileKind(effectiveMime, name) : null
+    !memberKey && isOfficeLabsEnabled() && selectedVersionId === null ? resolveOfficeFileKind(effectiveMime, name) : null
   const canEditOffice = !!officeKind
 
   function openOfficeEditorTab() {
@@ -673,7 +806,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     let cancelled = false
     if (!blob || !blobIsOriginal || !editKind) {
       setEditability(null)
-      setDecodedText(null)
+      setDecoded(null)
       return
     }
     blob
@@ -683,12 +816,12 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         const bytes = new Uint8Array(buf)
         const result = checkEditability(bytes)
         setEditability(result)
-        setDecodedText(result.editable ? new TextDecoder('utf-8').decode(bytes) : null)
+        setDecoded(result.editable ? readText(bytes) : null)
       })
       .catch(() => {
         if (!cancelled) {
           setEditability(null)
-          setDecodedText(null)
+          setDecoded(null)
         }
       })
     return () => {
@@ -699,22 +832,39 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
 
   const canEdit = !!editKind && editability?.editable === true
 
+  // The editor's code comes while the file is still being looked at, so Edit opens at once.
+  useEffect(() => {
+    if (canEdit) void FileEditor.fetchCode().catch(() => {})
+  }, [canEdit])
+
   // "+ New" → Text file / Markdown (task 1582): enter edit mode by itself,
   // once, as soon as the (empty) file has been decrypted and checked. Keyed
   // on the file id so prev/next never inherits it.
+  function startEditing() {
+    if (decoded) setOpened({ id: file.id, ...decoded })
+  }
+
   const autoEditedFileIdRef = useRef<string | null>(null)
   useEffect(() => {
     if (!startInEditMode || !canEdit || editing) return
     if (autoEditedFileIdRef.current === file.id) return
     autoEditedFileIdRef.current = file.id
-    setEditing(true)
+    startEditing()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [startInEditMode, canEdit, editing, file.id])
+
+  // A text that is not saved asks before leaving, whichever way somebody leaves.
+  useLeaveWarning(editing && dirty)
+  useStayQuestion(editing && dirty, (leave) => {
+    leaveRef.current = leave
+    setUnsavedGuard('leave')
+  })
 
   const requestExitEdit = useCallback(() => {
     if (dirty) {
       setUnsavedGuard('exit-edit')
     } else {
-      setEditing(false)
+      setOpened(null)
     }
   }, [dirty])
 
@@ -738,26 +888,34 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     editorRef.current?.abortSave()
     setUnsavedGuard(null)
     setDirty(false)
-    if (action === 'close') {
-      setEditing(false)
+    if (action === 'close' || action === 'leave') {
+      setOpened(null)
       onClose()
+      if (action === 'leave') {
+        const leave = leaveRef.current
+        leaveRef.current = null
+        leave?.()
+      }
     } else if (action === 'exit-edit') {
-      setEditing(false)
+      setOpened(null)
     }
   }
 
   function handleGuardCancel() {
+    leaveRef.current = null
     setUnsavedGuard(null)
   }
 
   /** A same-file save (new version) — refresh the read-mode blob + version
    *  list in place so switching back to Read shows the saved content
    *  without a reload, and Drive's own listing picks up the new version. */
-  function handleEditorSaved(updatedFile: DriveFile, savedText: string) {
-    setBlob(new Blob([savedText], { type: effectiveMime ?? 'text/plain' }))
+  function handleEditorSaved(updatedFile: DriveFile, written: string) {
+    const saved = new Blob([written], { type: effectiveMime ?? 'text/plain' })
+    contentRef.current = { id: file.id, bytes: saved.size, saved: true, version: updatedFile.version_number ?? (currentVersionNumber ?? 0) + 1 }
+    setBlob(saved)
     setBlobIsOriginal(true)
     setRenderKey((k) => k + 1)
-    setCurrentVersionNumber(updatedFile.version_number ?? currentVersionNumber + 1)
+    setCurrentVersionNumber((n) => updatedFile.version_number ?? (n ?? 0) + 1)
     listVersions(file.id)
       .then((res) => {
         setVersions(res.versions)
@@ -774,7 +932,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
    *  the sibling, so there's nothing left to confirm discarding. */
   function handleEditorSiblingCreated(_newFile: DriveFile) {
     setDirty(false)
-    setEditing(false)
+    setOpened(null)
     onVersionRestored?.()
     void sayCopyUnpublished(file.parent_id, showToast)
   }
@@ -835,11 +993,13 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   const standsIn = isImage && !blob && !error && !capCopy && standIn !== null
   const renderer = blob || standsIn
     ? pickRenderer(effectiveMime, blob, name, imageControls, blobIsOriginal)
-    : streamRenderer
+    : archive
+      ? <ZipListingPreview listing={archive} filename={name} onDownload={handleDownload} />
+      : streamRenderer
   const canPreview = renderer !== null
 
   // The pictures of the files next to this one, once this one is on screen.
-  const isThere = blob !== null || streamRenderer !== null
+  const isThere = blob !== null || streamRenderer !== null || archive !== null
   const neighbourIds = neighbours?.map((f) => f.id).join()
   useEffect(() => {
     if (!isThere || !isUnlocked || !neighbours) return
@@ -849,24 +1009,13 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a list that was read again holds the same files
   }, [isThere, isUnlocked, neighbourIds])
 
-  function saveBlob(data: Blob) {
-    const url = URL.createObjectURL(data)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-  }
-
-  // Download must ALWAYS save the full original — never the large/medium
-  // thumbnail the image preview loads for fast rendering. Reuse the loaded blob
-  // only when it IS the original (non-image, fallback, or a historical version);
-  // otherwise fetch and decrypt the original on demand. On error we surface it
-  // rather than silently saving a downscaled WebP.
+  // Download ALWAYS saves the full original to the browser's own downloads —
+  // never the large/medium thumbnail the image preview loads for fast
+  // rendering. It goes on when the preview closes or shows the next file; the
+  // browser's own Cancel stops it. On error the preview stays and says so.
   async function handleDownload() {
-    if (downloading) return
+    const key = saveKey
+    if (saving.has(key)) return
     // The decision is pure (preview-load-policy.ts): the branch taken here is
     // the branch under test.
     const action = chooseDownloadAction({
@@ -880,21 +1029,27 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
           : versions?.find((x) => x.id === selectedVersionId) ?? null,
     })
     if (action.kind === 'save-blob') {
-      if (blob) saveBlob(blob)
+      if (blob) saveBlobAs(blob, name)
       return
     }
+    const mark = (on: boolean) =>
+      setSaving((prev) => {
+        const next = new Set(prev)
+        if (on) next.add(key)
+        else next.delete(key)
+        return next
+      })
+    const onProgress = (written: number, total: number | null) =>
+      setSavedProgress({ written, total, of: key })
+    mark(true)
     try {
-      setDownloading(true)
       const { key: fileKey, nameKey, ownerDerived } = await resolveFileKey()
       if (action.kind === 'stream-to-disk') {
-        // The over-cap card has no Blob and must NEVER load the whole file into
-        // memory: stream the plaintext to disk through the service worker, the
-        // same path the toolbar Download uses (item 2). `downloading` disables
-        // the button for the duration. C4: closing the preview (or switching
-        // file or version) aborts it, and nothing updates state afterwards.
-        const abort = new AbortController()
-        overCapAbortRef.current?.abort()
-        overCapAbortRef.current = abort
+        // Over the cap: stream the plaintext to disk through the service
+        // worker. `downloading` disables the button for the duration.
+        const version = action.versionId === null
+          ? null
+          : versions?.find((x) => x.id === action.versionId) ?? null
         await streamOverCapDownload(
           {
             fileId: file.id,
@@ -902,24 +1057,20 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             nameEncrypted: file.name_encrypted,
             mimeType: effectiveMime ?? undefined,
             versionId: action.versionId,
+            versionMetadataEncrypted: (version as VersionListItem | null)?.version_metadata_encrypted,
             chunkCount: action.chunkCount,
             sizeBytes: action.sizeBytes,
             // A9c: a request row's name lives under its own key, its content under C.
             nameKey,
           },
-          {
-            signal: abort.signal,
-            onProgress: (written, total) => {
-              if (mountedRef.current && !abort.signal.aborted) setSavedProgress({ written, total })
-            },
-          },
+          { onProgress },
         )
         return
       }
       if (action.kind === 'version-not-found') throw new Error('Version not found')
-      let original: Blob
       if (action.kind === 'decrypt-live') {
-        const res = await decryptToBlob(
+        // It saves by itself; over the cap it never holds the whole file.
+        await encryptedDownload(
           file.id,
           fileKey,
           file.name_encrypted,
@@ -930,47 +1081,45 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
             masterKey: ownerDerived ? getMasterKey() : undefined,
             // A9c: a request row's name lives under its own key, its content under C.
             nameKey,
+            onProgress,
+            neverBuffer: file.size_bytes > WHOLE_FILE_MEDIA_CAP_BYTES,
           },
         )
-        original = res.plaintext
-      } else {
-        original = await decryptVersionToBlob(
-          file.id,
-          action.versionId,
-          fileKey,
-          file.name_encrypted,
-          effectiveMime ?? undefined,
-          action.chunkCount,
-          action.sizeBytes,
-          {
-            masterKey: ownerDerived ? getMasterKey() : undefined,
-            // A9c: a request row's name lives under its own key, its content under C.
-            nameKey,
-          },
-        )
+        return
       }
-      saveBlob(original)
+      const version = versions?.find((x) => x.id === action.versionId) ?? null
+      const original = await decryptVersionToBlob(
+        file.id,
+        action.versionId,
+        fileKey,
+        file.name_encrypted,
+        effectiveMime ?? undefined,
+        action.chunkCount,
+        action.sizeBytes,
+        {
+          masterKey: ownerDerived ? getMasterKey() : undefined,
+          // A9c: a request row's name lives under its own key, its content under C.
+          nameKey,
+          // The version's own sealed metadata (listVersions); absent: the file's.
+          versionMetadataEncrypted: (version as VersionListItem | null)?.version_metadata_encrypted,
+        },
+      )
+      saveBlobAs(original, name)
     } catch (err: unknown) {
-      // An abandoned (aborted) download is not an error, and an unmounted
-      // preview takes no state update (C4).
-      if (!mountedRef.current || (err as { name?: unknown } | null)?.name === 'AbortError') return
-      setError(err instanceof Error ? err.message : 'Download failed')
+      // An abandoned (aborted) download is not an error. A real failure is said
+      // also when the preview was closed meanwhile: the browser's download goes on.
+      if ((err as { name?: unknown } | null)?.name === 'AbortError') return
+      showToast({
+        icon: 'download',
+        title: 'Download failed',
+        description: err instanceof TooLargeToDownloadHereError ? err.message : userFriendlyError(err),
+        danger: true,
+      })
     } finally {
-      if (mountedRef.current) {
-        setDownloading(false)
-        setSavedProgress(null)
-      }
+      mark(false)
+      setSavedProgress((prev) => (prev?.of === key ? null : prev))
     }
   }
-
-  // C4: a different file or version, or closing the preview, abandons an
-  // over-cap download in flight.
-  useEffect(() => {
-    return () => {
-      overCapAbortRef.current?.abort()
-      overCapAbortRef.current = null
-    }
-  }, [file.id, selectedVersionId])
 
   // Keyboard navigation for prev/next (arrow keys) + ⌘E to enter the editor.
   useEffect(() => {
@@ -986,18 +1135,24 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'e') {
         if (canEdit) {
           e.preventDefault()
-          setEditing(true)
+          startEditing()
         }
         return
       }
-      if (e.key === 'ArrowLeft' && onPrev && hasPrev) {
+      // The arrows go to the next file only on their own; with a modifier or
+      // on a slider they are left to the browser and the slider.
+      const target = e.target as Element | null
+      const leftAlone = e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !!target?.closest?.('[role="slider"]')
+      if (e.key === 'Escape') {
+        requestClose()
+      } else if (leftAlone) {
+        return
+      } else if (e.key === 'ArrowLeft' && onPrev && hasPrev) {
         e.preventDefault()
         onPrev()
       } else if (e.key === 'ArrowRight' && onNext && hasNext) {
         e.preventDefault()
         onNext()
-      } else if (e.key === 'Escape') {
-        requestClose()
       }
     }
     document.addEventListener('keydown', onKey)
@@ -1031,8 +1186,9 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       // about the DUPLICATE FILENAME/ROW, not about collapsing these two
       // distinct actions into one).
       onClose={requestClose}
-      decrypted={!!blob || standsIn}
-      onDownload={!editing && (blob || standsIn) ? handleDownload : undefined}
+      decrypted={!!blob || standsIn || archive !== null}
+      onDownload={!editing && isUnlocked && shareOrigin === undefined ? handleDownload : undefined}
+      downloading={downloading}
       isStarred={file.is_starred}
       onZoomIn={isImage && (blob || standsIn) ? handleZoomIn : undefined}
       onZoomOut={isImage && (blob || standsIn) ? handleZoomOut : undefined}
@@ -1043,7 +1199,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
           : canEditOffice && !editing
           ? openOfficeEditorTab
           : canEdit && !editing
-            ? () => setEditing(true)
+            ? startEditing
             : undefined
       }
       editing={editing}
@@ -1053,7 +1209,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         !editing && versions && versions.length > 1 ? (
           <VersionScrubber
             versions={versions}
-            currentVersionNumber={currentVersionNumber}
+            currentVersionNumber={currentVersionNumber ?? 0}
             selectedVersionId={selectedVersionId}
             onSelect={setSelectedVersionId}
             onRestore={handleRestore}
@@ -1085,8 +1241,18 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       }
     >
       {/* Loading state — honest whole-file progress (LD-0001 PR-C) */}
-      {!renderer && !blob && !error && !capCopy && !stream.errorCopy && stream.path !== 'download-card' && stream.path !== 'unsupported' && (
+      {!renderer && !blob && !error && !capCopy && !noPreview && !archive && !stream.errorCopy && stream.path !== 'download-card' && stream.path !== 'unsupported' && (
         <PreviewProgress transfer={transfer} />
+      )}
+
+      {/* No preview for this file: nothing was fetched; it only offers the download. */}
+      {!blob && !error && noPreview && (
+        <DownloadPromptCard
+          copy={UNSUPPORTED_TYPE_COPY}
+          downloading={downloading}
+          savedProgress={progress}
+          onDownload={handleDownload}
+        />
       )}
 
       {/* Over the 2 GiB whole-file media cap (contract §4 row 5) */}
@@ -1094,7 +1260,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         <OverCapCard
           copy={capCopy}
           downloading={downloading}
-          savedProgress={savedProgress}
+          savedProgress={progress}
           onDownload={handleDownload}
         />
       )}
@@ -1108,10 +1274,20 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         />
       )}
       {!blob && !error && stream.path === 'download-card' && (
-        <DownloadPromptCard copy={DOWNLOAD_CARD_COPY} onDownload={handleDownload} />
+        <DownloadPromptCard
+          copy={DOWNLOAD_CARD_COPY}
+          downloading={downloading}
+          savedProgress={progress}
+          onDownload={handleDownload}
+        />
       )}
       {!blob && !error && stream.path === 'unsupported' && (
-        <DownloadPromptCard copy={UNSUPPORTED_TYPE_COPY} onDownload={handleDownload} />
+        <DownloadPromptCard
+          copy={UNSUPPORTED_TYPE_COPY}
+          downloading={downloading}
+          savedProgress={progress}
+          onDownload={handleDownload}
+        />
       )}
 
       {/* Error state */}
@@ -1120,25 +1296,33 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
           message={error}
           shareSourced={shareOrigin !== undefined}
           onClose={requestClose}
-          onDelete={onDelete && shareOrigin !== undefined ? () => void onDelete(file) : undefined}
+          onDelete={!memberKey && onDelete && shareOrigin !== undefined ? () => void onDelete(file) : undefined}
+          onRetry={shareOrigin === undefined ? () => setLoadRound((n) => n + 1) : undefined}
         />
       )}
 
       {/* Unsupported type */}
       {blob && !canPreview && (
-        <DownloadPromptCard copy={UNSUPPORTED_TYPE_COPY} onDownload={handleDownload} />
+        <DownloadPromptCard
+          copy={UNSUPPORTED_TYPE_COPY}
+          downloading={downloading}
+          savedProgress={progress}
+          onDownload={handleDownload}
+        />
       )}
 
       {/* Editor (task 1563) — replaces the read-mode renderer entirely
           while active. Fills the canvas area itself (PreviewChrome's canvas
           centers its children, which the editor doesn't want). */}
-      {editing && blob && decodedText !== null && (
+      {opened && editing && (
         <div className="absolute inset-0 p-3" data-testid="editor-container">
           <FileEditor
+            key={opened.id}
             ref={editorRef}
             file={file}
             decryptedName={name}
-            initialText={decodedText}
+            initialText={opened.text}
+            form={opened.form}
             mimeType={effectiveMime}
             isMarkdown={editKind?.isMarkdown ?? false}
             language={editKind?.language}

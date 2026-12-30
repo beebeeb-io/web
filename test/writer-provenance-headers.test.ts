@@ -66,7 +66,7 @@ describe('writer-provenance headers (1436)', () => {
 
   test('request() attaches both headers once setClientInfo() is called', async () => {
     setClientInfo('web', '1.2.3')
-    const result = await request<{ ok: boolean }>('/api/v1/whatever')
+    const result = await request<{ ok: boolean }>('/api/v1/whatever', { method: 'POST', body: '{}' })
     expect(result).toEqual({ ok: true })
     expect(capturedHeaders['X-Beebeeb-Client']).toBe('web')
     expect(capturedHeaders['X-Beebeeb-Client-Version']).toBe('1.2.3')
@@ -82,7 +82,26 @@ describe('writer-provenance headers (1436)', () => {
 
   test('a later setClientInfo() call updates subsequent requests', async () => {
     setClientInfo('web', '2.0.0')
-    await request('/api/v1/whatever')
+    await request('/api/v1/whatever', { method: 'POST', body: '{}' })
     expect(capturedHeaders['X-Beebeeb-Client-Version']).toBe('2.0.0')
+  })
+
+  test('a read carries no Content-Type and no client headers', async () => {
+    setClientInfo('web', '1.2.3')
+    await request('/api/v1/files?parent_id=x')
+    expect(capturedHeaders['Content-Type']).toBeUndefined()
+    expect(capturedHeaders['X-Beebeeb-Client']).toBeUndefined()
+    expect(capturedHeaders['X-Beebeeb-Client-Version']).toBeUndefined()
+  })
+
+  test('the named reads keep both client headers, also with a query string', async () => {
+    setClientInfo('web', '1.2.3')
+    for (const path of ['/api/v1/auth/me', '/api/v1/billing/plans', '/api/v1/onboarding']) {
+      for (const asked of [path, `${path}?a=b`]) {
+        await request(asked)
+        expect(capturedHeaders['X-Beebeeb-Client']).toBe('web')
+        expect(capturedHeaders['X-Beebeeb-Client-Version']).toBe('1.2.3')
+      }
+    }
   })
 })

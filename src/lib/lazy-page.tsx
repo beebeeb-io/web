@@ -12,7 +12,7 @@ export interface LazyPage {
 const RELOADED_AT = 'bb_code_reload_at'
 const RELOAD_AGAIN_MS = 60_000
 
-function reloadForCode(): boolean {
+export function reloadForCode(): boolean {
   try {
     if (Date.now() - Number(sessionStorage.getItem(RELOADED_AT) ?? 0) < RELOAD_AGAIN_MS) return false
     sessionStorage.setItem(RELOADED_AT, String(Date.now()))

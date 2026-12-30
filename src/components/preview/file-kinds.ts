@@ -4,7 +4,7 @@
 // text, code, images and the formats that have no in-browser renderer).
 // Kept out of file-preview.tsx so that component holds only orchestration.
 
-import { AUDIO_EXTENSIONS_SET, getExtension } from '../../lib/preview-load-policy'
+import { AUDIO_EXTENSIONS_SET, getExtension, mediaKind } from '../../lib/preview-load-policy'
 
 /** Map file extensions to language names for syntax coloring */
 export const EXT_LANGUAGE: Record<string, string> = {
@@ -198,4 +198,35 @@ export function resolveEditableKind(
     return { isMarkdown: false, language: undefined }
   }
   return null
+}
+
+export function isDocx(mimeType: string | null | undefined, filename: string): boolean {
+  return (
+    mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    getExtension(filename) === 'docx'
+  )
+}
+
+export function isXlsx(mimeType: string | null | undefined, filename: string): boolean {
+  return (
+    mimeType === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    getExtension(filename) === 'xlsx'
+  )
+}
+
+export function isMarkdown(mimeType: string | null | undefined, filename: string): boolean {
+  const ext = getExtension(filename)
+  return mimeType === 'text/markdown' || ext === 'md' || ext === 'mdx'
+}
+
+/** Whether `pickRenderer` has something to show for this file. The same questions in the same order. */
+export function hasPreview(mimeType: string | null | undefined, filename: string): boolean {
+  const ext = getExtension(filename)
+  const mime = mimeType ?? ''
+  if (isDocx(mimeType, filename) || isXlsx(mimeType, filename)) return true
+  if (PPTX_MIMES.has(mime) || PPTX_EXTS.has(ext) || ext === 'doc' || ext === 'xls') return false
+  return ZIP_EXTS.has(ext) || RAW_IMAGE_MIMES.has(mime) || RAW_IMAGE_EXTS.has(ext) ||
+    HEIC_IMAGE_MIMES.has(mime) || HEIC_IMAGE_EXTS.has(ext) || TIFF_MIMES.has(mime) || TIFF_EXTS.has(ext) ||
+    mime.startsWith('image/') || IMAGE_EXTENSIONS_SET.has(ext) || mime === 'application/pdf' || ext === 'pdf' ||
+    mediaKind(mimeType, filename) !== null || resolveEditableKind(mimeType, filename) !== null
 }

@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AuthShell } from './auth-shell'
-import { BBButton, BBCheckbox, BBInput, Icon } from '@beebeeb/shared'
+import { ApiError, BBButton, BBCheckbox, BBInput, Icon } from '@beebeeb/shared'
 import { EraseRequestCard } from './erase-request-card'
 import { RestoreFromErase } from './restore-from-erase'
 import { sharedEraseStatus } from '../lib/erase-status-store'
@@ -19,6 +19,7 @@ import {
   cancelSubscription,
   createEraseRequest,
   getEraseRequest,
+  getMe,
 } from '../lib/api'
 import {
   FOLLOW_UP_MS,
@@ -42,6 +43,7 @@ import {
   type EraseStatus,
 } from '../lib/erase-request'
 import { clearPostResetLock } from '../lib/post-reset-lock'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 /**
  * Task 1704 SLICE 2 — the honest locked state for a device whose vault key is
@@ -90,6 +92,10 @@ type ExitState = 'idle' | 'working' | 'done' | 'error'
 const ERASE_DEPS: EraseDeps = { create: createEraseRequest, cancel: cancelEraseRequest, status: getEraseRequest }
 
 interface VaultLockedNoKeyProps {
+  /** Which situation is being explained: a new password after a reset, or a
+   *  browser that never held the key. Picks the words only; the exits are the
+   *  same for both. */
+  reason?: 'new-password' | 'new-browser'
   /** Escape hatch: show the normal password form (the old password may still
    *  be remembered). Clears the post-reset marker, then calls this. */
   onTryPreviousPassword?: () => void
@@ -102,7 +108,8 @@ interface VaultLockedNoKeyProps {
   onUnlockWithPhrase?: () => void
 }
 
-export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: VaultLockedNoKeyProps) {
+export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, reason = 'new-password' }: VaultLockedNoKeyProps) {
+  const newBrowser = reason === 'new-browser'
   const { user } = useAuth()
   const { discardStalePasswordVault } = useKeys()
   const navigate = useNavigate()
@@ -158,14 +165,22 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
     setCancelState('working')
     setCancelError('')
     try {
+      // The plan that stops is the one of the account on this page.
+      if (user && (await getMe()).user_id !== user.user_id) {
+        throw new Error('Another account signed in on this browser. Reload the page.')
+      }
       const res = await cancelSubscription()
       setCancelEndsOn(res.cancel_at ?? null)
       setCancelState('done')
     } catch (e) {
-      setCancelError(e instanceof Error ? e.message : 'Cancelling failed. Try again.')
+      setCancelError(
+        e instanceof ApiError && e.status === 404
+          ? 'There is no running subscription on this account, so there is nothing to stop.'
+          : userFriendlyError(e),
+      )
       setCancelState('error')
     }
-  }, [cancelGate, cancelState])
+  }, [cancelGate, cancelState, user])
 
   // Async results (a status read, a POST) can land after the screen is gone; they are dropped
   // then instead of being applied to an unmounted component.
@@ -394,36 +409,56 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
 
   return (
     <AuthShell
-      title="Vault locked"
-      subtitle="This device can't open your vault. Your master key isn't in this browser."
+      title={newBrowser ? "We can't restore your keys" : 'Vault locked'}
+      subtitle={newBrowser
+        ? 'Beebeeb never holds them, so without your master key, or a passkey that opens your files, nothing here can be opened.'
+        : "This device can't open your vault. Your master key isn't in this browser."}
     >
       <div className="flex flex-col gap-3 text-[13px] text-ink-3 leading-relaxed">
-        <div className="flex items-start gap-2.5">
-          <Icon name="lock" size={16} className="text-ink-4 shrink-0 mt-0.5" />
-          <p>
-            Your files are end-to-end encrypted, and your master key is
-            what opens them. The password you just set protects your
-            account, but it can't unwrap the vault on this device — the key
-            here is sealed with your previous password.
-          </p>
-        </div>
-        <p>
-          We can't restore access to your vault without your master key —
-          by design. No one can: not support, not the server. There is no
-          backdoor.
-        </p>
+        {newBrowser ? (
+          <div className="flex items-start gap-2.5">
+            <Icon name="lock" size={16} className="text-ink-4 shrink-0 mt-0.5" />
+            <p>
+              Still signed in to Beebeeb on another phone or computer? Your files still
+              open there. Save what you need before you erase or delete anything here.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-start gap-2.5">
+              <Icon name="lock" size={16} className="text-ink-4 shrink-0 mt-0.5" />
+              <p>
+                Your files are end-to-end encrypted, and your master key is
+                what opens them. The password you just set protects your
+                account, but it can't unwrap the vault on this device: the key
+                here is sealed with your previous password.
+              </p>
+            </div>
+            <p>
+              We can't restore access to your vault without your master key,
+              by design. No one can: not support, not the server. There is no
+              backdoor.
+            </p>
+          </>
+        )}
       </div>
 
       {/* Primary re-entry — the canonical route; amber = the encryption CTA. */}
       <div className="mt-5">
         <BBButton variant="amber" size="lg" className="w-full" onClick={() => void handleUnlockWithPhrase()}>
-          Unlock with master key
+          {newBrowser ? 'I found my master key' : 'Unlock with master key'}
         </BBButton>
         <p className="text-[12px] text-ink-3 leading-relaxed mt-2.5">
-          Your master key is the 12 words from account setup.{' '}
-          {onUnlockWithPhrase
-            ? 'Entering it unlocks this device and re-secures the vault under your new password.'
-            : 'Entering it opens the vault for this session only; sign in again with your new password to keep it on this device.'}
+          {newBrowser
+            ? 'Your master key is the 12 words from account setup. With it this browser opens your files.'
+            : (
+              <>
+                Your master key is the 12 words from account setup.{' '}
+                {onUnlockWithPhrase
+                  ? 'Entering it unlocks this device and re-secures the vault under your new password.'
+                  : 'Entering it opens the vault for this session only; sign in again with your new password to keep it on this device.'}
+              </>
+            )}
         </p>
         <p className="text-[11px] text-ink-3 leading-relaxed mt-1.5">
           Only ever enter your master key on <span className="font-mono">beebeeb.io</span> —
@@ -445,20 +480,25 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase }: 
       {/* ── Self-service exits ──────────────────────────────────────────── */}
       <div className="mt-6 pt-5 border-t border-line">
         <div className="text-[10px] font-semibold uppercase tracking-wider text-ink-3 mb-2">
-          If you've lost your master key
+          {newBrowser ? 'What you can still do' : "If you've lost your master key"}
         </div>
         <p className="text-[12.5px] text-ink-3 leading-relaxed mb-2">
-          Without your master key, your previous password or another device that
-          can still open your vault, the files can never be opened again, by
-          anyone. You can still close things out properly: stop the billing,
-          erase the files, or delete the account. Each asks for its
-          confirmation first.
+          {newBrowser
+            ? 'Do you have a passkey for Beebeeb? Sign in with it first: it may open your files without the 12 words. Without your master key, such a passkey or another device that can still open your files, nobody can ever open them again. You can still close things out properly: stop the billing, erase the files, or delete the account. Each asks for its confirmation first.'
+            : 'Do you have a passkey for Beebeeb? Sign in with it first: it may open your files without the 12 words. Without your master key, such a passkey, your previous password or another device that can still open your vault, the files can never be opened again, by anyone. You can still close things out properly: stop the billing, erase the files, or delete the account. Each asks for its confirmation first.'}
         </p>
-        <p className="text-[12px] text-ink-3 leading-relaxed mb-4">
+        <p className="text-[12px] text-ink-3 leading-relaxed mb-2">
           We can't show a readable list of your files here — names are
           encrypted — so per-file deletion isn't offered in this state. Use
           Erase all files to move everything to Trash, or unlock with your
           master key to delete files individually.
+        </p>
+        <p className="text-[12px] text-ink-3 leading-relaxed mb-4">
+          Without your master key the files can't be opened, also not from Trash.
+          Erasing leaves the account, its address and its plan as they are, and the
+          account keeps asking for its 12 words. To start again, delete the account
+          and make a new one: this email address is free again once that deletion is
+          done.
         </p>
 
         {/* Exit 1 — cancel subscription */}

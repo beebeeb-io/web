@@ -27,6 +27,7 @@ export function BillingPage() {
   const {
     loading,
     error,
+    refreshFailed,
     loadData,
     view,
     meta,
@@ -101,6 +102,20 @@ export function BillingPage() {
         )}
 
         <div className="p-7 space-y-6">
+          {refreshFailed && (
+            <div
+              role="status"
+              data-testid="billing-refresh-failed"
+              className="flex items-center gap-3.5 px-5 py-3.5 border border-line rounded-xl text-[11.5px] text-ink-2"
+            >
+              <span className="flex-1">
+                This page could not be refreshed. What you see may be from a moment ago.
+              </span>
+              <BBButton size="sm" variant="ghost" onClick={() => void loadData()}>
+                Try again
+              </BBButton>
+            </div>
+          )}
           <BillingNotices />
           {view === 'summary' && <BillingSummaryView />}
           {view === 'change' && <BillingChangeView />}

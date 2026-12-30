@@ -9,7 +9,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { useAuth } from '../lib/auth-context'
 import { useToast } from './toast'
-import { verifyEmail, resendVerification } from '../lib/api'
+import { verifyEmail, resendVerification, ApiError } from '../lib/api'
 import { userFriendlyError } from '../lib/user-friendly-error'
 import { EMAIL_CODE_LENGTH, sanitizeCode } from '../lib/signup-email-code'
 import { Icon } from '@beebeeb/shared'
@@ -83,8 +83,8 @@ export function EmailVerifyBanner() {
     } catch (err) {
       showToast({
         icon: 'x',
-        title: 'Invalid code',
-        description: err instanceof Error ? err.message : 'That code didn\'t work. Try again or request a new one.',
+        title: err instanceof ApiError && err.status === 400 ? 'Invalid code' : 'Could not check the code',
+        description: userFriendlyError(err),
         danger: true,
       })
       setCode('')

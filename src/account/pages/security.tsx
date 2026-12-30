@@ -3,7 +3,7 @@
 // enable with a code; off with a code; "set up again" with a code or a password step-up.
 // With the server's switch on, password and email are changed on this account's own pages and
 // the app names are "Drive and Pass"; with it off, the page is as it was.
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import QRCode from 'qrcode'
 import { ApiError, BBButton, BBChip, BBInput, Icon, type MySignIn, type PasskeyInfo } from '@beebeeb/shared'
@@ -15,6 +15,8 @@ import { useSession } from '../session'
 import { AccountShell, DRIVE_URL, PageHeader, Row, Spinner, useSignInSwitch } from '../shell'
 import { SIGN_INS_HINT, SIGN_INS_OFF } from '../../lib/activity-words'
 import { formatDateTime, formatDocumentDate } from '../../lib/dates'
+import { userFriendlyError } from '../../lib/user-friendly-error'
+import { needsConfirmation, passkeyRemovalMessage } from '../../lib/account-signin-changes'
 
 /* ── Two-step sign-in ─────────────────────────────────────────────── */
 
@@ -34,6 +36,12 @@ function TwoStepRow() {
   const [stepUpOpen, setStepUpOpen] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  // When this set-up was shown, and whether an earlier code try's answer was lost: the server
+  // keeps a set-up open for 15 minutes, so a second try within 14 minutes of a lost answer may
+  // find it already enabled by that first try.
+  const setupAt = useRef(0)
+  const answerLost = useRef(false)
+  const freshSetup = useRef(false)
 
   const reset = () => {
     setPanel('none')
@@ -47,6 +55,9 @@ function TwoStepRow() {
     setBackupCodes(data.backup_codes)
     setQr(await QRCode.toDataURL(data.qr_uri, { width: 180, margin: 1 }))
     setCode('')
+    freshSetup.current = !opts
+    setupAt.current = Date.now()
+    answerLost.current = false
     setStep('setup')
   }, [])
 
@@ -97,12 +108,30 @@ function TwoStepRow() {
   const handleEnable = async () => {
     setError('')
     setBusy(true)
+    let ranOut = false
     try {
-      await enableTwoStep(code)
+      await enableTwoStep(code).catch((err) => {
+        if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) {
+          answerLost.current = true
+          throw err
+        }
+        if (!freshSetup.current && err instanceof ApiError && err.status === 400 && err.message.includes('already enabled')) {
+          if (answerLost.current && Date.now() - setupAt.current < 14 * 60_000) return
+          ranOut = true
+          return
+        }
+        throw err
+      })
+      if (ranOut) {
+        setError('This set-up ran out. Press Cancel and start again.')
+        return
+      }
       setStep('backup')
       void refresh().catch(() => {})
-    } catch {
-      setError('That code did not work. Try the newest code in your app.')
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'invalid_totp_code'
+        ? 'That code did not work. Try the newest code in your app.'
+        : userFriendlyError(err))
     } finally {
       setBusy(false)
     }
@@ -116,8 +145,10 @@ function TwoStepRow() {
       reset()
       showToast({ icon: 'check', title: 'Two-factor authentication turned off' })
       void refresh().catch(() => {})
-    } catch {
-      setError('That code did not work. Try the newest code in your app.')
+    } catch (err) {
+      setError(err instanceof ApiError && err.code === 'invalid_totp_code'
+        ? 'That code did not work. Try the newest code in your app.'
+        : userFriendlyError(err))
     } finally {
       setBusy(false)
     }
@@ -311,19 +342,24 @@ function PasskeysRow() {
   const { showToast } = useToast()
   const [passkeys, setPasskeys] = useState<PasskeyInfo[] | null | 'error'>(null)
   const [removing, setRemoving] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
   useEffect(() => {
     listPasskeys().then(setPasskeys).catch(() => setPasskeys('error'))
   }, [])
 
-  const handleRemove = async (id: string) => {
+  const handleRemove = async (id: string, confirmToken?: string) => {
     try {
-      await deletePasskey(id)
+      await deletePasskey(id, confirmToken)
       setPasskeys((prev) => (Array.isArray(prev) ? prev.filter((p) => p.id !== id) : prev))
       setRemoving(null)
       showToast({ icon: 'check', title: 'Passkey removed' })
-    } catch {
-      showToast({ icon: 'x', title: 'Could not remove the passkey. Try again.', danger: true })
+    } catch (err) {
+      if (!confirmToken && needsConfirmation(err)) {
+        setConfirmRemove(id)
+        return
+      }
+      showToast({ icon: 'x', title: 'Could not remove the passkey', description: passkeyRemovalMessage(err), danger: true })
     }
   }
 
@@ -375,6 +411,17 @@ function PasskeysRow() {
           ))}
         </ul>
       )}
+      <PasswordStepUp
+        open={confirmRemove !== null}
+        onConfirmed={(t) => {
+          const id = confirmRemove
+          setConfirmRemove(null)
+          if (id) void handleRemove(id, t)
+        }}
+        onClose={() => setConfirmRemove(null)}
+        description="Enter your password to remove this passkey."
+        submitLabel="Remove passkey"
+      />
     </Row>
   )
 }

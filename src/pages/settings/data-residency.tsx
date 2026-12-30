@@ -3,6 +3,7 @@ import { useState, useCallback } from 'react'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
 import { Icon, BBToggle } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { useAuth } from '../../lib/auth-context'
 import { useRegionChoices, saveRegionChoice } from '../../lib/use-region-choices'
 import {
@@ -131,7 +132,7 @@ export function SettingsDataResidency() {
         showToast({
           icon: 'x',
           title: 'Failed to save region',
-          description: err instanceof Error ? err.message : 'Please try again.',
+          description: userFriendlyError(err),
           danger: true,
         })
       } finally {
@@ -158,7 +159,7 @@ export function SettingsDataResidency() {
         showToast({
           icon: 'x',
           title: 'Failed to save region',
-          description: err instanceof Error ? err.message : 'Please try again.',
+          description: userFriendlyError(err),
           danger: true,
         })
       } finally {
@@ -185,7 +186,7 @@ export function SettingsDataResidency() {
       showToast({
         icon: 'x',
         title: 'Failed to save region',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {

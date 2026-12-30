@@ -32,7 +32,7 @@ removeStoredWrapKeys()
 // crypto worker, and the code of the page for somebody who was signed in here.
 if (!isVaultFreePath(window.location.pathname)) {
   initCrypto().catch(() => { /* the key provider asks again, and says so when it stays away */ })
-  fetchFirstPage(window.location.pathname)
+  fetchFirstPage(window.location.pathname, window.location.search)
 }
 
 // Nothing here waits for core's module on the page itself (sizes, prices, share

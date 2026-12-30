@@ -1,5 +1,5 @@
 // The upgrade dialog with plan selection and checkout entry.
-import { useState, useCallback, useRef } from 'react'
+import { useState, useCallback } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -101,10 +101,8 @@ export function UpgradeDialog({
   const [cycle, setCycle] = useState<BillingCycle>(initialCycle ?? 'yearly')
   const [step, setStep] = useState<Step>('cycle')
   const [error, setError] = useState<string | null>(null)
-  const startingRef = useRef(false)
-  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, () => {
-    if (!startingRef.current) handleClose()
-  })
+  const [busy, setBusy] = useState(false)
+  const focusTrapRef = useFocusTrap<HTMLDivElement>(open, requestClose)
   const { showToast } = useToast()
   const { refreshPlanDetails } = useDriveData()
 
@@ -142,14 +140,19 @@ export function UpgradeDialog({
   const handleClose = useCallback(() => {
     setStep('cycle')
     setError(null)
+    setBusy(false)
     onClose()
   }, [onClose])
+
+  // Nothing closes the dialog while a purchase is starting.
+  function requestClose() {
+    if (!busy) handleClose()
+  }
 
   // Final leg: the billing profile is already persisted (BillingInfoStep PUTs it
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
   const proceedToPayment = useCallback(async () => {
-    startingRef.current = true
     try {
       const res = await createCheckoutSession({
         plan: planId,
@@ -261,8 +264,6 @@ export function UpgradeDialog({
       // Re-throw so BillingInfoStep words the error inline and keeps its
       // submitting state from sticking.
       throw checkoutErr
-    } finally {
-      startingRef.current = false
     }
   }, [planId, cycle, handleClose, showToast, onBeforeRedirect, refreshPlanDetails, onSuccess, onStaleSnapshot])
 
@@ -273,7 +274,7 @@ export function UpgradeDialog({
       {/* Backdrop */}
       <div
         className="absolute inset-0 bg-ink/40"
-        onClick={handleClose}
+        onClick={requestClose}
       />
 
       {/* Dialog */}
@@ -285,9 +286,10 @@ export function UpgradeDialog({
           </h3>
           <button
             type="button"
-            onClick={handleClose}
+            onClick={requestClose}
+            disabled={busy}
             aria-label="Close"
-            className="ml-auto text-ink-3 hover:text-ink transition-colors"
+            className="ml-auto text-ink-3 hover:text-ink transition-colors disabled:opacity-40"
           >
             <Icon name="x" size={16} />
           </button>
@@ -301,6 +303,7 @@ export function UpgradeDialog({
               cycle={cycle}
               netCentsFallback={netCentsFallback}
               onProceed={proceedToPayment}
+              onBusy={setBusy}
               onBack={() => setStep('cycle')}
               proceedLabel={trialEndLabel ? 'Confirm your card' : undefined}
               summaryNote={

@@ -33,6 +33,37 @@ export function rememberName(startedIn: number, id: string, sealed: string, read
   names.set(id, { sealed, read })
 }
 
+/** Drops a row's entry, in memory only. */
+export function forgetName(id: string): void {
+  names.delete(id)
+}
+
+/**
+ * Shows a new name for a row at once, before the server has answered. `keep`
+ * remembers the same read under the sealed text the server returned; `undo`
+ * puts the previous entry back, or drops it when there was none. After a lock
+ * both do nothing.
+ */
+export function showNameAtOnce(
+  row: { id: string; name_encrypted: string },
+  name: string,
+): { keep(sealed: string): void; undo(): void } {
+  const startedIn = nameCacheEpoch()
+  const previous = names.get(row.id)
+  const read: ReadName = { name, mimeType: previous?.read.mimeType ?? null, takenMs: previous?.read.takenMs ?? null }
+  rememberName(startedIn, row.id, row.name_encrypted, read)
+  return {
+    keep(sealed: string): void {
+      rememberName(startedIn, row.id, sealed, read)
+    },
+    undo(): void {
+      if (startedIn !== epoch) return
+      if (previous) names.set(row.id, previous)
+      else forgetName(row.id)
+    },
+  }
+}
+
 /** Empties the cache and begins a new epoch. */
 export function clearNameCache(): void {
   names.clear()

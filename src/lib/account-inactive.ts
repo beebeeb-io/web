@@ -44,14 +44,17 @@ export const ACCOUNT_INACTIVE_NOTICE =
 /** The support address the signed-in screen names. */
 export const ACCOUNT_INACTIVE_SUPPORT_EMAIL = 'support@beebeeb.io'
 
+/** The session ran out on its own. The locked box stays and opens again with the password. */
+export const SESSION_ENDED_NOTICE = 'Your session has ended. Sign in again to go on where you were.'
+
 export function isAccountSuspendedError(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'account_suspended'
 }
 
 // ── page-load store ─────────────────────────────────────────────────────────
 
-/** Why this page load signed the login out: the account is not active, or another device ended it (`support_ended`: a support view). */
-export type SignedOutReason = 'inactive' | 'device_revoked' | 'support_ended'
+/** Why this page load signed the login out: the account is not active, or the session ended (ran out, another device, a support view). */
+export type SignedOutReason = 'inactive' | 'device_revoked' | 'support_ended' | 'session_ended'
 
 let signedOut: SignedOutReason | null = null
 const listeners = new Set<() => void>()

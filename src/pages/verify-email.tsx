@@ -13,6 +13,7 @@ import { BBButton } from '@beebeeb/shared'
 import { useAuth } from '../lib/auth-context'
 import { verifyEmail, resendVerification, ApiError } from '../lib/api'
 import { EMAIL_CODE_LENGTH as CODE_LENGTH } from '../lib/signup-email-code'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 const RESEND_SECONDS = 60
 
@@ -103,7 +104,7 @@ export function VerifyEmail() {
       await refreshUser().catch(() => {})
       navigate('/', { replace: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification failed')
+      setError(userFriendlyError(err))
       // Clear digits so user can re-enter
       setDigits(Array(CODE_LENGTH).fill(''))
       inputsRef.current[0]?.focus()
@@ -119,12 +120,13 @@ export function VerifyEmail() {
       setResendCountdown(RESEND_SECONDS)
       setError('')
     } catch (err) {
-      // 429 surfaces the server's rate-limit message ("Too many verification
-      // emails. Please try again later."). Anything else surfaces verbatim.
+      // 429 says to wait a minute; anything else is put in plain words.
       if (err instanceof ApiError && err.status === 429) {
         setResendCountdown(RESEND_SECONDS)
+        setError('Too many emails. Wait a minute and try again.')
+      } else {
+        setError(userFriendlyError(err))
       }
-      setError(err instanceof Error ? err.message : 'Failed to resend verification email')
     }
   }
 

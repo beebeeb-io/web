@@ -5,7 +5,7 @@ import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import { FileList } from '../components/file-list'
 import { FileDetailsPanel, type FileDetailsMeta } from '../components/file-details-panel'
-import { FilePreview } from '../components/preview/file-preview'
+import { FilePreviewLater } from '../components/file-preview-later'
 import { besidePreview } from '../components/preview/preview-pictures'
 import { ShareDialog } from '../components/share-dialog'
 import { MoveModal } from '../components/move-modal'
@@ -15,6 +15,7 @@ import { useToast } from '../components/toast'
 import { useKeys } from '../lib/key-context'
 import { readFileMetadata } from '../lib/crypto'
 import { renameOwnerRow } from '../lib/owner-rename'
+import { showNameAtOnce } from '../lib/name-cache'
 import { moveOwnerItems } from '../lib/owner-upload-key'
 import { trashItems } from '../lib/bulk-trash'
 import { moveToast, trashToast } from '../lib/bulk-toast'
@@ -39,7 +40,8 @@ const RECENT_LIMIT = 50
 export function Recent() {
   const { getFileKey, getFileKeyForFile, sealRequestRename, getMasterKey, getResidentUserId, isUnlocked, cryptoReady } = useKeys()
   const { showToast } = useToast()
-  const { setNodeStarred } = useSync()
+  const sync = useSync()
+  const { setNodeStarred } = sync
   const navigate = useNavigate()
   const { previewFile, openPreview, closePreview } = useFilePreview()
 
@@ -50,6 +52,7 @@ export function Recent() {
   const scopeRef = useRef(before && getOfflineCacheScope())
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string | null>>({})
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null)
+  const [ordered, setOrdered] = useState<DriveFile[] | null>(null)
 
   // Dialog state
   const [shareFileId, setShareFileId] = useState<string | null>(null)
@@ -119,13 +122,15 @@ export function Recent() {
 
   async function handleMoveConfirm(destinationId: string | null, _mode?: 'move' | 'copy', pickerRootId: string | null = null) {
     if (!moveFileId) return
+    const mark = sync.mark()
     try {
       // rv-web198c P2-5: a move into a shared folder publishes its wraps.
       const outcome = await moveOwnerItems({ ids: [moveFileId], destinationId, rows: files, masterKey: isUnlocked ? getMasterKey() : undefined, viewerId: null, pickerRootId })
+      sync.applyOwn(outcome.done.map((id) => ({ opType: 'file_move', payload: { id, new_parent_id: destinationId } })), mark)
       showToast(moveToast(outcome, { all: { title: 'File moved', description: 'Moved successfully.' }, nameOf: (id) => decryptedNames[id] }))
       fetchFiles()
     } catch (err) {
-      showToast({ icon: 'x', title: 'Move failed', description: err instanceof Error ? err.message : 'Could not move file.', danger: true })
+      showToast({ icon: 'x', title: 'Move failed', description: userFriendlyError(err), danger: true })
     } finally {
       setMoveFileId(null)
     }
@@ -133,13 +138,17 @@ export function Recent() {
 
   async function handleRenameConfirm(newName: string) {
     if (!renameFileId || !isUnlocked || !cryptoReady) return
+    const row = files.find((f) => f.id === renameFileId)
+    const mark = sync.mark()
+    const shown = row ? showNameAtOnce(row, newName) : null
+    if (row) setFiles((prev) => prev.map((f) => (f.id === renameFileId ? { ...f } : f)))
     try {
       // SF-0002 review: the write-time read-only check runs first (the row may
       // never have been opened). rv-web198c P2-4: a guest's or member's row is
       // renamed under ITS key.
-      await renameOwnerRow({
+      const saved = await renameOwnerRow({
         fileId: renameFileId,
-        file: files.find((f) => f.id === renameFileId),
+        file: row,
         newName,
         viewerId: null,
         residentUserId: getResidentUserId(),
@@ -149,9 +158,18 @@ export function Recent() {
         readName: readFileMetadata,
         sealRequestRename,
       })
+      shown?.keep(saved.name_encrypted)
+      sync.applyOwn([{ opType: 'file_rename', payload: { id: renameFileId, new_name_encrypted: saved.name_encrypted }, at: saved.updated_at }], mark)
+      if (row) {
+        setFiles((prev) => prev.map((f) => (f.id === renameFileId
+          ? { ...f, name_encrypted: saved.name_encrypted, updated_at: saved.updated_at ?? f.updated_at }
+          : f)))
+      }
       showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
       fetchFiles()
     } catch (err) {
+      shown?.undo()
+      if (row) setFiles((prev) => prev.map((f) => (f.id === renameFileId ? { ...f } : f)))
       showToast({ icon: 'x', title: 'Rename failed', description: userFriendlyError(err), danger: true })
     } finally {
       setRenameFileId(null)
@@ -171,7 +189,7 @@ export function Recent() {
 
     switch (action) {
       case 'open':
-        if (file.is_folder) navigate('/')
+        if (file.is_folder) navigate(`/?folder=${file.id}`)
         else openPreview(file)
         break
       case 'preview':
@@ -202,15 +220,27 @@ export function Recent() {
       case 'download':
         await handleFileDownload(file)
         break
-      case 'trash':
+      case 'trash': {
+        const mark = sync.mark()
+        const fileIndex = files.findIndex((f) => f.id === file.id)
+        setFiles((prev) => prev.filter((f) => f.id !== file.id))
         try {
           await deleteFile(file.id)
+          sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
           showToast({ icon: 'trash', title: 'Moved to Trash', description: displayName(file) })
-          setFiles((prev) => prev.filter((f) => f.id !== file.id))
+          fetchFiles()
         } catch (err) {
+          const from = fileIndex
+          setFiles((prev) => {
+            if (prev.some((f) => f.id === file.id)) return prev
+            const next = [...prev]
+            next.splice(Math.min(Math.max(from, 0), next.length), 0, file)
+            return next
+          })
           showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         }
         break
+      }
     }
   }
 
@@ -220,19 +250,38 @@ export function Recent() {
       navigate('/trash')
       return
     }
+    const liveSet = new Set(liveIds)
+    const leaving = files.map((file, index) => ({ file, index })).filter(({ file }) => liveSet.has(file.id))
+    const mark = sync.mark()
+    setFiles((prev) => prev.filter((f) => !liveSet.has(f.id)))
+    const putBack = (gone: { file: DriveFile; index: number }[]) => {
+      if (gone.length === 0) return
+      setFiles((prev) => {
+        const have = new Set(prev.map((f) => f.id))
+        const back = gone.filter(({ file }) => !have.has(file.id)).sort((a, b) => a.index - b.index)
+        if (back.length === 0) return prev
+        const next = [...prev]
+        for (const { file, index } of back) next.splice(Math.min(index, next.length), 0, file)
+        return next
+      })
+    }
     try {
       const outcome = await trashItems(liveIds)
-      setFiles((prev) => prev.filter((f) => !outcome.done.includes(f.id)))
+      const doneSet = new Set(outcome.done)
+      sync.applyOwn(outcome.done.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
       showToast(trashToast(outcome, (id) => decryptedNames[id]))
+      putBack(leaving.filter(({ file }) => !doneSet.has(file.id)))
       if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
+      putBack(leaving)
       showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
     }
   }
 
   async function handleBulkDownload(ids: string[]) {
-    const filesToDownload = files.filter((f) => ids.includes(f.id) && !f.is_folder && !f.is_trashed)
-    if (files.some((f) => ids.includes(f.id) && f.is_folder)) {
+    const idSet = new Set(ids)
+    const filesToDownload = files.filter((f) => idSet.has(f.id) && !f.is_folder && !f.is_trashed)
+    if (files.some((f) => idSet.has(f.id) && f.is_folder)) {
       showToast({ icon: 'download', title: 'Folders not downloaded', description: 'Download a folder from All files.', danger: true })
     }
     for (const file of filesToDownload) {
@@ -295,7 +344,8 @@ export function Recent() {
         onRefresh={fetchFiles}
         sortable={false}
         showDateGroups
-        onNavigateFolder={() => navigate('/')}
+        onNavigateFolder={(folder) => navigate(`/?folder=${folder.id}`)}
+        onOrderChange={setOrdered}
         onFileAction={handleFileAction}
         onToggleStar={(fileId) => {
           const file = files.find((f) => f.id === fileId)
@@ -375,12 +425,12 @@ export function Recent() {
       />
 
       {previewFile && (
-        <FilePreview
+        <FilePreviewLater
           file={freshPreviewFile(previewFile, files)}
           decryptedName={decryptedNames[previewFile.id] ?? undefined}
           onClose={closePreview}
           onVersionRestored={fetchFiles}
-          {...besidePreview(files, previewFile, openPreview)}
+          {...besidePreview(ordered && ordered.some((f) => f.id === previewFile.id) ? ordered : files, previewFile, openPreview)}
         />
       )}
     </DriveLayout>

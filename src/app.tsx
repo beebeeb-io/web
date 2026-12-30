@@ -8,7 +8,8 @@ import { KeyProvider, useKeys } from './lib/key-context'
 import { sanitizeRedirect } from './lib/safe-redirect'
 import { readPlanIntent, guestRouteFallback } from './lib/plan-intent'
 import { planGateRedirect } from './lib/account-state'
-import { flushDeferredWelcomeFile } from './lib/welcome-file-upload'
+import { askFirstRows, forgetFirstRows } from './lib/first-rows'
+import { gateWasOpenFor, rememberGate } from './lib/plan-gate-memory'
 import { WsProvider } from './lib/ws-context'
 import { SyncProvider } from './lib/sync-context'
 import { OnboardingProvider } from './lib/onboarding-context'
@@ -33,13 +34,15 @@ import { DevAuthGate } from './components/dev-auth-gate'
 import { getEmail, getToken, registerAccountDeletedHandler, registerErrorNotifier, registerSessionExpiredHandler } from './lib/api'
 import { formatAccountDeletedMessage } from './lib/user-friendly-error'
 import { stashAccountDeletedNotice } from './lib/account-deleted-notice'
+import { sessionEndHeld } from './lib/session-end-hold'
+import { clearSavedTree } from './lib/sync/saved-tree'
 import { signedOutDestination, useSignedOutInactive } from './lib/account-inactive'
 import { AccountInactiveScreen } from './components/account-inactive'
-import { CommandPalette } from './components/command-palette'
-import { ShortcutsCheatsheet } from './components/shortcuts-cheatsheet'
 import { useKeyboardShortcuts } from './hooks/use-keyboard-shortcuts'
 import { SessionTimeoutWarning } from './components/session-timeout-warning'
 import { LateSpinner } from './components/late-spinner'
+import { StartUnreachable } from './components/start-unreachable'
+import { fetchPreviewCode } from './components/file-preview-later'
 import { lazyPage, type LazyPage } from './lib/lazy-page'
 import { ensureWasm, isWasmReady } from './lib/format'
 // ── In the first chunk: where everybody who is not signed in lands ───────────
@@ -202,6 +205,11 @@ function framePageAt(pathname: string): LazyPage | undefined {
 
 const SettingsFrame = lazyNamed(() => import('./components/settings-shell'), 'SettingsFrame')
 
+const loadPalette = () => import('./components/command-palette').then((m) => m.CommandPalette)
+const loadCheatsheet = () => import('./components/shortcuts-cheatsheet').then((m) => m.ShortcutsCheatsheet)
+const CommandPaletteCode = lazyPage(() => import('./components/command-palette').then((m) => m.CommandPalette as React.ComponentType))
+const ShortcutsCode = lazyPage(() => import('./components/shortcuts-cheatsheet').then((m) => m.ShortcutsCheatsheet as React.ComponentType))
+
 /** The frame around the pages of the drive. It comes with the page this address opens, so that they show together. */
 const DriveFrame = lazyPage(async () => {
   const ahead = [SettingsFrame, framePageAt(window.location.pathname)]
@@ -228,7 +236,7 @@ const GUEST_PAGES: Partial<Record<string, LazyPage>> = {
  * Called as the app starts, beside the question who is signed in: the code of the page this address opens.
  * Without somebody signed in here the first page is the sign-in page, which is in the first chunk.
  */
-export function fetchFirstPage(pathname: string): void {
+export function fetchFirstPage(pathname: string, search = ''): void {
   const path = plainPath(pathname)
   const page = framePageAt(path) ? DriveFrame : path === '/choose-plan' ? ChoosePlan : undefined
   if (path === '/login' || (page && !wasSignedInHere())) {
@@ -237,6 +245,7 @@ export function fetchFirstPage(pathname: string): void {
   }
   // When it does not come, the page asks again as it opens.
   void (page ?? GUEST_PAGES[path])?.fetchCode().catch(() => {})
+  if (framePageAt(path) && wasSignedInHere()) askFirstRows(path, search)
 }
 
 // Admin pages live at admin.beebeeb.io now (own repo, own subdomain) —
@@ -263,7 +272,7 @@ import { SearchIndexProvider } from './lib/search-index-context'
  * NOT exported from the app bundle elsewhere.
  */
 export function ProtectedRoute({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, startProblem } = useAuth()
   const signedOutInactive = useSignedOutInactive()
   const { isUnlocked, vaultExists, vaultChecked, cryptoLoading, cryptoError } = useKeys()
   const location = useLocation()
@@ -282,6 +291,14 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
     if (isUnlocked) forgetProvision()
   }, [isUnlocked])
 
+  // Nobody is signed in here: the next account should not open on this one's plan or rows.
+  useEffect(() => {
+    if (loading || user) return
+    rememberGate(null)
+    forgetFirstRows()
+  }, [loading, user])
+
+  if (startProblem) return <StartUnreachable />
   if (loading) return <LateSpinner />
 
   // Preserve the intended destination so the login flow can return here after
@@ -374,7 +391,7 @@ function PlanGate({ children }: { children: ReactNode }) {
   // re-fetched (1816 round 2). Once the gate has decided for this account, keep
   // the app mounted through that window — never a spinner that remounts the
   // drive, never a redirect decided on the half-refreshed state.
-  const decidedFor = useRef<string | null>(null)
+  const decidedFor = useRef<string | null>(gateWasOpenFor())
   const { user } = useAuth()
   const { getMasterKey } = useKeys()
   // A welcome file onboarding deferred while the account had no plan is
@@ -383,6 +400,7 @@ function PlanGate({ children }: { children: ReactNode }) {
   // "pending"-guarded in src/lib/welcome-file.ts, so this is one preference
   // GET per session for everyone else.
   const userId = user?.user_id
+  const subscription = planDetails.subscription
   useEffect(() => {
     if (!subscriptionSettled || accountState !== 'ok' || !userId) return
     let masterKey: Uint8Array
@@ -391,8 +409,15 @@ function PlanGate({ children }: { children: ReactNode }) {
     } catch {
       return
     }
-    void flushDeferredWelcomeFile(userId, masterKey)
+    // The uploader comes with the rest of the page's code, not with the first file.
+    void import('./lib/welcome-file-upload')
+      .then((m) => m.flushDeferredWelcomeFile(userId, masterKey))
+      .catch(() => {})
   }, [subscriptionSettled, accountState, userId, getMasterKey])
+  useEffect(() => {
+    if (!subscriptionSettled || !userId || subscription === null || isImpersonationSessionActive()) return
+    rememberGate(accountState === 'ok' && !accountBlocking ? userId : null)
+  }, [subscriptionSettled, accountState, accountBlocking, subscription, userId])
   if (subscriptionSettled) decidedFor.current = userId ?? null
   if (!subscriptionSettled && userId && decidedFor.current === userId) {
     return <>{children}</>
@@ -402,7 +427,7 @@ function PlanGate({ children }: { children: ReactNode }) {
   // before anything else (including the chooser, and including an allowance account, which
   // 1816 counts as `ok`). The hold ends on any final answer (see pages/coupon.tsx).
   // An unreadable subscription is "unknown", never "no plan": it redirects nobody.
-  const sub = planDetails.subscription
+  const sub = subscription
   const couponTo = sub ? heldCouponRedirect(accountState, sub.plan, readHeldCoupon()) : null
   if (couponTo && location.pathname !== couponTo.split('?')[0]) return <Navigate to={couponTo} replace />
   const to = planGateRedirect(location.pathname, accountState, accountBlocking)
@@ -447,7 +472,7 @@ function RedirectPreservingSearch({ to }: { to: string }) {
 }
 
 function GuestRoute({ children }: { children: ReactNode }) {
-  const { user, loading } = useAuth()
+  const { user, loading, startProblem } = useAuth()
   const { isUnlocked } = useKeys()
   const [searchParams] = useSearchParams()
   const location = useLocation()
@@ -455,6 +480,7 @@ function GuestRoute({ children }: { children: ReactNode }) {
   // Read once, so that signing in on this page does not take the page down.
   const [asksFirst] = useState(wasSignedInHere)
 
+  if (startProblem) return <StartUnreachable />
   if (loading && asksFirst) return <LateSpinner />
   // Only redirect to app if user is fully authenticated AND vault is unlocked.
   // An authenticated user with a locked vault needs to stay on login to
@@ -543,18 +569,24 @@ function isPublicPath(pathname: string): boolean {
 /** Wire API error hooks into the toast + routing system. */
 function ApiErrorWiring() {
   const { showToast } = useToast()
+  const { endSession } = useAuth()
   const navigate = useNavigate()
+  const endSessionRef = useRef(endSession)
+  endSessionRef.current = endSession
 
   useEffect(() => {
     registerErrorNotifier((message) => {
-      showToast({ icon: 'cloud', title: 'Connection error', description: message, danger: true })
+      showToast({ key: 'connection-error', icon: 'cloud', title: 'Connection error', description: message, danger: true })
     })
     registerSessionExpiredHandler(() => {
+      if (sessionEndHeld()) return
       // Never redirect off a public route — an anonymous share/file-request
       // recipient (and even a logged-in user viewing a public share) must not
       // be yanked to /login by a 401 (task 0741).
       if (isPublicPath(window.location.pathname)) return
-      navigate('/login', { replace: true })
+      // Already on the sign-in page: stay there. Anywhere else the session ends and the guard sends the person on.
+      if (window.location.pathname === '/login') navigate('/login', { replace: true })
+      else endSessionRef.current()
     })
     // Task 1404 — the CENTRAL account_deleted handler. `request()` (shared)
     // fires this on ANY authenticated call that gets the account_deleted 403
@@ -567,6 +599,7 @@ function ApiErrorWiring() {
     // as session-expiry above — account_deleted can only ever originate from
     // an authenticated call, but stay consistent regardless.
     registerAccountDeletedHandler((body) => {
+      void clearSavedTree()
       const msg = formatAccountDeletedMessage(body.deleted_at, body.shred_after)
       if (msg) stashAccountDeletedNotice(msg)
       if (isPublicPath(window.location.pathname)) return
@@ -627,22 +660,62 @@ function MenuPagesAhead() {
     if (!isUnlocked && !signingIn) return
     const line = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection
     if (line?.saveData || line?.effectiveType?.endsWith('2g')) return
-    const pages = isUnlocked ? MENU_PAGES : MENU_PAGES.slice(0, 2)
+    type Ahead = { fetchCode: () => Promise<void> }
+    const pages: Ahead[] = isUnlocked ? [{ fetchCode: fetchPreviewCode }, ...MENU_PAGES, CommandPaletteCode, ShortcutsCode] : MENU_PAGES.slice(0, 2)
+    const startedAt = Date.now()
     let stopped = false
+    let wait: ReturnType<typeof setTimeout> | null = null
     const fetchFrom = (i: number) => {
       if (stopped || i >= pages.length) return
       // One that does not come ends it: the page asks again when it opens.
       whenQuiet(() => { if (!stopped) pages[i].fetchCode().then(() => fetchFrom(i + 1), () => {}) })
     }
-    const timer = setTimeout(() => fetchFrom(0), 2_000)
-    return () => { stopped = true; clearTimeout(timer) }
+    // The preview's code comes first, earlier than the rest; the rest waits until 2 s after the start.
+    wait = setTimeout(() => {
+      wait = null
+      if (stopped) return
+      whenQuiet(() => {
+        if (stopped) return
+        pages[0].fetchCode().then(
+          () => {
+            if (stopped || pages.length < 2) return
+            const past = Date.now() - startedAt
+            wait = setTimeout(() => { wait = null; fetchFrom(1) }, Math.max(0, 2_000 - past))
+          },
+          () => {},
+        )
+      })
+    }, 600)
+    return () => { stopped = true; if (wait) clearTimeout(wait) }
   }, [isUnlocked, signingIn])
   return null
+}
+
+/** The code of a window over the page: asked when it first opens and kept from then on. When it does not come, `failed` runs and the next opening asks again. */
+function useWindowCode<T>(open: boolean, load: () => Promise<T>, failed: () => void): T | null {
+  const [code, setCode] = useState<T | null>(null)
+  const latest = useRef({ load, failed })
+  latest.current = { load, failed }
+  useEffect(() => {
+    if (!open || code) return
+    let here = true
+    const ask = () => latest.current.load()
+    ask().catch(ask).then(
+      (part) => { if (here) setCode(() => part) },
+      () => { if (here) latest.current.failed() },
+    )
+    return () => { here = false }
+  }, [open, code])
+  return code
 }
 
 function GlobalShortcuts() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const { showToast } = useToast()
+  const notOpened = () => showToast({ icon: 'x', title: 'This could not be opened', description: 'Check your connection and try again. Or load the page again.', danger: true })
+  const Palette = useWindowCode(paletteOpen, loadPalette, () => { setPaletteOpen(false); notOpened() })
+  const Cheatsheet = useWindowCode(shortcutsOpen, loadCheatsheet, () => { setShortcutsOpen(false); notOpened() })
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
   const closeShortcuts = useCallback(() => setShortcutsOpen(false), [])
@@ -666,8 +739,8 @@ function GlobalShortcuts() {
 
   return (
     <>
-      <CommandPalette open={paletteOpen} onClose={closePalette} />
-      <ShortcutsCheatsheet open={shortcutsOpen} onClose={closeShortcuts} />
+      {Palette && <Palette open={paletteOpen} onClose={closePalette} />}
+      {Cheatsheet && <Cheatsheet open={shortcutsOpen} onClose={closeShortcuts} />}
     </>
   )
 }

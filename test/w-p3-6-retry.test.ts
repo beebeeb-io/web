@@ -175,4 +175,17 @@ describe('request() failure schedule (unchanged from main)', () => {
     globalThis.fetch = originalFetch
   })
 
+  it('an abort during the 800 ms wait makes one fetch and no second one', async () => {
+    installFetch()
+    failing = 2
+    responses = [{ status: 200, body: {} }]
+    const { request } = await import('../packages/shared/src/api/index')
+    const controller = new AbortController()
+    setTimeout(() => controller.abort(), 50)
+    const err = await request('/api/v1/x', { signal: controller.signal }).catch((e) => e)
+    expect(err.name === 'AbortError' || /network down/.test(String(err.message))).toBe(true)
+    expect(calls).toBe(1)
+    globalThis.fetch = originalFetch
+  })
+
 })

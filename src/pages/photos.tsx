@@ -1,7 +1,7 @@
 // The /photos route: the media gallery.
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { BBButton } from '@beebeeb/shared'
+import { BBButton, getAuthStamp } from '@beebeeb/shared'
 import { DriveLayout } from '../components/drive-layout'
 import { Icon } from '@beebeeb/shared'
 import type { DriveFile } from '../lib/api'
@@ -12,7 +12,7 @@ import { fetchAndDecryptThumbnail, listedPictureBytes } from '../lib/thumbnail'
 import { photoPlace } from '../lib/last-visit'
 import { EmptyPhotos } from '../components/empty-states/empty-photos'
 import { PhotoGroupSkeleton } from '@beebeeb/shared'
-import { FilePreview } from '../components/preview/file-preview'
+import { FilePreviewLater } from '../components/file-preview-later'
 import { besidePreview } from '../components/preview/preview-pictures'
 import { freshPreviewFile, useFilePreview } from '../hooks/use-file-preview'
 import { formatBytes } from '../lib/format'
@@ -119,6 +119,36 @@ export function Photos() {
   // Shared with Drive and kept above the page: leaving Photos loses no upload.
   const { uploads, setUploads, uploadAbortRef, uploadFilesRef, onScreenRef } = useDriveUploadsState()
   const photoInputRef = useRef<HTMLInputElement>(null)
+  /** The names of the photos and other files stored since the last message: one message for all of them together. */
+  const sentRef = useRef({ photos: [] as string[], other: [] as string[] })
+  /** The uploads this page started that still run. */
+  const mineRef = useRef(new Set<string>())
+
+  /** Says what was stored, once no upload of this page runs any more (stored, failed or cancelled). */
+  function flushSent() {
+    if (mineRef.current.size > 0) return
+    const photos = sentRef.current.photos
+    const other = sentRef.current.other
+    sentRef.current = { photos: [], other: [] }
+    if (photos.length === 1) {
+      showToast({ icon: 'check', title: 'Uploaded', description: photos[0] })
+    } else if (photos.length > 1) {
+      showToast({ icon: 'check', title: 'Uploaded', description: `${photos.length} photos and videos` })
+    }
+    if (other.length === 1) {
+      showToast({
+        icon: 'info',
+        title: 'File saved to All files',
+        description: `${other[0]} is not a photo or video. It is in All files.`,
+      })
+    } else if (other.length > 1) {
+      showToast({
+        icon: 'info',
+        title: 'Files saved to All files',
+        description: `${other.length} files are not photos or videos. They are in All files.`,
+      })
+    }
+  }
 
   const getFileKeyRef = useRef(getFileKeyForFile)
   getFileKeyRef.current = getFileKeyForFile
@@ -172,6 +202,17 @@ export function Photos() {
 
   // ─── Upload handlers ─────────────────────────────
 
+  function startUpload(uploadId: string, upload: FileUpload) {
+    const { userId } = getAuthStamp()
+    mineRef.current.add(uploadId)
+    void doEncryptedUpload(uploadId, upload).finally(() => {
+      mineRef.current.delete(uploadId)
+      // Another account is here now: nothing of the one before it is said.
+      if (getAuthStamp().userId !== userId) sentRef.current = { photos: [], other: [] }
+      else flushSent()
+    })
+  }
+
   function handleFilesSelected(files: File[]) {
     if (blockUpload()) return
     const newUploads: UploadItem[] = files.map((f, i) => ({
@@ -196,7 +237,7 @@ export function Photos() {
         conflictCreated: false,
       }
       uploadFilesRef.current.set(uploadId, upload)
-      void doEncryptedUpload(uploadId, upload)
+      startUpload(uploadId, upload)
     })
   }
 
@@ -226,7 +267,7 @@ export function Photos() {
       const fileId = landed?.id ?? newItemId!.idText
       const fileKey = await getFileKey(fileId)
       if (newItemId) upload.sent = { fileId, isNew: true }
-      if (landed) await uploadThumbnails(fileId, file, fileKey)
+      if (landed) await uploadThumbnails(fileId, file, fileKey, 1)
       else await encryptedUpload(file, fileId, fileKey, getMasterKey(), undefined, (p) => {
         setUploads((prev) => prev.map((u) => u.id === uploadId ? {
           ...u,
@@ -252,17 +293,9 @@ export function Photos() {
       // Photos page only renders media (images/videos). When the user uploads
       // anything else from here, it still gets stored — but it lands in All
       // Files (root) and never appears in this grid. Signal that explicitly
-      // instead of showing the generic "Uploaded" toast and leaving the user
-      // wondering why the file vanished.
-      if (isMediaFile(file.name, file.type)) {
-        showToast({ icon: 'check', title: 'Uploaded', description: file.name })
-      } else {
-        showToast({
-          icon: 'info',
-          title: 'File saved to All files',
-          description: `${file.name} is not a photo or video — it was uploaded to All files.`,
-        })
-      }
+      // once the uploads of this page have settled.
+      if (isMediaFile(file.name, file.type)) sentRef.current.photos.push(file.name)
+      else sentRef.current.other.push(file.name)
       void photosOnScreenRef.current?.()
     } catch (err) {
       uploadAbortRef.current.delete(uploadId)
@@ -329,7 +362,7 @@ export function Photos() {
       startedAt: undefined,
       errorMessage: undefined,
     } : u))
-    void doEncryptedUpload(uploadId, upload)
+    startUpload(uploadId, upload)
   }
 
   // All files returned by /api/v1/files/media already have is_media=true —
@@ -379,11 +412,17 @@ export function Photos() {
           <div>
             <div className="text-sm font-semibold text-ink">Photos</div>
             <div className="text-[11px] text-ink-3">
-              <span className="font-mono tabular-nums">{totalItems.toLocaleString()}</span> item{totalItems !== 1 ? 's' : ''}
-              {totalItems > 0 && (
+              {loading ? (
+                <span aria-hidden="true">&nbsp;</span>
+              ) : (
                 <>
-                  {' -- '}
-                  <span className="font-mono tabular-nums">{formatBytes(totalSize)}</span>
+                  <span className="font-mono tabular-nums">{totalItems.toLocaleString()}</span> item{totalItems !== 1 ? 's' : ''}
+                  {totalItems > 0 && (
+                    <>
+                      {' -- '}
+                      <span className="font-mono tabular-nums">{formatBytes(totalSize)}</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -485,7 +524,7 @@ export function Photos() {
         </div>
 
         {previewFile && (
-          <FilePreview
+          <FilePreviewLater
             file={freshPreviewFile(previewFile, files)}
             decryptedName={names.get(previewFile.id)?.name ?? (names.size > 0 ? 'Encrypted file' : undefined)}
             onClose={closePreview}

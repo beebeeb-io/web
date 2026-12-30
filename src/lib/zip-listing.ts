@@ -1,72 +1,28 @@
 /**
- * zip-listing — task 1574: a honest file LISTING for `.zip` archives on web
- * (names, sizes, folders), read from the archive's own Central Directory
- * only. No entry is ever decompressed or extracted — this never needs to
- * read the archive's actual (potentially huge, arbitrarily compressed)
- * file data, only its own small directory structure, which every valid ZIP
- * keeps at the END of the file specifically so a reader can do exactly
- * this without scanning the whole archive (this is how Finder/Explorer/
- * `unzip -l` all list a zip's contents cheaply).
+ * zip-listing — reads a `.zip` archive's file listing (names, sizes, folders)
+ * from its Central Directory alone, without decompressing or extracting any
+ * entry. Reads are bounded: only the tail that can hold the End Of Central
+ * Directory is read to find it, then at most `MAX_CENTRAL_DIRECTORY_BYTES` of
+ * the directory itself, and never past the end of the archive. A Blob is read
+ * through `slice`; any other source through `ArchiveBytes`.
  *
- * Bounded reads WITHIN THIS FILE, by design, matching this task's RAW/TIFF
- * work:
- *  - only the last `EOCD_SEARCH_WINDOW_BYTES` bytes are read to locate the
- *    End Of Central Directory (EOCD) record (max possible: a 22-byte EOCD
- *    plus a 65535-byte comment — the format's own hard ceiling, not a
- *    number picked here);
- *  - only `MAX_CENTRAL_DIRECTORY_BYTES` of the Central Directory itself are
- *    ever read, however large the archive's own declared CD is — see
- *    `readZipListing`'s doc comment for what happens when a CD is bigger
- *    than that (an honest partial listing, never an unbounded read);
- *  - the archive's actual entry DATA (the potentially gigabyte-scale
- *    compressed payload the CD points at) is never read at all.
- *
- * NOT bounded — a real gap, stated rather than silently left implied
- * (Codex review, task 1574 gate, 2026-09-27): `readZipListing` receives an
- * already-fully-downloaded-and-decrypted `Blob` — its caller
- * (`file-preview.tsx`) has no thumbnail-first-style fast path for archives
- * (there's nothing image-like to thumbnail), so opening ANY `.zip` preview,
- * however large, downloads and decrypts the ENTIRE ciphertext into memory
- * BEFORE this file's own bounded `blob.slice()` calls ever run. The
- * "bounded reads" above are real and true of THIS reader once it has a
- * blob in hand; they do not bound the overall preview flow's network or
- * memory use for a multi-gigabyte archive. This is not new to this task —
- * every OTHER unsupported/download-card preview type in this codebase
- * (PPTX, legacy .doc/.xls, RAW with no embedded preview) has the identical
- * characteristic: none of them have a lazy/range-based download path
- * either. Fixing it for real would mean chunk/range-based partial
- * decryption wired into the preview flow — new cross-cutting
- * infrastructure, not a small addition to this file, and out of this
- * task's scope; flagged for its own backlog task rather than fixed here
- * or silently left for the doc comment above to overclaim past.
- *
- * Split pure/impure the same way as `raw-embedded-jpeg.ts` /
- * `raw-preview.worker.ts`: the byte-level EOCD/Central-Directory parsers
- * below are pure and unit-tested directly against synthetic ZIP bytes;
- * `readZipListing` is the one function that actually touches a `Blob`.
- *
- * ZIP64 (needed for an archive whose CD, entry count, or CD offset doesn't
- * fit a 32-bit field — very large or very many-entry archives) is
- * DELIBERATELY not implemented: detected and reported as "not supported"
- * rather than half-parsed with wrong offsets. A real ZIP64 reader is a
- * meaningfully sized second format spec, not a small addition to this one,
- * and this task's own fixture set (and the overwhelming majority of
- * real-world user uploads) never needs it — see this task's Notes for the
- * explicit call to leave it there rather than build a throwaway partial
- * implementation of it.
+ * Large archives (ZIP64) work: the EOCD locator points at the 64-bit record
+ * for the real entry count, directory size and directory offset, and an entry
+ * whose size is `0xffffffff` is looked up in its ZIP64 extra field.
  */
 
 export interface ZipEntryInfo {
   /** Full path within the archive, as stored (e.g. "photos/2024/img.jpg"). */
   name: string
   isDirectory: boolean
-  compressedSize: number
-  uncompressedSize: number
+  /** `null` when the archive marks the size as large but gives no value. */
+  compressedSize: number | null
+  uncompressedSize: number | null
 }
 
 export interface ZipListing {
   entries: ZipEntryInfo[]
-  /** Total entry count the archive's own EOCD record declares — may be
+  /** Total entry count the archive's own record declares — may be
    *  larger than `entries.length` when the listing was truncated. */
   totalEntries: number
   /** True when `entries` is not the complete listing — either the Central
@@ -74,6 +30,12 @@ export interface ZipListing {
    *  (`MAX_CENTRAL_DIRECTORY_BYTES`), or the parsed entries were capped for
    *  display (`MAX_LISTED_ENTRIES`). */
   truncated: boolean
+}
+
+/** Bytes of an archive, read a piece at a time. */
+export interface ArchiveBytes {
+  size: number
+  read(offset: number, length: number): Promise<Uint8Array>
 }
 
 const EOCD_SIGNATURE = 0x06054b50
@@ -98,28 +60,27 @@ export const MAX_CENTRAL_DIRECTORY_BYTES = 8 * 1024 * 1024
  * could have millions of tiny-named entries well within the byte cap). */
 export const MAX_LISTED_ENTRIES = 500
 
-interface EocdRecord {
+export interface EocdRecord {
   totalEntries: number
   centralDirectorySize: number
   centralDirectoryOffset: number
+  /** Where the record starts in the bytes given. */
+  at: number
+  /** True when a field holds the large-archive marker (0xffff / 0xffffffff). */
+  wide: boolean
 }
 
 /**
  * Locates the End Of Central Directory record within `tail` (bytes read
  * from the END of the archive — see `readZipListing`) and returns its
  * entry-count/size/offset fields, or `null` when no valid EOCD is found
- * (not a ZIP file at all, or one too corrupt to trust) OR when a found
- * EOCD's fields signal ZIP64 (0xFFFF entries / 0xFFFFFFFF size or offset —
- * this reader doesn't implement the ZIP64 extension, see this file's top
- * comment).
+ * (not a ZIP file at all, or one too corrupt to trust). A record whose
+ * fields hold the large-archive markers is returned with `wide: true`; the
+ * real values live in the ZIP64 record it points at.
  *
  * Scans BACKWARD from the end of `tail`, because the EOCD's own comment
- * field is attacker/tool-controlled bytes that could coincidentally
- * contain the 4-byte signature earlier in the buffer — the validity check
- * (`recordStart + EOCD_FIXED_SIZE + commentLength === tail.length`) also
- * guards this: a false-positive signature match essentially never also
- * has a comment-length field that exactly accounts for every remaining
- * byte to the true end of the buffer.
+ * field can contain the signature earlier in the buffer — the validity check
+ * (`at + EOCD_FIXED_SIZE + commentLength === tail.length`) guards this.
  */
 export function findEocdInTail(tail: Uint8Array): EocdRecord | null {
   if (tail.length < EOCD_FIXED_SIZE) return null
@@ -133,17 +94,28 @@ export function findEocdInTail(tail: Uint8Array): EocdRecord | null {
     const totalEntries = view.getUint16(i + 10, true)
     const centralDirectorySize = view.getUint32(i + 12, true)
     const centralDirectoryOffset = view.getUint32(i + 16, true)
+    const wide =
+      totalEntries === 0xffff ||
+      centralDirectorySize === 0xffffffff ||
+      centralDirectoryOffset === 0xffffffff
 
-    // ZIP64 marker values — this reader doesn't implement the ZIP64 EOCD
-    // locator/record, so an archive that needs it is honestly unsupported
-    // rather than mis-parsed with truncated 32-bit fields.
-    if (totalEntries === 0xffff || centralDirectorySize === 0xffffffff || centralDirectoryOffset === 0xffffffff) {
-      return null
-    }
-
-    return { totalEntries, centralDirectorySize, centralDirectoryOffset }
+    return { totalEntries, centralDirectorySize, centralDirectoryOffset, at: i, wide }
   }
   return null
+}
+
+/** The real values of a large archive. The pointer to them stands right before the last record. */
+async function largeRecord(from: ArchiveBytes, tail: Uint8Array, eocdAt: number) {
+  const at = eocdAt - 20
+  const view = new DataView(tail.buffer, tail.byteOffset, tail.byteLength)
+  if (at < 0 || view.getUint32(at, true) !== 0x07064b50) return null
+  const place = Number(view.getBigUint64(at + 8, true))
+  if (place + 56 > from.size) return null
+  const bytes = await from.read(place, 56)
+  const record = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+  if (record.getUint32(0, true) !== 0x06064b50) return null
+  const big = (offset: number) => Number(record.getBigUint64(offset, true))
+  return { totalEntries: big(32), centralDirectorySize: big(40), centralDirectoryOffset: big(48) }
 }
 
 /** MS-DOS directory attribute bit (external attributes, low byte, bit 4) —
@@ -152,16 +124,45 @@ export function findEocdInTail(tail: Uint8Array): EocdRecord | null {
  * it). */
 const MSDOS_DIRECTORY_BIT = 0x10
 
+/** The sizes of an entry whose Central Directory fields hold `0xffffffff`,
+ * taken from its ZIP64 extra field (id 1: full size first, then packed). */
+function zip64Sizes(
+  extra: Uint8Array,
+  needUncompressed: boolean,
+  needCompressed: boolean,
+): { uncompressed: number | null; compressed: number | null } {
+  const view = new DataView(extra.buffer, extra.byteOffset, extra.byteLength)
+  let offset = 0
+  while (offset + 4 <= extra.length) {
+    const id = view.getUint16(offset, true)
+    const size = view.getUint16(offset + 2, true)
+    const start = offset + 4
+    const end = start + size
+    if (end > extra.length) break
+    if (id === 0x0001) {
+      let at = start
+      let uncompressed: number | null = null
+      let compressed: number | null = null
+      if (needUncompressed && at + 8 <= end) {
+        uncompressed = Number(view.getBigUint64(at, true))
+        at += 8
+      }
+      if (needCompressed && at + 8 <= end) {
+        compressed = Number(view.getBigUint64(at, true))
+      }
+      return { uncompressed, compressed }
+    }
+    offset = end
+  }
+  return { uncompressed: null, compressed: null }
+}
+
 /**
  * Parses sequential Central Directory File Header entries starting at the
- * very beginning of `cdBytes` (the caller has already sliced the archive
- * at exactly the EOCD's declared `centralDirectoryOffset`). Stops early —
- * returning whatever was parsed so far, never throwing — the moment a
- * header doesn't match the expected signature (either `cdBytes` was
- * truncated by `MAX_CENTRAL_DIRECTORY_BYTES`, or a genuinely corrupt
- * archive), or once `maxEntries` have been read (this reader's own display
- * cap — no point parsing entry 50,001 of an archive we'll only ever show
- * 500 rows of).
+ * very beginning of `cdBytes` (already sliced at the Central Directory's
+ * offset). Stops early — returning whatever was parsed so far, never
+ * throwing — the moment a header doesn't match the expected signature, or
+ * once `maxEntries` have been read.
  */
 export function parseCentralDirectoryEntries(cdBytes: Uint8Array, maxEntries: number): ZipEntryInfo[] {
   const entries: ZipEntryInfo[] = []
@@ -172,8 +173,8 @@ export function parseCentralDirectoryEntries(cdBytes: Uint8Array, maxEntries: nu
     if (view.getUint32(offset, true) !== CENTRAL_DIR_SIGNATURE) break
 
     const generalPurposeFlag = view.getUint16(offset + 8, true)
-    const compressedSize = view.getUint32(offset + 20, true)
-    const uncompressedSize = view.getUint32(offset + 24, true)
+    const rawCompressed = view.getUint32(offset + 20, true)
+    const rawUncompressed = view.getUint32(offset + 24, true)
     const nameLength = view.getUint16(offset + 28, true)
     const extraLength = view.getUint16(offset + 30, true)
     const commentLength = view.getUint16(offset + 32, true)
@@ -193,6 +194,19 @@ export function parseCentralDirectoryEntries(cdBytes: Uint8Array, maxEntries: nu
     const nameBytes = cdBytes.subarray(nameStart, nameEnd)
     const name = isUtf8 ? new TextDecoder('utf-8').decode(nameBytes) : latin1Decode(nameBytes)
 
+    let compressedSize: number | null = rawCompressed
+    let uncompressedSize: number | null = rawUncompressed
+    if (rawCompressed === 0xffffffff || rawUncompressed === 0xffffffff) {
+      const extraEnd = Math.min(cdBytes.length, nameEnd + extraLength)
+      const sizes = zip64Sizes(
+        cdBytes.subarray(nameEnd, extraEnd),
+        rawUncompressed === 0xffffffff,
+        rawCompressed === 0xffffffff,
+      )
+      if (rawUncompressed === 0xffffffff) uncompressedSize = sizes.uncompressed
+      if (rawCompressed === 0xffffffff) compressedSize = sizes.compressed
+    }
+
     const isDirectory = name.endsWith('/') || (externalAttributes & MSDOS_DIRECTORY_BIT) !== 0
 
     entries.push({ name, isDirectory, compressedSize, uncompressedSize })
@@ -209,54 +223,73 @@ function latin1Decode(bytes: Uint8Array): string {
   return s
 }
 
+function asBytes(from: Blob | ArchiveBytes): ArchiveBytes {
+  if ('read' in from) return from
+  return {
+    size: from.size,
+    async read(offset, length) {
+      return new Uint8Array(await from.slice(offset, offset + length).arrayBuffer())
+    },
+  }
+}
+
+async function readWithin(from: ArchiveBytes, offset: number, length: number): Promise<Uint8Array> {
+  const start = Math.max(0, Math.min(offset, from.size))
+  const end = Math.max(start, Math.min(offset + length, from.size))
+  if (end === start) return new Uint8Array(0)
+  const bytes = await from.read(start, end - start)
+  return bytes.length > end - start ? bytes.subarray(0, end - start) : bytes
+}
+
 /**
- * Reads a `.zip` blob's file listing from its Central Directory alone —
- * see this file's top comment for the bounded-read strategy. Returns
- * `null` when the blob isn't a valid ZIP this reader can parse at all (no
- * EOCD found, or a ZIP64 archive) — the caller shows the same honest
- * "Preview not available" card any other unsupported type gets, never a
- * blank or a spinner.
+ * Reads a `.zip` archive's file listing from its Central Directory alone —
+ * see this file's top comment for the bounded-read strategy. Returns `null`
+ * when the archive isn't a valid ZIP this reader can parse at all, or when
+ * its large-archive record is missing or unreadable.
  */
-export async function readZipListing(blob: Blob): Promise<ZipListing | null> {
-  const tailSize = Math.min(blob.size, EOCD_SEARCH_WINDOW_BYTES)
-  const tailBuf = await blob.slice(blob.size - tailSize, blob.size).arrayBuffer()
-  const eocd = findEocdInTail(new Uint8Array(tailBuf))
+export async function readZipListing(from: Blob | ArchiveBytes): Promise<ZipListing | null> {
+  const source = asBytes(from)
+  const tailSize = Math.min(source.size, EOCD_SEARCH_WINDOW_BYTES)
+  const tail = await readWithin(source, source.size - tailSize, tailSize)
+  const eocd = findEocdInTail(tail)
   if (!eocd) return null
 
-  const cdReadSize = Math.min(eocd.centralDirectorySize, MAX_CENTRAL_DIRECTORY_BYTES)
-  const cdBuf = await blob
-    .slice(eocd.centralDirectoryOffset, eocd.centralDirectoryOffset + cdReadSize)
-    .arrayBuffer()
-  const parsed = parseCentralDirectoryEntries(new Uint8Array(cdBuf), MAX_LISTED_ENTRIES)
+  let totalEntries = eocd.totalEntries
+  let centralDirectorySize = eocd.centralDirectorySize
+  let centralDirectoryOffset = eocd.centralDirectoryOffset
 
-  // Per-ENTRY ZIP64 (Codex review, task 1574 gate, 2026-09-27) — distinct
-  // from the whole-archive ZIP64 signal `findEocdInTail` already rejects
-  // above. An archive can need ZIP64 for only ONE oversized member (≥4GiB)
-  // while its EOCD-level entry count/CD size/CD offset all still fit 32
-  // bits and pass that check cleanly. For such a member, THIS entry's own
-  // Central Directory header stores the 0xFFFFFFFF sentinel in
-  // compressedSize/uncompressedSize and puts the real 64-bit size in a
-  // ZIP64 extended-information extra field this reader doesn't parse (see
-  // this file's top comment: ZIP64 is deliberately not implemented at all,
-  // not implemented for the common case and skipped for this one).
-  // Without this check, `parseCentralDirectoryEntries` returns the sentinel
-  // itself as a size — which decodes to exactly 4294967295 bytes (~4.0GB)
-  // and would be shown as that entry's real size, a wrong number presented
-  // as a fact. Rejecting the whole listing here (same "honest unsupported
-  // card, never half-parsed" fallback as the EOCD-level check) is
-  // consistent with this file's own design choice not to build a partial
-  // ZIP64 reader.
-  const ZIP64_SIZE_SENTINEL = 0xffffffff
-  const hasZip64EntrySentinel = parsed.some(
-    (e) => e.compressedSize === ZIP64_SIZE_SENTINEL || e.uncompressedSize === ZIP64_SIZE_SENTINEL,
-  )
-  if (hasZip64EntrySentinel) return null
+  if (eocd.wide) {
+    const large = await largeRecord(source, tail, eocd.at)
+    if (large) {
+      totalEntries = large.totalEntries
+      centralDirectorySize = large.centralDirectorySize
+      centralDirectoryOffset = large.centralDirectoryOffset
+    } else if (
+      eocd.totalEntries !== 0xffff ||
+      eocd.centralDirectorySize === 0xffffffff ||
+      eocd.centralDirectoryOffset === 0xffffffff
+    ) {
+      return null
+    }
+  }
 
-  const byteCapHit = eocd.centralDirectorySize > MAX_CENTRAL_DIRECTORY_BYTES
-  const displayCapHit = eocd.totalEntries > parsed.length
+  if (
+    !Number.isFinite(centralDirectoryOffset) ||
+    centralDirectoryOffset < 0 ||
+    centralDirectoryOffset > source.size
+  ) {
+    return null
+  }
+
+  const cdReadSize = Math.min(centralDirectorySize, MAX_CENTRAL_DIRECTORY_BYTES, source.size - centralDirectoryOffset)
+  const cdBytes = await readWithin(source, centralDirectoryOffset, Math.max(0, cdReadSize))
+  const parsed = parseCentralDirectoryEntries(cdBytes, MAX_LISTED_ENTRIES)
+
+  const byteCapHit = centralDirectorySize > MAX_CENTRAL_DIRECTORY_BYTES
+  const displayCapHit = totalEntries > parsed.length
   return {
     entries: parsed,
-    totalEntries: eocd.totalEntries,
+    totalEntries,
     truncated: byteCapHit || displayCapHit,
   }
 }

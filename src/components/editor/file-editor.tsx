@@ -20,7 +20,7 @@
  * this component's own header).
  */
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Markdown from 'react-markdown'
 import { Icon, BBButton } from '@beebeeb/shared'
@@ -47,6 +47,7 @@ import { CodeMirrorEditor, type CursorPosition } from './codemirror-editor'
 import { ConflictDialog } from './conflict-dialog'
 import { MarkdownSafeLink } from '../preview/markdown-safe-link'
 import { formatClock } from '../../lib/dates'
+import { Draft, readText, writeText, type TextForm } from './draft'
 
 interface ConflictState {
   latestVersionNumber: number
@@ -62,7 +63,9 @@ interface FileEditorProps {
   mimeType: string | null
   isMarkdown: boolean
   language: string | undefined
-  openedVersionNumber: number
+  openedVersionNumber: number | null
+  /** How the file writes its lines and whether it starts with a byte order mark. */
+  form: TextForm
   onDirtyChange: (dirty: boolean) => void
   /** Fires after ANY successful save that changed THIS file's own version
    *  history (not the Keep Both sibling-file case). */
@@ -123,6 +126,33 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError'
 }
 
+const SplitPreview = memo(function SplitPreview({ text }: { text: string }) {
+  return (
+    <div className="w-1/2 overflow-auto bg-paper p-5" data-testid="editor-split-preview">
+      <div className="prose-editor max-w-none text-[13px] leading-[1.7] text-ink-2">
+        <Markdown
+          components={{
+            // Split preview renders arbitrary file content — a same-tab
+            // link click would navigate the page away and unmount this
+            // editor with an unsaved draft still in memory, bypassing
+            // the unsaved-changes guard entirely (the browser leaves
+            // the page; no React unmount handler runs). Opening in a
+            // new tab instead means the current tab, and the draft,
+            // never move (PR #103 review thread).
+            a: ({ href, children }) => (
+              <MarkdownSafeLink href={href} className="text-amber-deep underline underline-offset-2">
+                {children}
+              </MarkdownSafeLink>
+            ),
+          }}
+        >
+          {text}
+        </Markdown>
+      </div>
+    </div>
+  )
+})
+
 export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function FileEditor({
   file,
   decryptedName,
@@ -131,6 +161,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
   isMarkdown,
   language,
   openedVersionNumber,
+  form,
   onDirtyChange,
   onSaved,
   onSiblingCreated,
@@ -143,12 +174,20 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
   const ownerReadOnly = isOwnerRepairReadOnly(file.id)
 
   const [doc, setDoc] = useState(initialText)
-  const lastSavedTextRef = useRef(initialText)
+  const draftRef = useRef(new Draft(initialText))
   const [dirty, setDirty] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [splitView, setSplitView] = useState(false)
+  const [splitText, setSplitText] = useState(initialText)
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, col: 1 })
-  const [versionNumber, setVersionNumber] = useState(openedVersionNumber)
+  const [versionNumber, setVersionNumber] = useState<number | null>(openedVersionNumber)
+  const versionRef = useRef<number | null>(openedVersionNumber)
+  function setVersion(n: number) {
+    versionRef.current = n
+    setVersionNumber(n)
+  }
+  // A save that is running when another save is asked for: the newer text is saved right after it.
+  const saveAgainRef = useRef(false)
   const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null)
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
@@ -202,15 +241,46 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
 
   useImperativeHandle(ref, () => ({ abortSave: abortInFlightSave }), [abortInFlightSave])
 
+  // A number that is known never changes by a new prop; a newer version from somebody else stays a conflict.
+  useEffect(() => {
+    if (versionRef.current === null && openedVersionNumber !== null) setVersion(openedVersionNumber)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openedVersionNumber])
+
   const handleChange = useCallback(
     (next: string) => {
+      draftRef.current.text = next
       setDoc(next)
-      const nowDirty = next !== lastSavedTextRef.current
+      const nowDirty = draftRef.current.dirty
       setDirty(nowDirty)
       onDirtyChange(nowDirty)
     },
     [onDirtyChange],
   )
+
+  const savedUpTo = useCallback(
+    (sent: string) => {
+      draftRef.current.saved = sent
+      const still = draftRef.current.dirty
+      setDirty(still)
+      onDirtyChange(still)
+    },
+    [onDirtyChange],
+  )
+
+  // The split preview is worked out when the typing stops, not at every key.
+  useEffect(() => {
+    if (!splitView) return
+    const timer = setTimeout(() => setSplitText(doc), 250)
+    return () => clearTimeout(timer)
+  }, [doc, splitView])
+  function toggleSplitView() {
+    setSplitView((v) => {
+      const next = !v
+      if (next) setSplitText(doc)
+      return next
+    })
+  }
 
   // Takes the caller's OWN AbortSignal rather than creating one internally —
   // the caller (handleSave / handleConflictAction) must register its
@@ -228,6 +298,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     signal: AbortSignal,
     /** The version this save goes on top of; the server refuses it on any other. */
     baseVersionNumber: number | undefined,
+    written: string,
     nameOverride?: string,
   ): Promise<DriveFile> {
     // A9b: a save that targets a REQUEST row's own id mints a fresh owner item
@@ -252,7 +323,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       ? await readFileMetadata(fileKey, current.name_encrypted).then((m) => m.name, () => decryptedName)
       : decryptedName)
     const effectiveType = mimeType ?? (isMarkdown ? 'text/markdown' : 'text/plain')
-    const uploadFile = new File([doc], name, { type: effectiveType })
+    const uploadFile = new File([written], name, { type: effectiveType })
     const masterKey = getMasterKey()
     inFlightSessionRef.current = {}
     return encryptedUpload(
@@ -290,7 +361,11 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     // Without this check, pressing ⌘S right after opening a file (or again
     // right after a successful save) uploaded the UNCHANGED content as a
     // redundant new version (PR #103 review thread).
-    if (saving || !dirty) return
+    if (inFlightUploadRef.current !== null) {
+      saveAgainRef.current = true
+      return
+    }
+    if (!draftRef.current.dirty) return
     setSaving(true)
     setSaveError(null)
     // Registered BEFORE the very first await below (the write-ahead
@@ -311,6 +386,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     // before calling `abandonUpload` (task 1571 web PR #106, Codex P1) —
     // see `inFlightUploadPromiseRef`'s doc comment.
     let checkAgain = false
+    let done = false
     const runSave = (async () => {
       let baseVersionNumber: number | undefined
       try {
@@ -333,7 +409,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           const { current_version: serverVersion } = await listVersions(file.id)
           baseVersionNumber = serverVersion
           if (controller.signal.aborted) return // discarded while the pre-check was in flight
-          if (hasVersionConflict({ openedVersion: versionNumber, serverVersion })) {
+          if (hasVersionConflict({ openedVersion: versionRef.current ?? serverVersion, serverVersion })) {
             setConflict({ latestVersionNumber: serverVersion, latestText: null })
             // Decrypt the racing (current LIVE) content for the diff view. This
             // is NOT a historical version lookup — serverVersion IS the file's
@@ -354,7 +430,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
                 latest.size_bytes,
                 { masterKey: getMasterKey() },
               )
-              const text = await plaintext.text()
+              const { text } = readText(new Uint8Array(await plaintext.arrayBuffer()))
               // Not when the dialog was closed in the meantime.
               setConflict((open) => open && { ...open, latestText: text })
             } catch {
@@ -366,21 +442,22 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           }
         }
 
-        const updated = await performUpload(file.id, false, controller.signal, baseVersionNumber)
-        lastSavedTextRef.current = doc
-        setDirty(false)
-        onDirtyChange(false)
+        const sent = draftRef.current.text
+        const written = writeText(sent, form)
+        const updated = await performUpload(file.id, false, controller.signal, baseVersionNumber, written)
+        savedUpTo(sent)
         setLastSavedAt(new Date())
         if (updated.id === file.id) {
-          setVersionNumber(updated.version_number ?? versionNumber + 1)
-          onSaved(updated, doc)
+          done = true
+          setVersion(updated.version_number ?? (baseVersionNumber ?? 0) + 1)
+          onSaved(updated, written)
         } else {
           // A9b: the request row's edit is now a separate owner item. This
           // session belongs to it, so the conflict baseline must move with it
           // (same rule as Keep Both in handleConflictAction): leaving the
           // original's opened version behind would disable the write-ahead
           // check on the new item until its own version climbed past it.
-          setVersionNumber(updated.version_number ?? 1)
+          setVersion(updated.version_number ?? 1)
           onSiblingCreated(updated)
         }
       } catch (err) {
@@ -400,9 +477,14 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
     inFlightUploadPromiseRef.current = runSave
     await runSave
     // Somebody saved between the check and the upload: check again, which asks what to do.
-    if (checkAgain) await save(true)
+    if (checkAgain) return save(true)
+    // Save pressed while this one was on its way: save the newer text right after it.
+    if (saveAgainRef.current) {
+      saveAgainRef.current = false
+      if (done && draftRef.current.dirty) return save(false)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [saving, dirty, file, versionNumber, doc, mimeType, onDirtyChange, onSaved, onSiblingCreated])
+  }, [file, mimeType, onDirtyChange, onSaved, onSiblingCreated, form, decryptedName, getFileKey, getFileKeyForFile, getMasterKey, getResidentUserId, isMarkdown, savedUpTo])
 
   const handleSave = useCallback(() => saveDoc(false), [saveDoc])
 
@@ -450,22 +532,23 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
           const nameOverride = resolution.nameSuffix
             ? insertBeforeExtension(decryptedName, resolution.nameSuffix)
             : undefined
+          const sent = draftRef.current.text
+          const written = writeText(sent, form)
           const updated = await performUpload(
             resolution.fileId,
             resolution.conflictCreated,
             controller.signal,
             conflict.latestVersionNumber,
+            written,
             nameOverride,
           )
-          lastSavedTextRef.current = doc
-          setDirty(false)
-          onDirtyChange(false)
+          savedUpTo(sent)
           setConflict(null)
 
           if (updated.id === file.id) {
-            setVersionNumber(updated.version_number ?? conflict.latestVersionNumber + 1)
+            setVersion(updated.version_number ?? conflict.latestVersionNumber + 1)
             setLastSavedAt(new Date())
-            onSaved(updated, doc)
+            onSaved(updated, written)
           } else {
             // Keep Both created a sibling file. This session's original file
             // is untouched — hand the new file to the caller, which forces
@@ -499,7 +582,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [conflict, saving, file, doc, decryptedName, onDirtyChange, onSaved, onSiblingCreated, saveDoc],
+    [conflict, saving, file, decryptedName, onDirtyChange, onSaved, onSiblingCreated, saveDoc, form, savedUpTo],
   )
 
   // ⌘S is bound inside CodeMirrorEditor itself (so it works with editor
@@ -528,7 +611,9 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       ? 'unsaved changes'
       : lastSavedAt
         ? `saved as version ${versionNumber} · ${formatClock(lastSavedAt)}`
-        : `version ${versionNumber}`
+        : versionNumber === null
+          ? ''
+          : `version ${versionNumber}`
 
   // Done / Split preview / Wrap / Save — portaled into the DOM node
   // PreviewChrome's merged top bar renders (`toolbarSlotEl`) instead of a
@@ -554,7 +639,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       {isMarkdown && (
         <button
           type="button"
-          onClick={() => setSplitView((v) => !v)}
+          onClick={toggleSplitView}
           aria-pressed={splitView}
           data-testid="editor-split-toggle"
           className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] transition-colors ${
@@ -607,36 +692,14 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
             initialDoc={initialText}
             language={language}
             wrap={wrap}
+            readOnly={conflict !== null || (saving && isRequestUpload(file))}
             onChange={handleChange}
             onCursorChange={setCursor}
             onSave={handleSave}
             ariaLabel={`Editing ${decryptedName}`}
           />
         </div>
-        {splitView && (
-          <div className="w-1/2 overflow-auto bg-paper p-5" data-testid="editor-split-preview">
-            <div className="prose-editor max-w-none text-[13px] leading-[1.7] text-ink-2">
-              <Markdown
-                components={{
-                  // Split preview renders arbitrary file content — a same-tab
-                  // link click would navigate the page away and unmount this
-                  // editor with an unsaved draft still in memory, bypassing
-                  // the unsaved-changes guard entirely (the browser leaves
-                  // the page; no React unmount handler runs). Opening in a
-                  // new tab instead means the current tab, and the draft,
-                  // never move (PR #103 review thread).
-                  a: ({ href, children }) => (
-                    <MarkdownSafeLink href={href} className="text-amber-deep underline underline-offset-2">
-                      {children}
-                    </MarkdownSafeLink>
-                  ),
-                }}
-              >
-                {doc}
-              </Markdown>
-            </div>
-          </div>
-        )}
+        {splitView && <SplitPreview text={splitText} />}
       </div>
 
       {/* Status bar */}
@@ -656,7 +719,7 @@ export const FileEditor = forwardRef<FileEditorHandle, FileEditorProps>(function
       {conflict && (
         <ConflictDialog
           latestVersionNumber={conflict.latestVersionNumber}
-          openedVersionNumber={versionNumber}
+          openedVersionNumber={versionNumber ?? conflict.latestVersionNumber}
           latestText={conflict.latestText}
           latestUnreadable={conflict.latestUnreadable}
           localText={doc}

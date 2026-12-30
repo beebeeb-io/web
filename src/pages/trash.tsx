@@ -11,6 +11,8 @@ import { useToast } from '../components/toast'
 import { runEach, type BulkFailure, type BulkOutcome } from '../lib/bulk-outcome'
 import { bulkToast } from '../lib/bulk-toast'
 import { useKeys } from '../lib/key-context'
+import { useSync } from '../lib/sync-context'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { TrashRowSkeleton } from '@beebeeb/shared'
 import { cachedName } from '../lib/name-cache'
@@ -23,9 +25,10 @@ import { sharedEraseStatus } from '../lib/erase-status-store'
 import { ConfirmPasswordModal } from '../components/confirm-password-modal'
 import { formatBytes } from '../lib/format'
 import { FileDetailsPanel, type FileDetailsMeta } from '../components/file-details-panel'
-import { FilePreview } from '../components/preview/file-preview'
+import { FilePreviewLater } from '../components/file-preview-later'
 import { besidePreview } from '../components/preview/preview-pictures'
 import { useFilePreview } from '../hooks/use-file-preview'
+import { WindowedRows } from '../components/windowed-rows'
 
 // ─── Helpers ─────────────────────────────────────
 
@@ -130,8 +133,14 @@ export function Trash() {
   const navigate = useNavigate()
   const { showToast } = useToast()
   const { getFileKeyForFile, isUnlocked } = useKeys()
+  const { getNode, treeVersion } = useSync()
   const { previewFile, openPreview, closePreview } = useFilePreview()
-  const [files, setFiles] = useState<(DriveFile & { was_in: string })[]>([])
+  const [files, setFiles] = useState<DriveFile[]>([])
+  const scrollRef = useRef<HTMLDivElement>(null)
+  /** Rows whose restore is on its way: a list asked before it does not bring them back. */
+  const leavingRef = useRef<Set<string>>(new Set())
+  /** Where a row was, to put it back there when its restore fails. */
+  const leavingIndexRef = useRef<Map<string, number>>(new Map())
   const [decryptedNames, setDecryptedNames] = useState<Record<string, string>>({})
   const [selected, setSelected] = useState<Set<string>>(new Set())
   // `loading`: the first list is not there yet. `busy`: an own action runs; the rows stay on screen.
@@ -165,7 +174,14 @@ export function Trash() {
       // page — so the displayed list, "empty trash", and "restore all" all cover
       // the entire trash even when it holds more than one server page (~200).
       const data = await listAllFiles(undefined, { trashed: true })
-      if (listing === listingRef.current) setFiles(data.map((f) => ({ ...f, was_in: '/' })))
+      if (listing === listingRef.current) {
+        const leaving = leavingRef.current
+        // A list asked before a row's restore does not bring that row back.
+        setFiles(data.filter((f) => !leaving.has(f.id)))
+        // After this list the set answers for nothing more: a later one is the truth.
+        for (const id of [...leaving]) leavingIndexRef.current.delete(id)
+        leaving.clear()
+      }
     } catch (err) {
       if (listing !== listingRef.current) return
       console.error('[Trash] Failed to load trashed files:', err)
@@ -206,7 +222,15 @@ export function Trash() {
     let cancelled = false
 
     async function decryptAll() {
-      let waiting: DriveFile[] = files
+      // Also the folders the rows were in: the row among the trashed ones, else the tree.
+      const all = new Map(files.map((f) => [f.id, f]))
+      for (const file of files) {
+        const parentId = file.parent_id
+        if (!parentId || all.has(parentId)) continue
+        const node = getNode(parentId)
+        if (node) all.set(parentId, { ...node, chunk_count: node.chunk_count ?? 1 })
+      }
+      let waiting: DriveFile[] = [...all.values()]
       // Retry transient failures (WASM init race, key cache warm-up).
       const MAX_ATTEMPTS = 4
       const RETRY_DELAY_MS = 300
@@ -223,12 +247,14 @@ export function Trash() {
       }
       if (cancelled || waiting.length === 0) return
       console.error('[trash] decryption failed', { rows: waiting.length })
-      const unread = Object.fromEntries(waiting.map((f) => [f.id, 'Encrypted file']))
-      setDecryptedNames((prev) => ({ ...prev, ...unread }))
+      const gone = new Set(files.map((f) => f.id))
+      // A folder that cannot be named says "A folder"; only a row of the list says this.
+      const unread = Object.fromEntries(waiting.filter((f) => gone.has(f.id)).map((f) => [f.id, 'Encrypted file']))
+      if (Object.keys(unread).length > 0) setDecryptedNames((prev) => ({ ...prev, ...unread }))
     }
     decryptAll()
     return () => { cancelled = true }
-  }, [files, isUnlocked, getFileKeyForFile])
+  }, [files, isUnlocked, getFileKeyForFile, getNode, treeVersion])
 
   /** Get the display name for a file (decrypted if available, raw otherwise). */
   function displayName(file: DriveFile): string {
@@ -255,15 +281,19 @@ export function Trash() {
   }
 
   const handleRestore = async (id: string) => {
-    setBusy(true)
+    // One row's restore does not hold the others: it leaves at once, and comes back only if it fails.
+    const index = files.findIndex((f) => f.id === id)
+    const row = index >= 0 ? files[index] : undefined
+    leavingRef.current.add(id)
+    leavingIndexRef.current.set(id, index)
+    setFiles((prev) => prev.filter((f) => f.id !== id))
+    setSelected((prev) => {
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
     try {
       const result = await restoreFile(id)
-      setFiles((prev) => prev.filter((f) => f.id !== id))
-      setSelected((prev) => {
-        const next = new Set(prev)
-        next.delete(id)
-        return next
-      })
       if (result.complete) {
         showToast({ icon: 'check', title: 'File restored', description: 'Moved back to your vault' })
       } else {
@@ -278,10 +308,24 @@ export function Trash() {
         })
       }
     } catch (err) {
-      showToast({ icon: 'x', title: 'Restore failed', description: err instanceof Error ? err.message : 'Could not restore file', danger: true })
+      // Already gone on the server: it stays away and the list is read again.
+      if (err instanceof ApiError && err.status === 404) {
+        void fetchTrash()
+      } else {
+        const at = leavingIndexRef.current.get(id) ?? index
+        leavingRef.current.delete(id)
+        leavingIndexRef.current.delete(id)
+        if (row) {
+          setFiles((prev) => {
+            if (prev.some((f) => f.id === id)) return prev
+            const place = Math.min(Math.max(at, 0), prev.length)
+            return [...prev.slice(0, place), row, ...prev.slice(place)]
+          })
+        }
+        showToast({ icon: 'x', title: 'Restore failed', description: userFriendlyError(err), danger: true })
+      }
     } finally {
       trashChanged()
-      setBusy(false)
     }
   }
 
@@ -537,80 +581,89 @@ export function Trash() {
         </div>
 
         {/* File list */}
-        <div className="flex-1 overflow-y-auto min-h-0">
+        <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0">
           {loading ? (
             <div>{Array.from({ length: 6 }, (_, i) => <TrashRowSkeleton key={i} />)}</div>
           ) : files.length === 0 ? (
             <EmptyTrash onGoToDrive={() => navigate('/')} />
           ) : (
-            files.map((file, i, arr) => {
-              const days = daysUntilShred(file.updated_at)
-              const urgent = days < 7
-              const name = displayName(file)
-              const iconName = getIconForName(name, file.is_folder)
+            <WindowedRows rows={files} keyOf={(file) => file.id} scrollRef={scrollRef} estimate={41}>
+              {(file, _index, last) => {
+                const days = daysUntilShred(file.updated_at)
+                const urgent = days < 7
+                const name = displayName(file)
+                const iconName = getIconForName(name, file.is_folder)
+                const folderName = file.parent_id ? nameOf(file.parent_id) : undefined
+                const folder = folderName && folderName !== 'Encrypted file' ? folderName : undefined
 
-              return (
-                <div
-                  key={file.id}
-                  className={`group hover:bg-paper-2 transition-colors cursor-pointer${selectedFileId === file.id ? ' bg-paper-2' : ''}`}
-                  onClick={() => setSelectedFileId(selectedFileId === file.id ? null : file.id)}
-                  style={{
-                    display: 'grid',
-                    gridTemplateColumns: '24px 1.4fr 1fr 110px 110px 110px 100px',
-                    gap: 14,
-                    padding: '10px 20px',
-                    alignItems: 'center',
-                    borderBottom: i < arr.length - 1 ? '1px solid var(--color-line)' : 'none',
-                  }}
-                >
-                  <div onClick={(e) => e.stopPropagation()}>
-                    <BBCheckbox
-                      checked={selected.has(file.id)}
-                      onChange={() => toggleSelect(file.id)}
-                    />
-                  </div>
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      name={iconName}
-                      size={14}
-                      className={iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}
-                    />
-                    <span className="text-[13px] text-ink-2 truncate">{name}</span>
-                  </div>
-                  <span className="font-mono text-[11px] text-ink-3">{file.was_in}</span>
-                  <span className="font-mono text-[11px] text-ink-3">{timeAgo(file.updated_at)}</span>
-                  <span
-                    className={`font-mono text-[11px] ${
-                      urgent ? 'font-semibold text-red-text' : 'text-ink-3'
-                    }`}
+                return (
+                  <div
+                    className={`group hover:bg-paper-2 transition-colors cursor-pointer${selectedFileId === file.id ? ' bg-paper-2' : ''}`}
+                    onClick={() => setSelectedFileId(selectedFileId === file.id ? null : file.id)}
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: '24px 1.4fr 1fr 110px 110px 110px 100px',
+                      gap: 14,
+                      padding: '10px 20px',
+                      alignItems: 'center',
+                      borderBottom: last ? 'none' : '1px solid var(--color-line)',
+                    }}
                   >
-                    {days} day{days !== 1 ? 's' : ''}
-                  </span>
-                  <span className="font-mono text-[11px] text-ink-3">
-                    {file.is_folder ? '--' : formatBytes(file.size_bytes)}
-                  </span>
-                  <div className="flex gap-1.5 justify-end" onClick={(e) => e.stopPropagation()}>
-                    <button
-                      onClick={() => handleRestore(file.id)}
-                      disabled={loading || busy}
-                      className="text-amber-deep text-[11.5px] font-medium cursor-pointer hover:underline"
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <BBCheckbox
+                        checked={selected.has(file.id)}
+                        onChange={() => toggleSelect(file.id)}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        name={iconName}
+                        size={14}
+                        className={iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}
+                      />
+                      <span className="text-[13px] text-ink-2 truncate">{name}</span>
+                    </div>
+                    {!file.parent_id ? (
+                      <span className="font-mono text-[11px] text-ink-3 truncate">All files</span>
+                    ) : folder ? (
+                      <span className="font-mono text-[11px] text-ink-3 truncate" title={folder}>{folder}</span>
+                    ) : (
+                      <span className="font-mono text-[11px] text-ink-3 truncate">A folder</span>
+                    )}
+                    <span className="font-mono text-[11px] text-ink-3">{timeAgo(file.updated_at)}</span>
+                    <span
+                      className={`font-mono text-[11px] ${
+                        urgent ? 'font-semibold text-red-text' : 'text-ink-3'
+                      }`}
                     >
-                      Restore
-                    </button>
-                    <span className="text-ink-4 text-[11px]">|</span>
-                    <button
-                      onClick={() => requestPermanentDelete(file.id)}
-                      disabled={loading || busy}
-                      title="Delete permanently"
-                      aria-label="Delete permanently"
-                      className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
-                    >
-                      Delete
-                    </button>
+                      {days} day{days !== 1 ? 's' : ''}
+                    </span>
+                    <span className="font-mono text-[11px] text-ink-3">
+                      {file.is_folder ? '--' : formatBytes(file.size_bytes)}
+                    </span>
+                    <div className="flex gap-1.5 justify-end" onClick={(e) => e.stopPropagation()}>
+                      <button
+                        onClick={() => handleRestore(file.id)}
+                        disabled={loading || busy}
+                        className="text-amber-deep text-[11.5px] font-medium cursor-pointer hover:underline"
+                      >
+                        Restore
+                      </button>
+                      <span className="text-ink-4 text-[11px]">|</span>
+                      <button
+                        onClick={() => requestPermanentDelete(file.id)}
+                        disabled={loading || busy}
+                        title="Delete permanently"
+                        aria-label="Delete permanently"
+                        className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )
-            })
+                )
+              }}
+            </WindowedRows>
           )}
         </div>
 
@@ -627,7 +680,7 @@ export function Trash() {
         />
 
         {previewFile && (
-          <FilePreview
+          <FilePreviewLater
             file={previewFile}
             decryptedName={decryptedNames[previewFile.id] ?? undefined}
             onClose={closePreview}

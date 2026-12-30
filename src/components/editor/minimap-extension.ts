@@ -23,13 +23,18 @@ let cached: Promise<Extension> | null = null
 
 export function loadMinimapExtension(): Promise<Extension> {
   if (!cached) {
-    cached = import('@replit/codemirror-minimap').then(({ showMinimap }) =>
-      showMinimap.of({
-        create: () => ({ dom: document.createElement('div') }),
-        displayText: 'characters',
-        showOverlay: 'always',
-      }),
-    )
+    cached = import('@replit/codemirror-minimap')
+      .then(({ showMinimap }) =>
+        showMinimap.of({
+          create: () => ({ dom: document.createElement('div') }),
+          displayText: 'characters',
+          showOverlay: 'always',
+        }),
+      )
+      .catch((err) => {
+        cached = null
+        throw err
+      })
   }
   return cached
 }

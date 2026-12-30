@@ -30,6 +30,7 @@ import {
 } from './owner-repair'
 import { ownedItem } from './owned-item'
 import { clearNameCache } from './name-cache'
+import { clearPendingCheckout } from './pending-checkout'
 import { setOwnNameReader } from './read-names'
 import { registerLogoutCallback, registerLoginBroadcastCallback } from './auth-context'
 import {
@@ -61,6 +62,7 @@ import {
 } from './session-persist'
 import { clearOfflineCaches, setOfflineCacheAccessCheck } from './offline-cache'
 import { clearPhotoDays } from './photo-days-store'
+import { clearSavedTree } from './sync/saved-tree'
 import { clearThumbnailCache, removeStoredThumbnails } from './thumbnail'
 import { forgetRecentSearches } from './recent-searches'
 import { forgetUploadRecords } from './upload-dedup'
@@ -1070,8 +1072,9 @@ export function KeyProvider({ children }: { children: ReactNode }) {
     // Per-file keys held by the worker must not outlive the master key.
     void releaseAllWriteTargets().catch(() => {})
     forgetRecentSearches()
+    try { clearPendingCheckout() } catch { /* no storage in this browser */ }
     forgetUploadRecords()
-    await Promise.all([clearOfflineCaches(), clearPhotoDays(), removeStoredThumbnails(), clearVault()])
+    await Promise.all([clearOfflineCaches(), clearPhotoDays(), clearSavedTree(), removeStoredThumbnails(), clearVault()])
     setVaultExists(false)
     setKeyPresent(false)
   }, [clearCachedKey, holdPasskeyProof])

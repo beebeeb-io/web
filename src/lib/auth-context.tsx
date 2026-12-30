@@ -25,12 +25,14 @@ import {
 } from './api'
 import {
   bumpAuthGeneration,
+  clearLegacyBearer,
   clearSessionConfirmed,
   getAuthStamp,
   isCurrentAuthStamp,
   registerAccountSuspendedHandler,
   setAuthIdentity,
 } from '@beebeeb/shared'
+import { askWhoIsSignedIn, type StartProblem } from './account-start'
 import {
   type AccountInactiveBroadcast,
   clearSignedOutInactive,
@@ -113,6 +115,12 @@ export function registerLoginBroadcastCallback(cb: (userId: string) => void): vo
 interface AuthState {
   user: AuthUser | null
   loading: boolean
+  /** Why the server has not answered who is signed in here; null when it has. */
+  startProblem: StartProblem | null
+  /** Asks who is signed in now instead of waiting for the next try. */
+  retryStart: () => void
+  /** The session ran out on its own: the key leaves the memory, the locked box stays. */
+  endSession: () => void
   login: (email: string, password: string) => Promise<LoginResult>
   /** `announce`: tell other tabs who is signed in, also when this page load knew it already. */
   refreshUser: (opts?: { announce?: boolean }) => Promise<void>
@@ -125,6 +133,12 @@ const AuthContext = createContext<AuthState | null>(null)
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUserState] = useState<AuthUser | null>(null)
   const [loading, setLoading] = useState(true)
+  const [startProblem, setStartProblem] = useState<StartProblem | null>(null)
+  // Ends the wait of the boot effect early; retryStart and the browser's online event call it.
+  const wakeRef = useRef<(() => void) | null>(null)
+  const retryStart = useCallback(() => {
+    wakeRef.current?.()
+  }, [])
 
   // Task 1948 (web#169 review): every change of this tab's signed-in account also
   // moves the shared login stamp, so a request issued under the previous login can
@@ -222,8 +236,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     //       the token to POST /auth/upgrade-session, which sets the cookie
     //       and lets us drop localStorage. From then on, this device is
     //       indistinguishable from (b).
+    let gone = false
     const legacyToken = getToken()
+    // Ends when the wait is over, or early on the window's online event, when the page is visible again, or when retryStart is called.
+    const wait = (ms: number) =>
+      new Promise<void>((resolve) => {
+        let done = false
+        const finish = () => {
+          if (done) return
+          done = true
+          clearTimeout(timer)
+          if (typeof window !== 'undefined') window.removeEventListener('online', finish)
+          if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+          if (wakeRef.current === finish) wakeRef.current = null
+          resolve()
+        }
+        const onVisible = () => {
+          if (document.visibilityState === 'visible') finish()
+        }
+        const timer = setTimeout(finish, ms)
+        wakeRef.current = finish
+        if (typeof window !== 'undefined') window.addEventListener('online', finish)
+        if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+      })
     const boot = async () => {
+      // Taken before the old token is handed over: that step can remove the address.
+      let signedInHere = false
+      try {
+        signedInHere = getEmail() !== null || getToken() !== null
+      } catch {
+        signedInHere = false // no storage in this browser
+      }
       if (legacyToken) {
         try {
           const apiUrl = import.meta.env.VITE_API_URL || 'https://api.beebeeb.io'
@@ -254,14 +297,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // its own bearer header.
         }
       }
-      // Now check the session — works for both cookie and (legacy) bearer.
-      try {
-        const u = await getMe()
-        setUser(u)
-      } catch (err) {
+      // Nobody was signed in here: one ask. Somebody was: ask until the server answers or says no.
+      // `loading` stays true as long as there is no answer: the files' key stays only while the answer is still coming.
+      if (!signedInHere) {
+        try {
+          const u = await getMe()
+          if (gone) return
+          setUser(u)
+        } catch (err) {
+          if (gone) return
+          // Only clear session on genuine 401 expiry — not network errors or 5xx.
+          // For transient failures, keep the token so the user can retry.
+          if (err instanceof ApiError && err.status === 401) {
+            clearToken()
+          }
+          // Task 1948 (1c) — a 403 account_suspended needs no handling here either:
+          // `request()` already fired the handler registered above, which cleared
+          // the login on this device and set `user` to null.
+          // Task 1404 — a soft-deleted account (task 1403's account_deleted
+          // 403) needs NO special handling here: `request()` (shared) already
+          // clears the token and fires the central `registerAccountDeletedHandler`
+          // (app.tsx) with the full body BEFORE this catch even runs, which
+          // stashes the exact "deleted on <date>… shredded on <date>…" copy and
+          // redirects to /login. `user` stays null either way, which is also
+          // what ProtectedRoute needs to bounce here on its own. See
+          // packages/shared/src/api/request.ts + src/lib/account-deleted-notice.ts.
+        } finally {
+          if (!gone) setLoading(false)
+        }
+        return
+      }
+      const stamp = getAuthStamp()
+      const answer = await askWhoIsSignedIn({
+        ask: getMe,
+        wait,
+        onProblem: (problem) => {
+          if (!gone) setStartProblem(problem)
+        },
+        wanted: () => !gone && isCurrentAuthStamp(stamp),
+      })
+      if (answer === null) {
+        if (gone) return
+        setStartProblem(null)
+        setLoading(false)
+        return
+      }
+      if (gone) return
+      if (answer.user !== null) {
+        setUser(answer.user)
+      } else {
         // Only clear session on genuine 401 expiry — not network errors or 5xx.
-        // For transient failures, keep the token so the user can retry.
-        if (err instanceof ApiError && err.status === 401) {
+        if (answer.error instanceof ApiError && answer.error.status === 401) {
           clearToken()
         }
         // Task 1948 (1c) — a 403 account_suspended needs no handling here either:
@@ -275,11 +361,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // redirects to /login. `user` stays null either way, which is also
         // what ProtectedRoute needs to bounce here on its own. See
         // packages/shared/src/api/request.ts + src/lib/account-deleted-notice.ts.
-      } finally {
-        setLoading(false)
       }
+      setLoading(false)
     }
     void boot()
+    return () => {
+      gone = true
+      wakeRef.current?.()
+    }
   }, [setUser])
 
   // Open the BroadcastChannel for multi-tab logout sync. When another tab
@@ -425,9 +514,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null)
   }, [setUser])
 
+  const endSession = useCallback(() => {
+    if (!getAuthStamp().userId) return
+    const support = isSupportSession()
+    bumpAuthGeneration(); resetDirectSession()
+    clearSessionConfirmed()
+    clearLegacyBearer()
+    clearHeldCoupon()
+    clearAllDismissed()
+    resetRegionStore()
+    markSignedOut(support ? 'support_ended' : 'session_ended')
+    if (support) clearSupportView()
+    setUser(null)
+    // The session is over, not the sign-in on this browser: the key leaves the memory (KeyProvider locks when `user`
+    // turns null), the locked box stays and opens again with the password. No server call and no other tab is told:
+    // each tab hears it on its own next call.
+  }, [setUser])
+
   const value = useMemo<AuthState>(
-    () => ({ user, loading, login, refreshUser, verify2fa, logout }),
-    [user, loading, login, refreshUser, verify2fa, logout],
+    () => ({ user, loading, startProblem, retryStart, endSession, login, refreshUser, verify2fa, logout }),
+    [user, loading, startProblem, retryStart, endSession, login, refreshUser, verify2fa, logout],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

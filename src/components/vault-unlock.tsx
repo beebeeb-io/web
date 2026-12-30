@@ -63,6 +63,12 @@ export function VaultUnlock() {
 
   // Check if passkeys are available (browser supports WebAuthn)
   const canUsePasskey = typeof window !== 'undefined' && !!window.PublicKeyCredential
+  /** The passkey check asked as soon as the screen opens: the unlock waits for it, Safari closes the window otherwise. */
+  const passkeyListRef = useRef<Promise<{ length: number } | null> | null>(null)
+  useEffect(() => {
+    if (!canUsePasskey) return
+    passkeyListRef.current = listPasskeys().catch(() => null)
+  }, [canUsePasskey])
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
@@ -114,8 +120,8 @@ export function VaultUnlock() {
       // Step 1: Check if user has passkeys registered
       let hasPasskeys = false
       try {
-        const keys = await listPasskeys()
-        hasPasskeys = keys.length > 0
+        const keys = await (passkeyListRef.current ?? listPasskeys())
+        hasPasskeys = keys === null ? true : keys.length > 0
       } catch {
         // If listing fails, still try — the user might have passkeys
         hasPasskeys = true

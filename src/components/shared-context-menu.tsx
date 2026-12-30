@@ -56,9 +56,13 @@ function getMenuItems(
   canReshare?: boolean,
   status?: 'invited' | 'claimed',
   role?: 'sender' | 'recipient',
+  isFolder?: boolean,
 ): SharedMenuItem[] {
   if (tab === 'with-me') {
-    return WITH_ME_ITEMS.map((item) =>
+    const items = isFolder
+      ? WITH_ME_ITEMS.filter((item) => item.id !== 'download' && item.id !== 'save-copy')
+      : WITH_ME_ITEMS
+    return items.map((item) =>
       item.id === 'forward' && canReshare === false
         ? { ...item, disabled: true }
         : item,
@@ -79,6 +83,8 @@ interface SharedContextMenuProps {
   status?: 'invited' | 'claimed'
   role?: 'sender' | 'recipient'
   canReshare?: boolean
+  /** A folder has no direct Download or Save copy: it is entered instead. */
+  isFolder?: boolean
   onClose: () => void
   onAction: (actionId: string, inviteId: string) => void
 }
@@ -92,6 +98,7 @@ export function SharedContextMenu({
   status,
   role,
   canReshare,
+  isFolder,
   onClose,
   onAction,
 }: SharedContextMenuProps) {
@@ -142,7 +149,7 @@ export function SharedContextMenu({
 
   if (!open) return null
 
-  const items = getMenuItems(tab, canReshare, status, role)
+  const items = getMenuItems(tab, canReshare, status, role, isFolder)
 
   return (
     <div

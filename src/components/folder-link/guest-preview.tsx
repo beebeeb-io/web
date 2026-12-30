@@ -40,7 +40,7 @@ export function GuestPreview(props: {
   // Only what the player takes; other video formats get the download notice.
   const shows = kind === 'video'
     ? VIDEO_EXTENSIONS_SET.has(getExtension(name))
-    : kind === 'image' || kind === 'pdf' || isTextKind(kind, node.mimeType)
+    : kind === 'image' || kind === 'pdf' || isTextKind(kind, node.mimeType, name)
   /** What came of opening one version of one file; for any other file it does not count. */
   const file = `${node.item.id}/${node.item.version_number}`
   const [opened, setOpened] = useState<{ file: string; blob?: Blob; failed?: 'too_large' | 'broken' } | null>(null)
@@ -164,15 +164,20 @@ export function GuestPreview(props: {
       onClose={props.onClose}
       decrypted={blob !== null}
       onDownload={node.fileKey ? download : undefined}
+      downloading={busy}
     >
       {leaves()}
     </PreviewChrome>
   )
 }
 
-function isTextKind(kind: string, mimeType: string | null): boolean {
+export function isTextKind(kind: string, mimeType: string | null, name: string): boolean {
   if (mimeType?.startsWith('text/')) return true
-  return ['word', 'md', 'code', 'data'].includes(kind)
+  if (kind === 'word') {
+    const lower = name.toLowerCase()
+    return lower.endsWith('.txt') || lower.endsWith('.text')
+  }
+  return ['md', 'code', 'data'].includes(kind)
 }
 
 function Notice(props: { text: string; action?: React.ReactNode }) {

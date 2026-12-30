@@ -48,7 +48,7 @@ export function BBInput({
         )}
         <input
           id={id}
-          className="flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
+          className="flex-1 min-w-0 bg-transparent text-sm text-ink outline-none placeholder:text-ink-4"
           {...props}
         />
         {trailing}

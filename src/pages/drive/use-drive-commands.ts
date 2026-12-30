@@ -5,6 +5,7 @@ import type { DriveFile } from '../../lib/api'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { FolderSuggestion } from './drive-banners'
 import { attemptsOf, type PendingUpload } from './use-drive-uploads'
+import { settleUpload } from './upload-batches'
 import { forgetSentUpload } from '../../lib/sent-upload'
 import { releaseFailed } from '../../lib/running-uploads'
 import type { UploadItem } from '../../components/upload-progress'
@@ -30,7 +31,10 @@ import { encryptFileMetadata, serializeEncryptedBlob } from '../../lib/crypto'
 import { readNames } from '../../lib/read-names'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { nameCacheEpoch, rememberName } from '../../lib/name-cache'
-import { deleteFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
+import { ApiError, deleteFile, getFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
+
+/** How long a trashed row stays before it leaves the list. */
+const ROW_LEAVES_MS = 200
 import { noteDriveFolderClick, publishDeferredOnAnchoredSite } from '../../lib/drive-anchors'
 import { dropAnchor, dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 
@@ -67,6 +71,8 @@ export interface DriveCommandsParams {
   setUploads: Dispatch<SetStateAction<UploadItem[]>>
   uploadAbortRef: MutableRefObject<Map<string, AbortController>>
   uploadFilesRef: MutableRefObject<Map<string, PendingUpload>>
+  /** Takes rows out of the open folder at once; the returned function puts back the ones that stayed. */
+  takeOut: (ids: readonly string[], afterMs?: number) => (stayed?: readonly string[]) => void
 }
 
 export function useDriveCommands(params: DriveCommandsParams) {
@@ -102,6 +108,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
     setUploads,
     uploadAbortRef,
     uploadFilesRef,
+    takeOut,
   } = params
   const { getFileKey, getMasterKey, getFileKeyForFile, isUnlocked, cryptoReady } = keys
   const { indexFile, unindexFile } = search
@@ -115,6 +122,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
   async function handleCreateFolder(name: string) {
     const epoch = nameCacheEpoch()
     const folder = currentParentId ?? null
+    const mark = sync.mark()
     try {
       // The name is sealed under the key of an id minted for this folder
       // before anything is sent; with the vault locked nothing is sent
@@ -132,8 +140,9 @@ export function useDriveCommands(params: DriveCommandsParams) {
 
       // The new folder is in the list at once, with its name; the listing comes behind it.
       rememberName(epoch, result.id, result.name_encrypted, { name, mimeType: null, takenMs: null })
+      sync.applyOwn([{ opType: 'folder_create', payload: { id: result.id, name_encrypted: result.name_encrypted, parent_id: folder }, at: result.created_at }], mark)
       if (lastResolvedFolderRef.current === folder) {
-        setFiles((prev) => (prev.some((f) => f.id === result.id) ? prev : [...prev, result]))
+        setFiles((prev) => (prev.some((f) => f.id === result.id) ? prev : [...prev, { ...result, parent_id: folder }]))
       }
 
       const pathPrefix = breadcrumbs.slice(1).map((b) => b.name).join('/')
@@ -376,12 +385,30 @@ export function useDriveCommands(params: DriveCommandsParams) {
     return { deviceCount, itemCount }
   }
 
-  function performSingleTrash(file: DriveFile, confirmToken?: string) {
+  async function performSingleTrash(file: DriveFile, confirmToken?: string): Promise<void> {
     const trashName = displayName(file)
+    const mark = sync.mark()
     setTrashingIds((prev) => new Set(prev).add(file.id))
-    setTimeout(async () => {
+    const settle = takeOut([file.id], ROW_LEAVES_MS)
+    const left = new Promise<void>((resolve) => { setTimeout(resolve, ROW_LEAVES_MS) })
+    try {
+      let err: unknown = null
       try {
         await deleteFile(file.id, confirmToken)
+      } catch (e) {
+        // No answer or a server failure: the row may have gone anyway. Ask once.
+        if (e instanceof ApiError && (e.status === 0 || e.status >= 500)) {
+          try {
+            const now = await getFile(file.id)
+            if (!now.is_trashed) err = e
+          } catch {
+            err = e
+          }
+        } else {
+          err = e
+        }
+      }
+      if (err === null) {
         // L15: a trashed item loses its deferred publish on this client.
         const queue = localStorageQueue()
         if (queue) dropDeferredForItems(queue, [file.id])
@@ -389,16 +416,22 @@ export function useDriveCommands(params: DriveCommandsParams) {
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
-        // The row stays away until the new list is there without it.
-        await fetchFiles()
-      } catch (err) {
-        // A backup device or category folder: confirm the password, then try once more.
-        if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => performSingleTrash(file, token))
-        else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
-      } finally {
-        setTrashingIds((prev) => { const next = new Set(prev); next.delete(file.id); return next })
+        // The row leaves at the tap and stays away, also when the answer came late.
+        await left
+        sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
+        settle()
+        void fetchFiles()
+        return
       }
-    }, 200)
+      // Refused: the row is back in place at once.
+      settle([file.id])
+      // A backup device or category folder: confirm the password, then try once more.
+      if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performSingleTrash(file, token) })
+      else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
+      void fetchFiles()
+    } finally {
+      setTrashingIds((prev) => { const next = new Set(prev); next.delete(file.id); return next })
+    }
   }
 
   function handleFolderOpen(folder: DriveFile) {
@@ -449,7 +482,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
     } else {
       // Not in flight: remove the card and end what the attempt left behind,
       // so it isn't offered again as a paused upload.
-      setUploads((prev) => prev.filter((u) => u.id !== uploadId))
+      setUploads((prev) => settleUpload(prev, uploadId, 'gone'))
       const upload = uploadFilesRef.current.get(uploadId)
       const attempts = upload ? attemptsOf(upload) : []
       if (attempts.length > 0) {
@@ -473,80 +506,54 @@ export function useDriveCommands(params: DriveCommandsParams) {
       setFileActivity([])
       return
     }
+    const id = selectedFileId
     let cancelled = false
-    async function loadActivity() {
-      if (!selectedFileId) return
-      try {
-        const events: FileActivityEntry[] = []
-
-        // ── Baseline: created event ──────────────────────────────────────────
-        if (selectedFile) {
-          events.push({
-            label: selectedFile.is_folder ? 'Folder created' : 'File created',
-            when: timeAgo(selectedFile.created_at),
-            icon: selectedFile.is_folder ? 'folder' : 'upload',
-          })
-        }
-
-        // ── Version history (files only) ─────────────────────────────────────
-        if (selectedFile && !selectedFile.is_folder) {
-          try {
-            const versionData = await listVersions(selectedFileId)
-            if (!cancelled) {
-              // Each version beyond the first represents a new upload
-              const sorted = [...versionData.versions].sort(
-                (a, b) => a.version_number - b.version_number,
-              )
-              for (const v of sorted) {
-                if (v.version_number > 1) {
-                  events.push({
-                    label: `Version ${v.version_number} uploaded`,
-                    when: timeAgo(v.created_at),
-                    icon: 'clock',
-                  })
-                }
-              }
-            }
-          } catch {
-            // Versions endpoint may not be available — skip silently
-          }
-        }
-
-        // ── Share events ─────────────────────────────────────────────────────
-        try {
-          const shares = await getSharesForFile(selectedFileId)
-          if (!cancelled) {
-            for (const s of shares) {
-              events.push({
-                label: 'Share link created',
-                when: timeAgo(s.created_at),
-                icon: 'share',
-              })
-              if (s.revoked) {
-                events.push({
-                  label: 'Share link revoked',
-                  when: s.expires_at ? timeAgo(s.expires_at) : 'previously',
-                  icon: 'x',
-                })
-              }
-            }
-          }
-        } catch {
-          // Share endpoint may not include this file — skip silently
-        }
-
-        // We only have relative "time ago" strings, so preserve insertion order which is chronological
-        // (events were pushed in: created → versions → shares, already time-ordered)
-
-        if (!cancelled) setFileActivity(events)
-      } catch {
-        if (!cancelled) setFileActivity([])
-      }
+    // ── Baseline: created event, shown at once ──────────────────────────────
+    const created: FileActivityEntry = {
+      label: selectedFile.is_folder ? 'Folder created' : 'File created',
+      when: timeAgo(selectedFile.created_at),
+      icon: selectedFile.is_folder ? 'folder' : 'upload',
     }
-    loadActivity()
+    setFileActivity([created])
+    // Version history (files only) and shares are asked for side by side.
+    const versions = selectedFile.is_folder ? Promise.resolve(null) : listVersions(id)
+    const shares = getSharesForFile(id)
+    void Promise.allSettled([versions, shares]).then(([v, s]) => {
+      if (cancelled) return
+      const events: FileActivityEntry[] = [created]
+      if (v.status === 'fulfilled' && v.value) {
+        const sorted = [...v.value.versions].sort((a, b) => a.version_number - b.version_number)
+        for (const ver of sorted) {
+          if (ver.version_number > 1) {
+            events.push({
+              label: `Version ${ver.version_number} uploaded`,
+              when: timeAgo(ver.created_at),
+              icon: 'clock',
+            })
+          }
+        }
+      }
+      if (s.status === 'fulfilled') {
+        for (const sh of s.value) {
+          events.push({
+            label: 'Share link created',
+            when: timeAgo(sh.created_at),
+            icon: 'share',
+          })
+          if (sh.revoked) {
+            events.push({
+              label: 'Share link revoked',
+              when: sh.expires_at ? timeAgo(sh.expires_at) : 'previously',
+              icon: 'x',
+            })
+          }
+        }
+      }
+      setFileActivity(events)
+    })
     return () => { cancelled = true }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedFileId])
+  }, [selectedFileId, selectedFile !== null])
 
   function buildDetailsMeta(file: DriveFile): FileDetailsMeta {
     const name = displayName(file)

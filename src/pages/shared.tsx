@@ -144,7 +144,7 @@ export function Shared() {
   // Context menu
   const [ctxMenu, setCtxMenu] = useState<{
     open: boolean; x: number; y: number; inviteId: string; tab: SharedMenuTab;
-    status?: 'invited' | 'claimed'; role?: 'sender' | 'recipient'; canReshare?: boolean;
+    status?: 'invited' | 'claimed'; role?: 'sender' | 'recipient'; canReshare?: boolean; isFolder?: boolean;
   }>({ open: false, x: 0, y: 0, inviteId: '', tab: 'with-me' })
 
   // Permissions popover
@@ -211,7 +211,7 @@ export function Shared() {
   }, [fetchAll])
 
   // Real-time: refresh share list when shares are created or revoked
-  useCoalescedWsEvent(['share.created', 'share.revoked'], 300, () => void fetchAll())
+  useCoalescedWsEvent(['share.created', 'share.revoked', 'share_invite.changed', 'share_invite.ended'], 300, () => void fetchAll())
 
   // ─── Names ─────────────────────────────────────
 
@@ -284,7 +284,7 @@ export function Shared() {
   }, [tab])
 
   function displayName(invite: ShareInvite): string {
-    return withMeNames[invite.id] ?? 'Encrypted file'
+    return withMeNames[invite.id] ?? (invite.is_folder_share ? 'Shared folder' : 'Shared file')
   }
 
   // ─── Workspace suggestion (hidden until spec 009 ships) ─────────────
@@ -554,24 +554,39 @@ export function Shared() {
         emptyState={<EmptyShared tab="with-me" onGoToDrive={() => navigate('/')} onShareFile={() => navigate('/')} />}
         sortable={false}
         externalDecryptedNames={withMeNames}
-        renderActions={(file) => (
-          <BBButton
-            size="sm"
-            variant="ghost"
-            className="md:opacity-0 md:group-hover:opacity-100 transition-opacity"
-            onClick={(e) => {
-              e.stopPropagation()
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-              const inv = withMeInvites.find((i) => i.id === file.id)
-              setCtxMenu({
-                open: true, x: rect.left, y: rect.bottom + 4,
-                inviteId: file.id, tab: 'with-me', canReshare: inv?.can_reshare ?? false,
-              })
-            }}
-          >
-            <Icon name="more" size={13} />
-          </BBButton>
-        )}
+        renderNameChip={(file) => {
+          const inv = withMeInvites.find((i) => i.id === file.id) as (ShareInvite & { in_trash?: boolean }) | undefined
+          return inv?.in_trash === true ? (
+            <span className="inline-flex shrink-0" data-testid="shared-row-owner-trash">
+              <BBChip variant="default" className="gap-1 py-0 text-[9.5px] whitespace-nowrap">
+                <Icon name="trash" size={9} /> In its owner's Trash
+              </BBChip>
+            </span>
+          ) : null
+        }}
+        renderActions={(file) => {
+          const inv = withMeInvites.find((i) => i.id === file.id)
+          return (
+            <div className="flex items-center gap-2">
+              <BBButton
+                size="sm"
+                variant="ghost"
+                className="md:opacity-0 md:group-hover:opacity-100 transition-opacity"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                  setCtxMenu({
+                    open: true, x: rect.left, y: rect.bottom + 4,
+                    inviteId: file.id, tab: 'with-me', canReshare: inv?.can_reshare ?? false,
+                    isFolder: inv?.is_folder_share ?? inv?.is_folder ?? false,
+                  })
+                }}
+              >
+                <Icon name="more" size={13} />
+              </BBButton>
+            </div>
+          )
+        }}
       />
     )
   }
@@ -601,7 +616,8 @@ export function Shared() {
     if (!confirmed) return
     setRevokingAll(true)
     const outcome = await runEach(myShareLinks.map((s) => s.id), revokeShare)
-    setMyShareLinks((prev) => prev.filter((s) => !outcome.done.includes(s.id)))
+    const gone = new Set(outcome.done)
+    setMyShareLinks((prev) => prev.filter((s) => !gone.has(s.id)))
     setExpandedShareId(null)
     showToast(bulkToast(outcome, {
       icon: 'check',
@@ -764,6 +780,7 @@ export function Shared() {
                   onDecline={(row) => void once(row.id, async () => {
                     try {
                       await declineInvite(row.id)
+                      window.dispatchEvent(new Event('beebeeb:shares-changed'))
                       setIncomingInvited((prev) => prev.filter((i) => i.id !== row.id))
                       showToast({ icon: 'check', title: 'Declined', description: 'The sender will see that you declined.' })
                       void fetchAll()
@@ -774,6 +791,7 @@ export function Shared() {
                   onClaim={(row) => void once(row.id, async () => {
                     try {
                       await claimInvite(row.id)
+                      window.dispatchEvent(new Event('beebeeb:shares-changed'))
                       setIncomingInvited((prev) => prev.filter((i) => i.id !== row.id))
                       setIncomingClaimed((prev) => [{ ...row, status: 'claimed', claimed_at: new Date().toISOString() }, ...prev])
                       showToast({ icon: 'check', title: 'Claimed', description: 'Waiting for sender to approve access.' })
@@ -1031,6 +1049,7 @@ export function Shared() {
         status={ctxMenu.status}
         role={ctxMenu.role}
         canReshare={ctxMenu.canReshare}
+        isFolder={ctxMenu.isFolder}
         onClose={() => setCtxMenu((prev) => ({ ...prev, open: false }))}
         onAction={handleSharedAction}
       />

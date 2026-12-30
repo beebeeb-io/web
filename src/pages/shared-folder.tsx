@@ -1,6 +1,6 @@
 // The shared-folder route: member access, files, and uploads.
-import { memo, useState, useEffect, useCallback, useMemo, useRef, type ComponentProps } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useState, useEffect, useCallback, useMemo, useRef, type ComponentProps } from 'react'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { BBButton } from '@beebeeb/shared'
 import { Breadcrumb, type BreadcrumbItem } from '../components/breadcrumb'
 import { DriveLayout } from '../components/drive-layout'
@@ -9,9 +9,13 @@ import { SharedFolderBanner } from '../components/shared-folder-banner'
 import { MemberActions } from '../components/folder-share/member-actions'
 import { RenameDialog } from '../components/rename-dialog'
 import { SharedRowSkeleton } from '@beebeeb/shared'
+import { SharedFolderColumnHeader, SharedRows, type SharedFolderRow } from '../components/shared-folder-rows'
+import { FilePreviewLater } from '../components/file-preview-later'
+import { besidePreview } from '../components/preview/preview-pictures'
 import { useToast } from '../components/toast'
 import { UploadZone } from '../components/upload-zone'
 import {
+  ApiError,
   listSharedFolderFiles,
   getFolderKeys,
   getFolderMembers,
@@ -35,10 +39,11 @@ import { nameCacheEpoch } from '../lib/name-cache'
 import { withNetworkRetry } from '../lib/net-retry'
 import { readSharedNames, type OpenSharedFolder } from '../lib/shared-folder-name'
 import { sharedFoldersEnabled } from '../lib/use-feature-flag'
+import { useCoalescedWsEvent } from '../lib/ws-context'
+import { sharedItemKey } from '../lib/shared-item-key'
 import { sharedFolderTrail } from '../lib/shared-folder-trail'
 import { resolveRecipientFolderKey } from '../lib/recipient-folder-key'
 import { encryptedDownload } from '../lib/encrypted-download'
-import { formatBytes } from '../lib/format'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
 /**
@@ -60,11 +65,7 @@ export function memberAccessLevel(
   return parseFolderAccessLevel(invite?.permission)
 }
 
-export interface SharedFolderRow {
-  file: DriveFile
-  name: string
-  mime: string | null
-}
+export type { SharedFolderRow } from '../components/shared-folder-rows'
 
 /** Rows that get their names together, and then stand on the screen. */
 const GROUP = 100
@@ -105,6 +106,10 @@ export interface SharedFolderScreenProps {
   loading: boolean
   /** The list could not be read: that is not an empty folder. */
   loadFailed?: boolean
+  /** Access to this folder has ended: it has its own page. */
+  ended?: boolean
+  /** The owner's Trash holds this folder: its line is shown and Upload is hidden. */
+  inTrash?: boolean
   /** More rows are on their way, so there is no count yet. */
   partial?: boolean
   onReload?: () => void
@@ -123,84 +128,11 @@ export interface SharedFolderScreenProps {
   onNavigate: (row: SharedFolderRow) => void
   onBreadcrumb: (index: number) => void
   onDownload: (row: SharedFolderRow) => void
+  /** A file row was tapped: show it in the preview. */
+  onOpen?: (row: SharedFolderRow) => void
+  /** Key for a file in this folder, for its small picture. */
+  keyOf?: (file: DriveFile) => Promise<Uint8Array>
 }
-
-type RowActions = Pick<SharedFolderScreenProps, 'onSelect' | 'onNavigate' | 'onDownload'>
-
-/** One line of the list; what is far outside the window is not laid out. */
-const SharedRow = memo(function SharedRow({
-  row,
-  selected,
-  last,
-  onSelect,
-  onNavigate,
-  onDownload,
-}: { row: SharedFolderRow; selected: boolean; last: boolean } & RowActions) {
-  return (
-    <div
-      className={`group transition-colors cursor-pointer [content-visibility:auto] [contain-intrinsic-size:auto_50px] ${
-        selected ? 'bg-amber-bg/40' : 'hover:bg-paper-2'
-      }`}
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
-        gap: 14,
-        padding: '11px 18px',
-        borderBottom: last ? 'none' : '1px solid var(--color-line)',
-      }}
-      onClick={() => {
-        onSelect(row.file.id)
-        if (row.file.is_folder) onNavigate(row)
-      }}
-    >
-      <Icon
-        name={row.file.is_folder ? 'folder' : 'file'}
-        size={14}
-        className={row.file.is_folder ? 'text-amber-deep self-center' : 'text-ink-2 self-center'}
-      />
-      <span className="text-[13px] font-medium truncate self-center">{row.name}</span>
-      <span className="text-[11px] text-ink-3 self-center font-mono truncate">
-        {row.file.is_folder ? 'Folder' : (row.mime ?? row.file.mime_type ?? '--')}
-      </span>
-      <span className="font-mono text-[11px] text-ink-3 self-center">
-        {row.file.is_folder ? '--' : formatBytes(row.file.size_bytes)}
-      </span>
-      <div className="flex justify-end self-center">
-        {!row.file.is_folder && (
-          <BBButton
-            size="sm"
-            variant="ghost"
-            aria-label="Download"
-            className="opacity-0 group-hover:opacity-100 transition-opacity"
-            onClick={(e) => {
-              e.stopPropagation()
-              onDownload(row)
-            }}
-          >
-            <Icon name="download" size={13} />
-          </BBButton>
-        )}
-      </div>
-    </div>
-  )
-})
-
-/** The lines; an upload reports its progress many times a second and leaves them alone. */
-const SharedRows = memo(function SharedRows({
-  rows,
-  selectedId,
-  ...actions
-}: { rows: SharedFolderRow[]; selectedId: string | null } & RowActions) {
-  return rows.map((row, i) => (
-    <SharedRow
-      key={row.file.id}
-      row={row}
-      selected={selectedId === row.file.id}
-      last={i === rows.length - 1}
-      {...actions}
-    />
-  ))
-})
 
 /** The list, with a drop zone around it for a member who may add files. */
 function DropArea({ on, children, ...zone }: { on: boolean } & ComponentProps<typeof UploadZone>) {
@@ -220,6 +152,8 @@ export function SharedFolderScreen({
   keyMissing,
   loading,
   loadFailed = false,
+  ended = false,
+  inTrash = false,
   partial = false,
   onReload,
   rows,
@@ -235,15 +169,43 @@ export function SharedFolderScreen({
   onNavigate,
   onBreadcrumb,
   onDownload,
+  onOpen,
+  keyOf,
 }: SharedFolderScreenProps) {
   const isOwner = role === 'owner'
   const editable = level === 'edit'
-  const { canUpload } = memberPermissions(level)
+  const canUpload = memberPermissions(level).canUpload && !inTrash
   const uploading = isUploading(progress)
-  const ownLine = isOwner || keyMissing || loadFailed ? null : levelLine(level, displayName, loading)
+  const ownLine = isOwner || keyMissing || loadFailed || inTrash ? null : levelLine(level, displayName, loading)
+  const scrollRef = useRef<HTMLDivElement>(null)
   // The path inside a picked folder; a file on its own has only its name.
   const pick = (files: File[]) =>
     onUpload(files.map((file) => ({ file, relativePath: file.webkitRelativePath || file.name })))
+
+  // Nothing of the folder is left: no owner, name, buttons or bar.
+  if (ended) {
+    return (
+      <DriveLayout>
+        <div
+          className="flex flex-col items-center justify-center h-full text-center py-20 px-6"
+          role="alert"
+          data-testid="shared-folder-ended"
+        >
+          <div className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center bg-paper-2 border border-line">
+            <Icon name="folder" size={24} className="text-ink-2" />
+          </div>
+          <div className="text-[15px] font-semibold text-ink mb-1">You no longer have access to this folder</div>
+          <div className="text-[13px] text-ink-3 mb-3">The owner stopped sharing it, or the end date has passed.</div>
+          <Link
+            to="/shared"
+            className="inline-flex items-center justify-center h-8 px-3 rounded-lg border border-line bg-paper text-[13px] font-medium text-ink hover:bg-paper-2 transition-colors"
+          >
+            Back to Shared
+          </Link>
+        </div>
+      </DriveLayout>
+    )
+  }
 
   return (
     <DriveLayout>
@@ -258,6 +220,15 @@ export function SharedFolderScreen({
           {ownLine}
         </div>
       )}
+      {inTrash && !loading && !loadFailed && !keyMissing && (
+        <div
+          className="px-5 py-1.5 border-b border-line flex items-center gap-2 text-[12px] text-ink-2"
+          data-testid="shared-folder-owner-trash"
+        >
+          <Icon name="trash" size={12} className="text-ink-3" />
+          In its owner's Trash. It comes back when the owner restores it.
+        </div>
+      )}
 
       <div className="px-5 py-2.5 border-b border-line flex items-center gap-2">
         <Breadcrumb
@@ -269,7 +240,7 @@ export function SharedFolderScreen({
         />
         <div className="ml-auto">
           <MemberActions
-            level={level}
+            level={inTrash ? 'view' : level}
             onUpload={pick}
             onRename={onRename}
             hasSelection={selectedId !== null}
@@ -337,33 +308,24 @@ export function SharedFolderScreen({
             </div>
             <div className="text-[15px] font-semibold text-ink mb-1">Empty folder</div>
             <div className="text-[13px] text-ink-3">
-              {level === 'view' ? 'No files in this folder yet' : 'Drop files here, or use Upload.'}
+              {canUpload ? 'Drop files here, or use Upload.' : 'No files in this folder yet'}
             </div>
           </div>
         ) : (
           <>
             {/* Column header */}
-            <div
-              className="px-[18px] py-2.5 border-b border-line bg-paper-2"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '32px 1.4fr 1fr 100px 80px',
-                gap: 14,
-              }}
-            >
-              <span />
-              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
-              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Type</span>
-              <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
-              <span />
-            </div>
+            <SharedFolderColumnHeader />
 
-            <div className="flex-1 overflow-y-auto min-h-0">
+            <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0">
               <SharedRows
                 rows={rows}
                 selectedId={selectedId}
+                level={level}
+                keyOf={keyOf}
+                scrollRef={scrollRef}
                 onSelect={onSelect}
                 onNavigate={onNavigate}
+                onOpen={onOpen ?? (() => {})}
                 onDownload={onDownload}
               />
             </div>
@@ -414,6 +376,8 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
 
   const [loading, setLoading] = useState(true)
   const [loadFailed, setLoadFailed] = useState(false)
+  const [ended, setEnded] = useState(false)
+  const [previewId, setPreviewId] = useState<string | null>(null)
   const [rows, setRows] = useState<SharedFolderRow[]>([])
   const [partial, setPartial] = useState(false)
   const [rootName, setRootName] = useState('Shared folder')
@@ -499,15 +463,22 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       const keysOf = invite?.id ?? inviteId
       const early = kept ? null : ask(() => getFolderKeys(keysOf))
       early?.catch(() => {})
+      const listed = ask(() => listSharedFolderFiles(folderId, parentId))
       const [fresh, first, custody] = await Promise.all([
         // Asked again on every load: the owner can have given more access while this page was open.
         ask(fetchInvite),
-        ask(() => listSharedFolderFiles(folderId, parentId)),
+        listed,
         // The format is never guessed (L7b), and legacy only when neither this
-        // folder nor any ancestor was seen with custody (L7c/L7d).
-        ask(() => memberFolderCustody(folderId, here)),
+        // folder nor any ancestor was seen with custody (L7c/L7d). When the list
+        // is refused, that answer goes first.
+        ask(() => memberFolderCustody(folderId, here)).catch(async (err) => {
+          await listed
+          throw err
+        }),
       ])
       if (passed()) return
+      // Only an answer that opens the folder takes the message that access ended away.
+      setEnded(false)
       const inv = fresh ?? invite
       const id = inv?.id ?? inviteId
       let { shared, flagOn } = custody
@@ -587,8 +558,12 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
             if (!passed()) keep(folder)
           }
           if (passed()) return
-          group.forEach((file, i) =>
-            list.push({ file, name: names[i]?.name ?? 'Encrypted file', mime: names[i]?.mimeType ?? null }))
+          group.forEach((file, i) => {
+            const named = names[i]
+            list.push(named
+              ? { file, name: named.name, mime: named.mimeType ?? null }
+              : { file, name: "Can't be opened yet", mime: null, locked: true })
+          })
           if (!again) show(false)
         }
         if (!next) break
@@ -597,11 +572,27 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       }
       show(true)
       setSelectedId((selected) => (list.some((row) => row.file.id === selected) ? selected : null))
-    } catch {
+    } catch (err) {
       if (passed()) return
       shown.current = null
       setRows([])
-      setLoadFailed(true)
+      const refused = err instanceof ApiError && (err.status === 403 || err.status === 404)
+      if (refused && here !== folderId) {
+        // This subfolder is not in the shared folder any more: back to the folder itself, which says whether it still opens.
+        setBreadcrumbs([])
+        setCurrentParent(undefined)
+        setLoading(true)
+        return
+      }
+      if (refused) {
+        // Access ended: the keys are let go and the page says so on its own.
+        held.current = null
+        setOpened(null)
+        setEnded(true)
+        setLoadFailed(false)
+      } else {
+        setLoadFailed(true)
+      }
       setLoading(false)
     }
   }, [folderId, inviteId, invite, fetchInvite, getMasterKey])
@@ -615,6 +606,28 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       loadFiles(currentParent)
     }
   }, [isUnlocked, folderId, inviteId, currentParent])
+
+  // The owner's changes show here without a reload; the event names follow the server.
+  useCoalescedWsEvent(['share_invite.changed', 'share_invite.ended', 'share.revoked'], 300, () => {
+    void loadFiles(openParent.current)
+  })
+
+  // Back on a tab that was away for a while: the folder is read again.
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    let hiddenAt: number | null = null
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        hiddenAt = Date.now()
+        return
+      }
+      const away = hiddenAt === null ? 0 : Date.now() - hiddenAt
+      hiddenAt = null
+      if (away > 60_000) void loadFiles(openParent.current)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [loadFiles])
 
   // The line is back: a folder that could not be read is read again.
   useEffect(() => {
@@ -758,11 +771,13 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
     if (!file.is_folder) return
     setBreadcrumbs(prev => [...prev, { id: file.id, name }])
     setSelectedId(null)
+    setPreviewId(null)
     setCurrentParent(file.id)
   }, [])
 
   function navigateToBreadcrumb(index: number) {
     setSelectedId(null)
+    setPreviewId(null)
     if (index < 0) {
       setBreadcrumbs([])
       setCurrentParent(undefined)
@@ -774,17 +789,10 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
   }
 
   const handleDownload = useCallback(async (row: SharedFolderRow) => {
-    if (!opened) return
+    if (!opened || row.locked) return
     let fileKey: Uint8Array | null = null
     try {
-      const encKey = opened.wraps[row.file.id]
-      if (!encKey) throw new Error('No key for this file')
-      fileKey = await openFolderChild(
-        opened.format,
-        opened.folderKey,
-        { rootId: opened.rootId, itemId: row.file.id, isFolder: false },
-        encKey,
-      )
+      fileKey = await sharedItemKey(opened, { id: row.file.id, is_folder: false })
       await encryptedDownload(
         row.file.id,
         fileKey,
@@ -799,6 +807,20 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       if (fileKey) zeroize(fileKey)
     }
   }, [opened, showToast])
+
+  const keyOf = useCallback(
+    (file: DriveFile) => sharedItemKey(held.current!.folder, { id: file.id, is_folder: false }),
+    [],
+  )
+
+  const previewRow = previewId ? rows.find((row) => row.file.id === previewId) ?? null : null
+  const previewFile = previewRow && !previewRow.locked ? previewRow.file : null
+  const previewable = useMemo(
+    () => rows.filter((row) => !row.file.is_folder && !row.locked).map((row) => row.file),
+    [rows],
+  )
+  const openPreview = useCallback((file: DriveFile) => setPreviewId(file.id), [])
+  const inTrash = (invite as (ShareInvite & { in_trash?: boolean }) | null)?.in_trash === true
 
   const existingNames = useMemo(
     () => new Set(
@@ -834,6 +856,8 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
         keyMissing={keyMissing}
         loading={loading}
         loadFailed={loadFailed}
+        ended={ended}
+        inTrash={inTrash}
         partial={partial}
         onReload={() => loadFiles(openParent.current)}
         rows={rows}
@@ -852,7 +876,19 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
         onNavigate={navigateToSubfolder}
         onBreadcrumb={navigateToBreadcrumb}
         onDownload={handleDownload}
+        onOpen={(row) => setPreviewId(row.file.id)}
+        keyOf={keyOf}
       />
+
+      {previewRow && previewFile && opened && (
+        <FilePreviewLater
+          file={previewFile}
+          decryptedName={previewRow.name}
+          memberKey={keyOf}
+          onClose={() => setPreviewId(null)}
+          {...besidePreview(previewable, previewFile, openPreview)}
+        />
+      )}
 
       <RenameDialog
         open={renameTarget !== null}

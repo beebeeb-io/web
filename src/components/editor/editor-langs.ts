@@ -55,7 +55,10 @@ export function loadLanguageExtension(lang: string | undefined): Promise<Extensi
   if (!loader) return Promise.resolve(null)
   let cached = cache.get(lang)
   if (!cached) {
-    cached = loader().catch(() => null)
+    cached = loader().catch(() => {
+      cache.delete(lang)
+      return null
+    })
     cache.set(lang, cached)
   }
   return cached

@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTouchGestures } from '../../hooks/use-touch-gestures'
 import { UnsupportedPreview } from './unsupported-preview'
+import { placeWithin } from './photo-place'
 
 /** A smaller picture of the same photo, shown until the photo itself is ready. */
 export interface StandIn {
@@ -63,6 +64,62 @@ export function ImagePreview({
   const [decodeFailed, setDecodeFailed] = useState(false)
   const indicatorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const containerRef = useRef<HTMLDivElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const [place, setPlace] = useState({ x: 0, y: 0 })
+  const [dragging, setDragging] = useState(false)
+  const dragRef = useRef<{ x: number; y: number; pointerId: number } | null>(null)
+
+  function placeNow(at: { x: number; y: number }, nextZoom: number, nextRotation: number) {
+    const container = containerRef.current
+    const img = imgRef.current
+    if (!container || !img) return at
+    return placeWithin(
+      at,
+      { width: img.offsetWidth, height: img.offsetHeight },
+      { width: container.clientWidth, height: container.clientHeight },
+      nextZoom,
+      nextRotation,
+    )
+  }
+
+  useEffect(() => {
+    setPlace((prev) => placeNow(prev, zoom, rotation))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new zoom or rotation moves the place back inside
+  }, [zoom, rotation])
+
+  useEffect(() => {
+    setPlace({ x: 0, y: 0 })
+  }, [filename])
+
+  function handlePointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    if (e.button !== 0 || zoom <= 1) return
+    if ((e.target as HTMLElement).closest('button')) return
+    const container = containerRef.current
+    if (!container) return
+    container.setPointerCapture(e.pointerId)
+    dragRef.current = { x: e.clientX, y: e.clientY, pointerId: e.pointerId }
+    setDragging(true)
+  }
+
+  function handlePointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    const dx = e.clientX - drag.x
+    const dy = e.clientY - drag.y
+    drag.x = e.clientX
+    drag.y = e.clientY
+    setPlace((prev) => placeNow({ x: prev.x + dx, y: prev.y + dy }, zoom, rotation))
+  }
+
+  function handlePointerEnd(e: React.PointerEvent<HTMLDivElement>) {
+    const drag = dragRef.current
+    if (!drag || drag.pointerId !== e.pointerId) return
+    dragRef.current = null
+    setDragging(false)
+    if (containerRef.current?.hasPointerCapture(e.pointerId)) {
+      containerRef.current.releasePointerCapture(e.pointerId)
+    }
+  }
 
   // Double-tap toggles between 100% and 200% zoom
   function handleDoubleTap() {
@@ -84,10 +141,11 @@ export function ImagePreview({
     onClose?.()
   }
 
+  // Swipes change the file only at a zoom of 1 or less: a zoomed-in photo is moved, not left.
   useTouchGestures(containerRef, {
-    onSwipeLeft: onNext && hasNext ? ownGesture(onNext) : undefined,
-    onSwipeRight: onPrev && hasPrev ? ownGesture(onPrev) : undefined,
-    onSwipeDown: onClose ? ownGesture(closeWhenUnscrolled) : undefined,
+    onSwipeLeft: onNext && hasNext ? ownGesture(() => { if (zoom <= 1) onNext() }) : undefined,
+    onSwipeRight: onPrev && hasPrev ? ownGesture(() => { if (zoom <= 1) onPrev() }) : undefined,
+    onSwipeDown: onClose ? ownGesture(() => { if (zoom <= 1) closeWhenUnscrolled() }) : undefined,
     onDoubleTap: ownGesture(handleDoubleTap),
   })
 
@@ -178,7 +236,15 @@ export function ImagePreview({
   return (
     <div
       ref={containerRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerEnd}
+      onPointerCancel={handlePointerEnd}
       className="relative flex h-full w-full items-center justify-center overflow-hidden"
+      style={{
+        cursor: zoom > 1 ? (dragging ? 'grabbing' : 'grab') : undefined,
+        touchAction: zoom > 1 ? 'pinch-zoom' : undefined,
+      }}
     >
       {/* Prev arrow */}
       {onPrev && hasPrev && (
@@ -197,6 +263,7 @@ export function ImagePreview({
       {/* Image */}
       {picture && (
         <img
+          ref={imgRef}
           {...picture}
           alt=""
           onError={() => {
@@ -206,8 +273,8 @@ export function ImagePreview({
           }}
           className="rounded-md object-contain select-none"
           style={{
-            transform: `scale(${zoom}) rotate(${rotation}deg)`,
-            transition: 'transform 0.15s ease',
+            transform: `translate(${place.x}px, ${place.y}px) scale(${zoom}) rotate(${rotation}deg)`,
+            transition: dragging ? 'none' : 'transform 0.15s ease',
             maxHeight: '100%',
             maxWidth: '100%',
             boxShadow: '0 20px 60px -10px rgba(0,0,0,0.3)',

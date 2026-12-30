@@ -30,11 +30,14 @@
  * refreshing any other Beebeeb tab.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
-import { getFile, listVersions, type DriveFile } from '../lib/api'
+import { BBButton } from '@beebeeb/shared'
+import { ApiError, getFile, listVersions, type DriveFile } from '../lib/api'
 import { decryptToBlob } from '../lib/encrypted-download'
 import { decryptFileMetadata } from '../lib/crypto'
+import { withNetworkRetry } from '../lib/net-retry'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { fetchAndDecryptThumbnail } from '../lib/thumbnail'
 import { useKeys } from '../lib/key-context'
 import { sayCopyUnpublished } from '../lib/owner-upload-key'
@@ -42,13 +45,13 @@ import { useToast } from '../components/toast'
 import { isRequestContentSource } from '../lib/request-row'
 import { resolveOfficeFileKind } from '../lib/office/office-file-kind'
 import { checkOfficeBytes, extensionOf } from '../lib/office/office-magic'
-import { OfficeOpenError, asDecryptFailure, errorText } from '../lib/office/office-open-error'
+import { OfficeOpenError, asDecryptFailure } from '../lib/office/office-open-error'
 import { OfficeEditor } from '../components/office/office-editor'
 import { ShareDialog } from '../components/share-dialog'
 
 type LoadState =
   | { stage: 'loading' }
-  | { stage: 'error'; message: string; kind?: string; detail?: string }
+  | { stage: 'error'; message: string; kind?: string; retry: boolean }
   | {
       stage: 'ready'
       file: DriveFile
@@ -68,6 +71,16 @@ export function OfficeEditorPage() {
   const { showToast } = useToast()
   const [state, setState] = useState<LoadState>({ stage: 'loading' })
   const [closedHint, setClosedHint] = useState(false)
+  // A failed open asks again when this goes up (the "Try again" button).
+  const [round, setRound] = useState(0)
+  // The key functions come from the provider and can change identity without
+  // the document changing; the open effect reads them through a ref so a new
+  // function does not open the file again.
+  const keysRef = useRef({ getFileKeyForFile, getMasterKey })
+  keysRef.current = { getFileKeyForFile, getMasterKey }
+  // The document this page is showing, once it opened: a lock and unlock, or a
+  // new key function, leaves the edit alone.
+  const openedRef = useRef<string | null>(null)
   // Ship-prep Codex review (PR #113, P1): this route's own top-level
   // `beforeunload` guard — the ONLY line standing between an unsaved edit
   // and the user closing/reloading this tab (there is no Drive-page dirty
@@ -86,15 +99,18 @@ export function OfficeEditorPage() {
 
   useEffect(() => {
     if (!fileId) {
-      setState({ stage: 'error', message: 'No file specified.' })
+      setState({ stage: 'error', message: 'No file specified.', retry: false })
       return
     }
     if (!isUnlocked) return
+    if (openedRef.current === fileId) return
     let cancelled = false
+    const controller = new AbortController()
     async function load() {
       try {
-        const file = await getFile(fileId!)
-        const fileKey = await getFileKeyForFile(file, { plaintextChunk: true })
+        const { getFileKeyForFile: keyForFile, getMasterKey: masterKeyOf } = keysRef.current
+        const file = await withNetworkRetry(() => getFile(fileId!), controller.signal)
+        const fileKey = await keyForFile(file, { plaintextChunk: true })
         // Codex P2 on PR #123: a corrupt name blob or a wrong file key fails
         // HERE, before the content download; it is the same honest kind.
         // §15: core already decrypted a request row's name for us.
@@ -105,12 +121,21 @@ export function OfficeEditorPage() {
             })
         const officeKind = resolveOfficeFileKind(mimeType ?? file.mime_type, name)
         if (!officeKind) {
-          if (!cancelled) setState({ stage: 'error', message: `"${name}" is not an office document this editor can open.` })
+          if (!cancelled) setState({ stage: 'error', message: `"${name}" is not an office document this editor can open.`, retry: false })
           return
         }
         const [{ current_version: openedVersionNumber }, { plaintext }, thumbnailUrl] = await Promise.all([
-          listVersions(file.id).catch(() => ({ current_version: file.version_number ?? 1 })),
-          decryptToBlob(file.id, fileKey, file.name_encrypted, mimeType ?? undefined, file.chunk_count, file.size_bytes, { masterKey: getMasterKey() }).catch((err: unknown) => {
+          withNetworkRetry(() => listVersions(file.id), controller.signal),
+          withNetworkRetry(
+            () =>
+              decryptToBlob(file.id, fileKey, file.name_encrypted, mimeType ?? undefined, file.chunk_count, file.size_bytes, {
+                masterKey: masterKeyOf(),
+                signal: controller.signal,
+              }).catch((err: unknown) => {
+                throw err instanceof TypeError ? new ApiError('No connection', 0) : err
+              }),
+            controller.signal,
+          ).catch((err: unknown) => {
             throw asDecryptFailure(err)
           }),
           // CRITIQUE.md finding #5: best-effort — a brand-new/never-
@@ -130,9 +155,10 @@ export function OfficeEditorPage() {
         const check = checkOfficeBytes(bytes, extensionOf(name))
         if (!check.ok) {
           console.error(`[office] refused to open: expected ${check.expected ?? 'zip/ole'} container, found ${check.found ?? 'none'}`)
-          setState({ stage: 'error', message: check.message })
+          setState({ stage: 'error', message: check.message, retry: false })
           return
         }
+        openedRef.current = fileId!
         setState({
           stage: 'ready',
           file,
@@ -146,17 +172,18 @@ export function OfficeEditorPage() {
         if (cancelled) return
         if (err instanceof OfficeOpenError) {
           console.error(`[office] open failed (${err.kind}): ${err.detail}`)
-          setState({ stage: 'error', message: err.message, kind: err.kind, detail: err.detail })
+          setState({ stage: 'error', message: err.message, kind: err.kind, retry: true })
         } else {
-          setState({ stage: 'error', message: errorText(err) || 'Failed to open this file.' })
+          setState({ stage: 'error', message: userFriendlyError(err), retry: true })
         }
       }
     }
     load()
     return () => {
       cancelled = true
+      controller.abort()
     }
-  }, [fileId, isUnlocked, getFileKeyForFile])
+  }, [fileId, isUnlocked, round])
 
   // Ship-prep Codex review (PR #113, P1): closing or reloading this tab
   // while an edit is unsaved used to lose it silently — OfficeEditor's own
@@ -204,6 +231,11 @@ export function OfficeEditorPage() {
     }, 150)
   }
 
+  function handleTryAgain() {
+    setState({ stage: 'loading' })
+    setRound((n) => n + 1)
+  }
+
   if (state.stage === 'loading') {
     return (
       <div className="flex h-screen w-full items-center justify-center bg-paper" data-testid="office-editor-page-loading">
@@ -218,7 +250,11 @@ export function OfficeEditorPage() {
         <p className="max-w-[480px] px-6 text-[14px] text-ink" data-kind={state.kind}>
           {state.message}
         </p>
-        {state.detail && <p className="max-w-[520px] break-words px-6 font-mono text-[11px] text-ink-4">{state.detail}</p>}
+        {state.retry && (
+          <BBButton variant="amber" size="sm" onClick={handleTryAgain}>
+            Try again
+          </BBButton>
+        )}
         <button type="button" onClick={() => window.close()} className="text-[13px] text-amber-deep underline">
           Close this tab
         </button>

@@ -15,7 +15,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { BBButton, Icon } from '@beebeeb/shared'
-import { getPlans, type Plan } from '../lib/api'
+import { type Plan } from '../lib/api'
+import { readPlans } from '../lib/account-plans'
 import { PAID_CHECKOUT_PATH } from '../lib/account-state'
 import { formatSize } from '../lib/onboarding/account-summary'
 import {
@@ -50,7 +51,7 @@ function usePlanOptions() {
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   useEffect(() => {
     let alive = true
-    getPlans()
+    readPlans()
       .then((p) => alive && setApiPlans(p))
       .catch(() => {
         /* plan-constants fallback */

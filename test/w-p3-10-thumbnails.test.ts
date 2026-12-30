@@ -250,6 +250,7 @@ describe('browser encoder', () => {
   const calls: Array<{ width: number; height: number; type: string; quality: number }> = []
   let scriptedSizes: number[] = []
   let source = { width: 1536, height: 768 }
+  let decodes = 0
   const globals = globalThis as unknown as Record<string, unknown>
   const savedBitmap = globals.createImageBitmap
   const savedCanvas = globals.OffscreenCanvas
@@ -258,11 +259,14 @@ describe('browser encoder', () => {
     loadWasm()
     await ensureThumbnailWasm()
 
-    globals.createImageBitmap = async () => ({
-      width: source.width,
-      height: source.height,
-      close() {},
-    })
+    globals.createImageBitmap = async () => {
+      decodes++
+      return {
+        width: source.width,
+        height: source.height,
+        close() {},
+      }
+    }
     globals.OffscreenCanvas = class {
       private readonly width: number
       private readonly height: number
@@ -295,16 +299,16 @@ describe('browser encoder', () => {
     calls.length = 0
     scriptedSizes = []
     source = { width: 1536, height: 768 }
+    decodes = 0
   }
 
   it('walks the medium ladder from core and stops at the target', async () => {
-    const { generateThumbnail } = await import('../src/lib/thumbnail')
+    const { generateThumbnails } = await import('../src/lib/thumbnail')
     reset()
     scriptedSizes = [200000, 150000, 140000, 130000, 120000, 110000, 100000]
+    const { medium: blob } = await generateThumbnails(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
 
-    const blob = await generateThumbnail(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
-
-    expect(calls.map((call) => [call.width, call.height])).toEqual([
+    expect(calls.slice(0, 7).map((call) => [call.width, call.height])).toEqual([
       [768, 384],
       [768, 384],
       [768, 384],
@@ -313,59 +317,69 @@ describe('browser encoder', () => {
       [640, 320],
       [512, 256],
     ])
-    expect(calls.map((call) => call.type)).toEqual([
-      'image/webp',
-      'image/webp',
-      'image/webp',
-      'image/webp',
-      'image/webp',
-      'image/webp',
-      'image/webp',
-    ])
-    expect(calls.map((call) => call.quality)).toEqual([0.82, 0.74, 0.66, 0.58, 0.5, 0.58, 0.56])
+    expect(calls.slice(0, 7).map((call) => call.type)).toEqual(Array(7).fill('image/webp'))
+    expect(calls.slice(0, 7).map((call) => call.quality)).toEqual([0.82, 0.74, 0.66, 0.58, 0.5, 0.58, 0.56])
     expect(blob?.size).toBe(100000)
   })
 
   it('keeps the smallest attempt when every step is over the max', async () => {
-    const { generateThumbnail } = await import('../src/lib/thumbnail')
+    const { generateThumbnails } = await import('../src/lib/thumbnail')
     reset()
+    // The medium ladder: every step over the max, so the last one is kept.
     scriptedSizes = [400000, 300000, 250000, 200000, 190000, 180000, 170000, 160000]
 
-    const blob = await generateThumbnail(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
+    const { medium: blob } = await generateThumbnails(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
 
-    expect(calls).toHaveLength(8)
-    expect(calls.at(-1)).toMatchObject({ width: 384, height: 192 })
+    expect(calls.slice(0, 8)).toHaveLength(8)
+    expect(calls[7]).toMatchObject({ width: 384, height: 192 })
     expect(blob?.size).toBe(160000)
   })
 
   it('walks the large ladder to the large target', async () => {
-    const { generateLargeThumbnail } = await import('../src/lib/thumbnail')
+    const { generateThumbnails } = await import('../src/lib/thumbnail')
     reset()
     source = { width: 3000, height: 2000 }
-    scriptedSizes = [500000, 409600]
+    // The medium ladder comes first and is done with the first size; the large one follows.
+    scriptedSizes = [100000, 500000, 409600]
 
-    const blob = await generateLargeThumbnail(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
+    const { large: blob } = await generateThumbnails(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
 
-    expect(calls.map((call) => [call.width, call.height])).toEqual([
+    const largeCalls = calls.filter((call) => call.width === 1600)
+    expect(largeCalls.map((call) => [call.width, call.height])).toEqual([
       [1600, 1067],
       [1600, 1067],
     ])
-    expect(calls.map((call) => call.quality)).toEqual([0.9, 0.82])
+    expect(largeCalls.map((call) => call.quality)).toEqual([0.9, 0.82])
     expect(blob?.size).toBe(409600)
   })
 
   it('returns null for non-images and for sources with no area', async () => {
-    const { generateThumbnail } = await import('../src/lib/thumbnail')
+    const { generateThumbnails } = await import('../src/lib/thumbnail')
     reset()
 
-    expect(await generateThumbnail(new File([new Uint8Array(1)], 'note.txt', { type: 'text/plain' }))).toBeNull()
+    expect(
+      await generateThumbnails(new File([new Uint8Array(1)], 'note.txt', { type: 'text/plain' })),
+    ).toEqual({ medium: null, large: null })
     expect(calls).toHaveLength(0)
 
     source = { width: 0, height: 0 }
     expect(
-      await generateThumbnail(new File([new Uint8Array(1)], 'empty.png', { type: 'image/png' })),
-    ).toBeNull()
+      await generateThumbnails(new File([new Uint8Array(1)], 'empty.png', { type: 'image/png' })),
+    ).toEqual({ medium: null, large: null })
     expect(calls).toHaveLength(0)
+  })
+
+  it('decodes the photo once for both the medium and the large picture', async () => {
+    const { generateThumbnails } = await import('../src/lib/thumbnail')
+    reset()
+    source = { width: 3000, height: 2000 }
+    scriptedSizes = Array(12).fill(409600)
+
+    const { medium, large } = await generateThumbnails(new File([new Uint8Array(1)], 'photo.jpg', { type: 'image/jpeg' }))
+
+    expect(decodes).toBe(1)
+    expect(medium).not.toBeNull()
+    expect(large).not.toBeNull()
   })
 
   it('keeps no ladder or budget of its own', () => {

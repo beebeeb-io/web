@@ -1,5 +1,5 @@
 // The guest folder-link browser: breadcrumb plus grid/list of entries.
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Breadcrumb } from '../breadcrumb'
 import { EncryptionStatus } from '../encryption-status'
@@ -13,6 +13,7 @@ import { GuestGrid } from './guest-grid'
 import { GuestPreview } from './guest-preview'
 import { GuestList } from './guest-list'
 import { collectGuestZipEntries, downloadGuestZip } from '../../lib/guest-zip'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { isSearchTerm } from '../../lib/guest-search'
 import { SEARCH_INDEX_MAX_ENTRIES } from '../../lib/shared-folder-index'
 import { GuestSearch, GuestSearchNoResults } from './guest-search'
@@ -80,6 +81,12 @@ export function GuestBrowser(props: {
   const [zipBusy, setZipBusy] = useState(false)
   const [zipMessage, setZipMessage] = useState<string | null>(null)
   const [term, setTerm] = useState('')
+  const zipController = useRef<AbortController | null>(null)
+
+  // Leaving the folder's page stops a download that is still collecting.
+  useEffect(() => () => {
+    zipController.current?.abort()
+  }, [])
 
   useEffect(() => {
     let live = true
@@ -173,27 +180,38 @@ export function GuestBrowser(props: {
   const showFile = (at: number) => setPreviewId(viewable[at]?.item.id ?? previewId)
 
   const empty = !listing.loading && listing.nodes.length === 0 && !listing.error
-  const hasFiles = listing.nodes.some((node) => !node.item.is_folder)
+  const hasFiles = listing.nodes.length > 0
 
   const downloadAll = async () => {
     if (zipBusy) return
     const rootName = stack[0]?.name ?? 'Shared folder'
+    const controller = new AbortController()
+    zipController.current = controller
     setZipBusy(true)
     setZipMessage(null)
     try {
-      const { files, errorCount } = await collectGuestZipEntries({
+      const { files, errorCount, emptyFolders } = await collectGuestZipEntries({
         token: props.token,
         folderKey: props.folderKey,
         rootId: props.rootId,
         proof: props.proof,
         rootPath: rootName,
+        signal: controller.signal,
       })
-      const result = files.length > 0 ? await downloadGuestZip(files, `${rootName}.zip`) : null
+      const result =
+        files.length > 0 || emptyFolders.length > 0
+          ? await downloadGuestZip(files, `${rootName}.zip`, {
+              signal: controller.signal,
+              emptyFolders,
+            })
+          : null
       const failures = errorCount + (result?.errorCount ?? 0)
       if (failures > 0) setZipMessage(`${failures} item${failures === 1 ? '' : 's'} could not be downloaded. Try downloading them individually.`)
     } catch (error) {
-      setZipMessage(error instanceof Error ? error.message : 'The download did not finish.')
+      if ((error as { name?: string })?.name === 'AbortError') return
+      setZipMessage(userFriendlyError(error))
     } finally {
+      if (zipController.current === controller) zipController.current = null
       setZipBusy(false)
     }
   }
@@ -253,15 +271,27 @@ export function GuestBrowser(props: {
               {viewButton('list', 'List', false)}
             </div>
             {hasFiles ? (
-              <BBButton
-                size="sm"
-                onClick={() => void downloadAll()}
-                disabled={zipBusy}
-                className="min-h-11 gap-1.5 text-[12px] disabled:opacity-60 md:min-h-8"
-              >
-                <Icon name="download" size={12} />
-                {zipBusy ? 'Preparing zip…' : 'Download all'}
-              </BBButton>
+              <>
+                <BBButton
+                  size="sm"
+                  onClick={() => void downloadAll()}
+                  disabled={zipBusy}
+                  className="min-h-11 gap-1.5 text-[12px] disabled:opacity-60 md:min-h-8"
+                >
+                  <Icon name="download" size={12} />
+                  {zipBusy ? 'Preparing zip…' : 'Download all'}
+                </BBButton>
+                {zipBusy ? (
+                  <BBButton
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => zipController.current?.abort()}
+                    className="min-h-11 text-[12px] md:min-h-8"
+                  >
+                    Cancel
+                  </BBButton>
+                ) : null}
+              </>
             ) : null}
           </div>
         </div>

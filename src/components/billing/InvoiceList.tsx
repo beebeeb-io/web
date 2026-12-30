@@ -4,6 +4,7 @@ import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { downloadInvoicePdf, type BillingInvoice } from '../../lib/api'
 import { InvoiceTable, invoiceRow } from './InvoiceTable'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 
 interface InvoiceListProps {
   invoices: BillingInvoice[]
@@ -33,7 +34,7 @@ export function InvoiceList({ invoices, onError }: InvoiceListProps) {
         a.remove()
         setTimeout(() => URL.revokeObjectURL(objectUrl), 4000)
       } catch (err) {
-        onError?.(err instanceof Error ? err.message : 'Could not download invoice.')
+        onError?.(userFriendlyError(err))
       } finally {
         setDownloading(null)
       }

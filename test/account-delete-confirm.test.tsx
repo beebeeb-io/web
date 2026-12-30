@@ -93,9 +93,11 @@ describe('the calls of the link', () => {
 
   test('check: the dates come along when the server says them', async () => {
     const { deps } = recorder(200, { valid: true, ...SCHEDULED, store_subscription_active: false })
-    expect(await checkDeleteLink(TOKEN, deps)).toEqual({ stores: [], scheduled: true, shredAfter: SHRED, cancelUntil: CANCEL })
+    expect(await checkDeleteLink(TOKEN, deps)).toEqual({ stores: [], scheduled: true, canCancel: true, shredAfter: SHRED, cancelUntil: CANCEL })
     const older = recorder(200, { valid: true, scheduled: true, store_subscription_active: false })
-    expect(await checkDeleteLink(TOKEN, older.deps)).toEqual({ stores: [], scheduled: true, shredAfter: null, cancelUntil: null })
+    expect(await checkDeleteLink(TOKEN, older.deps)).toEqual({ stores: [], scheduled: true, canCancel: true, shredAfter: null, cancelUntil: null })
+    const closed = recorder(200, { valid: true, ...SCHEDULED, can_cancel: false, store_subscription_active: false })
+    expect(await checkDeleteLink(TOKEN, closed.deps)).toEqual({ stores: [], scheduled: true, canCancel: false, shredAfter: SHRED, cancelUntil: CANCEL })
   })
 
   test('confirm maps every answer', async () => {
@@ -238,6 +240,25 @@ describe('every state says what is true', () => {
     expect(html).toContain('Keep my account')
   })
 
+  test('a deletion that can no longer be stopped offers nothing to stop it: can_cancel false has no keep button, an older server keeps it', async () => {
+    const closed = viewAfterCheck(
+      { kind: 'ready', keep: 'idle', unsure: false },
+      { stores: [], scheduled: true, canCancel: false, shredAfter: SHRED, cancelUntil: CANCEL },
+    )
+    const closedHtml = render(closed)
+    expect(closedHtml).toContain('This account is being deleted. It can\'t be stopped any more.')
+    expect(closedHtml).not.toContain('Keep my account')
+    expect(buttons(closedHtml)).toBe(0)
+  })
+
+  test('without the field an older server leaves everything as it was', async () => {
+    const recorded = recorder(200, { valid: true, ...SCHEDULED, store_subscription_active: false })
+    const check = await checkDeleteLink(TOKEN, recorded.deps)
+    const html = render(viewAfterCheck({ kind: 'ready', keep: 'idle', unsure: false }, check))
+    expect(html).toContain('Keep my account')
+    expect(html).toContain('Changed your mind?')
+  })
+
   test('subscription: nothing changed, the same link later, and the billing page', () => {
     const html = render({ kind: 'subscription' })
     expect(html).toContain('Nothing changed')
@@ -295,7 +316,7 @@ describe('every state says what is true', () => {
 
   test('the link opened again after the confirm: the scheduled state with Keep my account, and no red button', () => {
     const ready = { kind: 'ready', keep: 'idle', unsure: false } as const
-    const check = { stores: [], scheduled: true, shredAfter: SHRED, cancelUntil: CANCEL }
+    const check = { stores: [], scheduled: true, canCancel: true, shredAfter: SHRED, cancelUntil: CANCEL }
     const html = render(viewAfterCheck(ready, check))
     expect(html).toContain('Deletion scheduled')
     expect(html).toContain(formatDay(SHRED))
@@ -312,7 +333,7 @@ describe('every state says what is true', () => {
   })
 
   test('the check changes nothing on a link that is not confirmed, or once a button was pressed', () => {
-    const check = { stores: ['apple'], scheduled: true, shredAfter: null, cancelUntil: null }
+    const check = { stores: ['apple'], scheduled: true, canCancel: true, shredAfter: null, cancelUntil: null }
     const ready = { kind: 'ready', keep: 'idle', unsure: false } as const
     expect(viewAfterCheck(ready, { ...check, scheduled: false })).toBe(ready)
     for (const view of [{ kind: 'working' }, { ...ready, keep: 'working' }, { kind: 'kept' }, { kind: 'invalid', keep: 'idle', unsure: false }] as const) {

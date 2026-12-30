@@ -80,7 +80,7 @@ ENV GIT_SHA=$GIT_SHA
 # Type-checking belongs in CI, not in the production image — and tsc here
 # fails to resolve `react` from `/shared/src/*.tsx` because /shared has no
 # node_modules of its own. Run vite + the WASM SRI generator directly.
-RUN bunx vite build && node gen-wasm-sri.mjs && \
+RUN bunx vite build && node gen-wasm-sri.mjs && node scripts/precompress-assets.mjs dist && \
     printf '{"sha":"%s","built_at":"%s"}\n' "$GIT_SHA" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > dist/version.json
 
 # --- Runner ---

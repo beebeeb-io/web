@@ -200,12 +200,15 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorEditorHandle, CodeMirrorEdi
     // effect below, and not part of the main bundle (minimap-extension.ts).
     useEffect(() => {
       let cancelled = false
-      loadMinimapExtension().then((ext) => {
-        if (cancelled) return
-        const view = viewRef.current
-        if (!view) return
-        view.dispatch({ effects: minimapCompartment.current.reconfigure(ext) })
-      })
+      loadMinimapExtension().then(
+        (ext) => {
+          if (cancelled) return
+          const view = viewRef.current
+          if (!view) return
+          view.dispatch({ effects: minimapCompartment.current.reconfigure(ext) })
+        },
+        () => {},
+      )
       return () => {
         cancelled = true
       }

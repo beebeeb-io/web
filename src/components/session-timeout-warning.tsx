@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
-import { getMe, listSessions } from '../lib/api'
+import { ApiError, getMe, listSessions } from '../lib/api'
 import { useAuth } from '../lib/auth-context'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { maySignOut } from '../hooks/use-leave-warning'
@@ -27,23 +27,23 @@ const TICK_MS = 1000
  * SessionTimeoutWarning — mounts inside ProtectedRoute, invisible until the
  * session is about to expire.
  *
- * Expiry detection strategy (in order):
- *  1. Call GET /api/v1/auth/sessions to find the current session's expires_at.
- *     Set a timer to show the dialog WARN_BEFORE_MS before that timestamp.
- *  2. If the endpoint is unavailable (404 / network error), fall back to a
- *     liveness ping: call GET /api/v1/auth/me every 30 minutes. A 401 response
- *     will be caught by the global registerSessionExpiredHandler which redirects
- *     to /login — no additional handling needed here.
+ * The current session's expires_at (from GET /api/v1/auth/sessions) schedules the
+ * warning and the end; without it a liveness ping asks GET /api/v1/auth/me every
+ * 30 minutes. At the end the server's answer decides: a 401 or no answer calls
+ * `endSession()`, which locks this browser and asks to sign in again.
  *
- * "Stay logged in" button — there is no server-side token refresh endpoint.
- * Clicking "Stay logged in" calls getMe() to confirm the session is still valid
- * and resets the local expiry timer by re-fetching the sessions list.
+ * "Stay logged in" confirms the session and asks the sessions list itself. If the
+ * end did not move the dialog says the session can't be made longer and offers to
+ * sign in again; a failure to reach the server leaves the dialog open with a note.
  */
 export function SessionTimeoutWarning() {
   const [open, setOpen] = useState(false)
   const [secondsLeft, setSecondsLeft] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [cannotExtend, setCannotExtend] = useState(false)
+  const [stayError, setStayError] = useState(false)
   const navigate = useNavigate()
-  const { logout } = useAuth()
+  const { logout, endSession } = useAuth()
 
   // Refs so timers can always read the latest values without stale closures.
   const warnTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -51,8 +51,32 @@ export function SessionTimeoutWarning() {
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const livenessTimerRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const expiresAtRef = useRef<Date | null>(null)
+  const expiredRef = useRef(false)
 
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
+
+  // The session is over: close the dialog, then ask the server once. A 401 (or no answer)
+  // ends the session here. An answer means the clock of this computer runs ahead.
+  const expired = useCallback(async () => {
+    if (expiredRef.current) return
+    expiredRef.current = true
+    setOpen(false)
+    let failed = false
+    try {
+      await getMe()
+    } catch (err) {
+      if (err instanceof ApiError && err.status !== 401 && err.status !== 0) {
+        // The server answered something else: this computer's clock runs ahead, so do nothing more.
+      } else {
+        failed = true
+      }
+    }
+    try {
+      if (failed) endSession()
+    } finally {
+      expiredRef.current = false
+    }
+  }, [endSession])
 
   // Clear the timers of one expiry. The liveness ping goes on beside them.
   const clearExpiry = useCallback(() => {
@@ -88,14 +112,13 @@ export function SessionTimeoutWarning() {
     const msUntilExpiry = expiresAt.getTime() - Date.now()
     if (msUntilExpiry > 0 && msUntilExpiry <= MAX_TIMEOUT_MS) {
       expireTimerRef.current = setTimeout(() => {
-        // Session has expired — close the dialog and redirect to login.
-        setOpen(false)
-        navigate('/login', { replace: true })
+        // The countdown is over: ask the server whether the session ran out.
+        void expired()
       }, msUntilExpiry)
     }
-  }, [navigate])
+  }, [expired])
 
-  // Schedule the warning dialog and expiry redirect from a known expiry time.
+  // Schedule the warning dialog and expiry check from a known expiry time.
   const scheduleFromExpiry = useCallback((expiresAt: Date) => {
     clearExpiry()
     expiresAtRef.current = expiresAt
@@ -104,8 +127,8 @@ export function SessionTimeoutWarning() {
     const msUntilExpiry = expiresAt.getTime() - now
 
     if (msUntilExpiry <= 0) {
-      // Already expired.
-      navigate('/login', { replace: true })
+      // Already expired: ask the server.
+      void expired()
       return
     }
 
@@ -128,7 +151,7 @@ export function SessionTimeoutWarning() {
     }
     // else: expiry is > ~24.8 days out; the 30-min liveness ping will
     // reschedule before we need to show a warning.
-  }, [clearExpiry, navigate, startCountdown])
+  }, [clearExpiry, expired, startCountdown])
 
   // Fetch the current session's expiry from the server and schedule timers.
   const fetchAndSchedule = useCallback(async () => {
@@ -165,20 +188,34 @@ export function SessionTimeoutWarning() {
     return () => clearAll()
   }, [fetchAndSchedule, clearAll])
 
-  // "Stay logged in" — confirm session is still valid and reset timers.
+  // "Stay logged in" — confirm the session and ask the sessions list itself.
   const handleStayLoggedIn = useCallback(async () => {
+    if (busy) return
+    setBusy(true)
+    setStayError(false)
     try {
       await getMe()
-      setOpen(false)
-      if (countdownTimerRef.current) clearInterval(countdownTimerRef.current)
-      if (expireTimerRef.current) clearTimeout(expireTimerRef.current)
-      // Re-fetch the session expiry and reschedule.
-      void fetchAndSchedule()
-    } catch {
-      // Session is gone — the global handler will redirect to /login.
-      setOpen(false)
+      const { sessions } = await listSessions()
+      const current = sessions.find((s) => s.is_current)
+      const next = current?.expires_at ? new Date(current.expires_at) : null
+      if (next && next.getTime() > Date.now() + WARN_BEFORE_MS) {
+        setCannotExtend(false)
+        setOpen(false)
+        scheduleFromExpiry(next)
+      } else {
+        // The end did not move: the dialog stays and the countdown goes on.
+        setCannotExtend(true)
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        endSession()
+      } else {
+        setStayError(true)
+      }
+    } finally {
+      setBusy(false)
     }
-  }, [fetchAndSchedule])
+  }, [busy, endSession, scheduleFromExpiry])
 
   const handleLogout = useCallback(async () => {
     if (!maySignOut()) return
@@ -229,14 +266,41 @@ export function SessionTimeoutWarning() {
               : 'Your session has expired.'}
           </p>
 
-          <BBButton
-            variant="amber"
-            size="md"
-            className="w-full justify-center mb-sm"
-            onClick={() => { void handleStayLoggedIn() }}
-          >
-            Stay signed in
-          </BBButton>
+          {cannotExtend && (
+            <p className="text-xs text-ink-3 mb-sm leading-relaxed">
+              This session can't be made longer. Sign in again to go on.
+            </p>
+          )}
+
+          {stayError && (
+            <p role="alert" className="text-xs text-red-text mb-sm leading-relaxed">
+              We could not reach Beebeeb. Check your connection and try again.
+            </p>
+          )}
+
+          {cannotExtend ? (
+            <BBButton
+              variant="amber"
+              size="md"
+              className="w-full justify-center mb-sm"
+              onClick={() => {
+                setOpen(false)
+                endSession()
+              }}
+            >
+              Sign in again
+            </BBButton>
+          ) : (
+            <BBButton
+              variant="amber"
+              size="md"
+              className="w-full justify-center mb-sm"
+              disabled={busy}
+              onClick={() => { void handleStayLoggedIn() }}
+            >
+              {busy ? 'One moment...' : 'Stay signed in'}
+            </BBButton>
+          )}
 
           <div className="text-center">
             <button

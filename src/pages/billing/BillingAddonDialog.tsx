@@ -62,7 +62,9 @@ export function BillingAddonDialog() {
           {/* Backdrop */}
           <div
             className="absolute inset-0 bg-ink/40"
-            onClick={() => setAddonPreview(null)}
+            onClick={() => {
+              if (!addonSaving && !addonInstantPayLoading) setAddonPreview(null)
+            }}
           />
 
           {/* Modal card */}
@@ -79,8 +81,12 @@ export function BillingAddonDialog() {
                 {addonPreview.is_upgrade ? 'Confirm storage upgrade' : 'Confirm storage change'}
               </h3>
               <button
-                onClick={() => setAddonPreview(null)}
-                className="text-ink-3 hover:text-ink transition-colors"
+                type="button"
+                onClick={() => {
+                  if (!addonSaving && !addonInstantPayLoading) setAddonPreview(null)
+                }}
+                disabled={addonSaving || addonInstantPayLoading}
+                className="text-ink-3 hover:text-ink transition-colors disabled:opacity-40"
                 aria-label="Close"
               >
                 <Icon name="x" size={16} />

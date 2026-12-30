@@ -3,6 +3,9 @@
  * ZIP archive that is written while they arrive (`download/zip-archive.ts`).
  *
  * Memory behaviour:
+ *   - A file is read and checked as a whole before its entry begins, so a
+ *     partial or unverified file never leaves bytes in the archive. A large one
+ *     is kept in parts outside the page's memory (`FOLD_BYTES`).
  *   - Files go into the archive one at a time, a piece at a time. A few small
  *     ones are fetched ahead (`AHEAD_BYTES` at most), so a folder of many small
  *     files does not wait for the server at each of them. After each file is
@@ -20,7 +23,7 @@
  */
 
 import { ZipPassThrough, ZipDeflate, strToU8 } from 'fflate'
-import { decryptToBlob, saveBlobAs } from './encrypted-download'
+import { decryptToBlob, openFileMetadata, saveBlobAs } from './encrypted-download'
 import { ApiError, listAllFiles, type DriveFile } from './api'
 import { decryptFileMetadata } from './crypto'
 import { awaitController } from './download/streaming-to-disk'
@@ -29,6 +32,8 @@ import { ensureArchiveNameWasm, safeArchiveName } from './archive-name'
 import { contentKeyBytes, type ContentKey } from './request-row'
 import { WorkQueue } from './work-queue'
 import { mayPass, withNetworkRetry } from './net-retry'
+import { userFriendlyError } from './user-friendly-error'
+import { startLeaveWarning } from '../hooks/use-leave-warning'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
@@ -64,6 +69,8 @@ export interface BulkDownloadOptions {
   zipFilename?: string
   /** Override the archive destination (tests, and callers that own a sink). */
   sink?: ZipSink
+  /** Stops the archive: nothing more is fetched and the destination is let go. */
+  signal?: AbortSignal
 }
 
 /**
@@ -77,13 +84,14 @@ export interface BulkDownloadPorts {
   decryptToBlob(
     file: DriveFile,
     fileKey: ContentKey,
+    signal?: AbortSignal,
   ): Promise<{ plaintext: Blob; filename: string }>
 }
 
 export interface BulkDownloadResult {
-  /** Number of files that failed to decrypt / download. */
+  /** Number of files and folders that failed to decrypt / download / list. */
   errorCount: number
-  /** Number of files the selection held, failed ones included. */
+  /** Number of entries the selection held: files and empty folders, failed ones included. */
   fileCount: number
   /** True if the estimated total size exceeded the warning threshold. */
   sizeWarning: boolean
@@ -111,6 +119,8 @@ async function expandToFiles(
   ports: BulkDownloadPorts,
   prefix = '',
   onListError?: (prefix: string, err: unknown) => void,
+  onEmptyFolder?: (path: string, folder: DriveFile) => void,
+  signal?: AbortSignal,
   lists = new WorkQueue(LISTS_AT_ONCE),
 ): Promise<QueueEntry[]> {
   // Names are rewritten by core's path-safety rule, which needs the module in
@@ -134,8 +144,11 @@ async function expandToFiles(
     const safeName = safeArchiveName(folderName, `folder-${item.id.slice(0, 8)}`)
     const childPrefix = `${prefix}${safeName}/`
 
+    if (signal?.aborted) throw new DOMException('The download was cancelled.', 'AbortError')
     try {
-      return { childPrefix, children: await ports.listChildren(item.id) }
+      const children = await ports.listChildren(item.id)
+      if (children.length === 0) onEmptyFolder?.(childPrefix, item)
+      return { childPrefix, children }
     } catch (err) {
       // A folder we cannot list contributes no entries. The caller decides
       // how the gap is reported; it must never pass as a complete archive.
@@ -146,7 +159,7 @@ async function expandToFiles(
 
   const nested = await Promise.all(items.filter((item) => item.is_folder).map(async (item) => {
     const { childPrefix, children } = await lists.run(() => readFolder(item))
-    return expandToFiles(children, ports, childPrefix, onListError, lists)
+    return expandToFiles(children, ports, childPrefix, onListError, onEmptyFolder, signal, lists)
   }))
 
   const queue: QueueEntry[] = []
@@ -164,8 +177,10 @@ export async function expandDownloadEntries(
   ports: BulkDownloadPorts,
   prefix = '',
   onListError?: (prefix: string, err: unknown) => void,
+  onEmptyFolder?: (path: string, folder: DriveFile) => void,
+  signal?: AbortSignal,
 ): Promise<QueueEntry[]> {
-  return expandToFiles(items, ports, prefix, onListError)
+  return expandToFiles(items, ports, prefix, onListError, onEmptyFolder, signal)
 }
 
 /** One archive path per file; a repeat gets " (2)", " (3)" instead of clobbering. */
@@ -200,6 +215,8 @@ export function uniqueZipPath(path: string, used: Set<string>): string {
 export interface ZipSink {
   /** True when the archive accumulates in memory (no streaming to disk). */
   buffered?: boolean
+  /** Aborted when the destination is gone (the browser's own Cancel): nothing more is fetched. */
+  stopped?: AbortSignal
   /** Write a chunk of ZIP bytes. */
   write(chunk: Uint8Array): Promise<void>
   /** Mark the archive complete. */
@@ -244,6 +261,8 @@ async function createSwSink(
   // controller so `write` / `close` / `abort` can drive it from the page.
   let controller!: ReadableStreamDefaultController<Uint8Array>
   let cancelled = false
+  // The browser's own Cancel on the save: the stream is gone, so the files stop too.
+  const stopped = new AbortController()
   // Set while `write` waits for the disk to catch up.
   let goOn: (() => void) | null = null
   const wake = () => {
@@ -255,6 +274,7 @@ async function createSwSink(
     pull: wake,
     cancel() {
       cancelled = true
+      stopped.abort()
       wake()
     },
   }, new ByteLengthQueuingStrategy({ highWaterMark: DISK_QUEUE_BYTES }))
@@ -312,6 +332,7 @@ async function createSwSink(
   }, 30_000)
 
   return {
+    stopped: stopped.signal,
     async write(chunk) {
       if (cancelled) throw new DOMException('The download was cancelled.', 'AbortError')
       controller.enqueue(chunk)
@@ -324,6 +345,8 @@ async function createSwSink(
       try { controller.close() } catch { /* already closed */ }
     },
     async abort(reason) {
+      cancelled = true
+      wake()
       try { controller.error(new Error(reason)) } catch { /* noop */ }
       try { worker.postMessage({ type: 'abort-download', id }) } catch { /* noop */ }
     },
@@ -378,7 +401,11 @@ export interface ZipSource {
   /** Name shown while the file is still being decrypted. */
   fallbackName: string
   /** Resolve the plaintext at write time, or a little before it when `sizeBytes` is small. */
-  load: () => Promise<{ plaintext: Blob; filename: string }>
+  load: (signal?: AbortSignal) => Promise<{ plaintext: Blob; filename: string }>
+  /** The file's modification time (ISO), written as its entry's date. */
+  modified?: string
+  /** The file's own name, for the error list when loading it fails. */
+  name?: () => Promise<string>
   /** The file's size. Without it the file is not fetched before its turn. */
   sizeBytes?: number
   /**
@@ -397,6 +424,8 @@ export interface PackageZipOptions extends BulkDownloadOptions {
   totalEstimatedBytes?: number
   /** What was already lost before packing (a folder that could not be read); counted and named like a failed file. */
   initialErrors?: string[]
+  /** Folders of their own (ones that hold no files), written after the files and before `_errors.txt`. */
+  emptyFolders?: { path: string; modified?: string }[]
   /**
    * Refuse, before anything is fetched, an archive larger than this when the
    * only available sink buffers the whole zip in memory (no service-worker
@@ -405,6 +434,12 @@ export interface PackageZipOptions extends BulkDownloadOptions {
   bufferedLimitBytes?: number
   /** The message of the `ZipTooLargeError` thrown for `bufferedLimitBytes`. */
   bufferedLimitMessage?: string
+}
+
+/** A source's modification date, or now when it is missing or unreadable. */
+const dateOf = (iso?: string): Date => {
+  const d = new Date(iso ?? Date.now())
+  return Number.isNaN(d.getTime()) ? new Date() : d
 }
 
 /** The archive is over `bufferedLimitBytes` and this browser cannot stream it. */
@@ -432,11 +467,14 @@ export async function packageZip(
     initialErrors = [],
     bufferedLimitBytes,
     bufferedLimitMessage,
+    emptyFolders = [],
   } = options
 
-  if (sources.length === 0 && initialErrors.length === 0) {
+  if (sources.length === 0 && initialErrors.length === 0 && emptyFolders.length === 0) {
     return { errorCount: 0, fileCount: 0, sizeWarning: false }
   }
+
+  if (options.signal?.aborted) throw new DOMException('The download was cancelled.', 'AbortError')
 
   // Every entry name below goes through core's archive rule.
   await ensureArchiveNameWasm()
@@ -457,6 +495,11 @@ export async function packageZip(
     (await createSwSink(zipFilename, 'application/zip').catch(() => null)) ??
     createBlobSink(zipFilename, 'application/zip')
 
+  if (options.signal?.aborted) {
+    await sink.abort('cancelled').catch(() => {})
+    throw new DOMException('The download was cancelled.', 'AbortError')
+  }
+
   if (bufferedLimitBytes !== undefined && sink.buffered && totalEstimatedBytes > bufferedLimitBytes) {
     await sink.abort('too-large').catch(() => {})
     throw new ZipTooLargeError(
@@ -464,182 +507,216 @@ export async function packageZip(
     )
   }
 
-  // ── Streaming ZIP assembly ───────────────────────────────────────────────
-  // The archive gives its bytes in order while files are pushed into it; each
-  // chunk goes on to the sink. Decrypted file bytes are pushed into per-file
-  // streams and the references dropped.
+  const packed = typeof globalThis.window?.addEventListener === 'function' ? startLeaveWarning() : () => {}
 
-  const errors: string[] = [...initialErrors]
-  const usedZipPaths = new Set<string>()
-
+  const stop = new AbortController()
   let zipError: Error | null = null
-
-  // The archive gives its bytes at once, the SW takes them in its own time. We chain them so back-pressure is
-  // respected; otherwise the SW stream queue could grow unboundedly.
-  let sinkChain: Promise<void> = Promise.resolve()
-  const enqueue = (chunk: Uint8Array) => {
-    sinkChain = sinkChain.then(() => sink.write(chunk)).catch((err) => {
-      if (!zipError) zipError = err instanceof Error ? err : new Error(String(err))
-    })
+  let closing: Promise<void> | null = null
+  /** The archive cannot be finished: nothing more is fetched and the destination is let go, once. */
+  const fail = (err: unknown) => {
+    if (zipError) return
+    zipError = err instanceof Error ? err : new Error(String(err))
+    stop.abort(zipError)
+    closing = sink.abort('stopped').catch(() => {})
   }
+  const cancel = () => fail(new DOMException('The download was cancelled.', 'AbortError'))
 
-  const archive = new ZipArchive(enqueue)
+  options.signal?.addEventListener('abort', cancel, { once: true })
+  sink.stopped?.addEventListener('abort', cancel, { once: true })
+  try {
+    // ── Streaming ZIP assembly ───────────────────────────────────────────────
+    // The archive gives its bytes in order while files are pushed into it; each
+    // chunk goes on to the sink. Decrypted file bytes are pushed into per-file
+    // streams and the references dropped.
 
-  /** Write one file into a fresh entry, piece by piece, waiting for the sink
-   *  after every piece so at most about one piece is in flight. The entry is
-   *  created on the first piece: a wrong key or a gone file (which fail before
-   *  any plaintext) leaves no partial entry behind. */
-  async function writeEntry(
-    zipPath: string,
-    compress: boolean,
-    expectedBytes: number,
-    open: (push: (piece: Uint8Array) => Promise<void>) => Promise<void>,
-  ): Promise<void> {
-    let entry: ZipDeflate | ZipPassThrough | null = null
-    let finished: Promise<void> | null = null
-    const begin = (): ZipDeflate | ZipPassThrough => {
-      const created = compress ? new ZipDeflate(zipPath, { level: 1 }) : new ZipPassThrough(zipPath)
-      finished = archive.add(created, expectedBytes)
-      // Heard here as well: an archive with a broken file in it is not finished.
-      finished.catch((err) => { zipError ??= err instanceof Error ? err : new Error(String(err)) })
-      entry = created
-      return created
+    const errors: string[] = [...initialErrors]
+    const usedZipPaths = new Set<string>()
+
+    // The archive gives its bytes at once, the SW takes them in its own time. We chain them so back-pressure is
+    // respected; otherwise the SW stream queue could grow unboundedly.
+    let sinkChain: Promise<void> = Promise.resolve()
+    const enqueue = (chunk: Uint8Array) => {
+      sinkChain = sinkChain.then(() => sink.write(chunk)).catch(fail)
     }
-    try {
-      await open(async (piece) => {
+
+    const archive = new ZipArchive(enqueue)
+
+    /** Write one file into a fresh entry, piece by piece, waiting for the sink
+     *  after every piece so at most about one piece is in flight. The entry is
+     *  created on the first piece: a wrong key or a gone file (which fail before
+     *  any plaintext) leaves no partial entry behind. */
+    async function writeEntry(
+      zipPath: string,
+      compress: boolean,
+      expectedBytes: number,
+      open: (push: (piece: Uint8Array) => Promise<void>) => Promise<void>,
+      date: Date,
+    ): Promise<void> {
+      let entry: ZipDeflate | ZipPassThrough | null = null
+      let finished: Promise<void> | null = null
+      const begin = (): ZipDeflate | ZipPassThrough => {
+        const created = compress ? new ZipDeflate(zipPath, { level: 1 }) : new ZipPassThrough(zipPath)
+        finished = archive.add(created, expectedBytes, date)
+        // Heard here as well: an archive with a broken file in it is not finished.
+        finished.catch(fail)
+        entry = created
+        return created
+      }
+      try {
+        await open(async (piece) => {
+          const target = entry ?? begin()
+          target.push(piece, false)
+          await sinkChain
+          if (zipError) throw zipError
+        })
         const target = entry ?? begin()
-        target.push(piece, false)
-        await sinkChain
-        if (zipError) throw zipError
-      })
-      const target = entry ?? begin()
-      target.push(new Uint8Array(0), true)
-      await finished
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error'
-      const started = entry as ZipDeflate | ZipPassThrough | null
-      if (started) {
-        // Bytes already went out: close the entry so the archive stays valid,
-        // and say plainly that this copy is cut short.
+        target.push(new Uint8Array(0), true)
+        await finished
+      } catch (err) {
+        const msg = userFriendlyError(err)
+        const started = entry as ZipDeflate | ZipPassThrough | null
+        if (started) {
+          // Bytes already went out: close the entry so the archive stays valid,
+          // and say plainly that this copy is cut short.
+          try {
+            started.push(new Uint8Array(0), true)
+            await finished
+          } catch { /* the error manifest below still names it */ }
+          throw new Error(`incomplete in this zip (${msg})`)
+        }
+        throw err
+      }
+    }
+
+    /** Every piece is read into a buffer of its own: that is all that is copied on its way to the disk. */
+    const piecesOf = (plaintext: Blob) => async (push: (piece: Uint8Array) => Promise<void>) => {
+      for (let at = 0; at < plaintext.size; at += PIECE_BYTES) {
+        await push(new Uint8Array(await plaintext.slice(at, at + PIECE_BYTES).arrayBuffer()))
+      }
+    }
+
+    // ── Fetch ahead ──────────────────────────────────────────────────────────
+    type Loaded = { plaintext: Blob; filename: string } | { error: unknown }
+    const ahead = new Map<number, { bytes: number; loaded: Promise<Loaded> }>()
+    // The line or the server stayed away for a whole file: the rest is asked for once, until one arrives again.
+    let gone = false
+    const load = async (at: number): Promise<Loaded> => {
+      const once = () => sources[at].load(stop.signal).catch((err: unknown) => { throw asLostLine(err) })
+      try {
+        const loaded = await (gone ? once() : withNetworkRetry(once, stop.signal, { patient: true, busy: true }))
+        gone = false
+        return loaded
+      } catch (error) {
+        if (mayPass(error)) gone = true
+        return { error }
+      }
+    }
+    /** Starts the next few files after `at` that are small enough. */
+    const fetchAhead = (at: number) => {
+      let bytes = 0
+      for (const waiting of ahead.values()) bytes += waiting.bytes
+      for (let next = at + 1; next < sources.length && ahead.size < FILES_AHEAD; next++) {
+        if (ahead.has(next)) continue
+        const size = sources[next].sizeBytes
+        if (size === undefined || sources[next].streamTo || bytes + size > AHEAD_BYTES) return
+        bytes += size
+        ahead.set(next, { bytes: size, loaded: load(next) })
+      }
+    }
+
+    // ── Decrypt + write the files in order ───────────────────────────────────
+    for (let i = 0; i < sources.length; i++) {
+      if (zipError) break
+      const source = sources[i]
+      const date = dateOf(source.modified)
+
+      // Placeholder name while we decrypt
+      onProgress(i, source.fallbackName)
+
+      try {
+        let filename: string
+        if (source.streamTo) {
+          filename = source.streamTo.filename
+          await writeEntry(
+            uniqueZipPath(source.pathFor(filename), usedZipPaths),
+            !INCOMPRESSIBLE_EXT.test(filename),
+            source.sizeBytes ?? Infinity,
+            source.streamTo.open,
+            date,
+          )
+        } else {
+          const loading = ahead.get(i)?.loaded ?? load(i)
+          ahead.delete(i)
+          fetchAhead(i)
+          const loaded = await loading
+          if ('error' in loaded) throw loaded.error
+          filename = loaded.filename
+          // Deduplicate zip paths — if a name already exists (e.g. two files
+          // called "report.pdf" in the same folder), number the later ones.
+          await writeEntry(
+            uniqueZipPath(source.pathFor(filename), usedZipPaths),
+            !INCOMPRESSIBLE_EXT.test(filename),
+            loaded.plaintext.size,
+            piecesOf(loaded.plaintext),
+            date,
+          )
+        }
+        onProgress(i + 1, filename)
+      } catch (err) {
+        if (zipError) break
+        let name = source.fallbackName
         try {
-          started.push(new Uint8Array(0), true)
-          await finished
-        } catch { /* the error manifest below still names it */ }
-        throw new Error(`incomplete in this zip (${msg})`)
+          const own = await source.name?.()
+          if (own) name = own
+        } catch { /* keep the fallback name */ }
+        errors.push(`${source.pathFor(name)}: ${userFriendlyError(err)}`)
+        onProgress(i + 1, source.fallbackName)
       }
-      throw err
     }
-  }
 
-  /** Every piece is read into a buffer of its own: that is all that is copied on its way to the disk. */
-  const piecesOf = (plaintext: Blob) => async (push: (piece: Uint8Array) => Promise<void>) => {
-    for (let at = 0; at < plaintext.size; at += PIECE_BYTES) {
-      await push(new Uint8Array(await plaintext.slice(at, at + PIECE_BYTES).arrayBuffer()))
+    // ── Folders of their own (ones without files), in path order ─────────────
+    const folders = [...new Map(emptyFolders.map((f) => [f.path, f])).values()]
+      .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+    for (const folder of folders) {
+      if (zipError) break
+      archive.folder(folder.path, dateOf(folder.modified))
     }
-  }
 
-  // ── Fetch ahead ──────────────────────────────────────────────────────────
-  type Loaded = { plaintext: Blob; filename: string } | { error: unknown }
-  const ahead = new Map<number, { bytes: number; loaded: Promise<Loaded> }>()
-  // The line or the server stayed away for a whole file: the rest is asked for once, until one arrives again.
-  let gone = false
-  const load = async (at: number): Promise<Loaded> => {
-    const once = () => sources[at].load().catch((err: unknown) => { throw asLostLine(err) })
-    try {
-      const loaded = await (gone ? once() : withNetworkRetry(once, undefined, { patient: true, busy: true }))
-      gone = false
-      return loaded
-    } catch (error) {
-      if (mayPass(error)) gone = true
-      return { error }
-    }
-  }
-  /** Starts the next few files after `at` that are small enough. */
-  const fetchAhead = (at: number) => {
-    let bytes = 0
-    for (const waiting of ahead.values()) bytes += waiting.bytes
-    for (let next = at + 1; next < sources.length && ahead.size < FILES_AHEAD; next++) {
-      if (ahead.has(next)) continue
-      const size = sources[next].sizeBytes
-      if (size === undefined || sources[next].streamTo || bytes + size > AHEAD_BYTES) return
-      bytes += size
-      ahead.set(next, { bytes: size, loaded: load(next) })
-    }
-  }
-
-  // ── Decrypt + write the files in order ───────────────────────────────────
-  for (let i = 0; i < sources.length; i++) {
-    if (zipError) break
-    const source = sources[i]
-
-    // Placeholder name while we decrypt
-    const fallbackPath = source.pathFor(source.fallbackName)
-    onProgress(i, source.fallbackName)
-
-    try {
-      let filename: string
-      if (source.streamTo) {
-        filename = source.streamTo.filename
-        await writeEntry(
-          uniqueZipPath(source.pathFor(filename), usedZipPaths),
-          !INCOMPRESSIBLE_EXT.test(filename),
-          source.sizeBytes ?? Infinity,
-          source.streamTo.open,
-        )
-      } else {
-        const loading = ahead.get(i)?.loaded ?? load(i)
-        ahead.delete(i)
-        fetchAhead(i)
-        const loaded = await loading
-        if ('error' in loaded) throw loaded.error
-        filename = loaded.filename
-        // Deduplicate zip paths — if a name already exists (e.g. two files
-        // called "report.pdf" in the same folder), number the later ones.
-        await writeEntry(
-          uniqueZipPath(source.pathFor(filename), usedZipPaths),
-          !INCOMPRESSIBLE_EXT.test(filename),
-          loaded.plaintext.size,
-          piecesOf(loaded.plaintext),
-        )
+    // ── Append error manifest if any downloads failed ─────────────────────────
+    if (errors.length > 0 && !zipError) {
+      const lines = [
+        'The following files could not be downloaded:',
+        '',
+        ...errors,
+        '',
+        'Try downloading them individually from the Beebeeb web app.',
+      ]
+      try {
+        const text = strToU8(lines.join('\n'))
+        await writeEntry('_errors.txt', true, text.length, (push) => push(text), new Date())
+      } catch {
+        // If even the error manifest fails to add, fall through to end().
       }
-      onProgress(i + 1, filename)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unknown error'
-      errors.push(`${fallbackPath}: ${msg}`)
-      onProgress(i + 1, source.fallbackName)
     }
-  }
 
-  // ── Append error manifest if any downloads failed ─────────────────────────
-  if (errors.length > 0 && !zipError) {
-    const lines = [
-      'The following files could not be downloaded:',
-      '',
-      ...errors,
-      '',
-      'Try downloading them individually from the Beebeeb web app.',
-    ]
-    try {
-      const text = strToU8(lines.join('\n'))
-      await writeEntry('_errors.txt', true, text.length, (push) => push(text))
-    } catch {
-      // If even the error manifest fails to add, fall through to end().
+    // ── Finalise archive ──────────────────────────────────────────────────────
+    if (!zipError) archive.end()
+    // Make sure every chunk has been written to the sink before closing it.
+    await sinkChain
+
+    if (zipError) {
+      await closing
+      throw zipError
     }
+
+    await sink.close()
+
+    return { errorCount: errors.length, fileCount: sources.length + folders.length, sizeWarning }
+  } finally {
+    packed()
+    options.signal?.removeEventListener('abort', cancel)
+    sink.stopped?.removeEventListener('abort', cancel)
   }
-
-  // ── Finalise archive ──────────────────────────────────────────────────────
-  if (!zipError) archive.end()
-  // Make sure every chunk has been written to the sink before closing it.
-  await sinkChain
-
-  if (zipError) {
-    await sink.abort('zip-error').catch(() => {})
-    throw zipError
-  }
-
-  await sink.close()
-
-  return { errorCount: errors.length, fileCount: sources.length, sizeWarning }
 }
 
 /** The owner drive's sources: the vault's own list and decrypt routes. */
@@ -651,7 +728,7 @@ export function ownerDownloadPorts(
   return {
     ...OWNER_DOWNLOAD_PORTS,
     getFileKey: getFileKeyForFile,
-    decryptToBlob: (file, fileKey) =>
+    decryptToBlob: (file, fileKey, signal) =>
       decryptToBlob(
         file.id,
         fileKey,
@@ -659,7 +736,7 @@ export function ownerDownloadPorts(
         file.mime_type ?? undefined,
         file.chunk_count,
         file.size_bytes,
-        { masterKey },
+        { masterKey, signal },
       ),
   }
 }
@@ -675,7 +752,7 @@ export const OWNER_DOWNLOAD_PORTS: BulkDownloadPorts = {
   getFileKey: async () => {
     throw new Error('The owner file key must be supplied by the caller (use ownerDownloadPorts).')
   },
-  decryptToBlob: (file, fileKey) =>
+  decryptToBlob: (file, fileKey, signal) =>
     decryptToBlob(
       file.id,
       fileKey,
@@ -683,6 +760,7 @@ export const OWNER_DOWNLOAD_PORTS: BulkDownloadPorts = {
       file.mime_type ?? undefined,
       file.chunk_count,
       file.size_bytes,
+      { signal },
     ),
 }
 
@@ -701,9 +779,19 @@ export async function downloadAsZipWith(
 ): Promise<BulkDownloadResult> {
   // A folder that cannot be read counts as an error and is named in `_errors.txt`.
   const initialErrors: string[] = []
-  const entries = await expandToFiles(items, ports, '', (prefix, err) => {
-    initialErrors.push(`${prefix}: ${err instanceof Error ? err.message : 'Unknown error'}`)
-  })
+  const emptyFolders: { path: string; modified?: string }[] = []
+  const entries = await expandToFiles(
+    items,
+    ports,
+    '',
+    (prefix, err) => {
+      initialErrors.push(`${prefix}: ${userFriendlyError(err)}`)
+    },
+    (path, folder) => {
+      emptyFolders.push({ path, modified: folder.updated_at })
+    },
+    options.signal,
+  )
   const totalEstimatedBytes = entries.reduce((s, e) => s + (e.file.size_bytes ?? 0), 0)
 
   return packageZip(
@@ -713,13 +801,16 @@ export async function downloadAsZipWith(
       pathFor: (filename: string) =>
         `${prefix}${safeArchiveName(filename, `file-${file.id.slice(0, 8)}`)}`,
       fallbackName: `file-${file.id.slice(0, 8)}`,
+      modified: file.updated_at,
+      name: async () =>
+        (await openFileMetadata(file.id, await ports.getFileKey(file), file.name_encrypted)).name,
       sizeBytes: file.size_bytes,
-      load: async () => {
+      load: async (signal?: AbortSignal) => {
         const key = await ports.getFileKey(file)
-        return ports.decryptToBlob(file, key)
+        return ports.decryptToBlob(file, key, signal)
       },
     })),
-    { ...options, totalEstimatedBytes, initialErrors },
+    { ...options, totalEstimatedBytes, initialErrors, emptyFolders },
   )
 }
 

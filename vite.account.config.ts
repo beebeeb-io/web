@@ -8,7 +8,7 @@ import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import wasm from 'vite-plugin-wasm'
 import pkg from './package.json' with { type: 'json' }
-import { devCspPlugin, preloadWasmPlugin } from './vite.config'
+import { devCspPlugin, preloadFontsPlugin, preloadWasmPlugin } from './vite.config'
 
 const PORT = 5176
 const OUT_DIR = 'dist-account'
@@ -94,6 +94,7 @@ export default defineConfig(({ mode, command }) => {
       tailwindcss(),
       wasm(),
       preloadWasmPlugin(),
+      preloadFontsPlugin(),
       devCspPlugin(apiUrl),
       accountBuildCspPlugin(buildApiUrl),
       accountDevSocketPlugin(),

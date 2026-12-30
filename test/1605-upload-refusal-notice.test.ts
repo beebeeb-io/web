@@ -62,12 +62,17 @@ describe('userFriendlyError — task 1605 branches', () => {
   })
 
   test('quota_exceeded without is_trial_cap keeps the existing generic copy', () => {
-    const err = new ApiError('over quota', 413, 'quota_exceeded', { is_trial_cap: false })
+    const err = new ApiError('over quota', 413, 'quota_exceeded', { is_trial_cap: false, limit_bytes: 10, used_bytes: 10 })
     expect(userFriendlyError(err)).toBe('Storage full. Free up space or upgrade your plan to keep uploading.')
   })
 
-  test('quota_exceeded with no details at all (older server) still falls back safely', () => {
-    const err = new ApiError('over quota', 413, 'quota_exceeded')
+  test('quota_exceeded without sizes (somebody else\'s folder) keeps the sentence of the server', () => {
+    const err = new ApiError('The owner of this folder has no storage left.', 413, 'quota_exceeded')
+    expect(userFriendlyError(err)).toBe('The owner of this folder has no storage left.')
+  })
+
+  test('quota_exceeded without sizes and without a sentence falls back to the generic copy', () => {
+    const err = new ApiError('', 413, 'quota_exceeded')
     expect(userFriendlyError(err)).toBe('Storage full. Free up space or upgrade your plan to keep uploading.')
   })
 })

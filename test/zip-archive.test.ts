@@ -4,12 +4,16 @@ import { describe, expect, test } from 'bun:test'
 import { strToU8, unzipSync, ZipDeflate, ZipPassThrough } from 'fflate'
 import { ZipArchive } from '../src/lib/download/zip-archive'
 
-type File = { name: string; text: string; deflate?: boolean; expected?: number }
+type File = { name: string; text: string; deflate?: boolean; expected?: number; folder?: boolean }
 
 async function pack(files: File[], maxBytes?: number, maxEntries?: number): Promise<Uint8Array> {
   const parts: Uint8Array[] = []
   const archive = new ZipArchive((chunk) => { parts.push(chunk.slice()) }, maxBytes, maxEntries)
   for (const f of files) {
+    if (f.folder) {
+      archive.folder(f.name)
+      continue
+    }
     const entry = f.deflate ? new ZipDeflate(f.name, { level: 1 }) : new ZipPassThrough(f.name)
     const bytes = strToU8(f.text)
     const done = archive.add(entry, f.expected ?? bytes.length)
@@ -83,6 +87,22 @@ describe('ZipArchive', () => {
     expect(Object.keys(opened)).toEqual(FILES.map((f) => f.name))
     for (const f of FILES) expect(new TextDecoder().decode(opened[f.name])).toBe(f.text)
     expect(read(bytes).some((e) => e.local64)).toBe(false)
+  })
+
+  test('a folder of its own opens with fflate, also with the low limits', async () => {
+    const files: File[] = [
+      { name: 'empty/', text: '', folder: true },
+      { name: 'a.txt', text: 'hello' },
+    ]
+    const small = await pack(files)
+    const opened = unzipSync(small)
+    expect(Object.keys(opened)).toEqual(['empty/', 'a.txt'])
+    expect(opened['empty/'].length).toBe(0)
+    expect(new TextDecoder().decode(opened['a.txt'])).toBe('hello')
+
+    // The archive's own sizes and count go wide; the two tiny entries stay as they are.
+    expect(Object.keys(unzipSync(await pack(files, 64)))).toEqual(['empty/', 'a.txt'])
+    expect(Object.keys(unzipSync(await pack(files, undefined, 2)))).toEqual(['empty/', 'a.txt'])
   })
 
   test('sizes and places over the limit stand in the Zip64 records', async () => {

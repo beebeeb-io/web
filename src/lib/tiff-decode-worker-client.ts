@@ -1,18 +1,10 @@
-// Lazily spawns the TIFF-decode worker (task 1574) and reuses it for the
-// lifetime of the tab — same singleton-spawn pattern as
-// `raw-preview-worker-client.ts` / `crypto.ts`'s `spawnWorker`.
-import * as Comlink from 'comlink'
+// The TIFF-decode worker: started when first needed, a call always ends, a stopped worker is replaced.
 import type { TiffDecodeWorker } from '../workers/tiff-decode.worker'
+import { workerCalls } from './worker-calls'
 
-let proxy: Comlink.Remote<TiffDecodeWorker> | null = null
-
-function getProxy(): Comlink.Remote<TiffDecodeWorker> {
-  if (!proxy) {
-    const worker = new Worker(new URL('../workers/tiff-decode.worker.ts', import.meta.url), { type: 'module' })
-    proxy = Comlink.wrap<TiffDecodeWorker>(worker)
-  }
-  return proxy
-}
+const call = workerCalls<TiffDecodeWorker>(
+  () => new Worker(new URL('../workers/tiff-decode.worker.ts', import.meta.url), { type: 'module' }),
+)
 
 /**
  * Returns the decoded PNG blob, or `null` on failure — logging the worker's
@@ -21,7 +13,7 @@ function getProxy(): Comlink.Remote<TiffDecodeWorker> {
  * is the one place that failure reason becomes observable at all).
  */
 export async function decodeTiffToPng(blob: Blob): Promise<Blob | null> {
-  const result = await getProxy().decodeTiffToPng(blob)
+  const result = await call((api) => api.decodeTiffToPng(blob))
   if (!result.blob) {
     console.error('[tiff-decode] failed:', result.error ?? '(no reason given)')
     return null

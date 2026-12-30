@@ -172,8 +172,16 @@ describe('LD-0001 r3 C1: an over-cap past version never buffers', () => {
   })
 
   test('a_version_download_reads_the_version_endpoint', () => {
-    expect(dl.downloadUrlFor('f-1', 'v-old')).toBe('http://api.test/api/v1/files/f-1/versions/v-old/download')
-    expect(dl.downloadUrlFor('f-1', null)).toBe('http://api.test/api/v1/files/f-1/download')
+    expect(dl.downloadPath('f-1', 'v-old')).toBe('/api/v1/files/f-1/versions/v-old/download')
+    expect(dl.downloadPath('f-1', null)).toBe('/api/v1/files/f-1/download')
+  })
+
+  test('the_over_cap_stream_hands_on_the_version_metadata', async () => {
+    const calls: unknown[][] = []
+    await dl.streamOverCapDownload(overCapArgs({ versionId: 'v-old', versionMetadataEncrypted: 'sealed' }), {}, (async (...args: unknown[]) => {
+      calls.push(args)
+    }) as typeof dl.encryptedDownload)
+    expect((calls[0][6] as Record<string, unknown> | undefined)?.versionMetadataEncrypted).toBe('sealed')
   })
 })
 
@@ -272,6 +280,20 @@ describe('LD-0001 r3 C3: one plaintext copy at peak, and progress on the buffere
       totalBytes: f.wire.length,
       decryptedChunks: f.chunkCount,
     })
+  })
+})
+
+describe('LD-0001 r3: a whole-file read above the part size gives the same bytes', () => {
+  test('the_live_file_and_a_version_read_in_parts_give_the_same_bytes', async () => {
+    const f = buildFixture()
+    for (const kind of ['live', 'version'] as const) {
+      serve(f)
+      const blob =
+        kind === 'live'
+          ? (await dl.decryptToBlob(f.fileId, f.fileKey, f.name, null, f.chunkCount, f.plain.length, { partsFromBytes: 1 })).plaintext
+          : await dl.decryptVersionToBlob(f.fileId, 'v1', f.fileKey, f.name, null, f.chunkCount, f.plain.length, { partsFromBytes: 1 })
+      expect(new Uint8Array(await blob.arrayBuffer())).toEqual(f.plain)
+    }
   })
 })
 

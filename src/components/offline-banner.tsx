@@ -94,7 +94,7 @@ export function OfflineBanner() {
     offline: {
       className: 'bg-amber-bg text-amber-deep',
       icon: 'cloud',
-      text: "You're offline — changes will sync when you reconnect",
+      text: "You're offline. Changes are sent when you are back online.",
     },
     flaky: {
       className: 'bg-amber-bg text-amber-deep',

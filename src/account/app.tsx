@@ -1,6 +1,6 @@
 // The account app: theme, router, session, toasts and the routes of account.beebeeb.io.
 // No Drive provider is mounted here (no keys, vault, sync or drive data).
-import { Component, useLayoutEffect, type ReactNode } from 'react'
+import { Component, Fragment, useLayoutEffect, type ReactNode } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { ThemeProvider } from '../lib/theme-context'
 import { reportError } from '@beebeeb/shared'
@@ -66,7 +66,8 @@ function Guard({ children }: { children: ReactNode }) {
     )
   }
   if (!user) return <Navigate to="/sign-in" replace />
-  return <>{children}</>
+  // Each account starts with a page of its own.
+  return <Fragment key={user.user_id}>{children}</Fragment>
 }
 
 export function AccountApp() {

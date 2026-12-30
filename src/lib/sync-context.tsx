@@ -14,7 +14,7 @@ import {
   useState,
 } from 'react'
 import type { ReactNode } from 'react'
-import { SyncClient, type ConnectionStatus } from './sync-client'
+import { SyncClient, type ConnectionStatus, type OwnChange } from './sync-client'
 import type { SyncNode } from './api'
 import { useAuth } from './auth-context'
 import { useKeys } from './key-context'
@@ -50,6 +50,13 @@ interface SyncContextValue {
    * into the tree, so a later tree-driven re-derive keeps it (task 1577).
    */
   setNodeStarred: (id: string, isStarred: boolean) => void
+  /**
+   * A mark taken before a request goes out: own changes at or before it are
+   * written into the tree at once, ones the stream already superseded are not.
+   */
+  mark: () => number
+  /** Write changes the server says it has done into the tree at once. */
+  applyOwn: (changes: readonly OwnChange[], mark: number) => void
   /** Submit a local op (optimistic apply + POST). */
   submitOp: (
     opType: string,
@@ -179,6 +186,14 @@ export function SyncProvider({ children }: { children: ReactNode }) {
     clientRef.current?.setNodeStarred(id, isStarred)
   }, [])
 
+  const mark = useCallback((): number => {
+    return clientRef.current?.mark() ?? 0
+  }, [])
+
+  const applyOwn = useCallback((changes: readonly OwnChange[], at: number): void => {
+    clientRef.current?.applyOwn(changes, at)
+  }, [])
+
   const submitOp = useCallback(
     async (
       opType: string,
@@ -204,9 +219,11 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       getNode,
       allNodes,
       setNodeStarred,
+      mark,
+      applyOwn,
       submitOp,
     }),
-    [status, loading, error, ready, treeComplete, treeVersion, children_, getNode, allNodes, setNodeStarred, submitOp],
+    [status, loading, error, ready, treeComplete, treeVersion, children_, getNode, allNodes, setNodeStarred, mark, applyOwn, submitOp],
   )
 
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>

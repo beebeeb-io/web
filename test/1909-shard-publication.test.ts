@@ -17,7 +17,7 @@ const proxy = {
 }
 await mockModuleScoped('../src/lib/crypto', import.meta.dir, { buildSearchIndex: async () => proxy })
 const { CoreSearchIndex } = await import('../src/lib/search-index-core')
-const { putShards } = await import('../src/lib/search-index-shards')
+const { putShards, fetchShardManifest } = await import('../src/lib/search-index-shards')
 
 test('1909: shard transport bounds overlapping callers and sends client provenance', async () => {
   const releases: (() => void)[] = []
@@ -96,4 +96,16 @@ test('1909: disposing an index cancels queued pages before another account can s
   releases.forEach(r => r()); await blocking
   expect((await result)[0].status).toBe('rejected')
   expect(calls).toBe(2)
+})
+
+test('1909: the shard manifest read carries no client header', async () => {
+  let readHeaders: Headers | undefined
+  setClientInfo('web', '1909-test')
+  globalThis.fetch = (async (_url, init) => {
+    readHeaders = new Headers(init?.headers)
+    return Response.json({ shards: [] })
+  }) as typeof fetch
+  expect(await fetchShardManifest()).toEqual([])
+  expect(readHeaders?.get('X-Beebeeb-Client')).toBeNull()
+  expect(readHeaders?.get('X-Beebeeb-Client-Version')).toBeNull()
 })

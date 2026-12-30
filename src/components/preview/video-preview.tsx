@@ -1,6 +1,7 @@
 // The video preview player with frame-fit handling.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { UnsupportedPreview } from './unsupported-preview'
+import { seekTo } from './player-keys'
 
 interface VideoPreviewProps {
   /** A whole-file blob (the non-streaming paths). */
@@ -153,7 +154,26 @@ export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoP
     if (!video || !duration) return
     const rect = e.currentTarget.getBoundingClientRect()
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    video.currentTime = ratio * duration
+    const to = ratio * duration
+    video.currentTime = to
+    setCurrentTime(to)
+  }
+
+  function handleSeekKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const video = videoRef.current
+    if (!video) return
+    if (e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      togglePlay()
+      return
+    }
+    const to = seekTo(e.key, video.currentTime, duration)
+    if (to === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    video.currentTime = to
+    setCurrentTime(to)
   }
 
   function handleLoadedMetadata() {
@@ -208,6 +228,7 @@ export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoP
           <button
             type="button"
             onClick={togglePlay}
+            aria-label="Play"
             className="absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-[1.5px] border-white/80 bg-black/50 backdrop-blur-sm transition-transform hover:scale-105"
           >
             <div
@@ -232,12 +253,15 @@ export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoP
         >
           {/* Seek bar */}
           <div
-            className="mb-2 flex cursor-pointer items-center gap-1"
+            className="mb-2 flex cursor-pointer items-center gap-1 rounded-sm focus-visible:ring-2 focus-visible:ring-amber outline-none"
             onClick={handleSeek}
+            onKeyDown={handleSeekKey}
             role="slider"
-            aria-valuenow={currentTime}
+            aria-label="Seek"
+            aria-valuenow={Math.round(currentTime)}
             aria-valuemin={0}
-            aria-valuemax={duration}
+            aria-valuemax={Math.round(duration)}
+            aria-valuetext={`${formatTime(currentTime)} of ${formatTime(duration)}`}
             tabIndex={0}
           >
             <div className="relative h-[3px] flex-1 rounded-sm bg-white/20">

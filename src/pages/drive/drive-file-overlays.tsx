@@ -7,7 +7,7 @@ import { ShareInfoModal } from '../../components/share-info-modal'
 import { MoveModal } from '../../components/move-modal'
 import { RenameDialog } from '../../components/rename-dialog'
 import { VersionHistory } from '../../components/version-history'
-import { FilePreview } from '../../components/preview/file-preview'
+import { FilePreviewLater } from '../../components/file-preview-later'
 import { besidePreview } from '../../components/preview/preview-pictures'
 import type { FileActivityEntry, FileDetailsMeta } from '../../components/file-details-panel'
 import type { TrustFile } from '../../components/trust-details-panel'
@@ -36,6 +36,8 @@ export interface DriveFileOverlaysProps {
   previewEditFileId: string | null
   onClosePreview: () => void
   files: DriveFile[]
+  /** The rows in the order they are drawn, for the preview arrows. */
+  orderedFiles: DriveFile[]
   onOpenPreview: (file: DriveFile) => void
   onDeletePreview: (file: DriveFile) => void
   trustFileId: string | null
@@ -89,6 +91,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
     previewEditFileId,
     onClosePreview,
     files,
+    orderedFiles,
     onOpenPreview,
     onDeletePreview,
     trustFileId,
@@ -142,7 +145,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
 
       {/* Full-screen file preview overlay */}
       {previewFile && (
-        <FilePreview
+        <FilePreviewLater
           file={freshPreviewFile(previewFile, files)}
           decryptedName={externalDecryptedNames[previewFile.id] ?? undefined}
           onClose={onClosePreview}
@@ -150,7 +153,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
           startInEditMode={previewEditFileId === previewFile.id}
           folderId={currentParentId ?? undefined}
           onDelete={onDeletePreview}
-          {...besidePreview(files, previewFile, onOpenPreview)}
+          {...besidePreview(orderedFiles.some((f) => f.id === previewFile.id) ? orderedFiles : files, previewFile, onOpenPreview)}
         />
       )}
 
@@ -233,8 +236,10 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
         <MoveModal
           open={bulkMoveOpen}
           onClose={onCloseBulkMove}
-          items={files
-            .filter((f) => bulkMoveIds.includes(f.id))
+          items={(() => {
+            const idSet = new Set(bulkMoveIds)
+            return files.filter((f) => idSet.has(f.id))
+          })()
             .map((f) => ({
               id: f.id,
               name: displayName(f),

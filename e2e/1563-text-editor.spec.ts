@@ -994,4 +994,124 @@ test.describe('Task 1563 — text editor', () => {
     expect(chunkPutFired, 'a chunk PUT fired for a clean-document ⌘S right after a save').toBe(false)
     await expect(editor.getByTestId('editor-status-saved')).toContainText('saved as version 2')
   })
+
+  test('typing while a save is on its way stays on screen and the next save stores it', async ({ page }) => {
+    test.setTimeout(90_000)
+    const name = `1563-typing-during-save-${process.pid}.md`
+    const first = 'First text that is sent.\n'
+    const second = 'Second text typed while the save is on its way.\n'
+    const path = writeText(name, 'Original content.\n')
+
+    await gotoAndSettle(page)
+    const base = await uploadAndWait(page, path)
+    await dismissDevBanner(page)
+    await openPreview(page, base)
+    const overlay = previewOverlay(page)
+    const editor = await enterEdit(page)
+
+    await page.route('**/chunks/*', async (route) => {
+      await new Promise((r) => setTimeout(r, 3_000))
+      await route.continue().catch(() => {})
+    })
+
+    await replaceDoc(page, editor, first)
+    await page.keyboard.press('ControlOrMeta+S')
+    // While the first save is held, type more.
+    await page.keyboard.type(second)
+
+    await expect(editor.getByTestId('editor-status-saved')).toContainText('saved as version 2', {
+      timeout: 20_000,
+    })
+    // The newer text is still on screen and still counts as unsaved.
+    await expect(editor).toContainText(second.trim())
+    await expect(editor.getByTestId('editor-status-saved')).toContainText('unsaved changes')
+    await expect(overlay.getByTestId('editor-dirty-dot')).toBeVisible()
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+
+    // The next save stores the newer text.
+    await page.keyboard.press('ControlOrMeta+S')
+    await expect(editor.getByTestId('editor-status-saved')).toContainText('saved as version 3', {
+      timeout: 20_000,
+    })
+    await expect(overlay.getByTestId('editor-dirty-dot')).toBeHidden()
+
+    await page.reload()
+    await page.waitForFunction(() => document.body.dataset.cryptoReady === 'true', { timeout: 15_000 })
+    await dismissDevBanner(page)
+    await openPreview(page, base)
+    await expect(previewOverlay(page)).toContainText(second.trim(), { timeout: 15_000 })
+  })
+
+  test('a side menu link with unsaved text asks first: Keep editing stays, Discard changes goes there', async ({ page }) => {
+    test.setTimeout(60_000)
+    const name = `1563-stay-menu-${process.pid}.md`
+    const path = writeText(name, 'Original content.\n')
+
+    await gotoAndSettle(page)
+    const base = await uploadAndWait(page, path)
+    await dismissDevBanner(page)
+    await openPreview(page, base)
+    const overlay = previewOverlay(page)
+    const editor = await enterEdit(page)
+    await replaceDoc(page, editor, 'Unsaved text in the editor.\n')
+    await expect(overlay.getByTestId('editor-dirty-dot')).toBeVisible()
+
+    // The side menu sits behind the preview overlay: trigger the router's own
+    // navigation to /shared the same way a click in the menu does.
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Shared' }).click({ force: true })
+    const guard = page.getByTestId('unsaved-changes-dialog')
+    await expect(guard).toBeVisible({ timeout: 5_000 })
+    expect(new URL(page.url()).pathname).toBe('/')
+
+    // Keep editing: dialog closes, editor and its text stay.
+    await guard.getByTestId('unsaved-keep-editing').click()
+    await expect(guard).toBeHidden()
+    await expect(overlay).toBeVisible()
+    await expect(editor).toContainText('Unsaved text in the editor.')
+    expect(new URL(page.url()).pathname).toBe('/')
+
+    // Try again and discard: the page goes there.
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Shared' }).click({ force: true })
+    await expect(guard).toBeVisible({ timeout: 5_000 })
+    await guard.getByTestId('unsaved-discard').click()
+    await page.waitForFunction(() => window.location.pathname === '/shared', undefined, { timeout: 10_000 })
+    await expect(overlay).toBeHidden({ timeout: 5_000 })
+  })
+
+  test('Back with unsaved text asks first: Keep editing stays, Discard changes goes back', async ({ page }) => {
+    test.setTimeout(60_000)
+    const name = `1563-stay-back-${process.pid}.md`
+    const path = writeText(name, 'Original content.\n')
+
+    await page.goto('/recent')
+    await dismissDevBanner(page)
+    await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'All files' }).click()
+    await page.waitForFunction(() => window.location.pathname === '/', undefined, { timeout: 10_000 })
+    await dismissDevBanner(page)
+    const base = await uploadAndWait(page, path)
+    await dismissDevBanner(page)
+    await openPreview(page, base)
+    const overlay = previewOverlay(page)
+    const editor = await enterEdit(page)
+    await replaceDoc(page, editor, 'Unsaved text before going back.\n')
+    await expect(overlay.getByTestId('editor-dirty-dot')).toBeVisible()
+
+    // Back from the browser's own history.
+    await page.goBack()
+    const guard = page.getByTestId('unsaved-changes-dialog')
+    await expect(guard).toBeVisible({ timeout: 5_000 })
+    expect(new URL(page.url()).pathname).toBe('/')
+
+    await guard.getByTestId('unsaved-keep-editing').click()
+    await expect(guard).toBeHidden()
+    await expect(overlay).toBeVisible()
+    expect(new URL(page.url()).pathname).toBe('/')
+
+    await page.goBack()
+    await expect(guard).toBeVisible({ timeout: 5_000 })
+    await guard.getByTestId('unsaved-discard').click()
+    await page.waitForFunction(() => window.location.pathname === '/recent', undefined, { timeout: 10_000 })
+    await expect(overlay).toBeHidden({ timeout: 5_000 })
+  })
 })

@@ -8,7 +8,10 @@ import { useToast } from './toast'
 import { useKeys } from '../lib/key-context'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { useDriveData } from '../lib/drive-data-context'
-import { decryptVersionToBlob } from '../lib/encrypted-download'
+import { decryptVersionToBlob, saveBlobAs, streamOverCapDownload } from '../lib/encrypted-download'
+import { WHOLE_FILE_MEDIA_CAP_BYTES } from '../lib/preview-load-policy'
+import { userFriendlyError } from '../lib/user-friendly-error'
+import { remakePictures } from '../lib/restored-picture'
 import { UpgradeNudge } from './upgrade-nudge'
 import { shouldShowVersionHistoryUpsell } from '../lib/version-history-copy'
 import {
@@ -37,6 +40,11 @@ interface VersionHistoryProps {
   onVersionRestored?: () => void
 }
 
+/** Which row's button is running, and what it is doing: one thing at a time. */
+interface BusyAction {
+  id: string
+  what: 'download' | 'restore'
+}
 
 function timeAgo(dateStr: string): string {
   const diff = Date.now() - new Date(dateStr).getTime()
@@ -47,6 +55,14 @@ function timeAgo(dateStr: string): string {
   if (hours < 24) return `${hours}h ago`
   const days = Math.floor(hours / 24)
   return `${days}d ago`
+}
+
+/** The name a version download is saved under: "report.pdf" → "report_v3.pdf". */
+function versionDownloadName(fileName: string, versionNumber: number): string {
+  const dot = fileName.lastIndexOf('.')
+  const base = dot > 0 ? fileName.slice(0, dot) : fileName
+  const ext = dot > 0 ? fileName.slice(dot) : ''
+  return `${base}_v${versionNumber}${ext}`
 }
 
 export function VersionHistory({
@@ -65,6 +81,7 @@ export function VersionHistory({
   const [selectedIdx, setSelectedIdx] = useState(0)
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState<BusyAction | null>(null)
   const { showToast } = useToast()
   const { getFileKeyForFile, getMasterKey, getResidentUserId, isUnlocked } = useKeys()
   const focusTrapRef = useFocusTrap<HTMLDivElement>(open)
@@ -77,10 +94,13 @@ export function VersionHistory({
   }, [])
   const del = useVersionDelete(fileId, countsTowardQuota, removeVersion)
 
-  const fetchVersions = useCallback(async () => {
+  const fetchVersions = useCallback(async (opts: { quiet?: boolean } = {}) => {
     if (!fileId) return
-    setLoading(true)
-    setFailed(false)
+    const quiet = opts.quiet === true
+    if (!quiet) {
+      setLoading(true)
+      setFailed(false)
+    }
     try {
       const data = await listVersions(fileId)
       setVersions(data.versions)
@@ -88,10 +108,13 @@ export function VersionHistory({
       setCountsTowardQuota(data.versions_count_toward_quota === true)
     } catch (err) {
       console.error('[VersionHistory] Failed to load versions:', err)
-      setVersions([])
-      setFailed(true)
+      // A quiet re-read after a restore leaves the list that is on screen.
+      if (!quiet) {
+        setVersions([])
+        setFailed(true)
+      }
     } finally {
-      setLoading(false)
+      if (!quiet) setLoading(false)
     }
   }, [fileId])
 
@@ -114,11 +137,28 @@ export function VersionHistory({
   if (!open) return null
 
   async function handleDownload(version: VersionListItem) {
+    if (busy) return
+    setBusy({ id: version.id, what: 'download' })
     try {
       const fileKey = await getFileKeyForFile(
         file && file.id === fileId ? file : await getFile(fileId),
         { plaintextChunk: true },
       )
+      if (versionContentBytes(version) > WHOLE_FILE_MEDIA_CAP_BYTES) {
+        // Too large to hold in memory: stream it straight to disk through the
+        // service worker. That path saves under the file's own name.
+        await streamOverCapDownload({
+          fileId,
+          fileKey,
+          nameEncrypted,
+          mimeType: mimeType ?? undefined,
+          versionId: version.id,
+          versionMetadataEncrypted: version.version_metadata_encrypted,
+          chunkCount: version.chunk_count,
+          sizeBytes: version.size_bytes,
+        })
+        return
+      }
       const plaintext = await decryptVersionToBlob(
         fileId,
         version.id,
@@ -129,40 +169,60 @@ export function VersionHistory({
         version.size_bytes,
         { masterKey: getMasterKey(), versionMetadataEncrypted: version.version_metadata_encrypted },
       )
-      const url = URL.createObjectURL(plaintext)
-      const a = document.createElement('a')
-      a.href = url
-      // Inject the version suffix before the extension so the file still
-      // opens correctly: "report.pdf" → "report_v3.pdf".
-      const dot = fileName.lastIndexOf('.')
-      const base = dot > 0 ? fileName.slice(0, dot) : fileName
-      const ext = dot > 0 ? fileName.slice(dot) : ''
-      a.download = `${base}_v${version.version_number}${ext}`
-      a.click()
-      URL.revokeObjectURL(url)
-    } catch {
-      showToast({ icon: 'x', title: 'Download failed', danger: true })
+      saveBlobAs(plaintext, versionDownloadName(fileName, version.version_number))
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      showToast({ icon: 'x', title: 'Download failed', description: userFriendlyError(err), danger: true })
+    } finally {
+      setBusy(null)
     }
   }
 
   async function handleRestore(version: FileVersion) {
+    if (busy) return
     if (!confirm(`Restore version ${version.version_number}? The current version will be saved as a previous version.`)) return
+    setBusy({ id: version.id, what: 'restore' })
     try {
+      const row = file && file.id === fileId ? file : await getFile(fileId)
       // SF-0002 round 2 (W4): the write-time read-only check (the row, and the
       // version being restored) runs first; nothing is POSTed when refused.
       await restoreOwnerVersion({
-        file: file && file.id === fileId ? file : await getFile(fileId),
+        file: row,
         version,
         masterKey: isUnlocked ? getMasterKey() : undefined,
         residentUserId: getResidentUserId(),
         getFileKeyForFile,
       })
       showToast({ icon: 'check', title: `Restored to version ${version.version_number}` })
-      fetchVersions()
+      void fetchVersions({ quiet: true })
       onVersionRestored?.()
+      // A restored photo still has the small pictures of the version before it:
+      // make new ones in the background under the file's own key, then let the
+      // lists pick them up.
+      void (async () => {
+        try {
+          const fileKey = await getFileKeyForFile(row, { plaintextChunk: true })
+          await remakePictures({
+            fileId,
+            name: fileName,
+            mimeType: mimeType ?? null,
+            fileKey,
+            masterKey: isUnlocked ? getMasterKey() : undefined,
+          })
+        } catch {
+          // Best effort: the old small picture stays until the list is read again.
+        }
+        onVersionRestored?.()
+      })()
     } catch (err) {
-      const refusal = ownerWriteRefusal(err)
-      showToast({ icon: 'x', title: 'Restore failed', ...(refusal ? { description: refusal } : {}), danger: true })
+      showToast({
+        icon: 'x',
+        title: 'Restore failed',
+        description: ownerWriteRefusal(err) ?? userFriendlyError(err),
+        danger: true,
+      })
+    } finally {
+      setBusy(null)
     }
   }
 
@@ -183,7 +243,7 @@ export function VersionHistory({
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold text-ink">Version history</div>
             <div className="text-[11px] text-ink-3 mt-0.5 truncate">
-              {fileName}{!failed && ` — current v${currentVersion}`}
+              {fileName}{!failed && `, version ${currentVersion}`}
             </div>
           </div>
           <button
@@ -231,6 +291,9 @@ export function VersionHistory({
 
               {versions.map((v, i) => {
                 const isSelected = i === selectedIdx
+                const isCurrent = v.is_current ?? v.version_number === currentVersion
+                const downloadBusy = busy?.id === v.id && busy.what === 'download'
+                const restoreBusy = busy?.id === v.id && busy.what === 'restore'
                 return (
                   <div
                     key={v.id}
@@ -283,23 +346,27 @@ export function VersionHistory({
                         <BBButton
                           size="sm"
                           variant="ghost"
+                          disabled={busy !== null}
                           onClick={(e) => {
                             e.stopPropagation()
-                            handleDownload(v)
+                            void handleDownload(v)
                           }}
                         >
-                          Download
+                          {downloadBusy ? 'Downloading' : 'Download'}
                         </BBButton>
-                        <BBButton
-                          size="sm"
-                          variant="amber"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleRestore(v)
-                          }}
-                        >
-                          Restore
-                        </BBButton>
+                        {!isCurrent && (
+                          <BBButton
+                            size="sm"
+                            variant="amber"
+                            disabled={busy !== null}
+                            onClick={(e) => {
+                              e.stopPropagation()
+                              void handleRestore(v)
+                            }}
+                          >
+                            {restoreBusy ? 'Restoring' : 'Restore'}
+                          </BBButton>
+                        )}
                         {canDeleteVersion(v, currentVersion) && del.pendingId !== v.id && (
                           <BBButton
                             size="sm"
@@ -337,7 +404,7 @@ export function VersionHistory({
         <div className="px-xl py-sm border-t border-line bg-paper-2">
           <div className="flex items-center gap-1.5 text-[11px] text-ink-3">
             <Icon name="lock" size={10} className="text-amber" />
-            Encrypted — versions stored with your file key
+            Encrypted. Versions are kept with your file key.
           </div>
         </div>
       </div>

@@ -72,7 +72,7 @@ describe('names and notes are opened by core’s readers only', () => {
     expect(note.text).toMatch(/\bwriteFileNote[\s\S]*\bsealFileNote\(fileKey/)
     expect(panel.text).toMatch(/\bopenFileNote\(/)
     // Only a note that was opened and then changed is written.
-    expect(panel.text).toMatch(/stored === null \|\| text === stored\) return/)
+    expect(panel.text).toMatch(/note\.stored === null \|\| note\.text === note\.stored\) return/)
     expect(panel.text).not.toMatch(/\bencryptFilename\b/)
     expect(panel.text).not.toMatch(/\bserializeEncryptedBlob\b/)
   })

@@ -87,34 +87,78 @@ function timeAgo(dateStr: string): string {
   return `${weeks}w`
 }
 
-export function useNotifications() {
-  const [notifications, setNotifications] = useState<DisplayNotification[]>([])
-  const [unreadCount, setUnreadCount] = useState(0)
+/** The list as it was last seen, so that a new page shows it before the server answers. */
+let last: { userId: string; notifications: DisplayNotification[]; unread: number; at: number } | null = null
+const REFRESH_AFTER_MS = 60_000
 
-  const refresh = useCallback(async () => {
+export function useNotifications(userId: string | undefined) {
+  const start = userId && last?.userId === userId ? last : null
+  const [notifications, setNotifications] = useState<DisplayNotification[]>(start?.notifications ?? [])
+  const [unreadCount, setUnreadCount] = useState(start?.unread ?? 0)
+  const userIdRef = useRef(userId)
+  userIdRef.current = userId
+  const stateRef = useRef({ notifications, unreadCount })
+  stateRef.current = { notifications, unreadCount }
+
+  const apply = useCallback((next: DisplayNotification[], unread: number) => {
+    stateRef.current = { notifications: next, unreadCount: unread }
+    setNotifications(next)
+    setUnreadCount(unread)
+    const user = userIdRef.current
+    if (user) last = { userId: user, notifications: next, unread, at: Date.now() }
+  }, [])
+
+  const fetchFromServer = useCallback(async () => {
     try {
       const data = await listNotifications()
-      setNotifications(data.notifications.map(toDisplay))
+      const user = userIdRef.current
+      if (!user) return
+      const next = data.notifications.map(toDisplay)
+      stateRef.current = { notifications: next, unreadCount: data.unread_count }
+      setNotifications(next)
       setUnreadCount(data.unread_count)
+      last = { userId: user, notifications: next, unread: data.unread_count, at: Date.now() }
     } catch (err) {
       console.error('[Notifications] Failed to load notifications:', err)
     }
   }, [])
 
+  const refresh = useCallback(async () => {
+    const user = userIdRef.current
+    if (!user) return
+    if (last?.userId === user && Date.now() - last.at < REFRESH_AFTER_MS) return
+    await fetchFromServer()
+  }, [fetchFromServer])
+
   useEffect(() => {
-    refresh()
-    const interval = setInterval(refresh, 300000)
+    if (!userId) {
+      last = null
+      stateRef.current = { notifications: [], unreadCount: 0 }
+      setNotifications([])
+      setUnreadCount(0)
+      return
+    }
+    if (last?.userId !== userId) {
+      last = null
+      stateRef.current = { notifications: [], unreadCount: 0 }
+      setNotifications([])
+      setUnreadCount(0)
+    } else {
+      stateRef.current = { notifications: last.notifications, unreadCount: last.unread }
+      setNotifications(last.notifications)
+      setUnreadCount(last.unread)
+    }
+    if (!last || Date.now() - last.at >= REFRESH_AFTER_MS) void fetchFromServer()
+    const interval = setInterval(() => { void refresh() }, 300000)
     return () => clearInterval(interval)
-  }, [refresh])
+  }, [userId, fetchFromServer, refresh])
 
   const addNotification = useCallback((n: DisplayNotification) => {
-    setNotifications((prev) => {
-      // Avoid duplicates (e.g. if poll and WS event arrive close together)
-      if (prev.some((existing) => existing.id === n.id)) return prev
-      return [n, ...prev]
-    })
-    if (!n.read) setUnreadCount((prev) => prev + 1)
-  }, [])
+    const cur = stateRef.current
+    // Avoid duplicates (e.g. if poll and WS event arrive close together)
+    if (cur.notifications.some((existing) => existing.id === n.id)) return
+    apply([n, ...cur.notifications], n.read ? cur.unreadCount : cur.unreadCount + 1)
+  }, [apply])
 
   // Listen for real-time notification.created events via WebSocket
   useWsEvent(['notification.created'], useCallback((event) => {
@@ -138,29 +182,41 @@ export function useNotifications() {
       })
     } else {
       // If the WS payload is minimal, do a full refresh to get the notification
-      refresh()
+      void fetchFromServer()
     }
-  }, [addNotification, refresh]))
+  }, [addNotification, fetchFromServer]))
 
   const markRead = useCallback(async (id: string) => {
+    const cur = stateRef.current
+    const item = cur.notifications.find((n) => n.id === id)
+    if (!item || item.read) return
+    apply(
+      cur.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)),
+      Math.max(0, cur.unreadCount - 1),
+    )
     try {
       await markNotificationRead(id)
-      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)))
-      setUnreadCount((prev) => Math.max(0, prev - 1))
     } catch (err) {
       console.error('[Notifications] Failed to mark notification read:', err)
+      const now = stateRef.current
+      apply(
+        now.notifications.map((n) => (n.id === id ? { ...n, read: false } : n)),
+        now.unreadCount + 1,
+      )
     }
-  }, [])
+  }, [apply])
 
   const markAllRead = useCallback(async () => {
+    const cur = stateRef.current
+    if (cur.unreadCount === 0 && cur.notifications.every((n) => n.read)) return
+    apply(cur.notifications.map((n) => ({ ...n, read: true })), 0)
     try {
       await markAllNotificationsRead()
-      setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
-      setUnreadCount(0)
     } catch (err) {
       console.error('[Notifications] Failed to mark all read:', err)
+      apply(cur.notifications, cur.unreadCount)
     }
-  }, [])
+  }, [apply])
 
   return { notifications, unreadCount, addNotification, markRead, markAllRead, refresh }
 }

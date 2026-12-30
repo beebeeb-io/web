@@ -29,6 +29,7 @@ import { consumePendingExport, DATA_EXPORT_ROUTE } from '../lib/export-intent'
 import { accountDeletedMessage } from '../lib/user-friendly-error'
 import { consumeAccountDeletedNotice } from '../lib/account-deleted-notice'
 import { classifyTwoFactorFailure } from '../lib/two-factor-login'
+import { signInErrorMessage } from '../lib/sign-in-errors'
 import { legacyLoginEnabled } from '../lib/account-signin'
 import { AccountSignIn } from './signin-return'
 import { useSignInSwitch } from '../lib/sign-in-switch'
@@ -205,6 +206,8 @@ export function Login() {
     setSubmitting(true)
 
     // OPAQUE is mandatory — no fallback path.
+    // Only the two steps that check the password can say that it is wrong.
+    let wrongPassword = false
     try {
       const loginStart = await opaqueLoginStart(password)
       const serverResp = await apiOpaqueLoginStart(email, toBase64(loginStart.message))
@@ -215,7 +218,15 @@ export function Login() {
       // V1 upgrade for legacy (v0) accounts.
       const ksfVersion = serverResp.ksf_version
       const loginFinish = await opaqueLoginFinish(loginStart.state, password, serverMsg, ksfVersion)
+        .catch((err: unknown) => {
+          wrongPassword = true
+          throw err
+        })
       const loginResult = await apiOpaqueLoginFinish(email, toBase64(loginFinish.message), serverResp.server_state)
+        .catch((err: unknown) => {
+          wrongPassword = err instanceof ApiError && err.status === 401
+          throw err
+        })
 
       // Check if 2FA is required before completing login
       if (loginResult.requires_2fa && loginResult.partial_token) {
@@ -305,7 +316,7 @@ export function Login() {
         setSubmitting(false)
         return
       }
-      setError('Authentication failed. Please try again.')
+      setError(signInErrorMessage(opaqueErr, wrongPassword))
     } finally {
       setSubmitting(false)
     }
@@ -489,7 +500,7 @@ export function Login() {
         setPasskeyFallbackSubmitting(false)
         return
       }
-      setPasskeyFallbackError(wrongPassword ? 'Wrong password. Please try again.' : 'Authentication failed. Please try again.')
+      setPasskeyFallbackError(wrongPassword ? 'Wrong password. Please try again.' : signInErrorMessage(passkeyFallbackErr, false))
     } finally {
       setPasskeyFallbackSubmitting(false)
     }
@@ -907,7 +918,7 @@ export function Login() {
 
         {/* Error message */}
         {error && (
-          <div className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
+          <div role="alert" className="flex items-start gap-2 mt-3 mb-3 px-3 py-2.5 rounded-md bg-red/5 border border-red/15">
             <Icon name="shield" size={14} className="text-red-text shrink-0 mt-px" />
             <p className="text-xs text-red-text leading-relaxed">{error}</p>
           </div>

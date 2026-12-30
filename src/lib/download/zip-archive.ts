@@ -26,6 +26,7 @@ interface Entry {
   packed: number
   size: number
   at: number
+  folder?: boolean
 }
 
 /** `[bytes, value]` one after the other; 8 bytes hold any size a file can have here. */
@@ -73,7 +74,7 @@ export class ZipArchive {
    * `expectedBytes` is its size as far as known, Infinity when it is not: a program that reads the
    * archive from the front has to be told before the file that its sizes take 8 bytes.
    */
-  add(file: ZipInputFile, expectedBytes: number): Promise<void> {
+  add(file: ZipInputFile, expectedBytes: number, date = new Date()): Promise<void> {
     if (this.open) throw new Error('The file before this one is not finished.')
     const name = strToU8(file.filename)
     if (name.length > 0xffff) throw new Error('The name is too long for an archive.')
@@ -86,7 +87,7 @@ export class ZipArchive {
       // Bit 3: crc and sizes follow the file. Bit 11: the name is UTF-8. fflate gives the level in bits 1 and 2.
       flags: ((file.flag ?? 0) << 1) | 8 | (name.length === file.filename.length ? 0 : 0x800),
       method: file.compression,
-      time: dosTime(new Date()),
+      time: dosTime(date),
       crc: 0,
       packed: 0,
       size: 0,
@@ -122,6 +123,21 @@ export class ZipArchive {
     })
   }
 
+  /** A folder of its own, for one that holds no files. `path` ends in a slash. */
+  folder(path: string, date = new Date()): void {
+    if (this.open) throw new Error('The file before this one is not finished.')
+    const name = strToU8(path)
+    if (name.length > 0xffff) throw new Error('The name is too long for an archive.')
+    const flags = name.length === path.length ? 0 : 0x800
+    const time = dosTime(date)
+    const start = record(30 + name.length, [
+      [4, 0x04034b50], [2, 20], [2, flags], [2, 0], [4, time], [4, 0], [4, 0], [4, 0], [2, name.length], [2, 0],
+    ])
+    start.set(name, 30)
+    this.entries.push({ name, flags, method: 0, time, crc: 0, packed: 0, size: 0, at: this.at, folder: true })
+    this.put(start)
+  }
+
   /** Writes the index. */
   end(): void {
     if (this.open) throw new Error('The last file is not finished.')
@@ -154,7 +170,8 @@ export class ZipArchive {
       const version = extra > 0 ? 45 : 20
       const row = record(46 + e.name.length + extra, [
         [4, 0x02014b50], [2, version], [2, version], [2, e.flags], [2, e.method], [4, e.time],
-        [4, e.crc], [4, packed], [4, size], [2, e.name.length], [2, extra], [2, 0], [2, 0], [2, 0], [4, 0], [4, at],
+        [4, e.crc], [4, packed], [4, size], [2, e.name.length], [2, extra], [2, 0], [2, 0], [2, 0],
+        [4, e.folder ? 0x10 : 0], [4, at],
       ])
       row.set(e.name, 46)
       if (extra > 0) row.set(record(extra, [[2, 1], [2, 8 * long.length], ...long]), 46 + e.name.length)

@@ -95,6 +95,7 @@ describe('CheckoutDialog during a free period', () => {
     let tree: any
     const bindings = {
       React: { createElement, Fragment },
+      useState: (value: unknown) => [value, () => {}],
       useRef: (value: unknown) => ({ current: value }),
       useFocusTrap: () => ({ current: null }),
       Icon: 'icon',
@@ -177,6 +178,7 @@ describe('ConvertTrialBanner opens the dialog before calling the server', () => 
     const access = opts.access ?? { kind: 'web' }
     const bindings = {
       React: { createElement, Fragment },
+      useEffect: () => {},
       useState(value: unknown) {
         const i = cursor++
         if (!(i in states)) states[i] = value
@@ -386,6 +388,7 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
     }
     const bindings = {
       React: { createElement, Fragment },
+      useEffect: () => {},
       useState(value: unknown) {
         const i = cursor++
         if (!(i in states)) states[i] = value

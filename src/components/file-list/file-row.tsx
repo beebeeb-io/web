@@ -69,6 +69,8 @@ export interface FileRowProps {
   }
   /** Replaces the kebab button when set (e.g. the Shared page's own menu). */
   renderActions?: (file: DriveFile) => ReactNode
+  /** A chip behind the name, e.g. where a shared folder is now. */
+  renderNameChip?: (file: DriveFile) => ReactNode
   /** Goes up when the texts that age ("3m ago") have to be drawn again. */
   age?: number
   /** Not compared between renders: they must reach the list's latest state by themselves. */
@@ -106,12 +108,14 @@ function FileRowView({
   thumbnail,
   inlineRename,
   renderActions,
+  renderNameChip,
   handlers,
 }: FileRowProps) {
   const fileType = getFileType(name ?? '', file.is_folder)
   const { isSelected, selectable, anySelected } = selection
   const shareCount = file.share_count ?? 0
   const versionNumber = file.version_number ?? 1
+  const nameChip = renderNameChip?.(file)
 
   return (
     <FileBrowserRow
@@ -224,7 +228,7 @@ function FileRowView({
 
       {/* Name column */}
       <div className="min-w-0">
-        <div className="flex items-center gap-1.5">
+        <div className={`flex items-center gap-1.5 ${nameChip ? 'flex-wrap' : ''}`}>
           {inlineRename.editing ? (
             <input
               ref={inlineRename.inputRef}
@@ -353,6 +357,7 @@ function FileRowView({
               <Icon name="trash" size={9} /> Deleted
             </BBChip>
           )}
+          {nameChip}
         </div>
         <div className="text-[11px] text-ink-3 mt-0.5 flex items-center gap-1.5 flex-wrap">
           {!file.is_folder && name !== null ? (() => {
@@ -443,6 +448,7 @@ function sameRow(a: FileRowProps, b: FileRowProps): boolean {
     a.name === b.name &&
     a.age === b.age &&
     a.renderActions === b.renderActions &&
+    a.renderNameChip === b.renderNameChip &&
     sameFields(a.selection, b.selection) &&
     sameFields(a.flags, b.flags) &&
     sameFields(a.thumbnail, b.thumbnail) &&

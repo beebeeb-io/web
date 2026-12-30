@@ -12,6 +12,7 @@ import { DEVICE_REVOKED_NOTICE, SUPPORT_ENDED_NOTICE } from '../lib/device-revok
 import {
   ACCOUNT_INACTIVE_NOTICE,
   ACCOUNT_INACTIVE_SUPPORT_EMAIL,
+  SESSION_ENDED_NOTICE,
   clearSignedOutInactive,
   useSignedOutReason,
 } from '../lib/account-inactive'
@@ -25,15 +26,26 @@ import {
 export function SignedOutInactiveNotice({ deviceRevokedCopy = DEVICE_REVOKED_NOTICE }: { deviceRevokedCopy?: string }) {
   const reason = useSignedOutReason()
   if (!reason) return null
-  const copy = { inactive: ACCOUNT_INACTIVE_NOTICE, device_revoked: deviceRevokedCopy, support_ended: SUPPORT_ENDED_NOTICE }[reason]
+  const copy: Record<NonNullable<typeof reason>, string> = {
+    inactive: ACCOUNT_INACTIVE_NOTICE,
+    device_revoked: deviceRevokedCopy,
+    support_ended: SUPPORT_ENDED_NOTICE,
+    session_ended: SESSION_ENDED_NOTICE,
+  }
+  const testId =
+    reason === 'inactive'
+      ? 'account-inactive-notice'
+      : reason === 'session_ended'
+        ? 'session-ended-notice'
+        : 'device-revoked-notice'
   return (
     <div
       role="status"
       className="mb-4 rounded-md border border-line bg-paper-2 px-3.5 py-3 flex items-start gap-2.5"
-      data-testid={reason === 'inactive' ? 'account-inactive-notice' : 'device-revoked-notice'}
+      data-testid={testId}
     >
       <Icon name="info" size={14} className="text-ink-3 shrink-0 mt-[2px]" />
-      <p className="text-[12.5px] text-ink-2 leading-relaxed">{copy}</p>
+      <p className="text-[12.5px] text-ink-2 leading-relaxed">{copy[reason]}</p>
     </div>
   )
 }

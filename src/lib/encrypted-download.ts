@@ -32,8 +32,11 @@ import { mediaKind, TooLargeToPreviewError } from './preview-load-policy'
 import { pushHeadWithRepair } from './owner-content-repair'
 import { contentKeyBytes, isRequestContentSource, type ContentKey } from './request-row'
 import { withServerBusyRetry } from './server-busy-retry'
+import { withNetworkRetry } from './net-retry'
+import { startLeaveWarning } from '../hooks/use-leave-warning'
 import { canStreamToDisk, awaitController, streamTargetToDisk } from './download/streaming-to-disk'
 import { directResponse, readDirectWholeFile, decryptWholeFileResponse } from './download/response-pipeline'
+import { resumable } from './download/resuming-body'
 
 export { UnverifiedFileMetadataError }
 
@@ -105,11 +108,11 @@ export function parseHeaderInt(value: string | null): number | null {
 
 /**
  * GET an encrypted body (`/api/v1/files/{id}/download`, or one version's
- * `/versions/{vid}/download`) with the session's auth, the way the downloads
- * below do, retrying a `429 server_busy` (task 1870) and honouring `signal`.
- * The response is returned unread; the caller checks `ok`. Used by the
- * SF-0002 write-time check; the download paths below keep their own fetch
- * until they are consolidated (LD-0001 / W1 own them).
+ * `/versions/{vid}/download`) with the session's auth, retrying a
+ * `429 server_busy` (task 1870) and honouring `signal`.
+ * The response is returned unread; the caller checks `ok`. Every download
+ * below goes through this, through `openBody`, which also mends a body that
+ * breaks halfway. Used by the SF-0002 write-time check too.
  */
 export function requestEncryptedBody(path: string, signal?: AbortSignal): Promise<Response> {
   return withServerBusyRetry(() => {
@@ -263,6 +266,8 @@ export interface WholeFileOptions {
    * null or absent, it opens with the file's metadata.
    */
   versionMetadataEncrypted?: string | null
+  /** Only tests give a smaller one: from this size a whole-file read is kept in a Blob per part. */
+  partsFromBytes?: number
   /**
    * Reject a video/audio file larger than this without fetching the body. The
    * decision is made from the file's AUTHENTICATED metadata (the encrypted
@@ -301,6 +306,8 @@ export interface EncryptedDownloadOptions {
   signal?: AbortSignal
   /** Download this past version instead of the live file (round 3, C1). */
   versionId?: string
+  /** The version's own sealed details from the list of versions; null or absent, the file's own. */
+  versionMetadataEncrypted?: string | null
   /**
    * SF-0002: the owner master key, held only when the caller resolved an OWNER
    * content key. It lets chunk 0 fall back to the key of a repaired version.
@@ -331,11 +338,18 @@ export class TooLargeToDownloadHereError extends Error {
   }
 }
 
-/** The whole-body download URL of the live file, or of one past version. */
-export function downloadUrlFor(fileId: string, versionId: string | null): string {
+/** The path of the whole-body download of the live file, or of one past version. */
+export function downloadPath(fileId: string, versionId: string | null): string {
   return versionId
-    ? `${getApiUrl()}/api/v1/files/${fileId}/versions/${versionId}/download`
-    : `${getApiUrl()}/api/v1/files/${fileId}/download`
+    ? `/api/v1/files/${fileId}/versions/${versionId}/download`
+    : `/api/v1/files/${fileId}/download`
+}
+
+/** The sealed body of the live file or of one past version; a break halfway mends itself. */
+async function openBody(fileId: string, versionId: string | null, signal?: AbortSignal): Promise<Response> {
+  const res = await requestEncryptedBody(downloadPath(fileId, versionId), signal)
+  if (!res.ok) throw new ApiError(res.statusText, res.status)
+  return resumable(res, fileId, signal)
 }
 
 
@@ -494,6 +508,12 @@ async function openDownloadTarget(
   // The file's authenticated metadata: name, MIME type and content pin.
   // Refused (nothing is downloaded) when it cannot be verified.
   const meta = await openFileMetadata(fileId, fileKey, nameEncryptedJson, opts?.nameKey)
+  if (opts?.versionId) {
+    // A past version opens under its own metadata; the name to save under stays the file's own.
+    meta.content = opts.versionMetadataEncrypted
+      ? (await openFileMetadata(fileId, fileKey, opts.versionMetadataEncrypted, opts.nameKey)).content
+      : unrecorded(meta.content)
+  }
   // Prefer explicit mimeType arg (legacy files) over encrypted metadata
   const mime = mimeType || meta.mimeType || 'application/octet-stream'
 
@@ -505,16 +525,17 @@ async function openDownloadTarget(
     if (!knownController) throw new TooLargeToDownloadHereError()
   }
 
-  const token = getToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
-  const direct = await directResponse(fileKey, meta.content, opts?.signal ?? new AbortController().signal, opts?.masterKey)
-  const res = direct ?? await fetch(downloadUrlFor(fileId, opts?.versionId ?? null), {
-    headers,
-    signal: opts?.signal,
-    credentials: 'include',
-  })
+  // The direct way only knows the live file.
+  const direct = opts?.versionId
+    ? null
+    : await directResponse(fileKey, meta.content, opts?.signal ?? new AbortController().signal, opts?.masterKey)
+  const res = direct ?? await withNetworkRetry(
+    () => openBody(fileId, opts?.versionId ?? null, opts?.signal).catch((err: unknown) => {
+      throw err instanceof TypeError ? new ApiError('No connection', 0) : err
+    }),
+    opts?.signal,
+    { busy: true },
+  )
   if (!res.ok) {
     throw new ApiError(res.statusText, res.status)
   }
@@ -665,10 +686,15 @@ export async function encryptedDownload(
   opts?: EncryptedDownloadOptions,
 ): Promise<void> {
   const target = await openDownloadTarget(fileId, fileKey, nameEncryptedJson, mimeType, chunkCount, sizeBytes, opts)
-  if (target.controller && target.res.body) {
-    await streamTargetToDisk(target, target.res.body, fileKey, target.controller, opts)
-  } else {
-    await saveTargetAsBlob(target, fileKey, sizeBytes, opts)
+  const saved = startLeaveWarning()
+  try {
+    if (target.controller && target.res.body) {
+      await streamTargetToDisk(target, target.res.body, fileKey, target.controller, opts)
+    } else {
+      await saveTargetAsBlob(target, fileKey, sizeBytes, opts)
+    }
+  } finally {
+    saved()
   }
   dispatchDecrypted(fileId)
 }
@@ -681,6 +707,8 @@ export interface OverCapDownloadArgs {
   mimeType: string | null | undefined
   /** null = the live version. */
   versionId: string | null
+  /** The version's own sealed details from the list of versions; null or absent, the file's own. */
+  versionMetadataEncrypted?: string | null
   chunkCount: number
   sizeBytes: number
   /**
@@ -711,6 +739,7 @@ export async function streamOverCapDownload(
     // C4: cancellable (closing the preview aborts it) and with byte progress.
     {
       versionId: args.versionId ?? undefined,
+      versionMetadataEncrypted: args.versionMetadataEncrypted,
       neverBuffer: true,
       signal: opts.signal,
       onProgress: opts.onProgress,
@@ -742,6 +771,29 @@ function guardMediaCap(
 }
 
 /**
+ * No metadata of its own: the file's name carries the CURRENT upload's pin and commitment,
+ * which core would hold this older version's frames to (and refuse: a pin 2 record without
+ * a commitment). Such a version predates version metadata, so it opens unrecorded: no
+ * commitment and no pin.
+ */
+function unrecorded(content: FileContentRef): FileContentRef {
+  return {
+    ...content,
+    metadata: { ...content.metadata, pin: toContentPin(0), versionId: null, versionCounter: null },
+  }
+}
+
+/**
+ * The Blob of a whole-file read; a read that came in one block is wiped after the copy.
+ */
+function blobOf(read: Uint8Array | Blob[], type: string): Blob {
+  if (Array.isArray(read)) return new Blob(read, { type })
+  const blob = new Blob([read as BlobPart], { type })
+  read.fill(0)
+  return blob
+}
+
+/**
  * Download and decrypt a shared file, returning the plaintext blob and filename.
  * Same as encryptedDownload but returns data instead of triggering a browser save.
  */
@@ -759,25 +811,15 @@ export async function decryptToBlob(
   const filename = meta.name
   const blobMime = mimeType || meta.mimeType || 'application/octet-stream'
 
-  const token = getToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
   const direct = await directResponse(fileKey, meta.content, opts?.signal ?? new AbortController().signal, opts?.masterKey)
-  const res = direct ?? await fetch(downloadUrlFor(fileId, null), {
-    headers,
-    credentials: 'include',
-    signal: opts?.signal,
-  })
-  if (!res.ok) throw new ApiError(res.statusText, res.status)
+  const res = direct ?? await openBody(fileId, null, opts?.signal)
 
   const decrypted = direct
     ? await readDirectWholeFile(res, chunkCount, opts)
     : await decryptWholeFileResponse(res, fileKey, meta.content, chunkCount, sizeBytes, opts)
 
   // C3: the Blob holds its own copy; wipe ours so one plaintext copy is alive.
-  const plaintext = new Blob([decrypted as BlobPart], { type: blobMime })
-  decrypted.fill(0)
+  const plaintext = blobOf(decrypted, blobMime)
   dispatchDecrypted(fileId)
   return { plaintext, filename }
 }
@@ -810,29 +852,15 @@ export async function decryptVersionToBlob(
     ownMetadata || nameEncryptedJson,
     opts?.nameKey,
   )
-  // No metadata of its own: the file's name carries the CURRENT upload's pin and commitment,
-  // which core would hold this older version's frames to (and refuse: a pin 2 record without
-  // a commitment). Such a version predates version metadata, so it opens unrecorded: no
-  // commitment and no pin.
-  if (!ownMetadata) {
-    meta.content.metadata = { ...meta.content.metadata, pin: toContentPin(0), versionId: null, versionCounter: null }
-  }
+  // No metadata of its own: opens unrecorded, never against the current upload's pin.
+  if (!ownMetadata) meta.content = unrecorded(meta.content)
   guardMediaCap(meta, sizeBytes, opts?.mediaCapBytes, opts?.rowMimeType)
-  const token = getToken()
-  const headers: Record<string, string> = {}
-  if (token) headers['Authorization'] = `Bearer ${token}`
-
-  const res = await fetch(
-    `${getApiUrl()}/api/v1/files/${fileId}/versions/${versionId}/download`,
-    { headers, credentials: 'include', signal: opts?.signal },
-  )
-  if (!res.ok) throw new ApiError(res.statusText, res.status)
+  const res = await openBody(fileId, versionId, opts?.signal)
 
   const decrypted = await decryptWholeFileResponse(res, fileKey, meta.content, chunkCount, sizeBytes, opts)
 
   // C3: the Blob holds its own copy; wipe ours so one plaintext copy is alive.
-  const plaintext = new Blob([decrypted as BlobPart], { type: mimeType || meta.mimeType || 'application/octet-stream' })
-  decrypted.fill(0)
+  const plaintext = blobOf(decrypted, mimeType || meta.mimeType || 'application/octet-stream')
   dispatchDecrypted(fileId)
   return plaintext
 }

@@ -38,8 +38,8 @@ function isVideoFile(name: string, mimeType: string | null | undefined): boolean
 function DayHead({ date, count }: { date: string; count: number }) {
   return (
     <div className={HEAD}>
-      <span className="text-[13px] font-semibold text-ink">{date}</span>
-      <span className="font-mono text-[11px] text-ink-4 ml-auto">
+      <span className="min-w-0 truncate text-[13px] font-semibold text-ink">{date}</span>
+      <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-ink-4 ml-auto">
         {count} item{count !== 1 ? 's' : ''}
       </span>
     </div>

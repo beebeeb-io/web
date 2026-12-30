@@ -5,7 +5,6 @@
 // Sign-up, recovery, the 12 words and the in-app vault unlock stay in Drive.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import QRCode from 'qrcode'
 import { BBButton, BBLogo, Icon } from '@beebeeb/shared'
 import { AuthShell } from '../components/auth-shell'
 import { SignedOutInactiveNotice } from '../components/account-inactive'
@@ -136,7 +135,13 @@ function AnotherDevice({ onBack, onSignedIn }: { onBack: () => void; onSignedIn:
       try {
         const started = await beginAnotherDevice(ctl.signal)
         const endsAt = Date.now() + started.expiresIn * 1000
-        const qr = await QRCode.toDataURL(started.qrText, { margin: 1, width: 240, errorCorrectionLevel: 'M' })
+        let qr = ''
+        try {
+          const { default: QRCode } = await import('qrcode')
+          qr = await QRCode.toDataURL(started.qrText, { margin: 1, width: 240, errorCorrectionLevel: 'M' })
+        } catch {
+          // No picture; the code to type shows without it.
+        }
         if (ctl.signal.aborted) return
         setShown({ qr, code: started.code, endsAt })
         const res = await started.wait()
@@ -174,7 +179,7 @@ function AnotherDevice({ onBack, onSignedIn }: { onBack: () => void; onSignedIn:
         <div data-testid="signin-refused" role="alert" className="mb-4 px-3.5 py-3 rounded-md bg-red/5 border border-red/15 text-xs text-red">{ENDED_COPY[ended]}</div>
       ) : shown ? (
         <div className="flex flex-col items-center gap-3 mb-5">
-          <img src={shown.qr} alt="QR code to scan from a signed-in device" width={240} height={240} className="rounded-lg border border-line bg-white" />
+          {shown.qr && <img src={shown.qr} alt="QR code to scan from a signed-in device" width={240} height={240} className="rounded-lg border border-line bg-white" />}
           <div data-testid="typed-code" className="font-mono text-lg tracking-widest text-ink">{shown.code}</div>
           <div className="text-xs text-ink-3">Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}. Waiting for the other device…</div>
         </div>

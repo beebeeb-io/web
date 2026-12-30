@@ -109,6 +109,7 @@ const {
   MAX_GUEST_CHUNKS,
   MIN_GUEST_CHUNK_BYTES,
   SHARE_BUSY_WAITS_MS,
+  LOST_ANSWER_WAITS_MS,
   guestWriteTiming,
   planGuestChunks,
   rejectMessage,
@@ -447,6 +448,109 @@ describe('uploadGuestFiles', () => {
     const existing = new Map<string, string>([['root:note.txt', 'id']])
     expect(await resolveGuestName(null, 'Note.TXT', existing)).toBe('Note (2).TXT')
     expect(await resolveGuestName(null, 'other.txt', existing)).toBe('other.txt')
+  })
+
+  test('a break with no sends once more under the same id, after the first pause', async () => {
+    const original = globalThis.fetch
+    const stored: string[] = []
+    const tried: string[] = []
+    let first = true
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/items')) {
+        return Response.json({ items: stored.map((id) => ({ id })), next_cursor: null })
+      }
+      const form = init?.body as FormData
+      const id = String((await metadataOf(form)).id)
+      tried.push(id)
+      if (first) {
+        first = false
+        throw new TypeError('Failed to fetch')
+      }
+      stored.push(id)
+      return Response.json({ file_id: id }, { status: 201 })
+    }) as typeof fetch
+    const states: string[] = []
+    try {
+      const result = await uploadGuestFiles({
+        token: 'tok',
+        rootId: ROOT,
+        folderKey: FOLDER_KEY,
+        proof: null,
+        parentId: null,
+        tasks: [{ file: fileOf('again.txt', 10), relativePath: null }],
+        siblingNames: new Map(),
+        actorNameEncrypted: null,
+        onEvent: (event) => states.push(event.state.name),
+      })
+      expect(result).toEqual({ added: 1, rejected: 0 })
+      expect(tried).toHaveLength(2)
+      expect(tried[1]).toBe(tried[0])
+      expect(waits).toEqual([LOST_ANSWER_WAITS_MS[0]])
+      expect(states).toContain('waiting')
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('while the server cannot be asked (unknown), the file is not sent a second time', async () => {
+    const original = globalThis.fetch
+    let uploads = 0
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/items')) throw new TypeError('Failed to fetch')
+      uploads += 1
+      if (init?.body) throw new TypeError('Failed to fetch')
+      return echoId(init?.body as FormData)
+    }) as typeof fetch
+    try {
+      const result = await uploadGuestFiles({
+        token: 'tok',
+        rootId: ROOT,
+        folderKey: FOLDER_KEY,
+        proof: null,
+        parentId: null,
+        tasks: [{ file: fileOf('unknown.txt', 10), relativePath: null }],
+        siblingNames: new Map(),
+        actorNameEncrypted: null,
+        onEvent: () => undefined,
+      })
+      expect(result).toEqual({ added: 0, rejected: 1 })
+      expect(uploads).toBe(1)
+      expect(waits).toEqual([...LOST_ANSWER_WAITS_MS])
+    } finally {
+      globalThis.fetch = original
+    }
+  })
+
+  test('a file the server lists after a break is added, not sent again', async () => {
+    const original = globalThis.fetch
+    const stored: string[] = []
+    let uploads = 0
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/items')) {
+        return Response.json({ items: stored.map((id) => ({ id })), next_cursor: null })
+      }
+      uploads += 1
+      stored.push(String((await metadataOf(init?.body as FormData)).id))
+      throw new TypeError('Failed to fetch')
+    }) as typeof fetch
+    try {
+      const result = await uploadGuestFiles({
+        token: 'tok',
+        rootId: ROOT,
+        folderKey: FOLDER_KEY,
+        proof: null,
+        parentId: null,
+        tasks: [{ file: fileOf('stored.txt', 10), relativePath: null }],
+        siblingNames: new Map(),
+        actorNameEncrypted: null,
+        onEvent: () => undefined,
+      })
+      expect(result).toEqual({ added: 1, rejected: 0 })
+      expect(uploads).toBe(1)
+      expect(waits).toEqual([LOST_ANSWER_WAITS_MS[0]])
+    } finally {
+      globalThis.fetch = original
+    }
   })
 })
 

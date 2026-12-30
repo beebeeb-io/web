@@ -1,26 +1,33 @@
 /**
  * Settings — Support
  *
- * Task 1068, spec 2026-07-01-admin-support-ticketing.md. The only
- * "Contact support" surface in the app: open a new ticket (subject + body)
- * and see your own open/past tickets. Each ticket links through to
- * `/settings/support/:id` for the full thread + reply.
+ * The only "Contact support" surface in the app: open a new ticket (subject + body) and see your
+ * own open/past tickets. Each ticket links through to `/settings/support/:id` for the full thread
+ * and reply. The list is read once into memory and stays on the screen while it is read again.
  *
- * No SLA is promised anywhere here (none exists in v1) — copy says "We'll
- * reply by email", never implies live chat or a guaranteed response time.
+ * No SLA is promised anywhere here — copy says "We'll reply by email", never implies live chat or a
+ * guaranteed response time.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
 import { BBButton, BBChip, Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
 import {
   createSupportTicket,
-  listSupportTickets,
-  type SupportTicket,
   type SupportTicketStatus,
 } from '../../lib/api'
-import { ApiError } from '@beebeeb/shared'
+import { readKnown, useKnown } from '../../lib/account-known'
+import {
+  TICKETS_KEY,
+  UNSURE,
+  answerLost,
+  arrivedTicket,
+  draftOf,
+  keepDraft,
+  readTickets,
+} from '../../lib/support-known'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 
 const SUBJECT_MAX = 100
 const BODY_MAX = 4000
@@ -41,62 +48,66 @@ function formatDate(iso: string): string {
 
 export function SettingsSupport() {
   const { showToast } = useToast()
+  const { value: tickets, loading, error, reload } = useKnown(TICKETS_KEY, readTickets)
 
-  const [tickets, setTickets] = useState<SupportTicket[]>([])
-  const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
-
-  const [subject, setSubject] = useState('')
-  const [body, setBody] = useState('')
+  const [subject, setSubject] = useState(() => draftOf('subject'))
+  const [body, setBody] = useState(() => draftOf('body'))
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const unsure = useRef<Set<string> | null>(null)
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
-    try {
-      const { tickets: list } = await listSupportTickets()
-      setTickets(list)
-    } catch (err) {
-      console.error('[support] list failed', err)
-    } finally {
-      setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => { void refresh() }, [refresh])
-
-  function validate(): string | null {
-    const trimmedSubject = subject.trim()
-    const trimmedBody = body.trim()
-    if (trimmedSubject.length === 0) return 'Give your ticket a subject.'
-    if (trimmedSubject.length > SUBJECT_MAX) return `Subject must be ${SUBJECT_MAX} characters or fewer.`
-    if (trimmedBody.length === 0) return 'Tell us what’s going on.'
-    if (trimmedBody.length > BODY_MAX) return `Message must be ${BODY_MAX} characters or fewer.`
+  function validate(title: string, text: string): string | null {
+    if (title.length === 0) return 'Give your ticket a subject.'
+    if (title.length > SUBJECT_MAX) return `Subject must be ${SUBJECT_MAX} characters or fewer.`
+    if (text.length === 0) return 'Tell us what’s going on.'
+    if (text.length > BODY_MAX) return `Message must be ${BODY_MAX} characters or fewer.`
     return null
   }
 
   const handleSubmit = useCallback(async () => {
-    const validationError = validate()
+    const title = subject.trim()
+    const text = body.trim()
+    const validationError = validate(title, text)
     if (validationError) {
       setFormError(validationError)
       return
     }
     setSubmitting(true)
     setFormError(null)
-    try {
-      await createSupportTicket({ subject: subject.trim(), body: body.trim() })
+    const sent = () => {
       showToast({ icon: 'mail', title: 'Ticket sent', description: 'We’ll reply by email.' })
       setSubject('')
       setBody('')
+      keepDraft('subject', '')
+      keepDraft('body', '')
+      unsure.current = null
       setShowForm(false)
-      await refresh()
+      void reload()
+    }
+    try {
+      const list = await readKnown(TICKETS_KEY, readTickets, 0)
+      if (unsure.current && arrivedTicket(unsure.current, list, title)) return sent()
+      const before = unsure.current ?? new Set(list.map((t) => t.id))
+      try {
+        await createSupportTicket({ subject: title, body: text })
+      } catch (err) {
+        if (!answerLost(err)) throw err
+        unsure.current = before
+        const now = await readKnown(TICKETS_KEY, readTickets, 0).catch(() => null)
+        if (!now || !arrivedTicket(before, now, title)) return setFormError(UNSURE)
+      }
+      sent()
     } catch (err) {
-      setFormError(err instanceof ApiError ? err.message : 'Could not send your message. Please try again.')
+      setFormError(userFriendlyError(err))
     } finally {
       setSubmitting(false)
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     }
-  }, [subject, body, showToast, refresh])
+  }, [subject, body, showToast, reload])
+
+  const ticketsKnown = tickets !== undefined
+  const list = tickets ?? []
+  const loadFailed = !ticketsKnown && !loading && error !== null
 
   return (
     <SettingsShell activeSection="support">
@@ -119,7 +130,7 @@ export function SettingsSupport() {
               <span className="text-[12px] font-medium text-ink-2">Subject</span>
               <input
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => { setSubject(e.target.value); keepDraft('subject', e.target.value) }}
                 placeholder="e.g. Can't restore a file from Trash"
                 maxLength={SUBJECT_MAX}
                 className="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink outline-none focus:ring-2 focus:ring-amber/30 focus:border-amber-deep"
@@ -133,8 +144,8 @@ export function SettingsSupport() {
               <span className="text-[12px] font-medium text-ink-2">Message</span>
               <textarea
                 value={body}
-                onChange={(e) => setBody(e.target.value)}
-                placeholder="Tell us what's going on — the more detail, the faster we can help."
+                onChange={(e) => { setBody(e.target.value); keepDraft('body', e.target.value) }}
+                placeholder="Tell us what's going on. The more detail, the faster we can help."
                 maxLength={BODY_MAX}
                 rows={6}
                 className="mt-1 w-full rounded-md border border-line bg-paper px-3 py-2 text-[13px] text-ink outline-none resize-none focus:ring-2 focus:ring-amber/30 focus:border-amber-deep"
@@ -151,13 +162,13 @@ export function SettingsSupport() {
             )}
 
             <p className="text-[11px] text-ink-3 mb-4 leading-relaxed">
-              We’ll reply by email — there’s no live chat and no guaranteed response time yet.
+              We’ll reply by email. There is no live chat, and we can’t promise how fast an answer comes.
             </p>
 
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => { setShowForm(false); setSubject(''); setBody(''); setFormError(null) }}
+                onClick={() => { setShowForm(false); setFormError(null) }}
                 className="text-[12px] text-ink-3 hover:text-ink px-3 py-2 transition-colors cursor-pointer"
               >
                 Cancel
@@ -179,11 +190,20 @@ export function SettingsSupport() {
             Your tickets
           </div>
 
-          {loading ? (
-            <div className="rounded-xl border border-line bg-paper-2 py-8 flex items-center justify-center">
-              <span className="w-4 h-4 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
-            </div>
-          ) : tickets.length === 0 ? (
+          {!ticketsKnown ? (
+            loadFailed ? (
+              <div className="rounded-xl border border-line bg-paper-2 p-6 text-center">
+                <p className="text-[13px] text-ink-2">Your tickets could not be loaded.</p>
+                <div className="mt-2">
+                  <BBButton variant="ghost" size="sm" onClick={() => void reload()}>Try again</BBButton>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl border border-line bg-paper-2 py-8 flex items-center justify-center">
+                <span className="w-4 h-4 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
+              </div>
+            )
+          ) : list.length === 0 ? (
             <div className="rounded-xl border border-dashed border-line-2 bg-paper-2 p-10 text-center">
               <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-paper-3 flex items-center justify-center">
                 <Icon name="mail" size={20} className="text-ink-3" />
@@ -195,7 +215,7 @@ export function SettingsSupport() {
             </div>
           ) : (
             <div className="rounded-xl border border-line-2 overflow-hidden">
-              {tickets.map((t) => (
+              {list.map((t) => (
                 <Link
                   key={t.id}
                   to={`/settings/support/${t.id}`}

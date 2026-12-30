@@ -1,14 +1,14 @@
 /**
  * Settings — Support ticket detail / thread
  *
- * Task 1068. Shows the full inbound/outbound message thread for one of the
- * caller's own tickets, in order, plus a reply box. A reply reopens a
- * resolved/pending_user ticket automatically (server-side).
+ * Shows the full inbound/outbound message thread for one of the caller's own tickets, in order,
+ * plus a reply box. A reply reopens a resolved/pending_user ticket automatically (server-side).
+ * The thread stays on the screen while it is read again.
  *
  * No SLA copy here either — a resolved ticket just says "Resolved", not
  * "closed within X hours" or similar promises we don't make in v1.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { SettingsShell, SettingsHeader } from '../../components/settings-shell'
 import { BBButton, BBChip, Icon } from '@beebeeb/shared'
@@ -16,10 +16,20 @@ import { ApiError } from '@beebeeb/shared'
 import {
   getSupportTicket,
   replyToSupportTicket,
-  type SupportTicketDetail,
   type SupportTicketMessage,
   type SupportTicketStatus,
 } from '../../lib/api'
+import { forgetKnown, readKnown, useKnown } from '../../lib/account-known'
+import {
+  TICKETS_KEY,
+  UNSURE,
+  answerLost,
+  arrivedReply,
+  draftOf,
+  keepDraft,
+  ticketKey,
+} from '../../lib/support-known'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { formatDateTime } from '../../lib/dates'
 
 const BODY_MAX = 4000
@@ -56,9 +66,9 @@ function MessageBubble({ message }: { message: SupportTicketMessage }) {
         {!fromUser && message.email_event_id && (
           <div className="mt-1.5 text-[10.5px] font-mono text-ink-4">
             {message.delivery_confirmable === false
-              ? 'Emailed — delivery unavailable'
+              ? 'Emailed (delivery unavailable)'
               : message.email_status
-                ? `Emailed — ${message.email_status}`
+                ? `Emailed (${message.email_status})`
                 : 'Emailed'}
           </div>
         )}
@@ -69,34 +79,18 @@ function MessageBubble({ message }: { message: SupportTicketMessage }) {
 
 export function SettingsSupportTicket() {
   const { id } = useParams<{ id: string }>()
+  const read = useMemo(() => () => getSupportTicket(id ?? ''), [id])
+  const { value: ticket, loading, error, reload } = useKnown(ticketKey(id ?? ''), read)
 
-  const [ticket, setTicket] = useState<SupportTicketDetail | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [notFound, setNotFound] = useState(false)
-
-  const [reply, setReply] = useState('')
+  const replyField = `reply:${id ?? ''}`
+  const [reply, setReply] = useState(() => draftOf(replyField))
   const [sending, setSending] = useState(false)
   const [replyError, setReplyError] = useState<string | null>(null)
+  const unsure = useRef<Set<string> | null>(null)
 
-  const refresh = useCallback(async () => {
-    if (!id) return
-    setLoading(true)
-    try {
-      const detail = await getSupportTicket(id)
-      setTicket(detail)
-      setNotFound(false)
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 404) {
-        setNotFound(true)
-      } else {
-        console.error('[support] get ticket failed', err)
-      }
-    } finally {
-      setLoading(false)
-    }
-  }, [id])
-
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    setReply(draftOf(replyField))
+  }, [replyField])
 
   const handleReply = useCallback(async () => {
     if (!id) return
@@ -111,16 +105,36 @@ export function SettingsSupportTicket() {
     }
     setSending(true)
     setReplyError(null)
-    try {
-      await replyToSupportTicket(id, trimmed)
+    const sent = () => {
+      keepDraft(replyField, '')
       setReply('')
-      await refresh()
+      unsure.current = null
+      void reload()
+      forgetKnown(TICKETS_KEY)
+    }
+    try {
+      const key = ticketKey(id)
+      const list = await readKnown(key, read, 0)
+      if (unsure.current && arrivedReply(unsure.current, list.messages, trimmed)) return sent()
+      const before = unsure.current ?? new Set(list.messages.map((m) => m.id))
+      try {
+        await replyToSupportTicket(id, trimmed)
+      } catch (err) {
+        if (!answerLost(err)) throw err
+        unsure.current = before
+        const now = await readKnown(key, read, 0).catch(() => null)
+        if (!now || !arrivedReply(before, now.messages, trimmed)) return setReplyError(UNSURE)
+      }
+      sent()
     } catch (err) {
-      setReplyError(err instanceof ApiError ? err.message : 'Could not send your reply. Please try again.')
+      setReplyError(userFriendlyError(err))
     } finally {
       setSending(false)
     }
-  }, [id, reply, refresh])
+  }, [id, reply, replyField, read, reload])
+
+  const notFound = ticket === undefined && error instanceof ApiError && error.status === 404
+  const failed = ticket === undefined && !loading && error !== null
 
   return (
     <SettingsShell activeSection="support">
@@ -138,11 +152,11 @@ export function SettingsSupportTicket() {
           All tickets
         </Link>
 
-        {loading ? (
+        {ticket === undefined && loading ? (
           <div className="rounded-xl border border-line bg-paper-2 py-8 flex items-center justify-center">
             <span className="w-4 h-4 border-2 border-line-2 border-t-ink-3 rounded-full animate-spin" />
           </div>
-        ) : notFound || !ticket ? (
+        ) : notFound ? (
           <div className="rounded-xl border border-dashed border-line-2 bg-paper-2 p-10 text-center">
             <div className="w-12 h-12 mx-auto mb-3 rounded-xl bg-paper-3 flex items-center justify-center">
               <Icon name="mail" size={20} className="text-ink-3" />
@@ -151,6 +165,13 @@ export function SettingsSupportTicket() {
             <p className="text-[12px] text-ink-3 mt-1">
               It may have been removed, or it belongs to a different account.
             </p>
+          </div>
+        ) : failed || !ticket ? (
+          <div className="rounded-xl border border-line bg-paper-2 p-6 text-center">
+            <p className="text-[13px] text-ink-2">This ticket could not be loaded.</p>
+            <div className="mt-2">
+              <BBButton variant="ghost" size="sm" onClick={() => void reload()}>Try again</BBButton>
+            </div>
           </div>
         ) : (
           <>
@@ -172,7 +193,7 @@ export function SettingsSupportTicket() {
                 <span className="text-[12px] font-medium text-ink-2">Reply</span>
                 <textarea
                   value={reply}
-                  onChange={(e) => setReply(e.target.value)}
+                  onChange={(e) => { setReply(e.target.value); keepDraft(replyField, e.target.value) }}
                   placeholder="Add more detail or answer a question from support…"
                   maxLength={BODY_MAX}
                   rows={4}

@@ -366,6 +366,75 @@ test('B a file that fails is reported in the zip and the count, never silently d
   expect(strFromU8(archive['Root/ok.jpg'])).toBe('plain:ok')
   expect(out.text()).not.toContain('plain:cut')
   const errors = strFromU8(archive['_errors.txt'])
-  expect(errors).toContain('Root/cut.jpg: network dropped')
+  expect(errors).toContain('Root/cut.jpg: Check your connection and try again.')
   expect(errors).toContain('Root/gone.jpg: This file is no longer available.')
+})
+
+test('an empty folder is included in the archive with its folder date', async () => {
+  reset()
+  pages.root = {
+    items: [row('f-empty', 'Empty', { is_folder: true, updated_at: '2026-02-03T04:05:06Z' })],
+    next_cursor: null,
+  }
+  pages['f-empty'] = { items: [], next_cursor: null }
+  const { files, emptyFolders } = await collectGuestZipEntries({
+    token: 'tok', folderKey, rootId: ROOT, proof, rootPath: 'Root',
+  })
+  expect(files).toHaveLength(0)
+  expect(emptyFolders).toEqual([{ path: 'Root/Empty/', modified: '2026-02-03T04:05:06Z' }])
+  const out = memorySink(false)
+  const result = await downloadGuestZip(files, 'Root.zip', { sink: out.sink, emptyFolders })
+  expect(result.errorCount).toBe(0)
+  const archive = unzipSync(out.bytes())
+  expect(Object.keys(archive)).toContain('Root/Empty/')
+})
+
+test('a stop before collection begins fetches nothing', async () => {
+  reset()
+  const controller = new AbortController()
+  controller.abort()
+  await expect(
+    collectGuestZipEntries({
+      token: 'tok', folderKey, rootId: ROOT, proof, rootPath: 'Root', signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+  expect(listCalls).toEqual([])
+  expect(downloaded).toHaveLength(0)
+})
+
+test('a stop mid-walk stops before later folders are fetched', async () => {
+  reset()
+  const controller = new AbortController()
+  pages.root = {
+    items: [row('f-dir', 'Holiday', { is_folder: true })],
+    next_cursor: null,
+  }
+  // The abort happens while the root page is being parsed; no child listing runs.
+  const original = pages.root
+  pages.root = {
+    get items() {
+      controller.abort()
+      return original.items
+    },
+    next_cursor: null,
+  }
+  await expect(
+    collectGuestZipEntries({
+      token: 'tok', folderKey, rootId: ROOT, proof, rootPath: 'Root', signal: controller.signal,
+    }),
+  ).rejects.toMatchObject({ name: 'AbortError' })
+  expect(listCalls).toEqual([null])
+  expect(downloaded).toHaveLength(0)
+})
+
+test('a stop while packaging leaves the archive incomplete and throws AbortError', async () => {
+  reset()
+  pages.root = { items: [row('small', 'small.jpg')], next_cursor: null }
+  const { files } = await collectGuestZipEntries({ token: 'tok', folderKey, rootId: ROOT, proof, rootPath: 'Root' })
+  const controller = new AbortController()
+  controller.abort()
+  const out = memorySink(false)
+  await expect(
+    downloadGuestZip(files, 'Root.zip', { sink: out.sink, signal: controller.signal }),
+  ).rejects.toMatchObject({ name: 'AbortError' })
 })

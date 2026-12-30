@@ -11,14 +11,16 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { ActorNamePrompt, ACTOR_NAME_MAX_LENGTH } from '../src/components/folder-link/actor-name-prompt'
 import {
   GuestUploadPanel,
+  appendBatch,
   decideBatch,
   panelVisible,
+  retryBatches,
   rowLabel,
   shouldAskActorName,
   tasksFromFiles,
   tasksFromFolderFiles,
 } from '../src/components/folder-link/guest-upload-panel'
-import { rejectMessage, type GuestUploadTask } from '../src/lib/guest-upload'
+import { rejectMessage, type GuestUploadTask, type GuestUploadState } from '../src/lib/guest-upload'
 
 function plain(html: string): string {
   return html
@@ -63,6 +65,12 @@ describe('panel visibility', () => {
     expect(html).toContain('Upload')
     expect(html).toContain('Upload folder')
     expect(html).toContain('Drop files or a folder to add them here.')
+  })
+
+  test('the upload buttons stay usable during a run', () => {
+    const html = renderToStaticMarkup(panel({ level: 'add' }))
+    // The attribute, not the `disabled:` classes.
+    expect(html).not.toMatch(/\sdisabled(=|\s|>)/)
   })
 })
 
@@ -120,6 +128,7 @@ describe('the queue', () => {
   test('row labels cover every state', () => {
     expect(rowLabel({ name: 'queued' })).toBe('Queued')
     expect(rowLabel({ name: 'uploading', percent: 42 })).toBe('Uploading 42%')
+    expect(rowLabel({ name: 'waiting', percent: 100 })).toBe('Waiting for connection')
     expect(rowLabel({ name: 'added', fileId: 'f1' })).toBe('Added')
     expect(rowLabel({ name: 'rejected', reason: 'cap', message: '' })).toBe('That folder is full.')
     expect(rowLabel({ name: 'rejected', reason: 'rate', message: '' })).toBe(
@@ -158,5 +167,53 @@ describe('every batch carries the guest name (2237b review B)', () => {
       kind: 'run',
       actorNameEncrypted: 'sealed-sam',
     })
+  })
+})
+
+describe('files added during an upload wait their turn', () => {
+  test('a new batch joins the end of the queue without disturbing the running one', () => {
+    const first = { parentId: null, tasks: [task('one.txt')] }
+    const second = { parentId: 'dir-2', tasks: [task('two.txt')] }
+    expect(appendBatch([first], second)).toEqual([first, second])
+    expect(appendBatch([first, second], { parentId: null, tasks: [task('three.txt')] })).toHaveLength(3)
+  })
+})
+
+describe('Try again sends only the refused files, into their own folders', () => {
+  test('network, busy and rate rows are grouped by their folder; added and other refusals are left out', () => {
+    const a = task('a.txt')
+    const b = task('b.txt')
+    const c = task('c.txt')
+    const d = task('d.txt')
+    const rows = new Map<GuestUploadTask, GuestUploadState>([
+      [a, { name: 'rejected', reason: 'network', message: '' }],
+      [b, { name: 'rejected', reason: 'rate', message: '' }],
+      [c, { name: 'added', fileId: 'f1' }],
+      [d, { name: 'rejected', reason: 'cap', message: '' }],
+    ])
+    const parents = new Map<GuestUploadTask, string | null>([
+      [a, 'dir-1'],
+      [b, 'dir-1'],
+      [c, 'dir-1'],
+      [d, 'dir-2'],
+    ])
+    expect(retryBatches(rows, parents)).toEqual([{ parentId: 'dir-1', tasks: [a, b] }])
+  })
+
+  test('two folders give two batches, each with its own parent', () => {
+    const a = task('a.txt')
+    const b = task('b.txt')
+    const rows = new Map<GuestUploadTask, GuestUploadState>([
+      [a, { name: 'rejected', reason: 'busy', message: '' }],
+      [b, { name: 'rejected', reason: 'network', message: '' }],
+    ])
+    const parents = new Map<GuestUploadTask, string | null>([
+      [a, null],
+      [b, 'dir-2'],
+    ])
+    expect(retryBatches(rows, parents)).toEqual([
+      { parentId: null, tasks: [a] },
+      { parentId: 'dir-2', tasks: [b] },
+    ])
   })
 })

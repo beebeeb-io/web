@@ -146,6 +146,7 @@ class FakeServer {
       .filter((o) => typeof o.user_seq === 'number' && o.user_seq > since)
       .sort((a, b) => (a.user_seq as number) - (b.user_seq as number))
       .slice(0, 1000)
+    if (!this.numbered) return { ops }
     return { ops, head_seq: this.globalSeq, head_user_seq: this.userHead }
   }
 

@@ -6,14 +6,12 @@ Modules 56–110, sorted by path.
 
 | Module | Purpose | Public API |
 |---|---|---|
-| `onboarding-share-guide.tsx` | The first-share guide shown once after onboarding. | — |
 | `onboarding-tour.tsx` | OnboardingTour — first-run 3-step spotlight overlay. | — |
 | `passkey-copy-notice.tsx` | Said before a passkey is made: which copy of the master key Beebeeb stores with it, and what that is for. | — |
 | `plan-comparison.tsx` | The plan comparison table used by pricing and upgrade. | — |
 | `presence-avatars.tsx` | The folder-presence avatar stack and viewer lookup. | — |
 | `quick-access.tsx` | The sidebar quick-access list of pinned folders. | — |
 | `quota-warning.tsx` | The storage-quota warning with remaining-bytes calculation. | — |
-| `recent-activity.tsx` | Compact "Recent activity" widget — shows the last few security events from the /api/v1/activity endpoint. | — |
 | `recovery-phrase-export.tsx` | The master key export: copy, download the text file, download the PDF. | — |
 | `rename-dialog.tsx` | The rename dialog for a file or folder. | — |
 | `report-dialog.tsx` | The report-abuse dialog for shared content. | — |
@@ -22,7 +20,6 @@ Modules 56–110, sorted by path.
 | `scheduled-deletion-banner.tsx` | The notice above every page while the account is scheduled for deletion, with the button that keeps it. | — |
 | `session-timeout-warning.tsx` | The countdown warning shown before an idle session expires. | — |
 | `settings-shell.tsx` | The settings page shell: nav, header, and row primitives. | — |
-| `settings/activity-tracking.tsx` | The activity-tracking preference block in settings. | — |
 | `share-activity.tsx` | The per-invite share activity drawer. | — |
 | `share-approve.tsx` | The pending-share approval prompt for a recipient. | — |
 | `share-dialog.tsx` | The create-share dialog: link options, recipients, and permissions. | — |
@@ -33,11 +30,13 @@ Modules 56–110, sorted by path.
 | `share/folder-snapshot-notes.tsx` | Folder-link snapshot copy (2238 + 2326 review P2-2). | — |
 | `shared-context-menu.tsx` | The context menu for items in the shared views. | — |
 | `shared-folder-banner.tsx` | The banner shown inside a shared folder with its member context. | — |
+| `shared-folder-rows.tsx` | The rows of a shared folder: virtualised, tappable, with pictures and locked lines. | — |
 | `shortcuts-cheatsheet.tsx` | The keyboard-shortcuts cheat sheet overlay. | — |
 | `sidebar-storage-footer.tsx` | SidebarStorageFooter — the drive sidebar's storage section (bottom block). | — |
 | `signup-email-code-step.tsx` | The signup email-verification code step. | — |
 | `skeleton.tsx` | ─── Skeleton loading primitives ──────────────────────────────── Used in place of spinners / blank space while data loads. | — |
 | `split-auth-screen.tsx` | The two-column auth screen: marketing context plus the form. | — |
+| `start-unreachable.tsx` | The start of Drive when the server has not yet said who is signed in here. | — |
 | `step-up-auth.tsx` | The step-up authentication prompt for sensitive actions. | — |
 | `storage-breakdown.tsx` | The storage breakdown bar by file category. | — |
 | `storage-usage-bar.tsx` | StorageUsageBar — reusable storage quota progress bar. | — |
@@ -52,7 +51,7 @@ Modules 56–110, sorted by path.
 | `upgrade-nudge-modal.tsx` | Upgrade nudge modal — shown when the user hits 80% or 100% storage quota. | — |
 | `upgrade-nudge.tsx` | UpgradeNudge — small, dismissible inline card surfaced at feature boundaries where the current plan can't perform the requested action. | — |
 | `upload-progress-card.tsx` | Inline upload progress cards — appear at the top of the file list during upload, replacing the fixed corner-toast UploadProgress. | — |
-| `upload-progress.tsx` | The upload-progress list with per-item status and cancel. | — |
+| `upload-progress.tsx` | One upload as the cards show it. | — |
 | `upload-zone.tsx` | The drag-and-drop upload zone and browse-file/folder hooks. | — |
 | `vault-locked-impersonated.tsx` | The vault-locked screen shown to an impersonating admin. | — |
 | `vault-locked-no-key.tsx` | The vault-locked screen for an account with no local key. | — |
@@ -61,3 +60,4 @@ Modules 56–110, sorted by path.
 | `version-history.tsx` | The file version-history panel. | — |
 | `wasm-guard.tsx` | The guard that blocks crypto UI until the wasm bundle is verified. | — |
 | `welcome-tour.tsx` | The first-run welcome tour. | — |
+| `windowed-rows.tsx` | Rows of a long list, drawn only where the person looks. | — |

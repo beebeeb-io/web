@@ -22,7 +22,7 @@ describe('HEIC preview routing', () => {
     const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as {
       dependencies?: Record<string, string>
     }
-    const source = readFileSync(join(root, 'src/components/preview/heic-preview.tsx'), 'utf8')
+    const source = readFileSync(join(root, 'src/workers/heic-decode.worker.ts'), 'utf8')
 
     expect(pkg.dependencies).toHaveProperty('@discourse/heic')
     expect(source).toContain("import('@discourse/heic/decode')")

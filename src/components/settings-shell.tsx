@@ -4,6 +4,7 @@ import { Link, Outlet, useLocation } from 'react-router-dom'
 import { Icon } from '@beebeeb/shared'
 import type { IconName } from '@beebeeb/shared'
 import { DriveLayout } from './drive-layout'
+import { fetchSettingsPage, fetchSettingsPagesAhead } from '../lib/settings-pages'
 
 type NavItem = {
   id: string
@@ -60,6 +61,9 @@ function Shell({ activeSection, children }: SettingsShellProps) {
   const mobileNavRef = useRef<HTMLElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
 
+  // The next settings page is there before the click.
+  useEffect(() => fetchSettingsPagesAhead(), [])
+
   // Another page starts at its top.
   useLayoutEffect(() => {
     if (contentRef.current) contentRef.current.scrollTop = 0
@@ -98,6 +102,8 @@ function Shell({ activeSection, children }: SettingsShellProps) {
                 )}
                 <Link
                   to={item.href}
+                  onPointerEnter={() => void fetchSettingsPage(item.href)}
+                  onFocus={() => void fetchSettingsPage(item.href)}
                   aria-current={isActive ? 'page' : undefined}
                   className={`flex items-center gap-2.5 px-2 py-[7px] rounded-md text-[13px] transition-colors ${
                     isActive
@@ -130,6 +136,8 @@ function Shell({ activeSection, children }: SettingsShellProps) {
               <Link
                 key={item.id}
                 to={item.href}
+                onPointerEnter={() => void fetchSettingsPage(item.href)}
+                onFocus={() => void fetchSettingsPage(item.href)}
                 aria-current={isActive ? 'page' : undefined}
                 data-active={isActive}
                 className={`flex items-center gap-1.5 shrink-0 px-3 py-1.5 rounded-md text-[13px] whitespace-nowrap transition-colors ${

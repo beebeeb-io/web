@@ -9,7 +9,7 @@
  * Must not: render, or own the add-on slider state.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   getStorageAddons,
   getSubscription,
@@ -27,7 +27,9 @@ import {
   storagePriceLabel,
   storageTotals,
 } from '../../lib/storage-change'
+import { userFriendlyError } from '../../lib/user-friendly-error'
 import { formatDate } from './upgrade-plans'
+import { ANSWER_LOST_TOAST, answerLost } from './lost-answer'
 import { setPendingCheckout, clearPendingCheckout, makePreState } from '../../lib/pending-checkout'
 import type { StorageAddonState } from '../../lib/api'
 import type { BillingData } from './use-billing-data'
@@ -96,6 +98,15 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
   } = data
   const [keepingStorage, setKeepingStorage] = useState(false)
 
+  // The browser can bring this page back as it was when the payment page is left with Back.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => {
+      if (e.persisted) setAddonInstantPayLoading(false)
+    }
+    window.addEventListener('pageshow', back)
+    return () => window.removeEventListener('pageshow', back)
+  }, [setAddonInstantPayLoading])
+
   async function handlePreviewStorageAddon() {
     setAddonPreviewLoading(true)
     try {
@@ -127,7 +138,7 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
       showToast({
         icon: 'x',
         title: 'Could not preview storage change',
-        description: loweringBlockedCopy(err) ?? (err instanceof Error ? err.message : 'Please try again.'),
+        description: loweringBlockedCopy(err) ?? userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -154,7 +165,6 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
     } catch {
       setAddonAuthorityOverride(true)
     }
-    refreshPlanDetails()
   }
 
   /** What the person is told after a change that charged nothing or was charged at once. */
@@ -230,12 +240,20 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
       })
       if (resetMessage) {
         showToast({ icon: 'info', title: 'Subscription reset', description: resetMessage })
+        setAddonPreview(null)
+        return
+      }
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        setAddonPreview(null)
         return
       }
       showToast({
         icon: 'x',
         title: 'Could not update storage',
-        description: loweringBlockedCopy(err) ?? (err instanceof Error ? err.message : 'Please try again.'),
+        description: loweringBlockedCopy(err) ?? userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -285,10 +303,16 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
       showToast({ icon: 'check', ...appliedToast(result, currentExtraTB) })
       await showApplied(result)
     } catch (err) {
+      if (answerLost(err)) {
+        showToast(ANSWER_LOST_TOAST)
+        window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        await loadData()
+        return
+      }
       showToast({
         icon: 'x',
         title: 'Could not keep your storage',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
     } finally {
@@ -339,13 +363,14 @@ export function useStorageAddons(data: StorageAddonDeps): StorageAddonFlow {
       })
       if (resetMessage) {
         showToast({ icon: 'info', title: 'Subscription reset', description: resetMessage })
+        setAddonPreview(null)
         setAddonInstantPayLoading(false)
         return
       }
       showToast({
         icon: 'x',
         title: 'Could not start instant payment',
-        description: err instanceof Error ? err.message : 'Please try again.',
+        description: userFriendlyError(err),
         danger: true,
       })
       setAddonInstantPayLoading(false)
