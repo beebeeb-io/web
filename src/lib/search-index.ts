@@ -92,13 +92,18 @@ export async function fetchIndex(masterKey: Uint8Array): Promise<SearchIndex | n
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
 
-  const res = await fetch(`${getApiUrl()}/api/v1/index`, {
-    headers,
-    credentials: 'include',
-  })
+  // Memory-safety 28: a busy server answers 429 server_busy; wait it out. Only
+  // 404 means "no index" — any other failure throws so the caller keeps its
+  // existing catch path instead of treating a busy server as an empty index.
+  const res = await withServerBusyRetry(() =>
+    fetch(`${getApiUrl()}/api/v1/index`, {
+      headers,
+      credentials: 'include',
+    }),
+  )
 
   if (res.status === 404) return null
-  if (!res.ok) return null
+  if (!res.ok) throw new Error(`index fetch failed: ${res.status}`)
 
   const blob = new Uint8Array(await res.arrayBuffer())
   return decryptIndex(blob, masterKey)
@@ -127,8 +132,11 @@ async function putIndex(encrypted: Uint8Array, token: string | null, etag?: stri
 async function fetchIndexEtag(token: string | null): Promise<string | null> {
   const headers: Record<string, string> = {}
   if (token) headers['Authorization'] = `Bearer ${token}`
-  const res = await fetch(`${getApiUrl()}/api/v1/index`, { headers, credentials: 'include' })
-  if (!res.ok) return null
+  const res = await withServerBusyRetry(() =>
+    fetch(`${getApiUrl()}/api/v1/index`, { headers, credentials: 'include' }),
+  )
+  if (res.status === 404) return null
+  if (!res.ok) throw new Error(`index etag fetch failed: ${res.status}`)
   return res.headers.get('ETag')
 }
 
@@ -143,7 +151,12 @@ export async function saveIndex(index: SearchIndex, masterKey: Uint8Array, etag?
   // likely. Re-fetch the current ETag and retry the PUT ONCE (last-writer-wins:
   // our in-memory index is authoritative, callers reconcile/rebuild on next load).
   if (res.status === 409 && etag) {
-    const freshEtag = await fetchIndexEtag(token)
+    let freshEtag: string | null
+    try {
+      freshEtag = await fetchIndexEtag(token)
+    } catch {
+      return null // never PUT without a fresh If-Match
+    }
     if (freshEtag) res = await putIndex(encrypted, token, freshEtag)
   }
 
