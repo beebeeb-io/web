@@ -153,7 +153,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     folderBodies.push(body)
     return nextFolderResponse(body)
   }
-  const form = init?.body as FormData
+  // Only an upload counts. A late request of another test file has no form.
+  const form = init?.body
+  if (!(form instanceof FormData)) return new Response(null, { status: 404 })
   calls.push({
     url,
     proof: headers.get('x-folder-link-proof'),
