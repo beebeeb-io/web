@@ -109,9 +109,14 @@ describe('runCreateAccount: the commit point', () => {
 
   test('an expired ticket at register-finish goes back to the code step, not to an error', async () => {
     const { deps, calls, session } = setup({ registerFinishError: new ActionError('signup_ticket_invalid', 'expired') })
-    expect(await runCreateAccount(deps)).toEqual({ kind: 'ticket_invalid' })
+    expect(await runCreateAccount(deps)).toEqual({ kind: 'ticket_invalid', maybeMade: true })
     expect(calls).toContain('emailTicketInvalidated')
     expect(calls).not.toContain('registrationFailed')
     expect(session.ticket).toBe('')
+  })
+
+  test('the address got an account elsewhere: no retry, the person goes to sign in', async () => {
+    const { deps } = setup({ registerFinishError: new ActionError('account_exists', 'taken') })
+    expect(await runCreateAccount(deps)).toEqual({ kind: 'address_taken' })
   })
 })

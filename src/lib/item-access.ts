@@ -44,7 +44,7 @@ function inviteRank(invite: ShareInvite): number {
 function inviteRole(invite: ShareInvite, itemId: string): string {
   if (invite.status === 'invited') return 'Invited, no access yet'
   if (invite.status === 'claimed') return 'Waiting for your approval'
-  const level = ['Can view', 'Can add', 'Can edit'][inviteRank(invite) - 1]
+  const level = ['Can view', 'Can add files', 'Can edit'][inviteRank(invite) - 1]
   return invite.file_id === itemId ? level : `${level} through a shared folder`
 }
 

@@ -31,7 +31,8 @@ import { encryptFileMetadata, serializeEncryptedBlob } from '../../lib/crypto'
 import { readNames } from '../../lib/read-names'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { nameCacheEpoch, rememberName } from '../../lib/name-cache'
-import { ApiError, deleteFile, getFile, getSharesForFile, listAllFiles, listVersions, toggleStar } from '../../lib/api'
+import { ApiError, deleteFile, getFile, getSharesForFile, listAllFiles, listVersions, restoreFile, toggleStar } from '../../lib/api'
+import { anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, trashDescription, undoGuard } from './undo-trash'
 
 /** How long a trashed row stays before it leaves the list. */
 const ROW_LEAVES_MS = 200
@@ -50,7 +51,7 @@ export interface DriveCommandsParams {
   navigate: NavigateFunction
   openPreview: (file: DriveFile) => void
   fetchFiles: () => Promise<void>
-  markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
+  markTourStepDone: (id: string) => void
   refreshOnboarding: ReturnType<typeof useOnboarding>['refresh']
   dismissSuggestion: (key: string) => void
   lastResolvedFolderRef: MutableRefObject<string | null>
@@ -110,7 +111,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
     uploadFilesRef,
     takeOut,
   } = params
-  const { getFileKey, getMasterKey, getFileKeyForFile, isUnlocked, cryptoReady } = keys
+  const { getFileKey, getMasterKey, getFileKeyForFile, getResidentUserId, isUnlocked, isUnlockedFor, cryptoReady } = keys
   const { indexFile, unindexFile } = search
   const { refreshUsage: refreshDriveUsage, unpinFolders } = driveData
   function displayName(file: DriveFile): string {
@@ -260,7 +261,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
         void fetchFiles()
         void refreshDriveUsage()
         // A created file is a real first file: advance onboarding and the
-        // welcome checklist's "upload" step like any upload (PR #117 review).
+        // Get started card's "upload" step like any upload.
         markTourStepDone('upload')
         void refreshOnboarding()
 
@@ -388,6 +389,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
   async function performSingleTrash(file: DriveFile, confirmToken?: string): Promise<void> {
     const trashName = displayName(file)
     const mark = sync.mark()
+    let undone = false
     setTrashingIds((prev) => new Set(prev).add(file.id))
     const settle = takeOut([file.id], ROW_LEAVES_MS)
     const left = new Promise<void>((resolve) => { setTimeout(resolve, ROW_LEAVES_MS) })
@@ -412,14 +414,36 @@ export function useDriveCommands(params: DriveCommandsParams) {
         // L15: a trashed item loses its deferred publish on this client.
         const queue = localStorageQueue()
         if (queue) dropDeferredForItems(queue, [file.id])
-        showToast({ icon: 'trash', title: 'Moved to Trash', description: trashName })
+        const inBackups = isInBackups(file.id, file, sync.getNode, externalDecryptedNames[file.id])
+        const shared = file.is_folder && !inBackups ? await anySharedFolder([file]) : false
+        const identity = captureUndoIdentity(getResidentUserId())
+        const onUndo = inBackups
+          ? undefined
+          : createUndoTrash([file.id], {
+            isStillAllowed: undoGuard(identity, isUnlockedFor),
+            putBack: (ids) => {
+              undone = true
+              settle(ids)
+              sync.applyOwn(ids.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
+            },
+            takeOut: () => {
+              settle()
+              sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], sync.mark())
+            },
+            restore: (id) => restoreFile(id),
+            showToast,
+            afterRestore: () => { void fetchFiles() },
+          })
+        showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(trashName, shared), ...(onUndo ? { onUndo } : {}) })
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
         // The row leaves at the tap and stays away, also when the answer came late.
         await left
-        sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
-        settle()
+        if (!undone) {
+          sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
+          settle()
+        }
         void fetchFiles()
         return
       }

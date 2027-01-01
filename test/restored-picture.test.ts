@@ -69,6 +69,29 @@ describe('remakePictures', () => {
     expect(calls.uploadThumbnails).toEqual([])
   })
 
+  test('no work for a PDF named only by its extension', async () => {
+    await remakePictures({ fileId: 'f-1', name: 'doc.pdf', mimeType: null, fileKey: KEY, masterKey: MASTER })
+    expect(calls.getFile).toEqual([])
+    expect(calls.decryptToBlob).toEqual([])
+    expect(calls.uploadThumbnails).toEqual([])
+  })
+
+  test('a photo without a type but with .jpg gets new pictures', async () => {
+    await remakePictures({ fileId: 'f-1', name: 'pic.jpg', mimeType: null, fileKey: KEY, masterKey: MASTER })
+    expect(calls.getFile).toEqual(['f-1'])
+    expect(calls.decryptToBlob.length).toBe(1)
+    const decryptArgs = calls.decryptToBlob[0]
+    expect(decryptArgs[3]).toBe('image/jpeg')
+    expect((decryptArgs[6] as { masterKey?: Uint8Array }).masterKey).toBe(MASTER)
+    expect(calls.uploadThumbnails.length).toBe(1)
+    const [fileId, file, key, version] = calls.uploadThumbnails[0] as [string, File, Uint8Array, number]
+    expect(fileId).toBe('f-1')
+    expect(file.name).toBe('pic.jpg')
+    expect(file.type).toBe('image/jpeg')
+    expect(key).toBe(KEY)
+    expect(version).toBe(4)
+  })
+
   test('no work for a request row (a key that is not bytes)', async () => {
     await remakePictures({
       fileId: 'f-1',

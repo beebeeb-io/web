@@ -22,10 +22,12 @@ import { moveToast, trashToast } from '../lib/bulk-toast'
 import { encryptedDownload } from '../lib/encrypted-download'
 import {
   listFiles,
+  restoreFile,
   toggleStar,
   deleteFile,
   type DriveFile,
 } from '../lib/api'
+import { UNDO_SELECTION_MAX, anySharedFolder, capturePlaces, captureUndoIdentity, createUndoTrash, isInBackups, putRowsAt, trashDescription, undoGuard, withSharedNotice } from './drive/undo-trash'
 import { keepRows, lastRows } from '../lib/last-visit'
 import { getOfflineCacheScope } from '../lib/offline-cache'
 import { useCoalescedWsEvent } from '../lib/ws-context'
@@ -38,7 +40,7 @@ import { mergeRecentlyChangedFiles } from '../lib/recent-files'
 const RECENT_LIMIT = 50
 
 export function Recent() {
-  const { getFileKey, getFileKeyForFile, sealRequestRename, getMasterKey, getResidentUserId, isUnlocked, cryptoReady } = useKeys()
+  const { getFileKey, getFileKeyForFile, sealRequestRename, getMasterKey, getResidentUserId, isUnlocked, isUnlockedFor, cryptoReady } = useKeys()
   const { showToast } = useToast()
   const sync = useSync()
   const { setNodeStarred } = sync
@@ -165,7 +167,7 @@ export function Recent() {
           ? { ...f, name_encrypted: saved.name_encrypted, updated_at: saved.updated_at ?? f.updated_at }
           : f)))
       }
-      showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
+      showToast({ icon: 'check', title: 'Renamed', description: `"${newName}"` })
       fetchFiles()
     } catch (err) {
       shown?.undo()
@@ -227,7 +229,26 @@ export function Recent() {
         try {
           await deleteFile(file.id)
           sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
-          showToast({ icon: 'trash', title: 'Moved to Trash', description: displayName(file) })
+          const inBackups = isInBackups(file.id, file, sync.getNode, decryptedNames[file.id])
+          const shared = file.is_folder && !inBackups ? await anySharedFolder([file]) : false
+          const identity = captureUndoIdentity(getResidentUserId())
+          const onUndo = inBackups
+            ? undefined
+            : createUndoTrash([file.id], {
+              isStillAllowed: undoGuard(identity, isUnlockedFor),
+              putBack: (ids) => {
+                setFiles((prev) => putRowsAt(prev, [{ row: file, index: fileIndex }]))
+                sync.applyOwn(ids.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
+              },
+              takeOut: () => {
+                setFiles((prev) => prev.filter((f) => f.id !== file.id))
+                sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], sync.mark())
+              },
+              restore: (id) => restoreFile(id),
+              showToast,
+              afterRestore: () => { fetchFiles() },
+            })
+          showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(displayName(file), shared), ...(onUndo ? { onUndo } : {}) })
           fetchFiles()
         } catch (err) {
           const from = fileIndex
@@ -251,26 +272,51 @@ export function Recent() {
       return
     }
     const liveSet = new Set(liveIds)
-    const leaving = files.map((file, index) => ({ file, index })).filter(({ file }) => liveSet.has(file.id))
+    const leaving = capturePlaces(files, liveIds)
+    const rowsAtTap = new Map(files.map((f) => [f.id, f] as const))
     const mark = sync.mark()
     setFiles((prev) => prev.filter((f) => !liveSet.has(f.id)))
-    const putBack = (gone: { file: DriveFile; index: number }[]) => {
+    const putBack = (gone: typeof leaving) => {
       if (gone.length === 0) return
-      setFiles((prev) => {
-        const have = new Set(prev.map((f) => f.id))
-        const back = gone.filter(({ file }) => !have.has(file.id)).sort((a, b) => a.index - b.index)
-        if (back.length === 0) return prev
-        const next = [...prev]
-        for (const { file, index } of back) next.splice(Math.min(index, next.length), 0, file)
-        return next
-      })
+      setFiles((prev) => putRowsAt(prev, gone))
     }
     try {
       const outcome = await trashItems(liveIds)
       const doneSet = new Set(outcome.done)
       sync.applyOwn(outcome.done.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
-      showToast(trashToast(outcome, (id) => decryptedNames[id]))
-      putBack(leaving.filter(({ file }) => !doneSet.has(file.id)))
+      const undoable = outcome.done.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, decryptedNames[id]))
+      const sharedRows = outcome.done
+        .map((id) => rowsAtTap.get(id))
+        .filter((row): row is DriveFile => !!row && row.is_folder && !isInBackups(row.id, row, sync.getNode, decryptedNames[row.id]))
+      const shared = sharedRows.length > 0 ? await anySharedFolder(sharedRows) : false
+      const base = trashToast(outcome, (id) => decryptedNames[id])
+      const undoIds = undoable.length > 0 && undoable.length <= UNDO_SELECTION_MAX ? undoable : []
+      const identity = captureUndoIdentity(getResidentUserId())
+      const undoPlaces = leaving.filter((place) => undoIds.includes(place.row.id))
+      const onUndo = undoIds.length > 0
+        ? createUndoTrash(undoIds, {
+          isStillAllowed: undoGuard(identity, isUnlockedFor),
+          putBack: (gone) => {
+            const goneSet = new Set(gone)
+            putBack(undoPlaces.filter((place) => goneSet.has(place.row.id)))
+            sync.applyOwn(gone.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
+          },
+          takeOut: (failed) => {
+            const failedSet = new Set(failed)
+            setFiles((prev) => prev.filter((row) => !failedSet.has(row.id)))
+            sync.applyOwn(failed.map((id) => ({ opType: 'file_trash', payload: { id } })), sync.mark())
+          },
+          restore: (id) => restoreFile(id),
+          showToast,
+          afterRestore: () => { fetchFiles() },
+        })
+        : undefined
+      showToast({
+        ...base,
+        ...(base.description && shared ? { description: withSharedNotice(base.description, shared) } : {}),
+        ...(onUndo ? { onUndo } : {}),
+      })
+      putBack(leaving.filter(({ row }) => !doneSet.has(row.id)))
       if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
       putBack(leaving)

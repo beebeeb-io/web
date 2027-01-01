@@ -41,7 +41,7 @@ interface BillingInfoStepProps {
   netCentsFallback: number
   /** Called once the profile is persisted; the parent then redirects to Mollie. */
   onProceed: (profile: BillingProfile) => void | Promise<void>
-  /** True from the moment the details are saved until the payment page opens or an error shows. */
+  /** True from the moment the details are saved until the payment page opens or an error shows; false when this step goes away. */
   onBusy?: (busy: boolean) => void
   onBack?: () => void
   /** Primary button label (default "Order and pay"). Task 1037: the
@@ -150,12 +150,19 @@ export function BillingInfoStep({
     }
   }, [])
 
-  // False once the person closed the dialog or went back.
+  // False once the person closed the dialog or went back. A step that is gone keeps nothing busy.
   const alive = useRef(true)
+  const stuck = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const onBusyRef = useRef(onBusy)
+  useEffect(() => {
+    onBusyRef.current = onBusy
+  }, [onBusy])
   useEffect(() => {
     alive.current = true
     return () => {
       alive.current = false
+      clearTimeout(stuck.current)
+      onBusyRef.current?.(false)
     }
   }, [])
 
@@ -275,6 +282,7 @@ export function BillingInfoStep({
   async function handleProceed() {
     if (submitting) return
     if (!validate()) return
+    clearTimeout(stuck.current)
     setSubmitting(true)
     setError(null)
     onBusy?.(true)
@@ -293,7 +301,11 @@ export function BillingInfoStep({
         return
       }
       await onProceed(saved)
+      // The payment page normally replaces this one. Still here after a while: loading it was stopped.
+      if (alive.current) stuck.current = setTimeout(() => { if (!alive.current) return; setSubmitting(false); onBusyRef.current?.(false) }, 15_000)
     } catch (err) {
+      // A step that is gone has already said so; another one may be busy by now.
+      if (!alive.current) return
       setError(userFriendlyError(err))
       setSubmitting(false)
       onBusy?.(false)

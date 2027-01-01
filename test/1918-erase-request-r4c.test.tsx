@@ -154,8 +154,8 @@ describe('1. no count from a cache older than the person\'s own action', () => {
     expect(cacheInvalidate).toHaveBeenCalledTimes(1)
     // Source check (no DOM): the locked screen's request and cancel handlers.
     const screen = code('components/vault-locked-no-key.tsx')
-    expect(screen).toMatch(/requestErase\(ERASE_DEPS, count, token\)[\s\S]{0,120}sharedEraseStatus\.invalidate\(\)/)
-    expect(screen).toMatch(/cancelErase\(ERASE_DEPS, shownId\)[\s\S]{0,120}sharedEraseStatus\.invalidate\(\)/)
+    expect(screen).toMatch(/requestErase\(deps, count, token\)[\s\S]{0,120}sharedEraseStatus\.invalidate\(\)/)
+    expect(screen).toMatch(/cancelErase\(deps, shownId\)[\s\S]{0,120}sharedEraseStatus\.invalidate\(\)/)
   })
   test('the banner, which the cache may serve, shows no counts', async () => {
     const b = await bannerMod()

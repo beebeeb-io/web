@@ -42,7 +42,6 @@ async function toPhraseStep(page: Page, email: string) {
   await page.getByRole('button', { name: /^continue$/i }).click()
   await expect(screen).toHaveAttribute('data-screen', 'step:verify_email_code')
   await page.getByTestId('onboarding-code').fill(await codeFromMailpit(email))
-  await page.getByRole('button', { name: /^verify$/i }).click()
   await expect(screen).toHaveAttribute('data-screen', 'step:accept_terms')
   await page.getByRole('checkbox').nth(0).click()
   await page.getByRole('checkbox').nth(1).click()

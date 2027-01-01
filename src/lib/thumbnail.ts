@@ -57,6 +57,15 @@ class LRU<T> {
     }
   }
 
+  /** Out of here, each one dropped once. */
+  deleteWhere(matches: (key: string) => boolean): void {
+    for (const [key, value] of [...this.map.entries()]) {
+      if (!matches(key)) continue
+      this.map.delete(key)
+      this.drop(value)
+    }
+  }
+
   clear(): void {
     for (const value of this.map.values()) this.drop(value)
     this.map.clear()
@@ -370,6 +379,10 @@ export function openThumbnail(fileId: string, listed?: number): string | undefin
   return open && isListed(open, listed) ? open.url : undefined
 }
 
+/** How often a file's picture was made anew in this tab: a load from before that brings the old one. */
+const remade = new Map<string, number>()
+const roundOf = (fileId: string): number => remade.get(fileId) ?? 0
+
 /**
  * The address of the small picture. `listed` is the length the list gives for it (`listedPictureBytes`): a picture
  * kept from before a new version is then not used. After `signal` nobody waits for this one any more.
@@ -386,12 +399,14 @@ export async function fetchAndDecryptThumbnail(
   if (open) return open
 
   const key = memoryKeyOf(scope, fileId)
-  return smallLoads.join(`${key}:${listed}`, async (ended) => {
+  const round = roundOf(fileId)
+  return smallLoads.join(`${key}:${listed}:${round}`, async (ended) => {
     const stored = await getStored(fileId)
     let data = stored && isListed(stored, listed) ? stored.data : null
     let size: Size | null = stored
     if (!data) {
-      const fresh = await downloadPicture(`${fileId}/thumbnail`, ended, stored ? 'no-cache' : 'default').catch(() => null)
+      // The browser keeps the answer for an hour and a new version has the same address: always ask whether it still holds.
+      const fresh = await downloadPicture(`${fileId}/thumbnail`, ended, 'no-cache').catch(() => null)
       if (ended.aborted) return null
       if (fresh) size = { length: fresh.length, listed }
       // Without a connection an older picture is better than none.
@@ -400,6 +415,7 @@ export async function fetchAndDecryptThumbnail(
     if (!data || !size) return null
     const blob = await openPicture(data, fileKey, scope, epoch)
     if (!blob) return null
+    if (roundOf(fileId) !== round) return null // made anew meanwhile: this is the one before
     // Only ciphertext goes to the browser's store, and the picture doesn't wait for it.
     if (data !== stored?.data) void putStored(fileId, data, listed, scope)
     // Asked for with another length meanwhile, and it is the same one.
@@ -410,6 +426,22 @@ export async function fetchAndDecryptThumbnail(
     thumbnailCache.set(key, { url, length: size.length, listed: size.listed })
     return url
   }, signal)
+}
+
+/** A picture was made anew: no size of the file stays open, and its stored copy goes too. */
+export function forgetThumbnail(fileId: string): void {
+  remade.set(fileId, roundOf(fileId) + 1)
+  const matches = (key: string): boolean => {
+    const rest = key.slice(key.indexOf(':') + 1)
+    return rest === fileId || rest.startsWith(`${fileId}:`)
+  }
+  replaceOpen(memoryKeyOf(getOfflineCacheScope(), fileId))
+  largeCache.deleteWhere(matches)
+  try {
+    if (typeof caches !== 'undefined') {
+      void caches.open(CACHE_NAME).then((cache) => cache.delete(`/thumb/${fileId}`)).catch(() => {})
+    }
+  } catch { /* Storage unavailable. */ }
 }
 
 /** Signing out: the sealed pictures leave the browser's store too. */

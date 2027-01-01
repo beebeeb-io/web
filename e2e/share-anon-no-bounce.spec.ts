@@ -42,7 +42,7 @@ test('anonymous recipient on /s/:token does NOT bounce to /login (prod 401 simul
     // …and it still decrypts/downloads with NO session.
     const [download] = await Promise.all([
       recipient.waitForEvent('download', { timeout: 30_000 }),
-      recipient.getByRole('button', { name: /download and decrypt/i }).click(),
+      recipient.getByRole('button', { name: /^download$/i }).click(),
     ])
     expect(fs.readFileSync((await download.path())!, 'utf8')).toBe(content)
   } finally {

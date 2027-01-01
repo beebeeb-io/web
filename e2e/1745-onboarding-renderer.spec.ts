@@ -120,7 +120,8 @@ test.describe('1745 onboarding renderer', () => {
 
     // verify_email_code: anti-enumeration copy, identical for every address
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
-    await expect(page.getByText('If this address can be used, we sent an email.')).toBeVisible()
+    await expect(page.getByText('If this address can be used, we sent a code to')).toBeVisible()
+    await expect(page.getByText('If you already have an account, the email says so.')).toBeVisible()
     await expect(page.getByTestId('ask-again-at')).toContainText('You can ask for a new code in')
     // The wait is the document's resend_after_seconds (60 in the fixture) and it ticks (task 1738).
     await expect(page.getByTestId('ask-again-at')).toContainText(/0:[0-5]\d|1:00/)
@@ -132,7 +133,6 @@ test.describe('1745 onboarding renderer', () => {
     await expect(page.getByTestId('onboarding-error')).toContainText('not right')
     await shot(page, join(EVIDENCE, '02-web-signup-code-wrong.png'))
     await page.getByTestId('onboarding-code').fill('12345678')
-    await page.getByRole('button', { name: /^verify$/i }).click()
 
     // accept_terms
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms')
@@ -195,7 +195,6 @@ test.describe('1745 onboarding renderer', () => {
     await page.getByTestId('onboarding-email').fill('breach.test@beebeeb.io')
     await page.getByRole('button', { name: /^continue$/i }).click()
     await page.getByTestId('onboarding-code').fill('12345678')
-    await page.getByRole('button', { name: /^verify$/i }).click()
     await page.getByRole('checkbox').nth(0).click()
     await page.getByRole('checkbox').nth(1).click()
     await page.getByTestId('accept-terms-continue').click()
@@ -297,7 +296,6 @@ test.describe('1745 onboarding renderer', () => {
     await page.getByRole('button', { name: /^continue$/i }).click()
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
     await page.getByTestId('onboarding-code').fill('12345678')
-    await page.getByRole('button', { name: /^verify$/i }).click()
 
     await expect(screen(page)).toHaveAttribute('data-screen', 'fallback')
     await expect(page.getByTestId('fallback-step-id')).toHaveText('confirm_phone_number')

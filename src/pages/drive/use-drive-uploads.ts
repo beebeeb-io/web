@@ -131,7 +131,6 @@ export interface DriveUploadsParams {
   setChecking: Dispatch<SetStateAction<number>>
   onScreenRef: MutableRefObject<number>
   setRecentlyUploaded: Dispatch<SetStateAction<Set<string>>>
-  markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   fetchFiles: () => Promise<void>
   storageUsage: StorageUsage | null
   breadcrumbs: { id: string | null; name: string }[]
@@ -163,7 +162,6 @@ export function useDriveUploads(params: DriveUploadsParams) {
     setChecking,
     onScreenRef,
     setRecentlyUploaded,
-    markTourStepDone,
     fetchFiles,
     storageUsage,
     breadcrumbs,
@@ -469,14 +467,6 @@ export function useDriveUploads(params: DriveUploadsParams) {
       )
       return
     }
-
-    // Task 1527: the welcome checklist's "upload" step is done once a file
-    // is genuinely enqueued here — not when the picker merely opens (the
-    // previous bug marked it done on click, even if the user cancelled).
-    // This is the one place every upload path (direct, dedup-resolved,
-    // conflict-resolved, auto-versioned, drag-drop) converges before
-    // encryption starts, so it covers all of them.
-    markTourStepDone('upload')
 
     const group = resolved.length > 3 ? { id: crypto.randomUUID(), files: resolved.length } : undefined
     const newUploads: UploadItem[] = resolved.map((r, i) => ({

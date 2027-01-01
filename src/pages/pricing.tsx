@@ -144,11 +144,13 @@ export async function startPlanCheckout(
   // signature IS `(params: {plan, billing_cycle, promo_code?}) =>
   // Promise<CheckoutResult>` — identical to CreateCheckoutSessionFn.
   checkout: CreateCheckoutSessionFn = createCheckoutSession as CreateCheckoutSessionFn,
+  // Whether the page that asked is still open. Once it is left, nothing is remembered as a purchase on its way.
+  stillHere: () => boolean = () => true,
 ): Promise<CheckoutResult> {
   const result = promoCode
     ? await checkout({ plan: planId, billing_cycle: cycle, promo_code: promoCode })
     : await checkout({ plan: planId, billing_cycle: cycle })
-  if (!('trial' in result) && !result.activated) {
+  if (!('trial' in result) && !result.activated && stillHere()) {
     // A €0 plan (task 1702) came back already activated — there is no
     // checkout to abandon, so no pending intent is persisted.
     setPendingCheckout('plan', planId, cycle, makePreState(subscription), result.payment_id)
@@ -526,6 +528,14 @@ export function Pricing() {
   /** Nothing is charged for this plan now: its price is 0, or the code covers the first payments. */
   const costsNothing = (plan: PlanDef) => priceFor(plan) === 0 || promoQuotes[plan.id]?.first_charge_cents === 0
 
+  // False once the person left this page: a late answer then opens and shows nothing. The page also counts as left from the moment the
+  // address is another one: it stays on the screen until the code of the next page is there.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => { here.current = false }
+  }, [])
+
   const activatingRef = useRef(false)
   function handleSelect(plan: PlanDef, action: PricingAction) {
     // Task 1471 — while the auth boot effect is still resolving, `user` (and
@@ -571,8 +581,15 @@ export function Pricing() {
 
   /** Starts the purchase. What it throws is for the caller to show; every other end is handled here. */
   async function buy(plan: PlanDef) {
+    const address = window.location.pathname
+    const stillHere = () => here.current && window.location.pathname === address
     try {
-      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription)
+      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription, undefined, stillHere)
+      if (!stillHere()) {
+        // A plan or a trial that runs already shows in Drive; a payment that was made ends by itself unpaid.
+        if ('trial' in result || result.activated) window.dispatchEvent(new Event('beebeeb:plan-changed'))
+        return
+      }
       if ('trial' in result) {
         showToast({
           icon: 'check',
@@ -598,6 +615,7 @@ export function Pricing() {
       }
       window.location.href = result.url
     } catch (err) {
+      if (!stillHere()) return
       // Task 1518 part C — route the reset through the shared handler so
       // the sidebar/quota context reflects Free immediately instead of
       // showing "Checkout failed" for a subscription that no longer exists.

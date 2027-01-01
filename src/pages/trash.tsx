@@ -61,6 +61,158 @@ function getIconForName(name: string, isFolder: boolean): IconName {
   return 'file'
 }
 
+/** Match the md breakpoint (768 px): below it the lists show one line under the name. */
+const NARROW_VIEWPORT_QUERY = '(max-width: 767px)'
+
+function isNarrowViewport(): boolean {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+  } catch {
+    return false
+  }
+}
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState(isNarrowViewport)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(NARROW_VIEWPORT_QUERY)
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
+// ─── Rows ───────────────────────────────────────
+
+const TRASH_GRID =
+  'grid gap-3.5 items-center grid-cols-[24px_minmax(0,1fr)_auto] md:grid-cols-[24px_1.4fr_1fr_110px_110px_110px_100px]'
+
+export function TrashListHeader() {
+  return (
+    <div className={`${TRASH_GRID} px-5 py-2 border-b border-line bg-paper-2`}>
+      <div />
+      <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Was in</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Deleted</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Time left</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
+      <span />
+    </div>
+  )
+}
+
+export interface TrashRowProps {
+  file: DriveFile
+  name: string
+  /** The folder it was in, when its name is known. */
+  folder: string | undefined
+  selected: boolean
+  disabled: boolean
+  highlighted: boolean
+  last: boolean
+  onSelect: () => void
+  onToggleSelect: () => void
+  onRestore: () => void
+  onDelete: () => void
+}
+
+export function TrashRow({
+  file,
+  name,
+  folder,
+  selected,
+  disabled,
+  highlighted,
+  last,
+  onSelect,
+  onToggleSelect,
+  onRestore,
+  onDelete,
+}: TrashRowProps) {
+  const days = daysUntilShred(file.updated_at)
+  const urgent = days < 7
+  const iconName = getIconForName(name, file.is_folder)
+  const folderLabel = !file.parent_id ? 'All files' : folder ?? 'A folder'
+  const size = file.is_folder ? '--' : formatBytes(file.size_bytes)
+  const daysLabel = `${days} day${days !== 1 ? 's' : ''}`
+
+  return (
+    <div
+      className={`group hover:bg-paper-2 transition-colors cursor-pointer ${TRASH_GRID} px-5 py-[10px]${highlighted ? ' bg-paper-2' : ''}`}
+      onClick={onSelect}
+      style={{ borderBottom: last ? 'none' : '1px solid var(--color-line)' }}
+    >
+      <div onClick={(e) => e.stopPropagation()}>
+        <BBCheckbox checked={selected} onChange={onToggleSelect} />
+      </div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Icon
+            name={iconName}
+            size={14}
+            className={iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}
+          />
+          <span className="text-[13px] text-ink-2 truncate">{name}</span>
+        </div>
+        <span className="md:hidden block text-[11px] text-ink-3 truncate">
+          {folderLabel}{' · '}
+          <span className={urgent ? 'font-semibold text-red-text' : undefined}>{daysLabel} left</span>
+          {!file.is_folder && ` · ${size}`}
+        </span>
+      </div>
+      <span
+        className="hidden md:block font-mono text-[11px] text-ink-3 truncate"
+        title={file.parent_id ? folder : undefined}
+      >
+        {folderLabel}
+      </span>
+      <span className="hidden md:block font-mono text-[11px] text-ink-3">{timeAgo(file.updated_at)}</span>
+      <span
+        className={`hidden md:block font-mono text-[11px] ${
+          urgent ? 'font-semibold text-red-text' : 'text-ink-3'
+        }`}
+      >
+        {daysLabel}
+      </span>
+      <span className="hidden md:block font-mono text-[11px] text-ink-3">{size}</span>
+      <div className="flex items-center md:items-stretch gap-1.5 justify-end" onClick={(e) => e.stopPropagation()}>
+        <button
+          onClick={onRestore}
+          disabled={disabled}
+          className="text-amber-deep text-[11.5px] font-medium cursor-pointer hover:underline inline-flex items-center min-h-10 md:min-h-0"
+        >
+          Restore
+        </button>
+        <span className="text-ink-4 text-[11px]">|</span>
+        <button
+          onClick={onDelete}
+          disabled={disabled}
+          title="Delete permanently"
+          aria-label="Delete permanently"
+          className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline inline-flex items-center min-h-10 md:min-h-0"
+        >
+          Delete
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** The description of the permanent-delete message: a delete that stopped after some files went says how many. */
+export function permanentDeleteDescription(
+  deleted: number,
+  total: number,
+  stoppedByError: boolean,
+  serverWords: string | undefined,
+): string | undefined {
+  if (stoppedByError && deleted > 0) {
+    return `${deleted} of ${total} were deleted for good. The rest is still in the Trash.`
+  }
+  return serverWords
+}
+
 // ─── Confirmation dialog ────────────────────────
 
 interface ConfirmDeleteDialogProps {
@@ -136,6 +288,7 @@ export function Trash() {
   const { getNode, treeVersion } = useSync()
   const { previewFile, openPreview, closePreview } = useFilePreview()
   const [files, setFiles] = useState<DriveFile[]>([])
+  const narrow = useNarrowViewport()
   const scrollRef = useRef<HTMLDivElement>(null)
   /** Rows whose restore is on its way: a list asked before it does not bring them back. */
   const leavingRef = useRef<Set<string>>(new Set())
@@ -383,6 +536,7 @@ export function Trash() {
     // Erased now, or already gone: a folder in an earlier batch takes its contents along.
     const gone = new Set<string>()
     const failed: BulkFailure[] = []
+    let stoppedByError = false
     try {
       for (let c = 0; c < chunks.length; c++) {
         const chunk = chunks[c]
@@ -401,6 +555,7 @@ export function Trash() {
         setDeleteProgress({ current: gone.size, total: ids.length })
       }
     } catch (error) {
+      stoppedByError = true
       const reason = error instanceof ApiError && (error.status === 403 || error.status === 401)
         ? 'Re-authentication expired — please try again.'
         : undefined
@@ -411,7 +566,7 @@ export function Trash() {
     try {
       setFiles((prev) => prev.filter((f) => !gone.has(f.id)))
       setSelected((prev) => new Set([...prev].filter((id) => !gone.has(id))))
-      showToast(bulkToast({ done: [...gone], failed }, {
+      const toast = bulkToast({ done: [...gone], failed }, {
         icon: 'trash',
         all: {
           title: `Permanently deleted ${gone.size} file${gone.size !== 1 ? 's' : ''}`,
@@ -420,7 +575,11 @@ export function Trash() {
         none: 'Permanent delete failed',
         did: 'permanently deleted',
         nameOf,
-      }))
+      })
+      if (stoppedByError && gone.size > 0) {
+        toast.description = permanentDeleteDescription(gone.size, ids.length, stoppedByError, toast.description)
+      }
+      showToast(toast)
       // The list may differ from what the server holds: read it again.
       if (failed.length > 0) refreshAfterEraseRef.current = true
     } finally {
@@ -563,22 +722,7 @@ export function Trash() {
         <RestoreFromEraseOffer className="px-5 pt-3" onDone={fetchTrash} />
 
         {/* Table header */}
-        <div
-          className="px-5 py-2 border-b border-line bg-paper-2"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '24px 1.4fr 1fr 110px 110px 110px 100px',
-            gap: 14,
-          }}
-        >
-          <div />
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Was in</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Deleted</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Time left</span>
-          <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
-          <span />
-        </div>
+        <TrashListHeader />
 
         {/* File list */}
         <div ref={scrollRef} className="flex-1 overflow-y-auto min-h-0">
@@ -587,80 +731,26 @@ export function Trash() {
           ) : files.length === 0 ? (
             <EmptyTrash onGoToDrive={() => navigate('/')} />
           ) : (
-            <WindowedRows rows={files} keyOf={(file) => file.id} scrollRef={scrollRef} estimate={41}>
+            <WindowedRows rows={files} keyOf={(file) => file.id} scrollRef={scrollRef} estimate={narrow ? 56 : 41}>
               {(file, _index, last) => {
-                const days = daysUntilShred(file.updated_at)
-                const urgent = days < 7
                 const name = displayName(file)
-                const iconName = getIconForName(name, file.is_folder)
                 const folderName = file.parent_id ? nameOf(file.parent_id) : undefined
                 const folder = folderName && folderName !== 'Encrypted file' ? folderName : undefined
 
                 return (
-                  <div
-                    className={`group hover:bg-paper-2 transition-colors cursor-pointer${selectedFileId === file.id ? ' bg-paper-2' : ''}`}
-                    onClick={() => setSelectedFileId(selectedFileId === file.id ? null : file.id)}
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: '24px 1.4fr 1fr 110px 110px 110px 100px',
-                      gap: 14,
-                      padding: '10px 20px',
-                      alignItems: 'center',
-                      borderBottom: last ? 'none' : '1px solid var(--color-line)',
-                    }}
-                  >
-                    <div onClick={(e) => e.stopPropagation()}>
-                      <BBCheckbox
-                        checked={selected.has(file.id)}
-                        onChange={() => toggleSelect(file.id)}
-                      />
-                    </div>
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon
-                        name={iconName}
-                        size={14}
-                        className={iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}
-                      />
-                      <span className="text-[13px] text-ink-2 truncate">{name}</span>
-                    </div>
-                    {!file.parent_id ? (
-                      <span className="font-mono text-[11px] text-ink-3 truncate">All files</span>
-                    ) : folder ? (
-                      <span className="font-mono text-[11px] text-ink-3 truncate" title={folder}>{folder}</span>
-                    ) : (
-                      <span className="font-mono text-[11px] text-ink-3 truncate">A folder</span>
-                    )}
-                    <span className="font-mono text-[11px] text-ink-3">{timeAgo(file.updated_at)}</span>
-                    <span
-                      className={`font-mono text-[11px] ${
-                        urgent ? 'font-semibold text-red-text' : 'text-ink-3'
-                      }`}
-                    >
-                      {days} day{days !== 1 ? 's' : ''}
-                    </span>
-                    <span className="font-mono text-[11px] text-ink-3">
-                      {file.is_folder ? '--' : formatBytes(file.size_bytes)}
-                    </span>
-                    <div className="flex gap-1.5 justify-end" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        onClick={() => handleRestore(file.id)}
-                        disabled={loading || busy}
-                        className="text-amber-deep text-[11.5px] font-medium cursor-pointer hover:underline"
-                      >
-                        Restore
-                      </button>
-                      <span className="text-ink-4 text-[11px]">|</span>
-                      <button
-                        onClick={() => requestPermanentDelete(file.id)}
-                        disabled={loading || busy}
-                        title="Delete permanently"
-                        aria-label="Delete permanently"
-                        className="text-red-text text-[11.5px] font-medium cursor-pointer hover:underline"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
+                  <TrashRow
+                    file={file}
+                    name={name}
+                    folder={folder}
+                    selected={selected.has(file.id)}
+                    disabled={loading || busy}
+                    highlighted={selectedFileId === file.id}
+                    last={last}
+                    onSelect={() => setSelectedFileId(selectedFileId === file.id ? null : file.id)}
+                    onToggleSelect={() => toggleSelect(file.id)}
+                    onRestore={() => handleRestore(file.id)}
+                    onDelete={() => requestPermanentDelete(file.id)}
+                  />
                 )
               }}
             </WindowedRows>

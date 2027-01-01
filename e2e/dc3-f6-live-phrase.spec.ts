@@ -28,7 +28,6 @@ test('live phrase step: no tick before words, Continue disabled until ticked', a
   const codeInput = page.getByTestId('onboarding-code')
   await expect(codeInput).toBeVisible({ timeout: 10_000 })
   await codeInput.fill(await waitForSignupCode(email))
-  await page.getByRole('button', { name: /^verify$/i }).click()
   // Terms step: both boxes, then Continue.
   await expect(page.getByTestId('accept-terms-continue')).toBeVisible({ timeout: 20_000 })
   await page.getByRole('checkbox').nth(0).click()

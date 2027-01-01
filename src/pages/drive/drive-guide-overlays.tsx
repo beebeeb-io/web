@@ -1,19 +1,9 @@
-// The drive's guide/tour overlays.
-import type { ComponentProps } from 'react'
+// The drive's overlays that are not a first-visit guide: the upgrade nudge and shortcuts.
 import { ShortcutsCheatsheet } from '../../components/shortcuts-cheatsheet'
-import { WelcomeTour } from '../../components/welcome-tour'
-import { OnboardingTour } from '../../components/onboarding-tour'
 import { UpgradeNudgeModal } from '../../components/upgrade-nudge-modal'
 import type { StorageUsage, Subscription } from '../../lib/api'
 
-type WelcomeOwn = ComponentProps<typeof WelcomeTour>
-
 export interface DriveGuideOverlaysProps {
-  tourOpen: boolean
-  onCloseTour: () => void
-  onUpload: () => void
-  tourCompletedForDisplay: WelcomeOwn['completedSteps']
-  markTourStepDone: (id: string, opts?: { hideBoard?: boolean }) => void
   showUpgradeNudge: boolean
   storageUsage: StorageUsage | null
   subscription: Subscription | null
@@ -25,11 +15,6 @@ export interface DriveGuideOverlaysProps {
 }
 
 export function DriveGuideOverlays({
-  tourOpen,
-  onCloseTour,
-  onUpload,
-  tourCompletedForDisplay,
-  markTourStepDone,
   showUpgradeNudge,
   storageUsage,
   subscription,
@@ -41,26 +26,6 @@ export function DriveGuideOverlays({
 }: DriveGuideOverlaysProps) {
   return (
     <>
-      <WelcomeTour
-        open={tourOpen}
-        // Task 1526: without this the tour's "Upload a file" step had no
-        // handler (the step has no href) and the button did nothing.
-        onUpload={onUpload}
-        completedSteps={tourCompletedForDisplay}
-        // Task 1527: used only by the 'share'/'device' steps now (no cheap
-        // real-state signal exists for either) to hide the board while the
-        // user acts on the destination page — never sets seen:true, so it
-        // reappears on the next drive mount. The 'upload' step is marked
-        // done from queueResolvedUploads instead; the 'security' step is
-        // derived live from user.totp_enabled (tourCompletedForDisplay,
-        // above) and never reaches here.
-        onCompleteStep={(id) => markTourStepDone(id, { hideBoard: true })}
-        onClose={onCloseTour}
-      />
-
-      {/* First-run spotlight tour — 3 steps: upload, share, mobile */}
-      <OnboardingTour />
-
       {/* Upgrade nudge modal — shown at >= 80% quota, once per session */}
       {showUpgradeNudge && storageUsage && (
         <UpgradeNudgeModal

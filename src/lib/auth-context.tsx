@@ -1,4 +1,5 @@
 // Auth state provider: session restore, login/logout callbacks, and useAuth.
+import { clearSignupDraft } from './onboarding/signup-draft'
 import { resetDirectSession } from './direct/session'
 import {
   createContext,
@@ -152,6 +153,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (u && !u.is_impersonation) clearSupportView()
     if (getAuthStamp().generation !== before.generation) resetDirectSession()
     setUserState(u)
+    // Somebody is signed in: nothing of a half-made sign-up stays in this tab.
+    if (u) clearSignupDraft()
     // Whichever way the account signed in (password, passkey, two-factor code), its address is kept here.
     // A support view leaves the colleague's own address alone.
     if (u && !u.is_impersonation) {

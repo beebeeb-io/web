@@ -4,6 +4,8 @@ import type { Dispatch, MutableRefObject, ReactNode, SetStateAction } from 'reac
 import { useToast } from '../../components/toast'
 import type { UploadItem } from '../../components/upload-progress'
 import { useLeaveWarning } from '../../hooks/use-leave-warning'
+import { sameAccount } from '../../lib/account-known'
+import { getPreference, setPreference } from '../../lib/api'
 import { useAuth } from '../../lib/auth-context'
 import { releaseAllFailed, UPLOAD_FAILED_KEY } from '../../lib/running-uploads'
 import { UploadQuotaLedger } from '../../lib/upload-quota'
@@ -63,6 +65,25 @@ export function DriveUploadsProvider({ children }: { children: ReactNode }) {
     dismissToast(UPLOAD_FAILED_KEY)
     dismissNamed()
   }, [userId, dismissToast, dismissNamed])
+
+  // A first upload that arrives while another page is open: Drive, which ticks the step itself, is not there.
+  const tickedFor = useRef<string | null>(null)
+  useEffect(() => {
+    if (!userId) return
+    const onArrived = () => {
+      if (onScreenRef.current > 0 || tickedFor.current === userId) return
+      tickedFor.current = userId
+      const mine = sameAccount()
+      void (async () => {
+        const pref = await getPreference<{ seen?: boolean; completed?: string[] }>('welcome_tour')
+        const completed = pref?.completed ?? []
+        if (!mine() || completed.includes('upload')) return
+        await setPreference('welcome_tour', { ...pref, completed: [...completed, 'upload'] })
+      })().catch(() => { tickedFor.current = null })
+    }
+    window.addEventListener('beebeeb:file-uploaded', onArrived)
+    return () => window.removeEventListener('beebeeb:file-uploaded', onArrived)
+  }, [userId])
 
   useLeaveWarning(
     uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')

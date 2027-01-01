@@ -28,6 +28,9 @@ await mockModuleScoped('../src/lib/api', import.meta.dir, () => ({
     throw new Error('not found')
   },
   getEvaluateFlags: async () => ({ flags: {} }),
+  getSentInvites: async () => [],
+  patchInvite: async () => undefined,
+  cancelInvite: async () => undefined,
 }))
 
 let flagOn = false
@@ -152,7 +155,7 @@ describe('the flag decides the body (2237b)', () => {
       expect(html).toContain('for="share-recipient"')
       expect(html).toContain('for="share-access"')
       expect(html).toMatch(/<option value="read" selected="">Can view<\/option>/)
-      expect(html).toContain('<option value="add">Can add</option>')
+      expect(html).toContain('<option value="add">Can add files</option>')
       expect(html).toContain('<option value="write">Can edit</option>')
       // Between the people and the links.
       expect(text.indexOf('Send invite')).toBeLessThan(text.indexOf('Loading links'))
@@ -177,7 +180,7 @@ describe('the flag decides the body (2237b)', () => {
 })
 
 describe('the list (2237b)', () => {
-  test('the owner row reads "You (owner)" and comes before members', () => {
+  test('the owner row reads the e-mail address with (you) and comes before members', () => {
     const rows = memberRows(
       [
         { user_id: 'u-b', email: 'b@example.com' },
@@ -186,15 +189,101 @@ describe('the list (2237b)', () => {
       'u-owner',
     )
     expect(rows[0].isOwner).toBe(true)
-    expect(memberLabel(rows[0])).toBe('You (owner)')
+    expect(memberLabel(rows[0])).toBe(`${rows[0].email} (you)`)
     expect(rows[1].email).toBe('b@example.com')
 
     const html = plain(
       renderToStaticMarkup(body({ members: rows, links: [link(), link({ id: 'l2' })] })),
     )
-    expect(html).toContain('You (owner)')
+    expect(html).toContain(`${rows[0].email} (you)`)
     expect(html).toContain('b@example.com')
     expect(html.match(/Untitled link/g) ?? []).toHaveLength(2)
+  })
+
+  test('F7: a member row carries the invite id and level from the member list and the sent invite', () => {
+    const invites = [
+      {
+        id: 'inv-anna',
+        file_id: 'folder-1',
+        sender_id: 'u-owner',
+        recipient_email: 'anna@example.com',
+        status: 'approved',
+        created_at: '2026-10-20T00:00:00Z',
+        is_folder_share: true,
+        permission: 'write',
+      },
+      {
+        id: 'inv-ben',
+        file_id: 'folder-1',
+        sender_id: 'u-owner',
+        recipient_email: 'ben@example.com',
+        status: 'approved',
+        created_at: '2026-10-20T00:00:00Z',
+        is_folder_share: true,
+        permission: 'read',
+      },
+    ] as never
+    const rows = memberRows(
+      [
+        { user_id: 'u-owner', email: 'me@example.com', is_owner: true },
+        { user_id: 'u-anna', email: 'anna@example.com', access_level: 'add' },
+        { user_id: 'u-ben', email: 'ben@example.com' },
+      ],
+      'u-owner',
+      invites,
+    )
+    expect(rows[0].isOwner).toBe(true)
+    expect(rows[0].inviteId).toBeNull()
+    const anna = rows.find((r) => r.email === 'anna@example.com')
+    const ben = rows.find((r) => r.email === 'ben@example.com')
+    expect(anna?.inviteId).toBe('inv-anna')
+    expect(anna?.level).toBe('add')
+    expect(ben?.inviteId).toBe('inv-ben')
+    expect(ben?.level).toBe('read')
+  })
+
+  test('a person invited twice has one row with the widest level', () => {
+    const twice = ['read', 'write'].map((permission, n) => ({
+      id: `inv-${n}`, file_id: 'f1', is_folder_share: true, status: 'approved',
+      recipient_email: 'anna@example.com', permission, created_at: `2026-12-0${n + 1}T00:00:00Z`,
+    })) as never
+    const rows = memberRows(
+      [
+        { user_id: 'u-anna', email: 'anna@example.com', access_level: 'view' },
+        { user_id: 'u-anna', email: 'anna@example.com', access_level: 'edit' },
+      ],
+      'u-owner',
+      twice,
+    )
+    expect(rows.length).toBe(1)
+    expect(rows[0].level).toBe('write')
+  })
+
+  test('F7: non-owner rows with an invite render the level menu and the owner stays plain', () => {
+    const rows = memberRows(
+      [
+        { user_id: 'u-owner', email: 'me@example.com', is_owner: true },
+        { user_id: 'u-anna', email: 'anna@example.com', access_level: 'add' },
+      ],
+      'u-owner',
+      [
+        {
+          id: 'inv-anna',
+          file_id: 'folder-1',
+          sender_id: 'u-owner',
+          recipient_email: 'anna@example.com',
+          status: 'approved',
+          created_at: '2026-10-20T00:00:00Z',
+          is_folder_share: true,
+          permission: 'add',
+        },
+      ] as never,
+    )
+    const html = plain(renderToStaticMarkup(body({ members: rows })))
+    expect(html).toContain('me@example.com (you)')
+    expect(html).toContain('Owner')
+    expect(html).toContain('anna@example.com')
+    expect(html).toContain('Can add files')
   })
 
   test('a person who is in the list twice gets one row', () => {
@@ -208,10 +297,10 @@ describe('the list (2237b)', () => {
 
   test('level chips map view/add/edit', () => {
     expect(levelChipLabel('view')).toBe('Can view')
-    expect(levelChipLabel('add')).toBe('Can add')
+    expect(levelChipLabel('add')).toBe('Can add files')
     expect(levelChipLabel('edit')).toBe('Can edit')
     const html = plain(renderToStaticMarkup(body({ links: [link({ access_level: 'add' })] })))
-    expect(html).toContain('Can add')
+    expect(html).toContain('Can add files')
   })
 
   test('expiry and usage copy', () => {

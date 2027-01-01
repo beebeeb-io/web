@@ -44,7 +44,6 @@ test.describe('Sign-up: master key first (live flow)', () => {
     await expect(screen).toHaveAttribute('data-screen', 'step:verify_email_code', { timeout: 30_000 })
     await noOldName(page)
     await page.getByTestId('onboarding-code').fill(await waitForSignupCode(email))
-    await page.getByRole('button', { name: /^verify$/i }).click()
     await expect(screen).toHaveAttribute('data-screen', 'step:accept_terms', { timeout: 30_000 })
     await noOldName(page)
     await page.getByRole('checkbox').nth(0).click()
@@ -110,7 +109,7 @@ async function throughSteps1And2(page: Page, tag: string) {
   await shot13(page, 'WB-K03')
   await createAccount(page, PASSWORD)
   await expect(page.getByRole('heading', { name: /^add a passkey$/i })).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByText('Step 3 of 4')).toBeVisible()
+  await expect(page.getByTestId('step-labels')).toContainText('Password')
   return { email }
 }
 
@@ -136,7 +135,7 @@ test.describe('Sign-up: passkey (step 3) and first files (step 4)', () => {
     // Step 4: the first-files card on the first drive load (after the account steps, if any).
     const card = page.getByTestId('first-files')
     await expect(card).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByText('Step 4 of 4')).toBeVisible()
+    await expect(page.getByTestId('step-labels')).toContainText('First files')
     await shot13(page, 'WB-K06')
 
     // Once dismissed it does not come back, and the passkey unlocks the vault after a reload.

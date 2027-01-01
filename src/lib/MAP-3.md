@@ -45,9 +45,9 @@ Modules 96–140, sorted by path.
 | `line-diff.ts` | Minimal line-level diff for the editor's conflict dialog (task 1563). | — |
 | `link-label.ts` | L16 (2275 T5.7) — link labels. | — |
 | `link-passphrase.ts` | Task 2237b — the one form of a folder-link passphrase (crypto review). | — |
+| `link-preview-rule.ts` | What a share link shows above the file's name: a photo, a PDF's first page, a film with a play button, or the sign of today. | — |
 | `locked-phrase-unlock.ts` | Task 1810 round 2 (security review P2-3) — what the "Unlock with recovery phrase" button on the signed-in locked surface (VaultLockedNoKey, | — |
 | `markdown-link.ts` | Shared markdown-link safety helper (task 1563 PR #103 review thread). | — |
 | `member-uploads.ts` | The uploads a member started in the shared folders of this tab. | — |
 | `member-write.ts` | Task 2237b — member writes inside a shared folder. | — |
 | `metadata-envelope.ts` | The JSON metadata envelope (a name, note or metadata blob's stored form), both directions, from core's `metadata_wire` module. | — |
-| `mime-from-name.ts` | ─── MIME from file name ─────────────────────────── The fallback when a row carries no MIME type (ZK uploads). | — |

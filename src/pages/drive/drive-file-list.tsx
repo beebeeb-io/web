@@ -1,5 +1,5 @@
 // The drive's file-list view wired to the drive data and actions.
-import { useEffect, useState, type ComponentProps } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { BBButton, Icon } from '@beebeeb/shared'
 import { FileList } from '../../components/file-list'
 import { UploadZone } from '../../components/upload-zone'
@@ -57,6 +57,10 @@ export interface DriveFileListProps {
   revealFileId?: FileListOwn['revealFileId']
   moreRowsComing?: FileListOwn['moreRowsComing']
   onRevealed?: FileListOwn['onRevealed']
+  /** The Get started card, above the list and inside the drop zone. */
+  guide?: ReactNode
+  /** The card of the finished first upload, at the place of the upload cards. */
+  doneCard?: ReactNode
 }
 
 /** Counts by itself, so the page and its list are not drawn again every second. */
@@ -113,6 +117,8 @@ export function DriveFileList(props: DriveFileListProps) {
     revealFileId,
     moreRowsComing,
     onRevealed,
+    guide,
+    doneCard,
   } = props
   return (
     <>
@@ -121,6 +127,7 @@ export function DriveFileList(props: DriveFileListProps) {
             the list still triggers the drop zone. */}
         <div className="flex-1 flex flex-col min-h-0">
         <UploadZone onFiles={onFiles} onFolderFiles={onFolderFiles}>
+          {guide}
           <FileList
             files={files}
             loading={loading || syncHydrating}
@@ -203,11 +210,14 @@ export function DriveFileList(props: DriveFileListProps) {
             myShares={myShares}
             folderViewerCounts={folderViewerCounts}
             uploadCards={
-              <UploadCards
-                uploads={uploads}
-                onCancel={onCancelUpload}
-                onRetry={onRetryUpload}
-              />
+              <>
+                {doneCard && <div className="border-b border-line">{doneCard}</div>}
+                <UploadCards
+                  uploads={uploads}
+                  onCancel={onCancelUpload}
+                  onRetry={onRetryUpload}
+                />
+              </>
             }
           />
         </UploadZone>

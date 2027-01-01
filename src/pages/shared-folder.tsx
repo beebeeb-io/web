@@ -70,6 +70,8 @@ export type { SharedFolderRow } from '../components/shared-folder-rows'
 /** Rows that get their names together, and then stand on the screen. */
 const GROUP = 100
 
+type SharedFolderInfo = Awaited<ReturnType<typeof getSharedFolder>>
+
 const formatOf = (custody: unknown): FolderWrapFormat => (custody ? 'l7' : 'legacy_invite')
 
 /** What the folder key was opened from; a new text here means that the owner sealed it again. */
@@ -92,7 +94,10 @@ function uploadRowStatus(row: UploadRow): string {
 /** What a member may do here, in their own words; nothing before the level is known. */
 function levelLine(level: FolderAccessLevel, displayName: string | null, loading: boolean): string | null {
   if (level === 'view') return loading ? null : 'You can only view this folder.'
-  if (!displayName) return null
+  if (!displayName) {
+    if (loading) return null
+    return level === 'edit' ? 'You can edit this folder.' : 'You can add files to this folder.'
+  }
   return level === 'edit' ? `You're editing as ${displayName}` : `You're adding files as ${displayName}`
 }
 
@@ -298,7 +303,7 @@ export function SharedFolderScreen({
             <div className="text-[13px] text-ink-3 mb-3">Check your connection and try again.</div>
             <BBButton size="sm" onClick={onReload}>Try again</BBButton>
           </div>
-        ) : rows.length === 0 ? (
+        ) : inTrash ? null : rows.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-center py-20">
             <div
               className="w-14 h-14 mb-4 rounded-2xl flex items-center justify-center"
@@ -340,7 +345,7 @@ export function SharedFolderScreen({
 
       {/* Status bar */}
       <div className="px-5 py-2 border-t border-line bg-paper-2 flex items-center gap-3.5 text-[11px] text-ink-3 mt-auto">
-        {!loading && !loadFailed && !partial && (
+        {!loading && !loadFailed && !partial && !inTrash && (
           <>
             <span className="font-mono">{rows.length} item{rows.length !== 1 ? 's' : ''}</span>
             <span>·</span>
@@ -391,6 +396,7 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
   const [role, setRole] = useState<'owner' | 'member'>('member')
   const [level, setLevel] = useState<FolderAccessLevel>('view')
   const [displayName, setDisplayName] = useState<string | null>(null)
+  const [trashState, setTrashState] = useState(false)
   const [breadcrumbs, setBreadcrumbs] = useState<{ id: string; name: string }[]>(startFolder ? [{ id: startFolder, name: 'Folder' }] : [])
   const [currentParent, setCurrentParent] = useState<string | undefined>(startFolder ?? undefined)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -416,8 +422,8 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       ?? null
   }, [folderId, inviteId])
 
-  // The signed-in member's own name for the editing strip. A profile without a
-  // display name falls back to the account's email local part.
+  // The signed-in member's own name for the editing strip. Without a name of
+  // their own the strip says what they can do here instead.
   useEffect(() => {
     let live = true
     getMyProfile()
@@ -427,7 +433,7 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       })
       .catch(() => {
         if (!live) return
-        setDisplayName(user?.email ? user.email.split('@')[0] : null)
+        setDisplayName(null)
       })
     return () => {
       live = false
@@ -457,31 +463,136 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       if (owner) setOwnerEmail(owner.email)
     }, () => {})
     try {
-      // The item keys of the whole share come in one answer. Once here they
-      // are used for every folder in it, and asked again for an item without one.
       const kept = held.current
       const keysOf = invite?.id ?? inviteId
+      // One ask with the parameter for this read.
+      const askInTrashOnce = async (): Promise<SharedFolderInfo | null> => {
+        try {
+          return await getSharedFolder(folderId, { inTrash: true })
+        } catch {
+          return null
+        }
+      }
+      // The record goes along with the invite.
+      const record = ask(() => getSharedFolder(folderId))
+      record.catch(() => {})
+      // Open earlier in this visit: its list goes along too. When the folder turns out to lie in its owner's Trash
+      // that answer is not used. At a first opening the list waits until the record says it is not in the Trash.
+      const listedEarly = kept ? ask(() => listSharedFolderFiles(folderId, parentId)) : null
+      listedEarly?.catch(() => {})
+      // The invite says first whether the folder lies in its owner's Trash.
+      const fresh = await ask(fetchInvite)
+      if (passed()) return
+      const inv = fresh ?? invite
+      const id = inv?.id ?? inviteId
+      const inviteInTrash = (fresh as (ShareInvite & { in_trash?: boolean }) | null)?.in_trash === true
+
+      // Its key and its name come from the answer; its files are not read or shown.
+      const showInTrash = async (info: SharedFolderInfo | null) => {
+        if (passed()) return
+        shown.current = null
+        held.current = null
+        setRows([])
+        setPartial(false)
+        setEnded(false)
+        setLoadFailed(false)
+        setKeyMissing(false)
+        setTrashState(true)
+        if (inv) setInvite(inv)
+        const flagOn = await sharedFoldersEnabled()
+        if (passed()) return
+        if (info && info.in_trash !== false) {
+          setRole(info.role)
+          setLevel(memberAccessLevel(info, inv, flagOn))
+        } else if (inv) {
+          setLevel(memberAccessLevel(null, inv, flagOn))
+        }
+        let folder: OpenSharedFolder | null = null
+        if (info && info.in_trash !== false && inv) {
+          const keys = await getFolderKeys(id)
+          if (passed()) return
+          const masterKey = getMasterKey()
+          try {
+            const resolved = await resolveRecipientFolderKey(inv, masterKey, keys, 'l7')
+            if (resolved.status === 'ok') {
+              // L7d: recorded before the key is used.
+              markCustodySeen(folderId)
+              folder = { rootId: folderId, format: 'l7', folderKey: resolved.folderKey, wraps: wrapsOf(keys) }
+            }
+          } finally {
+            zeroize(masterKey)
+          }
+        }
+        if (passed()) return
+        setOpened(folder)
+        if (folder && inv?.file_name_encrypted) {
+          void readSharedNames(folder, [{ id: folderId, name_encrypted: inv.file_name_encrypted, is_folder: true }], epoch)
+            .then(([own]) => {
+              if (own && !passed()) setRootName(own.name)
+            }, () => {})
+        }
+        setLoading(false)
+      }
+
+      // The invite says it lies in its owner's Trash: ask once with the parameter.
+      // An older server answers 404, so the line is shown without the name.
+      if (inviteInTrash) {
+        await showInTrash(await askInTrashOnce())
+        return
+      }
+
+      // The item keys of the whole share come in one answer. Once here they
+      // are used for every folder in it, and asked again for an item without one.
       const early = kept ? null : ask(() => getFolderKeys(keysOf))
       early?.catch(() => {})
-      const listed = ask(() => listSharedFolderFiles(folderId, parentId))
-      const [fresh, first, custody] = await Promise.all([
-        // Asked again on every load: the owner can have given more access while this page was open.
-        ask(fetchInvite),
-        listed,
-        // The format is never guessed (L7b), and legacy only when neither this
-        // folder nor any ancestor was seen with custody (L7c/L7d). When the list
-        // is refused, that answer goes first.
-        ask(() => memberFolderCustody(folderId, here)).catch(async (err) => {
-          await listed
+      let shared: SharedFolderInfo | null = null
+      let flagOn = false
+      let firstFailed: unknown = null
+      try {
+        const firstRead = await record
+        if (passed()) return
+        // An answer that says so itself: no list and no Upload.
+        if (firstRead.in_trash) {
+          await showInTrash(firstRead)
+          return
+        }
+        shared = firstRead
+      } catch (err) {
+        firstFailed = err
+      }
+      if (passed()) return
+      if (shared) {
+        flagOn = await sharedFoldersEnabled()
+        if (passed()) return
+      } else {
+        const gone = firstFailed instanceof ApiError && (firstFailed.status === 404 || firstFailed.status === 405 || firstFailed.status === 501)
+        // The first read gives 404: ask once with the parameter.
+        if (firstFailed instanceof ApiError && firstFailed.status === 404) {
+          const trashed = await askInTrashOnce()
+          if (passed()) return
+          if (trashed?.in_trash) {
+            await showInTrash(trashed)
+            return
+          }
+        }
+        if (!gone) throw firstFailed
+        // Legacy invite: the format is never guessed (L7b), and legacy only when
+        // neither this folder nor any ancestor was seen with custody (L7c/L7d).
+        const custody = await ask(() => memberFolderCustody(folderId, here)).catch(async (err) => {
+          // When the list is refused, that answer goes first: it says that access ended.
+          await ask(() => (listedEarly ?? listSharedFolderFiles(folderId, parentId)))
           throw err
-        }),
-      ])
+        })
+        if (passed()) return
+        shared = custody.shared
+        flagOn = custody.flagOn
+      }
+      // Not in the Trash: its files may be read now.
+      const first = await (listedEarly ?? ask(() => listSharedFolderFiles(folderId, parentId)))
       if (passed()) return
       // Only an answer that opens the folder takes the message that access ended away.
       setEnded(false)
-      const inv = fresh ?? invite
-      const id = inv?.id ?? inviteId
-      let { shared, flagOn } = custody
+      setTrashState(false)
 
       let folder = kept && inv && kept.from === sealedFrom(inv) && kept.folder.format === formatOf(shared) ? kept.folder : null
       let current = !folder
@@ -760,7 +871,7 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
       setRows((prev) => prev.map((row) => (
         row.file.id === id ? { ...row, name: newName, file: { ...row.file, name_encrypted } } : row
       )))
-      showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
+      showToast({ icon: 'check', title: 'Renamed', description: `"${newName}"` })
       void loadFiles(openParent.current)
     } catch (err) {
       await recoverFromWrite(err)
@@ -820,7 +931,20 @@ function SharedFolderPage({ folderId, inviteId, startFolder }: { folderId: strin
     [rows],
   )
   const openPreview = useCallback((file: DriveFile) => setPreviewId(file.id), [])
-  const inTrash = (invite as (ShareInvite & { in_trash?: boolean }) | null)?.in_trash === true
+  const inviteInTrash = (invite as (ShareInvite & { in_trash?: boolean }) | null)?.in_trash === true
+  const inTrash = inviteInTrash || trashState
+
+  // No event tells of a restore: while the line about the Trash stands here, the invite is asked now and then.
+  useEffect(() => {
+    if (!inTrash || ended || loading || loadFailed || !isUnlocked) return
+    const timer = setInterval(() => {
+      if (document.visibilityState !== 'visible') return
+      void fetchInvite().then((now) => {
+        if ((now as (ShareInvite & { in_trash?: boolean }) | null)?.in_trash !== true) void loadFiles(openParent.current)
+      }, () => {})
+    }, 20_000)
+    return () => clearInterval(timer)
+  }, [inTrash, ended, loading, loadFailed, isUnlocked, fetchInvite, loadFiles])
 
   const existingNames = useMemo(
     () => new Set(

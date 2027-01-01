@@ -163,6 +163,14 @@ export function ChoosePlan() {
   // Task 1702 — the €0 direct-activation click guard (the pick step calls the
   // checkout itself; there is no BillingInfoStep submitting state here).
   const [activating, setActivating] = useState(false)
+  // True while the billing step saves and starts the payment: the choice stands still until then.
+  const [paying, setPaying] = useState(false)
+  // False once the person left this page: a late answer then opens and shows nothing.
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => { here.current = false }
+  }, [])
   const [apiPlans, setApiPlans] = useState<Plan[] | null>(null)
   useEffect(() => {
     readPlans().then(setApiPlans).catch(() => { /* plan-constants fallback */ })
@@ -434,6 +442,10 @@ export function ChoosePlan() {
     if (refusal !== null) throw new Error(refusal)
     try {
       const res = await startTrialCheckout({ plan, billing_cycle: cycle, method }, cardTrial?.checkoutEndpoint ?? undefined)
+      if (!here.current) {
+        if (res.activated) refreshPlanDetails()
+        return
+      }
       if (res.activated) {
         await finishZeroActivation(res)
         return
@@ -442,6 +454,7 @@ export function ChoosePlan() {
       setPendingCheckout('trial', plan, cycle, makePreState(sub), res.payment_id)
       window.location.href = res.url
     } catch (err) {
+      if (!here.current) return
       const kind = classifyTrialCheckoutError(err)
       if (kind === 'trial_used') {
         // Task 1948 (2): the inbox, not necessarily this account, had the trial (one per
@@ -478,6 +491,10 @@ export function ChoosePlan() {
     if (refusal !== null) throw new Error(refusal)
     try {
       const res = await createCheckoutSession({ plan, billing_cycle: cycle })
+      if (!here.current) {
+        if (res.activated) refreshPlanDetails()
+        return
+      }
       if (res.activated) {
         await finishZeroActivation(res)
         return
@@ -485,12 +502,13 @@ export function ChoosePlan() {
       setPendingCheckout('plan', plan, cycle, makePreState(sub), res.payment_id)
       window.location.href = res.url
     } catch (err) {
+      if (!here.current) return
       if (classifyTrialCheckoutError(err) === 'billing_profile') {
         throw new Error('Add your billing details to subscribe.')
       }
       throw err
     }
-  }, [gate, plan, cycle, sub, finishZeroActivation])
+  }, [gate, plan, cycle, sub, finishZeroActivation, refreshPlanDetails])
 
   /** The card path of the chooser: a €0 plan activates directly, anything else goes on to billing details. */
   function continueWithCard() {
@@ -553,9 +571,13 @@ export function ChoosePlan() {
       )}
       <span className="flex items-center gap-4 ml-auto">
         {!isNeedsPlan && fromBilling && (
-          <Link to="/settings/billing" className="hover:text-ink transition-colors">
-            Back to billing
-          </Link>
+          paying ? (
+            <span aria-disabled="true" className="opacity-50">Back to billing</span>
+          ) : (
+            <Link to="/settings/billing" className="hover:text-ink transition-colors">
+              Back to billing
+            </Link>
+          )
         )}
         <Link to="/logout" className="hover:text-ink transition-colors" data-testid="choose-plan-logout">
           Sign out
@@ -680,7 +702,8 @@ export function ChoosePlan() {
     )
   }
 
-  if (step === 'billing' && !mayBuy) {
+  // A payment that is being started keeps its step; the notice comes when it did not go through.
+  if (step === 'billing' && !mayBuy && !paying) {
     return (
       <AuthShell wide title="Billing details" hideTrust>
         {gateNotice}
@@ -715,6 +738,7 @@ export function ChoosePlan() {
           cycle={cycle}
           netCentsFallback={Math.round(price * 100)}
           onProceed={startPaidCheckout}
+          onBusy={setPaying}
           onBack={() => setStep(knownBlockReason ? 'blocked' : 'pick')}
           summaryNote={`Charged today, then every ${cycle === 'yearly' ? 'year' : 'month'} until you cancel.`}
         />
@@ -739,8 +763,9 @@ export function ChoosePlan() {
           <span>{method === 'ideal' ? 'iDEAL' : 'Card'}</span>
           <button
             type="button"
-            className="ml-auto text-amber-deep hover:underline cursor-pointer"
+            className="ml-auto text-amber-deep hover:underline cursor-pointer disabled:cursor-default disabled:opacity-50 disabled:no-underline"
             onClick={() => setStep('pick')}
+            disabled={paying}
           >
             Change
           </button>
@@ -751,6 +776,7 @@ export function ChoosePlan() {
           cycle={cycle}
           netCentsFallback={Math.round(price * 100)}
           onProceed={startCheckout}
+          onBusy={setPaying}
           onBack={() => setStep('pick')}
           proceedLabel={startTrialLabel(trialDays)}
           summaryNote={`First charged on ${chargeDate}, after your ${trialDays}-day trial. Your trial holds up to ${CARD_TRIAL_CAP_LABEL}; your full storage starts with that payment. Cancel any time before and nothing is charged.`}

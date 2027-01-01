@@ -111,7 +111,6 @@ async function enterEmailAndCode(page: Page, email: string): Promise<string> {
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
   const code = await codeFromMailpit(email)
   await page.getByTestId('onboarding-code').fill(code)
-  await page.getByRole('button', { name: /^verify$/i }).click()
   return code
 }
 
@@ -253,7 +252,6 @@ test('EXPIRY — the ticket expires before register: back to the code step, a ne
   await again.click()
   const newCode = await codeFromMailpit(email, [firstCode])
   await page.getByTestId('onboarding-code').fill(newCode)
-  await page.getByRole('button', { name: /^verify$/i }).click()
 
   // Phrase and password were kept: no terms/password/phrase to redo, create_account completes.
   await page.waitForURL(/\/choose-plan/, { timeout: 90_000 })

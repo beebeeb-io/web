@@ -100,7 +100,7 @@ export interface CeremonyPorts {
 export interface AccountCreatedInfo {
   userId: string
   email: string
-  /** The 32-byte master key from core. The handler owns it and must wipe it. */
+  /** The 32-byte master key from core. The sign-up flow wipes it when the handlers are done: keep a copy, never this array. */
   masterKey: Uint8Array
   /** Needed once to wrap the key for the device vault; the handler must drop it. */
   password: string
@@ -112,7 +112,9 @@ export interface OnboardingPorts {
   fetchBreachBody: (endpoint: string, prefix: string) => Promise<string | null>
   /** Landing-URL attribution to send with register-finish (web: the legacy localStorage keys). */
   referral?: () => ReferralAttribution
-  /** Persist the vault key and move on (web: `setMasterKey`, welcome file, navigate). */
+  /** Puts the vault key in this browser. Runs right after the account exists, before anything else is asked. */
+  keepAccountKey?: (info: AccountCreatedInfo) => Promise<void>
+  /** Finish and move on, with the vault key already kept (web: welcome file, navigate). */
   onAccountCreated: (info: AccountCreatedInfo) => Promise<void>
   /**
    * Sign the current session out. Supplied only where a session can exist (the
@@ -251,6 +253,8 @@ export function httpActions(refresh: () => Promise<void>): OnboardingActions {
         })
         return { userId: res.user_id }
       } catch (err) {
+        // No answer, or the server broke off: the account may exist.
+        if (err instanceof ApiError && (err.status === 0 || err.status >= 500)) throw new ActionError('no_answer', err.message)
         throw toActionError(err, 'register_finish_failed')
       }
     },

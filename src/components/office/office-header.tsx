@@ -1,12 +1,13 @@
 /**
- * OfficeHeader (task 1567) — breadcrumb + unsaved dot, ⌘K search pill, Share,
- * amber Save ⌘S. Same chrome language as the mockup's `.chromebar` and the
+ * OfficeHeader (task 1567) — breadcrumb + unsaved dot, search pill, Share,
+ * amber Save. Same chrome language as the mockup's `.chromebar` and the
  * text editor's save button (file-editor.tsx's `editor-save`) — Save is
- * amber + the lock glyph + the ⌘S hint, disabled while there's nothing to
+ * amber + the lock glyph + the save shortcut hint, disabled while there's nothing to
  * save.
  */
 
 import { Icon, BBButton } from '@beebeeb/shared'
+import { isMac } from '../../hooks/use-keyboard-shortcuts'
 
 export interface OfficeHeaderProps {
   breadcrumb: string[]
@@ -61,7 +62,7 @@ export function OfficeHeader({ breadcrumb, filename, dirty, saving, onBack, onOp
       >
         <Icon name="search" size={13} />
         <span className="hidden sm:inline">Search commands, styles, files…</span>
-        <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink-4">⌘K</kbd>
+        <kbd className="rounded border border-line bg-paper px-1.5 py-0.5 font-mono text-[10px] text-ink-4">{isMac ? '⌘K' : 'Ctrl+K'}</kbd>
       </button>
       {onShare && (
         <button
@@ -77,7 +78,7 @@ export function OfficeHeader({ breadcrumb, filename, dirty, saving, onBack, onOp
       <BBButton size="sm" variant="amber" onClick={onSave} disabled={saving || !dirty || readOnly} data-testid="office-save">
         <Icon name="lock" size={12} className="mr-1" />
         {saving ? 'Saving…' : 'Save'}
-        <span className="ml-1.5 font-mono text-[10px] opacity-70">⌘S</span>
+        <span className="ml-1.5 font-mono text-[10px] opacity-70">{isMac ? '⌘S' : 'Ctrl+S'}</span>
       </BBButton>
     </div>
   )

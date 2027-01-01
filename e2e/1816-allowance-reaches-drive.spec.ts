@@ -91,7 +91,6 @@ async function enterEmailAndCode(page: Page, email: string): Promise<string> {
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
   const code = await codeFromMailpit(email)
   await page.getByTestId('onboarding-code').fill(code)
-  await page.getByRole('button', { name: /^verify$/i }).click()
   return code
 }
 

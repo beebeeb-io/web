@@ -40,7 +40,7 @@ test('happy path: recipient downloads & decrypts identical content', async ({ pa
     // wrong-key error). This is the happy path the held share-view commit needs.
     await expect(recipient.getByText(filename, { exact: false })).toBeVisible({ timeout: 30_000 })
 
-    const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+    const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
     await expect(downloadBtn).toBeVisible({ timeout: 10_000 })
 
     const [download] = await Promise.all([
@@ -80,7 +80,7 @@ test('wrong key: a tampered #key= shows "this key doesn\'t match this file"', as
   try {
     await recipient.goto(tampered)
     await expect(recipient.getByText(/this key doesn't match this file/i)).toBeVisible({ timeout: 30_000 })
-    await expect(recipient.getByRole('button', { name: /download and decrypt/i })).toHaveCount(0)
+    await expect(recipient.getByRole('button', { name: /^download$/i })).toHaveCount(0)
   } finally {
     await ctx.close()
   }
@@ -124,7 +124,7 @@ test('A+ re-copy round-trip: re-copied link from /shared decrypts to identical c
     await expect(recipient.getByText(filename, { exact: false })).toBeVisible({ timeout: 30_000 })
     const [download] = await Promise.all([
       recipient.waitForEvent('download', { timeout: 30_000 }),
-      recipient.getByRole('button', { name: /download and decrypt/i }).click(),
+      recipient.getByRole('button', { name: /^download$/i }).click(),
     ])
     const path = await download.path()
     expect(path, 'download path').toBeTruthy()
@@ -169,7 +169,7 @@ test('passphrase share: recipient must enter the passphrase, then decrypts ident
     await expect(recipient.getByText(filename, { exact: false })).toBeVisible({ timeout: 30_000 })
     const [download] = await Promise.all([
       recipient.waitForEvent('download', { timeout: 30_000 }),
-      recipient.getByRole('button', { name: /download and decrypt/i }).click(),
+      recipient.getByRole('button', { name: /^download$/i }).click(),
     ])
     expect(fs.readFileSync((await download.path())!, 'utf8')).toBe(content)
   } finally {
@@ -213,7 +213,7 @@ test('withNetworkRetry: a transient network failure on download is retried, not 
     await expect(recipient.getByText(filename, { exact: false })).toBeVisible({ timeout: 30_000 })
     const [download] = await Promise.all([
       recipient.waitForEvent('download', { timeout: 60_000 }),
-      recipient.getByRole('button', { name: /download and decrypt/i }).click(),
+      recipient.getByRole('button', { name: /^download$/i }).click(),
     ])
     expect(fs.readFileSync((await download.path())!, 'utf8')).toBe(content)
     expect(downloadAttempts, 'two aborts then a successful retry').toBeGreaterThanOrEqual(3)

@@ -1,28 +1,35 @@
-// Drive E2E helpers: open a row menu, upload a text file, create a share link.
+// The four e2e helpers: close the Get started card, open a row menu, upload a
+// text file, create a share link.
 import { type Page, expect } from '@playwright/test'
 
 /**
- * Dismiss the welcome-tour checklist (welcome-tour.tsx) if it happens to be
- * open right now. Returns whether it was found and dismissed.
+ * Close the Get started card (start-card.tsx) if it stands above the list right
+ * now. Returns whether it was found and closed.
  *
- * Task 1544: the row hover TARGET below was never wrong (it resolves to the
- * right `role="row"` element every time) — the welcome tour is. Its `open`
- * state only flips true once `GET /api/v1/preferences/welcome_tour`
- * resolves, a real network round trip that races signup + vault-unlock's
- * own Argon2id/OPAQUE work and can land well AFTER first paint. A one-shot,
- * fixed-timeout dismissal at the top of a spec (dismissFirstRunOverlays in
- * the 1544 spec) can simply be too early to catch it — it shows up later,
- * mid-test, its `fixed inset-0 z-50 …` overlay covering the row, and
- * Playwright's actionability check reports "…subtree intercepts pointer
- * events" and spins for the rest of the test's timeout budget.
+ * The card only mounts once the first read of `welcome_tour` resolves, a real
+ * network round trip that races the drive's first paint and can leave it
+ * blocking a row hover mid-test. Only the card's own Close is pressed, never
+ * another window's.
  */
-async function dismissWelcomeTourIfOpen(page: Page): Promise<boolean> {
-  const dismiss = page.getByRole('button', { name: /^(Skip for now|Close)$/ })
-  const visible = await dismiss.first().isVisible({ timeout: 1_000 }).catch(() => false)
+async function closeStartCardIfOpen(page: Page): Promise<boolean> {
+  const target = page.getByTestId('start-card-close')
+  const visible = await target.isVisible().catch(() => false)
   if (!visible) return false
-  await dismiss.first().click()
-  await dismiss.first().waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+  const saved = page
+    .waitForResponse(
+      (res) => res.url().includes('/preferences/welcome_tour') && res.request().method() === 'PUT',
+      { timeout: 10_000 },
+    )
+    .catch(() => null)
+  await target.click()
+  await saved
+  await page.getByTestId('start-card').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
   return true
+}
+
+/** Kept under its old name for specs that call it directly. */
+export async function dismissWelcomeTourIfOpen(page: Page): Promise<boolean> {
+  return closeStartCardIfOpen(page)
 }
 
 /**
@@ -31,15 +38,15 @@ async function dismissWelcomeTourIfOpen(page: Page): Promise<boolean> {
  * synthetic `contextmenu` events do not trigger the row handler under Playwright.
  * Scoped to the row owning `filename`.
  *
- * Waits on real UI state rather than a fixed dismiss-once-and-hope: if the
- * welcome tour is (or becomes) the thing blocking the hover, dismiss it and
- * retry, bounded to a few attempts — see dismissWelcomeTourIfOpen above.
+ * Waits on real UI state: if the Get started card is blocking the hover, closes
+ * it and retries, bounded to a few attempts.
  */
 export async function openRowMenu(page: Page, filename: string): Promise<void> {
+  // The name can also stand in the card of a finished upload, which is no row: take the first match that has one.
   const rowEl = page
     .getByText(filename, { exact: false })
-    .first()
     .locator('xpath=ancestor::*[contains(concat(" ", normalize-space(@class), " "), " group ")][1]')
+    .first()
 
   const maxAttempts = 3
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -48,8 +55,8 @@ export async function openRowMenu(page: Page, filename: string): Promise<void> {
       await rowEl.getByRole('button', { name: 'File actions' }).click()
       return
     } catch (err) {
-      const dismissed = await dismissWelcomeTourIfOpen(page)
-      if (!dismissed || attempt === maxAttempts) throw err
+      const closed = await closeStartCardIfOpen(page)
+      if (!closed || attempt === maxAttempts) throw err
     }
   }
 }

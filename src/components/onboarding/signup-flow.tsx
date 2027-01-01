@@ -3,22 +3,32 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { BBButton, BBCheckbox, BBInput, Icon } from '@beebeeb/shared'
 import { runBreachCheck } from '../../lib/onboarding/breach-step'
 import { CeremonyError, type BreachCheckProxy, type CeremonyProxy, type PasswordEvaluation } from '../../lib/crypto'
-import { planScreen, type Screen, type StepScreen } from '../../lib/onboarding/plan'
+import { planScreen } from '../../lib/onboarding/plan'
 import { runCreateAccount } from '../../lib/onboarding/create-account'
-import { formatCountdown, resendRemainingSeconds } from '../../lib/onboarding/resend'
-import { ActionError, type OnboardingPorts } from '../../lib/onboarding/ports'
-import type { OnboardingDocument, SignupPolicy } from '../../lib/onboarding/types'
-import {
-  StepBlocked,
-  StepFallback,
-  SignupUnavailable,
-  UnsupportedSchema,
-  UpdateRequired,
-} from './blocking-screens'
+import type { OnboardingPorts } from '../../lib/onboarding/ports'
+import type { OnboardingDocument } from '../../lib/onboarding/types'
 import { RecoveryPhraseExport } from '../recovery-phrase-export'
+import { AddressTaken } from './address-taken'
 import { PasskeyOffer, SIGNUP_STEP_LABELS, passkeyOfferSupported } from './passkey-offer'
-import { markFirstFilesPending } from './first-files'
-import { ErrorLine, OnboardingFrame, RegionFooter, Spinner } from './frame'
+import { signupStep } from '../../lib/onboarding/step-count'
+import { ErrorLine, OnboardingFrame, Spinner } from './frame'
+import { clearSignupDraft, saveSignupDraft } from '../../lib/onboarding/signup-draft'
+import {
+  askBeforeLeaving,
+  restoreSignup,
+  ceremonyMessage,
+  finishNewAccount,
+  leavingAsks,
+  renderTerminalScreen,
+  type CeremonyCtx,
+  type Ctx,
+  type Session,
+  freshSession,
+} from './signup-context'
+import { EnterEmailStep, PilotKeyStep, VerifyEmailCodeStep } from './signup-email-steps'
+
+export { askBeforeLeaving, finishNewAccount, leavingAsks, renderTerminalScreen } from './signup-context'
+export { CODE_RELOADED_NOTICE, WORDS_RELOADED_NOTICE, WORDS_GONE_NOTICE, MAYBE_MADE_NOTICE, restoreSignup, type RestoredSignup } from './signup-context'
 
 /**
  * The pre-account flow (stage `pre_account`): enter_email, verify_email_code,
@@ -35,316 +45,6 @@ import { ErrorLine, OnboardingFrame, RegionFooter, Spinner } from './frame'
  *     left, restarted, or fails for a reason the person cannot retry.
  */
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
-interface Session {
-  email: string
-  pilotKey: string
-  ticket: string
-  /** Held only until the device vault is wrapped (create_account), then dropped. */
-  password: string
-  /** When email-start last succeeded, for the "send a new code in m:ss" countdown. */
-  emailSentAt: number | null
-}
-
-const freshSession = (): Session => ({ email: '', pilotKey: '', ticket: '', password: '', emailSentAt: null })
-
-interface Ctx {
-  doc: OnboardingDocument
-  policy: SignupPolicy
-  ports: OnboardingPorts
-  /** Null until the WASM ceremony is ready; the secret-bearing steps wait for it. */
-  ceremony: CeremonyProxy | null
-  session: React.MutableRefObject<Session>
-  screen: StepScreen
-  /** Mark a spec step done; clear removes ids so the planner returns to them. */
-  done: (id: string) => void
-  undo: (...ids: string[]) => void
-  notice: string
-  setNotice: (n: string) => void
-  startOver: () => void
-}
-
-/** A context in which the ceremony exists (the steps that touch the password or master key). */
-type CeremonyCtx = Ctx & { ceremony: CeremonyProxy }
-
-function ceremonyMessage(code: string): string {
-  switch (code) {
-    case 'password_mismatch':
-      return 'The two passwords do not match.'
-    case 'password_too_short':
-      return 'That password is too short.'
-    case 'phrase_word_mismatch':
-      return "These words don't match your master key. Check them against what you saved."
-    case 'breach_prefix_mismatch':
-      return 'We could not check this password against known breaches. Try again.'
-    case 'phrase_answer_count':
-      return 'Fill in every word.'
-    default:
-      return 'Something went wrong on this device. Try again.'
-  }
-}
-
-// ── enter_email ──────────────────────────────────────────────────────────────
-
-function EnterEmailStep({ ctx }: { ctx: Ctx }) {
-  const { session, ports, doc, screen } = ctx
-  const [email, setEmail] = useState(session.current.email)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    const trimmed = email.trim()
-    if (!EMAIL_RE.test(trimmed)) {
-      setError('Enter a valid email address.')
-      return
-    }
-    setBusy(true)
-    setError('')
-    try {
-      const previous = session.current.email
-      const same = previous !== '' && previous.toLowerCase() === trimmed.toLowerCase()
-      if (same && session.current.emailSentAt !== null) {
-        // Same address, mail already sent: do not send a second one.
-        ctx.done('enter_email')
-        return
-      }
-      // The verified email changed: core withdraws verification, keeps the secrets.
-      if (previous && !same && session.current.ticket) {
-        await ctx.ceremony?.emailChanged()
-        session.current.ticket = ''
-        ctx.undo('verify_email_code')
-      }
-      await ports.actions.emailStart(trimmed, session.current.pilotKey)
-      session.current.email = trimmed
-      session.current.emailSentAt = Date.now()
-      ctx.setNotice('')
-      ctx.done('enter_email')
-    } catch (err) {
-      setError(
-        err instanceof ActionError && err.code === 'rate_limited'
-          ? 'Too many requests for this address. Try again later.'
-          : 'We could not send the email. Check your connection and try again.',
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <OnboardingFrame
-      screen="step:enter_email"
-      title="Create your account"
-      subtitle="Start with your email. Everything you store is encrypted on your device before it leaves it, so we cannot read any of it."
-      position={screen.position}
-      total={screen.total}
-    >
-      <form onSubmit={submit}>
-        <BBInput
-          label="Email"
-          type="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.currentTarget.value)}
-          icon="mail"
-          className="mb-3.5"
-          autoComplete="email"
-          data-testid="onboarding-email"
-          required
-        />
-        {error && <ErrorLine>{error}</ErrorLine>}
-        <BBButton type="submit" variant="amber" size="lg" className="w-full" disabled={busy || !email.trim()}>
-          Continue
-        </BBButton>
-        <RegionFooter line={doc.copy.region_line} />
-      </form>
-    </OnboardingFrame>
-  )
-}
-
-// ── pilot_key ────────────────────────────────────────────────────────────────
-
-function PilotKeyStep({ ctx }: { ctx: Ctx }) {
-  const [key, setKey] = useState(ctx.session.current.pilotKey)
-  return (
-    <OnboardingFrame
-      screen="step:pilot_key"
-      title="Pilot access key"
-      subtitle="Sign-up currently needs a pilot access key. Contact the team if you are a pilot."
-      position={ctx.screen.position}
-      total={ctx.screen.total}
-    >
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          ctx.session.current.pilotKey = key.trim()
-          ctx.done('pilot_key')
-        }}
-      >
-        <BBInput
-          label="Access key"
-          value={key}
-          onChange={(e) => setKey(e.currentTarget.value)}
-          icon="key"
-          autoComplete="off"
-          className="mb-3.5"
-          data-testid="onboarding-pilot-key"
-          required
-        />
-        <BBButton type="submit" variant="amber" size="lg" className="w-full" disabled={!key.trim()}>
-          Continue
-        </BBButton>
-      </form>
-    </OnboardingFrame>
-  )
-}
-
-// ── verify_email_code ────────────────────────────────────────────────────────
-
-/** Wrong guesses the server allows across all live codes of one address (contract README). */
-const GUESS_BUDGET = 5
-
-function VerifyEmailCodeStep({ ctx }: { ctx: Ctx }) {
-  const { policy, session, ports, screen } = ctx
-  const length = typeof screen.step.params.length === 'number' ? screen.step.params.length : policy.emailCode.length
-  const [code, setCode] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [resent, setResent] = useState(false)
-  // Wrong codes on this screen. The server gives all live codes ONE shared
-  // guess budget (5); once it is spent a fresh code is the only way forward
-  // and the server issues it at once, so the wait is lifted (task 1738 F2).
-  const [failedVerifies, setFailedVerifies] = useState(0)
-  const budgetSpent = failedVerifies >= GUESS_BUDGET
-
-  // A resend sends a fresh code, but only `resend_after_seconds` after the last
-  // one (the server enforces the same window); count it down live.
-  // `sentAt` lives in state, not just in the session ref: the effect below must
-  // re-run on EVERY resend, and a boolean that stays true after the first one
-  // would not (the countdown froze at 1:00 on the second resend).
-  const [sentAt, setSentAt] = useState<number | null>(session.current.emailSentAt)
-  const [now, setNow] = useState(() => Date.now())
-  const remaining = resendRemainingSeconds(sentAt, policy.emailCode.resendAfterSeconds, now)
-  useEffect(() => {
-    if (resendRemainingSeconds(sentAt, policy.emailCode.resendAfterSeconds, Date.now()) <= 0) return
-    setNow(Date.now())
-    const timer = setInterval(() => {
-      const t = Date.now()
-      setNow(t)
-      if (resendRemainingSeconds(sentAt, policy.emailCode.resendAfterSeconds, t) <= 0) {
-        clearInterval(timer)
-      }
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [sentAt, policy.emailCode.resendAfterSeconds])
-
-  async function submit(e: FormEvent) {
-    e.preventDefault()
-    setBusy(true)
-    setError('')
-    try {
-      if (!ctx.ceremony) {
-        setError('Encryption is still loading. Try again in a moment.')
-        return
-      }
-      const { ticket } = await ports.actions.emailVerify(session.current.email, code.trim())
-      session.current.ticket = ticket
-      await ctx.ceremony.emailVerified()
-      ctx.setNotice('')
-      ctx.done('verify_email_code')
-    } catch (err) {
-      if (err instanceof ActionError && err.code === 'rate_limited') {
-        setError('Too many tries. Wait a few minutes before trying again.')
-      } else {
-        setFailedVerifies((n) => n + 1)
-        setError('That code is not right, or it has expired.')
-      }
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function askAgain() {
-    setBusy(true)
-    setError('')
-    try {
-      await ports.actions.emailStart(session.current.email, session.current.pilotKey)
-      session.current.emailSentAt = Date.now()
-      setNow(session.current.emailSentAt)
-      setSentAt(session.current.emailSentAt)
-      setFailedVerifies(0)
-      setCode('')
-      setResent(true)
-    } catch {
-      setError('We could not send another email. Try again later.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const canAskAgain = remaining <= 0 || budgetSpent
-
-  return (
-    <OnboardingFrame
-      screen="step:verify_email_code"
-      title="Check your email"
-      // Anti-enumeration copy (spec 5.9): identical for every address.
-      subtitle="If this address can be used, we sent an email. Open it to continue. If you already have an account, the email says so and links to sign-in."
-      position={screen.position}
-      total={screen.total}
-    >
-      <form onSubmit={submit}>
-        {ctx.notice && (
-          <p className="text-xs text-ink-2 mb-3 border border-line rounded-md bg-paper-2 px-3 py-2" data-testid="code-notice">
-            {ctx.notice}
-          </p>
-        )}
-        <BBInput
-          label={`${length}-digit code`}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          value={code}
-          maxLength={length}
-          onChange={(e) => setCode(e.currentTarget.value.replace(/\D/g, ''))}
-          className="mb-3.5 font-mono"
-          data-testid="onboarding-code"
-          required
-        />
-        {error && <ErrorLine>{error}</ErrorLine>}
-        {budgetSpent && (
-          <p className="text-xs text-ink-2 mb-3" data-testid="guess-budget-spent">
-            Too many wrong codes. Ask for a new one.
-          </p>
-        )}
-        <BBButton type="submit" variant="amber" size="lg" className="w-full" disabled={busy || code.length !== length}>
-          Verify
-        </BBButton>
-        <div className="mt-3 flex items-center justify-between text-xs text-ink-3">
-          <button
-            type="button"
-            className="underline hover:text-ink-2"
-            onClick={() => ctx.undo('enter_email')}
-            data-testid="use-different-email"
-          >
-            Use a different email
-          </button>
-          {canAskAgain ? (
-            <button type="button" className="underline hover:text-ink-2" onClick={askAgain} disabled={busy}>
-              Send a new code
-            </button>
-          ) : (
-            <span data-testid="ask-again-at">
-              You can ask for a new code in <span className="font-mono">{formatCountdown(remaining)}</span>
-            </span>
-          )}
-        </div>
-        {resent && <p className="text-xs text-ink-3 mt-2">If this address can be used, a new email is on its way.</p>}
-      </form>
-    </OnboardingFrame>
-  )
-}
-
 // ── accept_terms ─────────────────────────────────────────────────────────────
 
 function AcceptTermsStep({ ctx }: { ctx: Ctx }) {
@@ -353,12 +53,14 @@ function AcceptTermsStep({ ctx }: { ctx: Ctx }) {
     typeof screen.step.params.version === 'string' ? (screen.step.params.version as string) : policy.terms.version
   const [terms, setTerms] = useState(false)
   const [understood, setUnderstood] = useState(false)
+  const bar = signupStep('accept_terms')
   return (
     <OnboardingFrame
       screen="step:accept_terms"
       title="Terms and privacy"
-      position={screen.position}
-      total={screen.total}
+      position={bar?.position}
+      total={bar?.total}
+      stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
     >
       <p className="text-xs text-ink-3 mb-3" data-testid="terms-links">
         Read the{' '}
@@ -483,15 +185,16 @@ function SetPasswordStep({ ctx }: { ctx: CeremonyCtx }) {
   }
 
   const hint = evaluation ? hintText(evaluation) : null
+  const bar = signupStep('set_password')
 
   return (
     <OnboardingFrame
       screen="step:set_password"
       title="Choose a password for this device"
       subtitle="Your password only unlocks your master key on this device."
-      position={2}
-      total={4}
-      stepLabels={SIGNUP_STEP_LABELS}
+      position={bar?.position}
+      total={bar?.total}
+      stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
     >
       <form onSubmit={submit}>
         <BBInput
@@ -623,6 +326,8 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
         await ceremony.beginPhrase() // Argon2id, about a second
         setWords((await ceremony.phrase()).split(' '))
         setPhase('show')
+        session.current.wordsShown = true
+        saveSignupDraft({ email: session.current.email, sentAt: session.current.emailSentAt, verified: true, wordsShown: true })
       } catch (err) {
         setError(err instanceof CeremonyError ? ceremonyMessage(err.code) : 'Could not create your master key.')
         setPhase('show')
@@ -667,6 +372,9 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
     if (message) return setError(message)
     setAdoptWords([])
     setWords([])
+    // Their own words stay valid after a reload: no line about void words.
+    session.current.wordsShown = false
+    saveSignupDraft({ wordsShown: false })
     ctx.done('save_recovery_phrase') // adopted counts as confirmed: no confirm sub-step
   }
 
@@ -688,14 +396,24 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
       setWords((await ceremony.phrase()).split(' '))
       setPhase('show')
       setSaved(false)
+      session.current.wordsShown = true
+      saveSignupDraft({ email: session.current.email, sentAt: session.current.emailSentAt, verified: true, wordsShown: true })
     } catch {
       setError('The words are no longer available. Start over to get a new master key.')
     }
   }
 
+  const bar = signupStep('save_recovery_phrase')
+
   if (phase === 'loading') {
     return (
-      <OnboardingFrame screen="step:save_recovery_phrase" title="Your master key" position={1} total={4} stepLabels={SIGNUP_STEP_LABELS}>
+      <OnboardingFrame
+        screen="step:save_recovery_phrase"
+        title="Your master key"
+        position={bar?.position}
+        total={bar?.total}
+        stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
+      >
         <Spinner label="Generating your master key" />
       </OnboardingFrame>
     )
@@ -707,9 +425,9 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
         screen="step:save_recovery_phrase"
         title="Use your existing master key"
         subtitle="Your offline Pass vault will open with this account."
-        position={1}
-        total={4}
-        stepLabels={SIGNUP_STEP_LABELS}
+        position={bar?.position}
+        total={bar?.total}
+        stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
         wide
       >
         <form onSubmit={adopt} data-phase="adopt">
@@ -755,9 +473,9 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
       screen="step:save_recovery_phrase"
       title="Your master key"
       subtitle={`Your master key: ${policy.recoveryPhrase.wordCount} words. Your password only unlocks it on this device. Anyone with these words can open your vault; without them, a forgotten password means the data is gone. Beebeeb can't recover it.`}
-      position={1}
-      total={4}
-      stepLabels={SIGNUP_STEP_LABELS}
+      position={bar?.position}
+      total={bar?.total}
+      stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
       wide
     >
       <div data-phase="show">
@@ -814,14 +532,12 @@ function SaveRecoveryPhraseStep({ ctx }: { ctx: CeremonyCtx }) {
  * is deliberately no "Try again" and no "Start over" here: the way forward is to
  * sign in, which unlocks the vault from the password the person just chose.
  */
-export function AccountCreatedSetupFailed({ position, total }: { position?: number; total?: number }) {
+export function AccountCreatedSetupFailed() {
   return (
     <OnboardingFrame
       screen="account_created_setup_failed"
       title="Your account was created"
       subtitle="We could not finish setting it up on this device. Nothing is lost: your account, password and master key are all valid."
-      position={position}
-      total={total}
     >
       <p className="text-[13px] text-ink-2 leading-relaxed mb-4">
         Sign in with the email and password you just chose to finish. Do not sign up again with the same address.
@@ -839,11 +555,13 @@ export function AccountCreatedSetupFailed({ position, total }: { position?: numb
 }
 
 function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
-  const { ceremony, session, ports, doc, screen } = ctx
+  const { ceremony, session, ports, doc } = ctx
+  const bar = signupStep('create_account')
   const [status, setStatus] = useState('Setting up account encryption')
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [accountExists, setAccountExists] = useState(false)
+  const [addressTaken, setAddressTaken] = useState(false)
   const running = useRef(-1)
 
   useEffect(() => {
@@ -851,40 +569,68 @@ function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
     running.current = attempt
     ;(async () => {
       setError('')
+      const s = session.current
+      saveSignupDraft({ email: s.email, sentAt: s.emailSentAt, verified: true, wordsShown: s.wordsShown, finishing: true })
       const outcome = await runCreateAccount({
         ceremony,
         ports,
-        session: session.current,
+        session: s,
         doc,
         onStatus: setStatus,
       })
+      if (outcome.kind === 'ticket_invalid' || outcome.kind === 'failed_before_account') {
+        if (outcome.maybeMade) s.maybeMade = true
+        else if (!s.maybeMade) saveSignupDraft({ finishing: false })
+      }
       switch (outcome.kind) {
         case 'created':
+          clearSignupDraft()
           ctx.done('create_account')
           return
         case 'ticket_invalid':
-          ctx.setNotice('Your email code expired before the account was created. Request a new one. Your password and master key are kept.')
+          ctx.setNotice(
+            s.maybeMade
+              ? 'We could not see if your account was made. Keep your 12 words and try to sign in first. If that does not work, ask for a new code here.'
+              : 'Your email code expired before the account was created. Request a new one. Your password and master key are kept.',
+          )
           ctx.undo('verify_email_code')
           return
         case 'account_exists_setup_failed':
           // The account exists: no retry, no start over (either would collide with it).
+          clearSignupDraft()
+          ctx.stopAsking() // "Sign in" on that screen leaves this page
           setAccountExists(true)
+          return
+        case 'address_taken':
+          clearSignupDraft()
+          ctx.stopAsking()
+          setAddressTaken(true)
           return
         case 'failed_before_account':
           setError(
             outcome.rateLimited
               ? 'Too many sign-ups from this network. Try again later.'
-              : 'We could not create your account. Nothing was stored. You can try again.',
+              : s.maybeMade
+                ? 'We lost the connection and could not see if your account was made. Keep your 12 words and your password. Try again, or sign in.'
+                : 'We could not create your account. Nothing was stored. You can try again.',
           )
           return
       }
     })()
   }, [attempt, ceremony, ctx, doc, ports, session])
 
-  if (accountExists) return <AccountCreatedSetupFailed position={screen.position} total={screen.total} />
+  if (accountExists) return <AccountCreatedSetupFailed />
+
+  if (addressTaken) return <AddressTaken />
 
   return (
-    <OnboardingFrame screen="step:create_account" title="Creating your account" position={screen.position} total={screen.total}>
+    <OnboardingFrame
+      screen="step:create_account"
+      title="Creating your account"
+      position={bar?.position}
+      total={bar?.total}
+      stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
+    >
       {error ? (
         <>
           <ErrorLine>{error}</ErrorLine>
@@ -892,6 +638,11 @@ function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
             <BBButton variant="ghost" onClick={ctx.startOver}>Start over</BBButton>
             <BBButton variant="amber" className="flex-1" onClick={() => setAttempt((n) => n + 1)}>Try again</BBButton>
           </div>
+          {session.current.maybeMade && (
+            <a href="/login" className="mt-3 inline-block text-xs text-ink-3 underline hover:text-ink-2" data-testid="maybe-made-sign-in">
+              Sign in
+            </a>
+          )}
         </>
       ) : (
         <div className="py-4" data-testid="create-account-progress">
@@ -906,19 +657,22 @@ function CreateAccountStep({ ctx }: { ctx: CeremonyCtx }) {
 
 function renderStep(ctx: Ctx, stepOrderReady: boolean): ReactNode {
   const { ceremony } = ctx
-  const withCeremony = (render: (c: CeremonyCtx) => ReactNode): ReactNode =>
-    ceremony && stepOrderReady ? (
+  const withCeremony = (render: (c: CeremonyCtx) => ReactNode): ReactNode => {
+    const bar = signupStep(ctx.screen.stepId)
+    return ceremony && stepOrderReady ? (
       render({ ...ctx, ceremony })
     ) : (
       <OnboardingFrame
         screen={`step:${ctx.screen.stepId}`}
         title="Preparing encryption"
-        position={ctx.screen.position}
-        total={ctx.screen.total}
+        position={bar?.position}
+        total={bar?.total}
+        stepLabels={bar ? SIGNUP_STEP_LABELS : undefined}
       >
         <Spinner label="Loading the encryption module" />
       </OnboardingFrame>
     )
+  }
   switch (ctx.screen.stepId) {
     case 'enter_email':
       return <EnterEmailStep ctx={ctx} />
@@ -939,24 +693,6 @@ function renderStep(ctx: Ctx, stepOrderReady: boolean): ReactNode {
   }
 }
 
-/** Screens the planner can return that are not an interactive step. */
-export function renderTerminalScreen(screen: Screen, onRefresh: () => void, onSignOut?: () => Promise<void>): ReactNode {
-  switch (screen.kind) {
-    case 'update_required':
-      return <UpdateRequired screen={screen} onSignOut={onSignOut} />
-    case 'unsupported_schema':
-      return <UnsupportedSchema screen={screen} />
-    case 'signup_unavailable':
-      return <SignupUnavailable screen={screen} />
-    case 'fallback':
-      return <StepFallback screen={screen} />
-    case 'blocked':
-      return <StepBlocked screen={screen} onRefresh={onRefresh} />
-    default:
-      return null
-  }
-}
-
 export function PreAccountFlow({
   doc,
   ports,
@@ -968,33 +704,40 @@ export function PreAccountFlow({
   initialCompleted?: readonly string[]
 }) {
   const policy = doc.policy
-  const [completed, setCompleted] = useState<ReadonlySet<string>>(() => new Set(initialCompleted ?? []))
-  const [notice, setNotice] = useState('')
+  const [restored] = useState(() => restoreSignup(doc, initialCompleted))
+  const [completed, setCompleted] = useState<ReadonlySet<string>>(() => new Set(restored.completed))
+  const [notice, setNotice] = useState(restored.notice)
   const [ceremony, setCeremony] = useState<CeremonyProxy | null>(null)
   const [ceremonyFailed, setCeremonyFailed] = useState(false)
   const [generation, setGeneration] = useState(0)
-  const session = useRef<Session>(freshSession())
+  const session = useRef<Session>(restored.session)
   // Step 3: the passkey offer, shown between "the account exists" and the port that moves on.
   const [offer, setOffer] = useState<{ masterKey: Uint8Array; password: string; resolve: () => void } | null>(null)
+  // The vault key is in this browser: from here a reload opens the account.
+  const [kept, setKept] = useState(false)
+  const stopAsking = useCallback(() => setKept(true), [])
   const flowPorts = useMemo<OnboardingPorts>(
     () => ({
       ...ports,
-      async onAccountCreated(info) {
-        markFirstFilesPending(info.userId)
-        if (await passkeyOfferSupported()) {
-          await new Promise<void>((resolve) => setOffer({ masterKey: info.masterKey, password: info.password, resolve }))
+      onAccountCreated: (created) => {
+        clearSignupDraft() // the account exists: nothing to come back to
+        return finishNewAccount(created, ports, stopAsking, async ({ masterKey, password }) => {
+          if (!(await passkeyOfferSupported())) return
+          await new Promise<void>((resolve) => setOffer({ masterKey, password, resolve }))
           setOffer(null)
-        }
-        await ports.onAccountCreated(info)
+        })
       },
     }),
-    [ports],
+    [ports, stopAsking],
   )
 
   // Core's step order, loaded with the ceremony; until then the document's own order (the first
   // screens, enter_email and the email code, come first in both).
   const [stepOrder, setStepOrder] = useState<string[] | null>(null)
   const screen = useMemo(() => planScreen(doc, completed, stepOrder), [doc, completed, stepOrder])
+
+  const asks = leavingAsks(screen, kept, completed.has('save_recovery_phrase'))
+  useEffect(() => (asks ? askBeforeLeaving() : undefined), [asks])
 
   const needsEmailVerification = doc.steps.some((s) => s.id === 'verify_email_code' && s.required)
   const minLength = policy?.password.minLength ?? 12
@@ -1056,8 +799,10 @@ export function PreAccountFlow({
   )
   const startOver = useCallback(() => {
     session.current = freshSession()
+    clearSignupDraft()
     setCompleted(new Set())
     setNotice('')
+    setKept(false)
     setGeneration((g) => g + 1)
   }, [])
 
@@ -1066,6 +811,7 @@ export function PreAccountFlow({
   useEffect(() => {
     if (screen.kind === 'created' && !refreshed.current) {
       refreshed.current = true
+      clearSignupDraft()
       void ports.actions.refresh()
     }
   }, [screen.kind, ports.actions])
@@ -1090,7 +836,7 @@ export function PreAccountFlow({
     )
   }
 
-  const ctx: Ctx = { doc, policy, ports: flowPorts, ceremony, session, screen, done, undo, notice, setNotice, startOver }
+  const ctx: Ctx = { doc, policy, ports: flowPorts, ceremony, session, screen, done, undo, notice, setNotice, startOver, stopAsking }
   // The offer card shows over the create_account step, which stays mounted (hidden): unmounting it
   // would lose its run-once guard and run account creation a second time on "Not now".
   return (

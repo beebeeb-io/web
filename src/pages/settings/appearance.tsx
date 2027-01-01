@@ -330,11 +330,10 @@ export function SettingsAppearance() {
     })
   }
 
-  // Task 1527 — the welcome checklist's footer says "Find this in Settings
-  // anytime" but nothing reopened it. Re-fetch the existing progress first
-  // so reopening doesn't wipe out steps the user already completed; only
-  // `seen` flips back to false.
-  const handleShowWelcomeChecklist = useCallback(async () => {
+  // The Get started card in Settings: re-fetch the existing progress first so
+  // reopening doesn't wipe out steps the person already completed; only `seen`
+  // flips back to false.
+  const handleShowStartCard = useCallback(async () => {
     setReopeningTour(true)
     const mine = sameAccount()
     try {
@@ -352,10 +351,10 @@ export function SettingsAppearance() {
       // Best-effort — the drive's own mount effect re-reads this
       // preference, so a failure here just means it stays at whatever it
       // already was; navigating there is still useful. Surface it so the
-      // user isn't left wondering why the board didn't reopen.
+      // user isn't left wondering why the card didn't reopen.
       showToast({
         icon: 'x',
-        title: 'Could not reopen the checklist',
+        title: 'Could not reopen the Get started card',
         description: 'Check your connection and try again.',
         danger: true,
       })
@@ -510,17 +509,17 @@ export function SettingsAppearance() {
         </div>
       </SettingsRow>
 
-      {/* ─ Welcome checklist ─────────────────────── */}
+      {/* ─ Get started card ──────────────────────── */}
       <SettingsRow
-        label="Welcome checklist"
-        hint="Reopen the getting-started steps — upload, two-factor authentication, sharing, and devices."
+        label="Get started card"
+        hint="Show the Get started card on Drive again, with your first file, your first link and your devices."
       >
         <BBButton
           size="sm"
-          onClick={handleShowWelcomeChecklist}
+          onClick={handleShowStartCard}
           disabled={reopeningTour}
         >
-          {reopeningTour ? 'Opening…' : 'Show welcome checklist'}
+          {reopeningTour ? 'Opening…' : 'Show Get started card'}
         </BBButton>
       </SettingsRow>
 

@@ -31,8 +31,19 @@ export function useFileThumbnails(isUnlocked: boolean, scroller: RefObject<HTMLE
 
   const wanted = useRef(new Map<string, DriveFile>())
   const running = useRef(new Set<string>())
+  /** Files whose pictures were made anew: their bytes come without the list's length. */
+  const fresh = useRef(new Set<string>())
+  /** Rows that still show the picture of before: it stays until the new one is there, and the row keeps asking. */
+  const outdated = useRef(new Set<string>())
+  /** A file whose picture was made anew while it was being loaded: the answer may be the old one. */
+  const loadToken = useRef(new Map<string, number>())
+  const loadSeq = useRef(0)
   const tries = useRef(new Map<string, number>())
   const nodes = useRef(new Map<string, { file: DriveFile; el: HTMLElement }>())
+  /** Rows on the screen right now (within the observer's margin). */
+  const visible = useRef(new Set<string>())
+  const unlockedRef = useRef(isUnlocked)
+  unlockedRef.current = isUnlocked
   const observerRef = useRef<IntersectionObserver | null>(null)
 
   const loadRef = useRef<(file: DriveFile) => Promise<void>>(async () => {})
@@ -41,8 +52,18 @@ export function useFileThumbnails(isUnlocked: boolean, scroller: RefObject<HTMLE
       const fileKey = await getFileKeyForFile(file)
       // No key bytes for such a row, so no thumbnail.
       if (isRequestContentSource(fileKey)) return
-      const url = await fetchAndDecryptThumbnail(file.id, fileKey, { listed: listedPictureBytes(file) })
+      const token = loadToken.current.get(file.id)
+      const listed = fresh.current.has(file.id) ? undefined : listedPictureBytes(file)
+      const url = await fetchAndDecryptThumbnail(file.id, fileKey, { listed })
+      if (!unlockedRef.current) return
+      // The picture was made anew while this one was on its way: this one may be the version before, so ask again.
+      if (loadToken.current.get(file.id) !== token) {
+        tries.current.delete(file.id)
+        wanted.current.set(file.id, file)
+        return
+      }
       if (!url) return
+      outdated.current.delete(file.id)
       setThumbnails((prev) => {
         const next = { ...prev }
         delete next[file.id]
@@ -72,6 +93,10 @@ export function useFileThumbnails(isUnlocked: boolean, scroller: RefObject<HTMLE
       // A lock lets go of every picture: none of them opens after it.
       wanted.current.clear()
       tries.current.clear()
+      fresh.current.clear()
+      outdated.current.clear()
+      loadToken.current.clear()
+      visible.current.clear()
       setThumbnails((prev) => (Object.keys(prev).length > 0 ? {} : prev))
       return
     }
@@ -81,9 +106,14 @@ export function useFileThumbnails(isUnlocked: boolean, scroller: RefObject<HTMLE
           const id = (entry.target as HTMLElement).dataset.fileId
           if (!id) continue
           const row = nodes.current.get(id)
-          if (!entry.isIntersecting || !row) wanted.current.delete(id)
-          else if (!thumbnailsRef.current[id] && !running.current.has(id) && (tries.current.get(id) ?? 0) < MAX_TRIES) {
-            wanted.current.set(id, row.file)
+          if (!entry.isIntersecting || !row) {
+            visible.current.delete(id)
+            wanted.current.delete(id)
+          } else {
+            visible.current.add(id)
+            if ((!thumbnailsRef.current[id] || outdated.current.has(id)) && !running.current.has(id) && (tries.current.get(id) ?? 0) < MAX_TRIES) {
+              wanted.current.set(id, row.file)
+            }
           }
         }
         loadNext()
@@ -103,6 +133,24 @@ export function useFileThumbnails(isUnlocked: boolean, scroller: RefObject<HTMLE
     const queue = wanted.current
     return () => queue.clear()
   }, [])
+
+  useEffect(() => {
+    if (!isUnlocked) return
+    const onPictureChanged = (event: Event) => {
+      const fileId = (event as CustomEvent<{ fileId?: unknown }>).detail?.fileId
+      if (typeof fileId !== 'string' || !fileId) return
+      // The picture of this file is new: the row asks again and shows the old one until then.
+      fresh.current.add(fileId)
+      loadToken.current.set(fileId, ++loadSeq.current)
+      tries.current.delete(fileId)
+      outdated.current.add(fileId)
+      const row = nodes.current.get(fileId)
+      if (row && visible.current.has(fileId) && !running.current.has(fileId)) wanted.current.set(fileId, row.file)
+      loadNext()
+    }
+    window.addEventListener('beebeeb:picture-changed', onPictureChanged)
+    return () => window.removeEventListener('beebeeb:picture-changed', onPictureChanged)
+  }, [isUnlocked, loadNext])
 
   const setThumbRef = useCallback((file: DriveFile, el: HTMLElement | null) => {
     const known = nodes.current.get(file.id)

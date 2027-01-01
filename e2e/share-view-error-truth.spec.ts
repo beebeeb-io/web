@@ -37,8 +37,8 @@ test.describe('share-view error truth (0709)', () => {
     await page.goto(`/s/${token}#key=${encodeURIComponent(KEY32_B64)}`)
 
     await expect(page.getByText('This share link is damaged')).toBeVisible({ timeout: 15_000 })
-    // It must NOT offer to "Download and decrypt" a broken share.
-    await expect(page.getByRole('button', { name: /download and decrypt/i })).toHaveCount(0)
+    // It must NOT offer to download a broken share.
+    await expect(page.getByRole('button', { name: /^download$/i })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/0709-share-view-damaged.png', fullPage: false })
   })
 
@@ -50,7 +50,7 @@ test.describe('share-view error truth (0709)', () => {
     await page.goto(`/s/${token}#key=${encodeURIComponent('YWJj')}`)
 
     await expect(page.getByText('This link is incomplete')).toBeVisible({ timeout: 15_000 })
-    await expect(page.getByRole('button', { name: /download and decrypt/i })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /^download$/i })).toHaveCount(0)
     await page.screenshot({ path: 'test-results/0709-share-view-truncated.png', fullPage: false })
   })
 })

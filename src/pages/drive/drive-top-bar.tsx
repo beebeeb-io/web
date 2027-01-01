@@ -95,7 +95,7 @@ export function DriveTopBar({
               disabled={frozen}
               disabledReason="Account is frozen"
             />
-            <BBButton size="sm" onClick={onUpload} className="gap-1.5" aria-label="Upload files" disabled={frozen} title={frozen ? 'Account is frozen' : undefined} data-tour="upload">
+            <BBButton size="sm" onClick={onUpload} className="gap-1.5" aria-label="Upload files" disabled={frozen} title={frozen ? 'Account is frozen' : undefined}>
               <Icon name="upload" size={13} /> <span className="hidden sm:inline" aria-hidden="true">Upload</span>
             </BBButton>
             <BBButton size="sm" onClick={onUploadFolder} className="hidden sm:inline-flex gap-1.5" disabled={frozen} title={frozen ? 'Account is frozen' : undefined}>

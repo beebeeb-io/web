@@ -55,7 +55,6 @@ test.describe('Signup email verification code (task 1525)', () => {
     const code = await waitForSignupCode(email)
     expect(code).toMatch(/^\d{8}$/)
     await page.getByTestId('onboarding-code').fill(code)
-    await page.getByRole('button', { name: /^verify$/i }).click()
 
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms', { timeout: 30_000 })
     await expect(page.getByTestId('phrase-words')).toHaveCount(0)
@@ -131,7 +130,6 @@ test.describe('Signup email verification code (task 1525)', () => {
 
     const code = await waitForSignupCode(email)
     await page.getByTestId('onboarding-code').fill(code)
-    await page.getByRole('button', { name: /^verify$/i }).click()
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms', { timeout: 30_000 })
   })
 
@@ -169,7 +167,6 @@ test.describe('Signup email verification code (task 1525)', () => {
 
     // The FIRST code, issued before the resend, must STILL verify.
     await page.getByTestId('onboarding-code').fill(firstCode)
-    await page.getByRole('button', { name: /^verify$/i }).click()
     await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms', { timeout: 30_000 })
   })
 })

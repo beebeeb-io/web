@@ -297,9 +297,10 @@ export async function cancelInvite(inviteId: string): Promise<void> {
   await request(`/api/v1/shares/invites/${inviteId}`, { method: 'DELETE' })
 }
 
+/** Changes a sent invite: who may re-share it, when it ends, or what the person may do in the folder. */
 export async function patchInvite(
   inviteId: string,
-  updates: { can_reshare?: boolean; expires_at?: string },
+  updates: { can_reshare?: boolean; expires_at?: string; permission?: InvitePermission },
 ): Promise<void> {
   await request(`/api/v1/shares/invites/${inviteId}`, {
     method: 'PATCH',

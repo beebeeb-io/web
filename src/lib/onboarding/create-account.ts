@@ -32,11 +32,13 @@ export interface CreateAccountSession {
 export type CreateAccountOutcome =
   | { kind: 'created' }
   /** The email-code ticket expired before register-finish: back to the code step. */
-  | { kind: 'ticket_invalid' }
+  | { kind: 'ticket_invalid'; maybeMade?: true }
   /** Nothing was stored. Retry or start over is safe. */
-  | { kind: 'failed_before_account'; rateLimited: boolean }
+  | { kind: 'failed_before_account'; rateLimited: boolean; maybeMade?: true }
   /** The account exists. Never retry registration; recover forward. */
   | { kind: 'account_exists_setup_failed' }
+  /** The address got an account elsewhere after its code was sent. Nothing made here belongs to it. */
+  | { kind: 'address_taken' }
 
 export interface CreateAccountDeps {
   ceremony: Pick<
@@ -55,6 +57,7 @@ export async function runCreateAccount(deps: CreateAccountDeps): Promise<CreateA
 
   // Phase 1: the account does not exist yet.
   let userId: string
+  let sent = false
   try {
     status('Setting up account encryption')
     const clientMessage = await ceremony.startRegistration()
@@ -67,6 +70,7 @@ export async function runCreateAccount(deps: CreateAccountDeps): Promise<CreateA
     status('Generating encryption keys')
     const fin = await ceremony.finishRegistration(serverMessage)
     status('Registering with the server')
+    sent = true
     const res = await ports.actions.registerFinish({
       email: s.email,
       ticket: s.ticket,
@@ -88,14 +92,28 @@ export async function runCreateAccount(deps: CreateAccountDeps): Promise<CreateA
         /* the ceremony will refuse create_account until the code is redone anyway */
       }
       s.ticket = ''
-      return { kind: 'ticket_invalid' }
+      return { kind: 'ticket_invalid', ...(sent ? { maybeMade: true as const } : {}) }
+    }
+    if (err instanceof ActionError && err.code === 'account_exists') {
+      try {
+        await ceremony.registrationFailed()
+      } catch {
+        /* nothing to retry */
+      }
+      return { kind: 'address_taken' }
     }
     try {
       await ceremony.registrationFailed()
     } catch {
       /* not in a retryable state; the error line tells the person */
     }
-    return { kind: 'failed_before_account', rateLimited: err instanceof ActionError && err.code === 'rate_limited' }
+    return {
+      kind: 'failed_before_account',
+      rateLimited: err instanceof ActionError && err.code === 'rate_limited',
+      ...(sent && err instanceof ActionError && (err.code === 'no_answer' || err.code === 'network')
+        ? { maybeMade: true as const }
+        : {}),
+    }
   }
 
   // Phase 2: the account and a session exist. Commit point passed.
