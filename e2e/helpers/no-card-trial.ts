@@ -117,7 +117,6 @@ export async function signUpAllowanceAccount(page: Page, email: string): Promise
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
   const code = await codeFromMailpit(email)
   await page.getByTestId('onboarding-code').fill(code)
-  await page.getByRole('button', { name: /^verify$/i }).click()
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms')
   await page.getByRole('checkbox').nth(0).click()
   await page.getByRole('checkbox').nth(1).click()

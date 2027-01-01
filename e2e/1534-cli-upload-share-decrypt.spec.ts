@@ -188,7 +188,7 @@ test.describe('task 1534: a CLI-uploaded file decrypts correctly when shared fro
       await expect(recipient.getByText(filename, { exact: false })).toBeVisible({ timeout: 30_000 })
       await expect(recipient.getByText('Encrypted file', { exact: false })).toHaveCount(0)
 
-      const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+      const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
       await expect(downloadBtn).toBeVisible({ timeout: 10_000 })
       const [download] = await Promise.all([
         recipient.waitForEvent('download', { timeout: 30_000 }),

@@ -42,6 +42,82 @@ function timeAgo(dateStr: string): string {
   return `${weeks}w ago`
 }
 
+/** Match the md breakpoint (768 px): below it the results show one line under the name. */
+const NARROW_VIEWPORT_QUERY = '(max-width: 767px)'
+
+function isNarrowViewport(): boolean {
+  try {
+    return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(NARROW_VIEWPORT_QUERY).matches
+  } catch {
+    return false
+  }
+}
+
+function useNarrowViewport(): boolean {
+  const [narrow, setNarrow] = useState(isNarrowViewport)
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mql = window.matchMedia(NARROW_VIEWPORT_QUERY)
+    const onChange = (e: MediaQueryListEvent) => setNarrow(e.matches)
+    mql.addEventListener('change', onChange)
+    return () => mql.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
+
+// ─── Rows ────────────────────────────────────────
+
+const SEARCH_GRID =
+  'grid gap-3.5 items-center grid-cols-[minmax(0,1fr)] md:grid-cols-[1.4fr_100px_100px_100px]'
+
+export function SearchListHeader() {
+  return (
+    <div className={`${SEARCH_GRID} px-5 py-2 border-b border-line bg-paper-2`}>
+      <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Modified</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
+      <span className="hidden md:block text-[10px] font-medium uppercase tracking-wider text-ink-3">Path</span>
+    </div>
+  )
+}
+
+export interface SearchRowProps {
+  entry: SearchIndexEntry
+  last: boolean
+  onOpen: () => void
+}
+
+export function SearchRow({ entry, last, onOpen }: SearchRowProps) {
+  const fileType = getFileType(entry.name, entry.type === 'folder')
+  const size = entry.type === 'folder' ? '--' : formatBytes(entry.size)
+  const path = entry.path || '/'
+  const age = timeAgo(entry.modified)
+
+  return (
+    <div
+      className={`group hover:bg-paper-2 transition-colors cursor-pointer ${SEARCH_GRID} px-5 py-[10px]`}
+      style={{ borderBottom: last ? 'none' : '1px solid var(--color-line)' }}
+      onClick={onOpen}
+    >
+      <div className="min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <FileIcon type={fileType} size={24} />
+          <span className="text-[13px] text-ink truncate">{entry.name}</span>
+          {entry.starred && (
+            <Icon name="star" size={10} className="text-amber-deep shrink-0" />
+          )}
+        </div>
+        <span className="md:hidden block text-[11px] text-ink-3 truncate">
+          {path}{entry.type === 'folder' ? '' : ` · ${size}`} · {age}
+        </span>
+      </div>
+      <span className="hidden md:block font-mono text-[11px] text-ink-3">{age}</span>
+      <span className="hidden md:block font-mono text-[11px] text-ink-3">{size}</span>
+      <span className="hidden md:block text-[11px] text-ink-3 truncate">{path}</span>
+    </div>
+  )
+}
+
 // ─── Sort ────────────────────────────────────────
 
 type SortOrder = 'relevance' | 'newest' | 'oldest' | 'largest'
@@ -448,6 +524,7 @@ export function Search() {
 
   const hasActiveFilters = kinds.size > 0 || dateRange !== null || sizeRange !== null || sortOrder !== 'relevance'
   const scrollRef = useRef<HTMLDivElement>(null)
+  const narrow = useNarrowViewport()
 
   return (
     <DriveLayout>
@@ -762,37 +839,17 @@ export function Search() {
               </div>
 
               {/* Table header */}
-              <div
-                className="px-5 py-2 border-b border-line bg-paper-2"
-                style={{
-                  display: 'grid',
-                  gridTemplateColumns: '1.4fr 100px 100px 100px',
-                  gap: 14,
-                }}
-              >
-                <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Name</span>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Modified</span>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Size</span>
-                <span className="text-[10px] font-medium uppercase tracking-wider text-ink-3">Path</span>
-              </div>
+              <SearchListHeader />
 
               {/* File rows */}
-              <WindowedRows rows={filteredResults} keyOf={(result) => result.id} scrollRef={scrollRef} estimate={45}>
+              <WindowedRows rows={filteredResults} keyOf={(result) => result.id} scrollRef={scrollRef} estimate={narrow ? 56 : 45}>
                 {(result, _index, last) => {
                   const { id, entry } = result
-                  const fileType = getFileType(entry.name, entry.type === 'folder')
                   return (
-                    <div
-                      className="group hover:bg-paper-2 transition-colors cursor-pointer"
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1.4fr 100px 100px 100px',
-                        gap: 14,
-                        padding: '10px 20px',
-                        alignItems: 'center',
-                        borderBottom: last ? 'none' : '1px solid var(--color-line)',
-                      }}
-                      onClick={() => {
+                    <SearchRow
+                      entry={entry}
+                      last={last}
+                      onOpen={() => {
                         // Folders: navigate into the folder
                         // Files: navigate to the parent folder so the file is visible
                         const targetFolderId = entry.type === 'folder' ? id : entry.parent
@@ -806,20 +863,7 @@ export function Search() {
                           },
                         })
                       }}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <FileIcon type={fileType} size={24} />
-                        <span className="text-[13px] text-ink truncate">{entry.name}</span>
-                        {entry.starred && (
-                          <Icon name="star" size={10} className="text-amber-deep shrink-0" />
-                        )}
-                      </div>
-                      <span className="font-mono text-[11px] text-ink-3">{timeAgo(entry.modified)}</span>
-                      <span className="font-mono text-[11px] text-ink-3">
-                        {entry.type === 'folder' ? '--' : formatBytes(entry.size)}
-                      </span>
-                      <span className="text-[11px] text-ink-3 truncate">{entry.path || '/'}</span>
-                    </div>
+                    />
                   )
                 }}
               </WindowedRows>

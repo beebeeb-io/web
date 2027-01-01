@@ -83,7 +83,7 @@ test.describe('1531 — full link opens with no key form, downloads content', ()
       await expect(recipient.getByText('This link is incomplete')).toHaveCount(0)
       await expect(recipient.getByText("This key doesn't match this file")).toHaveCount(0)
 
-      const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+      const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
       await expect(downloadBtn).toBeVisible({ timeout: 15_000 })
 
       const [download] = await Promise.all([
@@ -126,7 +126,7 @@ test.describe('1531 — manual key-entry form accepts base64url and a whole past
 
       // Pre-1531: this produced "Invalid key format." for ~75% of keys.
       await expect(recipient.getByText('Invalid key format')).toHaveCount(0)
-      const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+      const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
       await expect(downloadBtn).toBeVisible({ timeout: 15_000 })
 
       const [download] = await Promise.all([
@@ -164,7 +164,7 @@ test.describe('1531 — manual key-entry form accepts base64url and a whole past
       await recipient.getByRole('button', { name: /unlock file/i }).click()
 
       await expect(recipient.getByText('Invalid key format')).toHaveCount(0)
-      const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+      const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
       await expect(downloadBtn).toBeVisible({ timeout: 15_000 })
 
       const [download] = await Promise.all([
@@ -210,7 +210,7 @@ test.describe('1531 — a truly truncated key still shows the truncated-key copy
       await expect(recipient.getByText('Invalid key format. Check that you pasted the full key.')).toBeVisible({
         timeout: 10_000,
       })
-      await expect(recipient.getByRole('button', { name: /download and decrypt/i })).toHaveCount(0)
+      await expect(recipient.getByRole('button', { name: /^download$/i })).toHaveCount(0)
       await recipient.screenshot({ path: 'scratch-evidence/1531-e2e-truncated.png' })
     } finally {
       await ctx.close()
@@ -240,7 +240,7 @@ test.describe('1531 — a truly truncated key still shows the truncated-key copy
     try {
       await recipient.goto(truncatedLink)
       await expect(recipient.getByText('This link is incomplete')).toBeVisible({ timeout: 15_000 })
-      await expect(recipient.getByRole('button', { name: /download and decrypt/i })).toHaveCount(0)
+      await expect(recipient.getByRole('button', { name: /^download$/i })).toHaveCount(0)
     } finally {
       await ctx.close()
     }

@@ -226,7 +226,7 @@ test.describe.serial('Production smoke — one throwaway account, real UI (task 
       await recipient.goto(shareUrl)
       await expect(recipient.getByText(fileName, { exact: false })).toBeVisible({ timeout: 30_000 })
 
-      const downloadBtn = recipient.getByRole('button', { name: /download and decrypt/i })
+      const downloadBtn = recipient.getByRole('button', { name: /^download$/i })
       await expect(downloadBtn).toBeVisible({ timeout: 10_000 })
       const [download] = await Promise.all([
         recipient.waitForEvent('download', { timeout: 30_000 }),

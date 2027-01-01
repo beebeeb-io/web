@@ -104,7 +104,7 @@
   --color-ink: oklch(0.965 0.004 85);
   --color-ink-2: oklch(0.76 0.006 80);
   --color-ink-3: oklch(0.62 0.008 80);
-  --color-ink-4: oklch(0.48 0.008 78);
+  --color-ink-4: oklch(0.60 0.008 78);
   /* amber: deep is lightened vs light-mode for contrast on dark paper (≈5.5:1) */
   --color-amber-deep: oklch(0.76 0.15 72);
   --color-amber-bg: oklch(0.24 0.06 82);

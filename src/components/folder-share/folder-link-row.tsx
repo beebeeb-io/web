@@ -2,7 +2,7 @@
  * Task 2237b — one row in the owner's folder share list.
  *
  * The copy rules live in exported pure functions so the strings are pinned by
- * tests without a DOM: "Untitled link", "Can view / Can add / Can edit",
+ * tests without a DOM: "Untitled link", "Can view / Can add files / Can edit",
  * "Expires in N days" / "Never expires", "1.2 GB of 5 GB used", "4 downloads".
  */
 import { Icon } from '@beebeeb/shared'
@@ -15,7 +15,7 @@ export function linkTitle(label: string | null): string {
 }
 
 export function levelChipLabel(level: FolderLink['access_level']): string {
-  if (level === 'add') return 'Can add'
+  if (level === 'add') return 'Can add files'
   if (level === 'edit') return 'Can edit'
   return 'Can view'
 }

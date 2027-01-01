@@ -19,7 +19,6 @@ import {
   cancelSubscription,
   createEraseRequest,
   getEraseRequest,
-  getMe,
 } from '../lib/api'
 import {
   FOLLOW_UP_MS,
@@ -42,6 +41,8 @@ import {
   type EraseDeps,
   type EraseStatus,
 } from '../lib/erase-request'
+import { postEraseRequestOnce } from '../lib/erase-request-transport'
+import { sameAccountOrThrow } from '../lib/same-account'
 import { clearPostResetLock } from '../lib/post-reset-lock'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
@@ -89,7 +90,7 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 type ExitState = 'idle' | 'working' | 'done' | 'error'
 
 /** The erase request transport (task 1918): the server decides, the browser only asks. */
-const ERASE_DEPS: EraseDeps = { create: createEraseRequest, cancel: cancelEraseRequest, status: getEraseRequest }
+const ERASE_DEPS: EraseDeps = { create: createEraseRequest, cancel: () => cancelEraseRequest(), status: getEraseRequest }
 
 interface VaultLockedNoKeyProps {
   /** Which situation is being explained: a new password after a reset, or a
@@ -166,9 +167,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     setCancelError('')
     try {
       // The plan that stops is the one of the account on this page.
-      if (user && (await getMe()).user_id !== user.user_id) {
-        throw new Error('Another account signed in on this browser. Reload the page.')
-      }
+      await sameAccountOrThrow(user?.user_id)
       const res = await cancelSubscription()
       setCancelEndsOn(res.cancel_at ?? null)
       setCancelState('done')
@@ -275,6 +274,30 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshKey, loadEraseStatus])
 
+  // The files that move are those of the account on this page: asked before the password window
+  // opens, and again right before the request goes out.
+  const eraseAccountCheck = useCallback(async (): Promise<boolean> => {
+    try {
+      await sameAccountOrThrow(user?.user_id)
+      return alive.current
+    } catch (e) {
+      if (alive.current) {
+        setEraseError(userFriendlyError(e))
+        setEraseFocusTick((n) => n + 1)
+      }
+      return false
+    }
+  }, [user])
+
+  const handleEraseAsk = useCallback(async () => {
+    setEraseBusy(true)
+    setEraseError('')
+    const same = await eraseAccountCheck()
+    if (!alive.current) return
+    setEraseBusy(false)
+    if (same) setEraseStepUpOpen(true)
+  }, [eraseAccountCheck])
+
   const runEraseRequest = useCallback(async (token: string) => {
     const count = parseTypedCount(eraseTyped)
     if (count === null) return
@@ -284,7 +307,15 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     setEraseBusy(true)
     setEraseError('')
     setEraseNote('')
-    const outcome = await requestErase(ERASE_DEPS, count, token)
+    if (!(await eraseAccountCheck())) {
+      if (alive.current) setEraseBusy(false)
+      return
+    }
+    const deps: EraseDeps = {
+      ...ERASE_DEPS,
+      create: (n, confirmToken) => postEraseRequestOnce(n, confirmToken, { expectedUserId: user?.user_id }),
+    }
+    const outcome = await requestErase(deps, count, token)
     if (!alive.current) return
     setEraseBusy(false)
     // Round 4c: the app's cached status predates this action.
@@ -312,7 +343,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     } else {
       setEraseError(outcome.message)
     }
-  }, [eraseTyped, loadEraseStatus, scheduleFollowUp])
+  }, [eraseAccountCheck, eraseTyped, loadEraseStatus, scheduleFollowUp, user])
 
   const handleEraseCancel = useCallback(async () => {
     setRestorePin(null)
@@ -321,12 +352,22 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     setEraseBusy(true)
     setEraseError('')
     setEraseNote('')
+    if (!(await eraseAccountCheck())) {
+      if (alive.current) setEraseBusy(false)
+      return
+    }
     const shownId = eraseStatus?.request?.id ?? null
-    const outcome = await cancelErase(ERASE_DEPS, shownId)
+    const deps: EraseDeps = { ...ERASE_DEPS, cancel: () => cancelEraseRequest(user?.user_id) }
+    const outcome = await cancelErase(deps, shownId)
     if (!alive.current) return
-    setEraseBusy(false)
     // Round 4c: the app's cached status predates this action.
     sharedEraseStatus.invalidate()
+    // Anything but a plain "cancelled" comes from a status read, which answers for whoever is signed in now.
+    if (outcome.kind !== 'cancelled' && outcome.kind !== 'unknown' && !(await eraseAccountCheck())) {
+      if (alive.current) setEraseBusy(false)
+      return
+    }
+    setEraseBusy(false)
     setEraseFocusTick((n) => n + 1)
     // Whatever the outcome says is newer than any read still in flight (round 4).
     eraseGate.current.supersede()
@@ -350,7 +391,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
       scheduleFollowUp()
     }
     void loadEraseStatus()
-  }, [eraseStatus, loadEraseStatus, scheduleFollowUp])
+  }, [eraseAccountCheck, eraseStatus, loadEraseStatus, scheduleFollowUp, user])
 
   // Round 4: "Restore everything from the erase". Round 4b: the block reads through THIS
   // screen's gate (one sequencing authority), so what it hands back started after every action;
@@ -552,7 +593,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
           retentionDays={eraseStatus?.trash_retention_days ?? 30}
           typed={eraseTyped}
           onTypedChange={setEraseTyped}
-          onRequest={() => setEraseStepUpOpen(true)}
+          onRequest={() => void handleEraseAsk()}
           onCancel={() => void handleEraseCancel()}
           onRetryLoad={() => void loadEraseStatus()}
           busy={eraseBusy}

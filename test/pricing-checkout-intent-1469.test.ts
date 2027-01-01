@@ -132,6 +132,20 @@ describe('pricing.tsx plan-purchase button persists a pre-checkout intent (task 
     expect(getPendingCheckout()).toBeNull()
   })
 
+  test('an answer that comes after the page was left does NOT persist a checkout intent', async () => {
+    const result = await startPlanCheckout(
+      'pro',
+      'monthly',
+      null,
+      sub(),
+      async () => ({ url: 'https://checkout.mollie.test/left', payment_id: 'tr_left' }),
+      () => false,
+    )
+
+    expect('url' in result && result.url).toBe('https://checkout.mollie.test/left')
+    expect(getPendingCheckout()).toBeNull()
+  })
+
   test('a null subscription (fetch failed / not loaded yet) still persists an intent, falling back to the Free default pre-state', async () => {
     await startPlanCheckout(
       'pro',

@@ -15,12 +15,14 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { Icon } from '@beebeeb/shared'
 import {
+  cancelInvite,
   getFolderMembers,
   getSentInvites,
   getSharedFolder,
   listFolderLinks,
   revokeFolderLink,
   updateFolderLink,
+  patchInvite,
 } from '../../lib/api'
 import { forgetFolderMembersMiss } from '../../lib/api-folder-access'
 import type { SharedFolderInfo } from '../../lib/api-folder-links'
@@ -35,9 +37,15 @@ import { useKeys } from '../../lib/key-context'
 import { makeSharedFolderReady } from '../../lib/shared-folder-ready'
 import { useFeatureFlag } from '../../lib/use-feature-flag'
 import { userFriendlyError } from '../../lib/user-friendly-error'
+import type { ShareInvite } from '@beebeeb/shared'
 import { useFocusTrap } from '../../hooks/use-focus-trap'
 import { FeedbackDialog } from '../feedback-dialog'
 import { InviteForm, InviteSuccess } from '../share-invite-form'
+import {
+  memberLevel,
+  ShareLevelMenu,
+  type ShareMemberLevel,
+} from '../share-permissions'
 import { createDisabledReason, CreateLinkForm } from './create-link-form'
 import { FolderActivityTab } from './folder-activity-tab'
 import { FolderLinkRow } from './folder-link-row'
@@ -55,6 +63,8 @@ export interface FolderSharePanelProps {
   folderId: string
   folderName: string
   onClose: () => void
+  /** A link or an invite was made in this panel. */
+  onShared?: () => void
   /** The untouched 2238 dialog body, rendered verbatim when the flag is off. */
   bundleFallback: () => ReactElement
 }
@@ -63,6 +73,10 @@ export interface ShareMemberRow {
   user_id: string
   email: string
   isOwner: boolean
+  /** The sent invite's id when this person has an active folder invite. */
+  inviteId?: string | null
+  /** What the person may do now, in the menu's words. */
+  level?: ShareMemberLevel
 }
 
 export interface FolderSharePanelBodyProps {
@@ -83,6 +97,13 @@ export interface FolderSharePanelBodyProps {
   loading?: boolean
   error?: string | null
   now?: number
+  /** F7: the person whose level menu is open, and the rows being saved. */
+  openMenuId?: string | null
+  savingMemberId?: string | null
+  memberError?: { id: string; text: string } | null
+  onToggleMenu?: (row: ShareMemberRow) => void
+  onChooseLevel?: (row: ShareMemberRow, next: ShareMemberLevel) => void
+  onStopSharing?: (row: ShareMemberRow) => void
   onTogglePause: (link: FolderLink) => void
   onCopy: (link: FolderLink, url: string) => void
   onRevoke: (link: FolderLink) => void
@@ -90,16 +111,41 @@ export interface FolderSharePanelBodyProps {
 
 /** Owner first, labelled "You (owner)", then members by email. */
 export function memberRows(
-  members: { user_id: string; email: string; is_owner?: boolean }[],
+  members: { user_id: string; email: string; is_owner?: boolean; access_level?: string; role?: string }[],
   ownerId?: string,
+  invites: ShareInvite[] = [],
 ): ShareMemberRow[] {
   // A person can be in the list more than once: one row each.
   const once = members.filter((m, n) => members.findIndex((o) => o.user_id === m.user_id) === n)
-  const rows = once.map((m) => ({
-    user_id: m.user_id,
-    email: m.email,
-    isOwner: m.is_owner === true || m.user_id === ownerId,
-  }))
+  const rows = once.map((m) => {
+    const isOwner = m.is_owner === true || m.user_id === ownerId
+    // A person matches a sent invite by email; the invite carries the id that
+    // PATCH and DELETE need, and the member list carries the level the server
+    // enforces when it is there.
+    const invite = isOwner
+      ? undefined
+      : invites.find(
+          (i) =>
+            i.is_folder_share === true &&
+            i.recipient_email.trim().toLowerCase() === m.email.trim().toLowerCase(),
+        )
+    // Invited twice is in the member list twice, and the widest invite is the one that counts.
+    const levels = members
+      .filter((o) => o.user_id === m.user_id && o.access_level)
+      .map((o) => memberLevel(o.access_level))
+    const level: ShareMemberLevel = levels.includes('write')
+      ? 'write'
+      : levels.includes('add')
+        ? 'add'
+        : memberLevel(m.access_level ?? invite?.permission)
+    return {
+      user_id: m.user_id,
+      email: m.email,
+      isOwner,
+      inviteId: invite?.id ?? null,
+      level,
+    }
+  })
   return rows.sort((a, b) => {
     if (a.isOwner !== b.isOwner) return a.isOwner ? -1 : 1
     return a.email.localeCompare(b.email)
@@ -107,7 +153,8 @@ export function memberRows(
 }
 
 export function memberLabel(row: ShareMemberRow): string {
-  return row.isOwner ? 'You (owner)' : row.email
+  if (row.isOwner) return row.email ? `${row.email} (you)` : 'You (owner)'
+  return row.email
 }
 
 /**
@@ -129,12 +176,23 @@ export function missingMembersFallback(
  */
 async function readMemberRows(folderId: string): Promise<ShareMemberRow[]> {
   forgetFolderMembersMiss(folderId)
-  const response = await getFolderMembers(folderId).catch((err) => {
-    const empty = missingMembersFallback(err)
-    if (empty) return empty
-    throw err
-  })
-  return memberRows(response.members, response.owner_id)
+  const [response, invites] = await Promise.all([
+    getFolderMembers(folderId).catch((err) => {
+      const empty = missingMembersFallback(err)
+      if (empty) return empty
+      throw err
+    }),
+    getSentInvites().catch(() => [] as ShareInvite[]),
+  ])
+  return memberRows(response.members, response.owner_id, activeFolderInvites(invites, folderId))
+}
+
+/** Every active invite of this folder for one person: inviting again makes a second one, and each gives access by itself. */
+async function personInvites(folderId: string, email: string): Promise<ShareInvite[]> {
+  const who = email.trim().toLowerCase()
+  return activeFolderInvites(await getSentInvites(), folderId).filter(
+    (i) => i.recipient_email.trim().toLowerCase() === who,
+  )
 }
 
 /**
@@ -175,13 +233,19 @@ export function FolderSharePanelBody({
   loading,
   error,
   now,
+  openMenuId,
+  savingMemberId,
+  memberError,
+  onToggleMenu,
+  onChooseLevel,
+  onStopSharing,
   onTogglePause,
   onCopy,
   onRevoke,
 }: FolderSharePanelBodyProps) {
   return (
     <div data-testid="folder-share-panel" className="flex flex-col">
-      <div className="flex items-center gap-2 border-b border-line px-1 pb-3">
+      <div className="flex items-center gap-2 px-1 pb-3">
         <Icon name="users" size={14} className="text-ink" />
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-ink">{folderName}</span>
       </div>
@@ -197,13 +261,27 @@ export function FolderSharePanelBody({
           <li
             key={row.user_id}
             data-testid="folder-member-row"
-            className="flex items-center gap-2 border-t border-line px-1 py-2.5"
+            className="flex min-h-[48px] flex-wrap content-center items-center gap-x-2 border-t border-line px-1 md:min-h-[41px]"
           >
             <span className="min-w-0 flex-1 truncate text-sm text-ink">{memberLabel(row)}</span>
             {row.isOwner ? (
               <span className="font-mono text-xs text-ink-3">Owner</span>
+            ) : row.inviteId ? (
+              <ShareLevelMenu
+                level={row.level ?? 'read'}
+                open={openMenuId === row.user_id}
+                saving={savingMemberId === row.user_id}
+                onToggle={() => onToggleMenu?.(row)}
+                onChoose={(next) => onChooseLevel?.(row, next)}
+                onStop={() => onStopSharing?.(row)}
+              />
             ) : (
               <span className="font-mono text-xs text-ink-3">Member</span>
+            )}
+            {memberError?.id === row.user_id && (
+              <span role="alert" className="basis-full pb-2 text-[11px] leading-4 text-red-text">
+                {memberError.text}
+              </span>
             )}
           </li>
         ))}
@@ -261,7 +339,7 @@ function errorText(err: unknown): string {
 }
 
 /** The live panel: flag on, data loaded. */
-function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSharePanelProps) {
+function FolderSharePanelLive({ open, folderId, folderName, onClose, onShared }: FolderSharePanelProps) {
   const [members, setMembers] = useState<ShareMemberRow[]>([])
   const [links, setLinks] = useState<FolderLink[]>([])
   const [labels, setLabels] = useState<Record<string, string | null>>({})
@@ -282,6 +360,9 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
   const [shareMessage, setShareMessage] = useState<string | null>(null)
   const [invitedEmail, setInvitedEmail] = useState<string | null>(null)
   const [feedbackOpen, setFeedbackOpen] = useState(false)
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [savingMemberId, setSavingMemberId] = useState<string | null>(null)
+  const [memberError, setMemberError] = useState<{ id: string; text: string } | null>(null)
   const dialogRef = useFocusTrap<HTMLDivElement>(!feedbackOpen, onClose)
 
   /** Ends with the panel: what still runs then stops, and drops the keys it holds. */
@@ -313,6 +394,8 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
     session.current = ending
     setLoading(true)
     setError(null)
+    setOpenMenuId(null)
+    setMemberError(null)
     void (async () => {
       try {
         const [memberList, linkRows, record] = await Promise.all([
@@ -476,6 +559,61 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
       </div>
     ) : null
 
+  const toggleMemberMenu = useCallback((row: ShareMemberRow) => {
+    setOpenMenuId((id) => (id === row.user_id ? null : row.user_id))
+  }, [])
+
+  // F7: the level stands only after the server took it; a refusal keeps the old
+  // one and gives its reason.
+  const chooseLevel = useCallback(async (row: ShareMemberRow, next: ShareMemberLevel) => {
+    setOpenMenuId(null)
+    if (!row.inviteId) return
+    setMemberError(null)
+    setSavingMemberId(row.user_id)
+    try {
+      const own = await personInvites(folderId, row.email)
+      for (const invite of own) {
+        if (invite.permission === undefined || memberLevel(invite.permission) !== next) {
+          await patchInvite(invite.id, { permission: next })
+        }
+      }
+      if (own.length === 0) setMembers(await readMemberRows(folderId))
+      else setMembers((rows) => rows.map((r) => (r.user_id === row.user_id ? { ...r, level: next } : r)))
+    } catch (e) {
+      setMemberError({ id: row.user_id, text: userFriendlyError(e) })
+      void readMemberRows(folderId).then(setMembers, () => {})
+    } finally {
+      setSavingMemberId(null)
+    }
+  }, [folderId])
+
+  // F7: "Stop sharing" is the way that exists: confirm, then revoke every invite of this person.
+  const stopSharing = useCallback(async (row: ShareMemberRow) => {
+    setOpenMenuId(null)
+    if (!row.inviteId) return
+    if (!confirm(`Stop sharing with ${row.email}?`)) return
+    setMemberError(null)
+    setSavingMemberId(row.user_id)
+    try {
+      const own = await personInvites(folderId, row.email)
+      for (const invite of own) {
+        try {
+          await cancelInvite(invite.id)
+        } catch (e) {
+          // Gone already: what was asked for.
+          if ((e as { status?: unknown } | null)?.status !== 404) throw e
+        }
+      }
+      if (own.length === 0) setMembers(await readMemberRows(folderId))
+      else setMembers((rows) => rows.filter((r) => r.user_id !== row.user_id))
+    } catch (e) {
+      setMemberError({ id: row.user_id, text: userFriendlyError(e) })
+      void readMemberRows(folderId).then(setMembers, () => {})
+    } finally {
+      setSavingMemberId(null)
+    }
+  }, [folderId])
+
   // Done after an invite: the form again, and the members as they are now.
   const finishInvite = useCallback(async () => {
     setInvitedEmail(null)
@@ -496,7 +634,7 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
           isFolder
           chooseAccess
           autoFocus={false}
-          onSuccess={setInvitedEmail}
+          onSuccess={(email) => { setInvitedEmail(email); onShared?.() }}
           onRateLimitFeedback={() => setFeedbackOpen(true)}
         />
       )}
@@ -510,6 +648,7 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
         masterKey={masterKey}
         linkCount={links.length}
         onCreated={(created, chosen) => {
+          onShared?.()
           setUrls((m) => ({ ...m, [created.id]: created.url }))
           setLabels((m) => ({ ...m, [created.id]: chosen.label }))
           setLinks((rows) => [
@@ -554,7 +693,7 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
             <Icon name="x" size={14} />
           </button>
         </div>
-        <div role="tablist" aria-label="Share panel sections" className="mb-3 flex gap-1 rounded-md bg-paper-2 p-1">
+        <div role="tablist" aria-label="Share panel sections" className="mb-3 flex gap-1 rounded-md bg-paper-2 p-1 text-xs leading-4">
           {(['people', 'activity'] as const).map((key) => (
             <button
               key={key}
@@ -562,7 +701,7 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
               role="tab"
               aria-selected={tab === key}
               onClick={() => setTab(key)}
-              className={`flex-1 rounded px-2 py-1 text-xs ${tab === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-3'}`}
+              className={`flex-1 rounded px-2 py-1 text-center ${tab === key ? 'bg-paper text-ink shadow-sm' : 'text-ink-3'}`}
             >
               {key === 'people' ? 'People & links' : 'Activity'}
             </button>
@@ -584,6 +723,12 @@ function FolderSharePanelLive({ open, folderId, folderName, onClose }: FolderSha
           shareSlot={shareSlot}
           loading={loading}
           error={error}
+          openMenuId={openMenuId}
+          savingMemberId={savingMemberId}
+          memberError={memberError}
+          onToggleMenu={toggleMemberMenu}
+          onChooseLevel={(row, next) => void chooseLevel(row, next)}
+          onStopSharing={(row) => void stopSharing(row)}
           onTogglePause={togglePause}
           onCopy={copy}
           onRevoke={(link) => void revoke(link)}
@@ -611,7 +756,7 @@ export function FolderSharePanel(props: FolderSharePanelProps) {
         // The panel names itself as the dialog; this box is only its frame.
         <div
           onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-[500px] max-h-[90vh] overflow-y-auto bg-paper border border-line-2 rounded-xl shadow-3 p-[22px]"
+          className="relative w-full max-w-[500px] max-h-[90vh] overflow-y-auto bg-paper border border-line-2 rounded-xl shadow-3 p-5"
         >
           <FolderSharePanelLive {...props} />
         </div>

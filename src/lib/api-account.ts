@@ -218,9 +218,12 @@ export async function createEraseRequest(confirmCount: number, confirmToken: str
   return postEraseRequestOnce(confirmCount, confirmToken)
 }
 
-/** `POST /api/v1/account/erase-request/cancel`: any signed-in session of the account. */
-export async function cancelEraseRequest(): Promise<unknown> {
-  return request<unknown>('/api/v1/account/erase-request/cancel', { method: 'POST' })
+/** `POST /api/v1/account/erase-request/cancel`: any signed-in session of the account; `expectedUserId` names that account. */
+export async function cancelEraseRequest(expectedUserId?: string): Promise<unknown> {
+  return request<unknown>('/api/v1/account/erase-request/cancel', {
+    method: 'POST',
+    ...(expectedUserId ? { headers: { 'X-Beebeeb-Expected-User': expectedUserId } } : {}),
+  })
 }
 
 /**

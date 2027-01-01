@@ -9,7 +9,7 @@ import { FileList } from '../components/file-list'
 import { ShareActivity } from '../components/share-activity'
 import { ShareApprove } from '../components/share-approve'
 import { ShareDialog } from '../components/share-dialog'
-import { SharePermissions } from '../components/share-permissions'
+import { isFolderPersonShare, SharePermissions } from '../components/share-permissions'
 import { SharedContextMenu, type SharedMenuTab } from '../components/shared-context-menu'
 import { useToast } from '../components/toast'
 import {
@@ -150,8 +150,8 @@ export function Shared() {
   // Permissions popover
   const [permPopover, setPermPopover] = useState<{
     open: boolean; x: number; y: number; inviteId: string;
-    recipientEmail: string; canReshare: boolean; expiresAt: string | null;
-  }>({ open: false, x: 0, y: 0, inviteId: '', recipientEmail: '', canReshare: false, expiresAt: null })
+    recipientEmail: string; canReshare: boolean; expiresAt: string | null; isFolder: boolean;
+  }>({ open: false, x: 0, y: 0, inviteId: '', recipientEmail: '', canReshare: false, expiresAt: null, isFolder: false })
 
   // Activity modal
   const [activityInviteId, setActivityInviteId] = useState<string | null>(null)
@@ -449,6 +449,7 @@ export function Shared() {
             recipientEmail: invite.recipient_email,
             canReshare: invite.can_reshare ?? false,
             expiresAt: invite.expires_at ?? null,
+            isFolder: isFolderPersonShare(invite),
           })
         }
         break
@@ -1062,6 +1063,7 @@ export function Shared() {
         recipientEmail={permPopover.recipientEmail}
         canReshare={permPopover.canReshare}
         expiresAt={permPopover.expiresAt}
+        isFolder={permPopover.isFolder}
         onClose={() => setPermPopover((prev) => ({ ...prev, open: false }))}
         onUpdated={fetchAll}
       />

@@ -44,11 +44,17 @@ export interface SharedFolderInfo {
   key_version: number
   owner_wrapped_folder_key: string | null
   wrapped_folder_key: string | null
+  /** Present and true when the folder lies in its owner's Trash and was asked for. */
+  in_trash?: boolean
 }
 
-/** Owner or member: custody of the shared folder's key. */
-export async function getSharedFolder(folderId: string): Promise<SharedFolderInfo> {
-  return request<SharedFolderInfo>(`/api/v1/shared-folders/${encodeURIComponent(folderId)}`)
+/** Owner or member: custody of the shared folder's key. `inTrash` asks while it lies in its owner's Trash. */
+export async function getSharedFolder(
+  folderId: string,
+  options: { inTrash?: boolean } = {},
+): Promise<SharedFolderInfo> {
+  const query = options.inTrash ? '?in_trash=1' : ''
+  return request<SharedFolderInfo>(`/api/v1/shared-folders/${encodeURIComponent(folderId)}${query}`)
 }
 
 /** Owner: publish the folder key wrapped to the master key. */

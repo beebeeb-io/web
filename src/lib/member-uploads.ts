@@ -76,6 +76,7 @@ export function uploadProblem(result: MemberUploadResult, unreadable: string[]):
     unsure.length > 0
       ? `The connection dropped, so it isn't clear whether ${unsure.length !== 1 ? 'these files' : 'this file'} arrived: ${unsure.join(', ')}. Try again checks that first and never sends a file twice.`
       : '',
+    result.reason ?? '',
   ].filter(Boolean).join(' ') || null
 }
 

@@ -38,6 +38,8 @@ export interface OnceDeps {
   token?: string | null
   /** Extra headers the shared client would add (default: provenance + expected user). */
   extraHeaders?: Record<string, string>
+  /** The account the page shows: named in the expected-user header, also while no key is open here. */
+  expectedUserId?: string | null
   /** After a 401 or an `AUTH_STATE_CODES` answer (default: a status read through `request()`). */
   afterAuthFailure?: () => Promise<unknown>
 }
@@ -69,6 +71,7 @@ export async function postConfirmedOnce(
     'Content-Type': 'application/json',
     ...(confirmToken !== null && { 'X-Confirm-Token': confirmToken }),
     ...(deps.extraHeaders ?? { ...provenanceHeaders(), ...expectedUserHeaders() }),
+    ...(deps.expectedUserId && { 'X-Beebeeb-Expected-User': deps.expectedUserId }),
   }
   if (token) headers['Authorization'] = `Bearer ${token}`
 

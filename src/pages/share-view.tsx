@@ -13,6 +13,8 @@ import { keyErrorMessage, KEY_BYTES, type KeyOutcome, type KeyErrorKind } from '
 import { UnknownShareTypeCard } from './share-view/unknown-share-type'
 import { KNOWN_SHARE_TYPES } from './share-view/bundle-share-view'
 import { BundleShareView } from './share-view/bundle-share-view'
+import { LinkPicture, type OpenedShareFile } from './share-view/link-picture'
+import { createLinkOpen, linkOpensLeft } from '../lib/link-preview-rule'
 import {
   getShare,
   verifySharePassphrase,
@@ -375,89 +377,119 @@ export function ShareViewPage() {
 
   const hasKey = keyAvailable
 
+  // One open per link: the picture above the name and Download share the
+  // bytes it fetched, so there is no second fetch and no second open.
+  const linkOpen = useMemo(
+    () =>
+      createLinkOpen<OpenedShareFile>(async (shouldReport) => {
+        if (!token || !shareData) return null
+
+        // Resolve the file key — distinct, honest message per failure (no silent
+        // generic "Decryption failed"). Surfaces the same precise error card.
+        const outcome = await resolveFileKeyOutcome(shareData)
+        if (outcome.kind !== 'ok') {
+          if (shouldReport()) {
+            if (outcome.kind === 'no-key') {
+              setDownloadError('Add the decryption key from the share link to open this file.')
+            } else {
+              // The dedicated key-error card renders the precise message — don't also
+              // duplicate it in the small download-error box.
+              setKeyError(outcome.kind)
+            }
+          }
+          return null
+        }
+        const fileKey = outcome.key
+        if (shouldReport()) setDownloadError(null)
+
+        try {
+          // Ensure WASM crypto worker is ready before we try to decrypt — the
+          // filename-decrypt useEffect may have failed silently, leaving the
+          // worker uninitialized when the user clicks Download.
+          await initCrypto()
+
+          // The content pin from the file's authenticated metadata (core's FILE
+          // reader, task 1943). Unreadable: refuse before downloading anything.
+          let metadata: PinnedMetadata
+          try {
+            metadata = await readFileMetadata(fileKey, shareData.name_encrypted ?? '')
+          } catch {
+            if (shouldReport()) setDownloadError(UNVERIFIED_FILE_COPY)
+            return null
+          }
+          // Every v2 frame binds the file id. A server that predates `file_id` on
+          // the single-file share response cannot open a v2-pinned file here.
+          const contentRef = shareContentRef(shareData.file_id, metadata)
+          if (!contentRef) {
+            if (shouldReport()) setDownloadError(V2_NEEDS_FILE_ID_COPY)
+            return null
+          }
+
+          // Ride out transient network blips (fetch-throws → ApiError status 0);
+          // HTTP errors (expired/revoked/passphrase) bubble immediately, not retried.
+          const download = await withNetworkRetry(() => downloadSharedFile(token, passphrase || undefined))
+          const file = await readShareContent({
+            download,
+            fileKey,
+            content: contentRef,
+            mimeType: shareData.mime_type || 'application/octet-stream',
+            size: shareData.size_bytes,
+            chunkCount: shareData.chunk_count,
+          })
+          return { blob: file, name: metadata.name }
+        } catch (err) {
+          // A picture that started by itself stays silent: the sign of today stands there and Download works on.
+          // A press on the picture or on Download reports the error.
+          if (!shouldReport()) return null
+          // Task 2238: a folder link from before folder links existed. The server
+          // refuses the download itself ("cannot download a folder") — show the
+          // explanation, never the raw refusal. Servers that report `is_folder` in
+          // the metadata already flipped this on load; this covers the rest.
+          if (isFolderDownloadRefusal(err)) {
+            setLegacyFolderLink(true)
+            return null
+          }
+          // Log the real error so devtools surfaces WASM init failures, size
+          // calculation errors, or anything else hiding behind the generic
+          // user-facing message below.
+          if (import.meta.env.DEV) console.error('[share-view] download failed:', err)
+          // Distinguish a dropped line and server errors (ApiError with a real
+          // message) from local decryption failures, so users see actionable text
+          // instead of a misleading "incorrect key" hint.
+          if (isDroppedLine(err)) {
+            setDownloadError(userFriendlyError(new ApiError('Network error', 0)))
+          } else if (err instanceof ApiError && err.message) {
+            setDownloadError(err.message)
+          } else {
+            setDownloadError('Decryption failed. The share link may have an incorrect key.')
+          }
+          return null
+        }
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [token, shareData, passphrase],
+  )
+
+  // The bytes and their address go away when the page closes or the link changes.
+  useEffect(() => () => linkOpen.clear(), [linkOpen])
+
   const handleDownload = useCallback(async () => {
     if (!token || !shareData) return
-
-    // Resolve the file key — distinct, honest message per failure (no silent
-    // generic "Decryption failed"). Surfaces the same precise error card.
-    const outcome = await resolveFileKeyOutcome(shareData)
-    if (outcome.kind !== 'ok') {
-      if (outcome.kind === 'no-key') {
-        setDownloadError('Add the decryption key from the share link to open this file.')
-      } else {
-        // The dedicated key-error card renders the precise message — don't also
-        // duplicate it in the small download-error box.
-        setKeyError(outcome.kind)
-      }
-      return
-    }
-    const fileKey = outcome.key
-
     setDownloading(true)
-    setDownloadError(null)
     try {
-      // Ensure WASM crypto worker is ready before we try to decrypt — the
-      // filename-decrypt useEffect may have failed silently, leaving the
-      // worker uninitialized when the user clicks Download.
-      await initCrypto()
-
-      // The content pin from the file's authenticated metadata (core's FILE
-      // reader, task 1943). Unreadable: refuse before downloading anything.
-      let metadata: PinnedMetadata
-      try {
-        metadata = await readFileMetadata(fileKey, shareData.name_encrypted ?? '')
-      } catch {
-        setDownloadError(UNVERIFIED_FILE_COPY)
-        return
-      }
-      // Every v2 frame binds the file id. A server that predates `file_id` on
-      // the single-file share response cannot open a v2-pinned file here.
-      const contentRef = shareContentRef(shareData.file_id, metadata)
-      if (!contentRef) {
-        setDownloadError(V2_NEEDS_FILE_ID_COPY)
-        return
-      }
-
-      // Ride out transient network blips (fetch-throws → ApiError status 0);
-      // HTTP errors (expired/revoked/passphrase) bubble immediately, not retried.
-      const download = await withNetworkRetry(() => downloadSharedFile(token, passphrase || undefined))
-      const file = await readShareContent({
-        download,
-        fileKey,
-        content: contentRef,
-        mimeType: shareData.mime_type || 'application/octet-stream',
-        size: shareData.size_bytes,
-        chunkCount: shareData.chunk_count,
-      })
-      saveBlob(file, decryptedName ?? metadata.name)
-    } catch (err) {
-      // Task 2238: a folder link from before folder links existed. The server
-      // refuses the download itself ("cannot download a folder") — show the
-      // explanation, never the raw refusal. Servers that report `is_folder` in
-      // the metadata already flipped this on load; this covers the rest.
-      if (isFolderDownloadRefusal(err)) {
-        setLegacyFolderLink(true)
-        return
-      }
-      // Log the real error so devtools surfaces WASM init failures, size
-      // calculation errors, or anything else hiding behind the generic
-      // user-facing message below.
-      if (import.meta.env.DEV) console.error('[share-view] download failed:', err)
-      // Distinguish a dropped line and server errors (ApiError with a real
-      // message) from local decryption failures, so users see actionable text
-      // instead of a misleading "incorrect key" hint.
-      if (isDroppedLine(err)) {
-        setDownloadError(userFriendlyError(new ApiError('Network error', 0)))
-      } else if (err instanceof ApiError && err.message) {
-        setDownloadError(err.message)
-      } else {
-        setDownloadError('Decryption failed. The share link may have an incorrect key.')
-      }
+      const opened = await linkOpen.load(true)
+      if (opened) saveBlob(opened.blob, decryptedName ?? opened.name)
     } finally {
       setDownloading(false)
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, shareData, decryptedName, passphrase, keyAvailable])
+  }, [token, shareData, linkOpen, decryptedName])
+
+  // Save-Data: the line is counted, so the picture asks before fetching.
+  const saveData = useMemo(() => {
+    if (typeof navigator === 'undefined') return false
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection
+    return Boolean(connection?.saveData)
+  }, [])
 
   // Honeycomb background pattern
   const honeycombBg = (
@@ -489,7 +521,7 @@ export function ShareViewPage() {
         {honeycombBg}
         <div className="relative w-full max-w-[28rem] mx-4">
           <div className="text-center">
-            <BBLogo size={16} />
+            <div><BBLogo size={16} /></div>
 
             {/* E2EE badge */}
             <div className="mt-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber/30 bg-amber-bg text-[11.5px] font-medium text-amber-deep">
@@ -574,7 +606,7 @@ export function ShareViewPage() {
             </div>
             <div className="p-6">
               <p className="text-sm text-ink-3 mb-4">
-                This file is protected with a passphrase. Enter it below to access the file.
+                This file is protected with a password. Enter it below to open the file.
               </p>
               <div className={`flex items-center gap-2 border rounded-md bg-paper px-3 py-2 mb-3 focus-within:ring-2 focus-within:ring-amber/30 transition-colors ${verifyError ? 'border-red/60 focus-within:border-red/60' : 'border-line focus-within:border-amber-deep'} ${shaking ? 'shake' : ''}`}>
                 <Icon name="key" size={14} className="text-ink-3 shrink-0" />
@@ -647,7 +679,7 @@ export function ShareViewPage() {
         {honeycombBg}
         <div className="relative w-full max-w-[28rem] mx-4">
           <div className="text-center mb-4">
-            <BBLogo size={16} />
+            <div><BBLogo size={16} /></div>
             <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber/30 bg-amber-bg text-[11.5px] font-medium text-amber-deep">
               <Icon name="lock" size={11} className="shrink-0" />
               Beebeeb — End-to-end encrypted
@@ -684,7 +716,7 @@ export function ShareViewPage() {
       {honeycombBg}
       <div className="relative w-full max-w-[28rem] mx-4">
         <div className="text-center mb-4">
-          <BBLogo size={16} />
+          <div><BBLogo size={16} /></div>
           {/* Prominent E2EE badge below logo */}
           <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber/30 bg-amber-bg text-[11.5px] font-medium text-amber-deep">
             <Icon name="lock" size={11} className="shrink-0" />
@@ -715,58 +747,84 @@ export function ShareViewPage() {
             )}
           </div>
 
+          {/* What was sent stands above its name, full width of the card: a
+              photo, a PDF's first page, a film with a play button, or the sign
+              of today. */}
+          {hasKey && !keyError && decryptedName && shareData && (
+            <LinkPicture
+              key={`${token ?? ''}:${hash}`}
+              name={decryptedName}
+              mime={shareData.mime_type}
+              sizeBytes={shareData.size_bytes}
+              opensLeft={linkOpensLeft(shareData.max_opens, shareData.open_count)}
+              saveData={saveData}
+              load={(wantReport = false) => linkOpen.load(wantReport)}
+            />
+          )}
+
           {/* File info */}
           <div className="p-6">
-            <div className="flex items-start gap-3 mb-5">
-              <div className={`w-11 h-[52px] border rounded-md flex items-center justify-center shrink-0 ${
-                hasKey && decryptedName
-                  ? 'bg-paper-2 border-line'
-                  : 'bg-amber-bg border-amber-deep/30'
-              }`}>
-                <Icon
-                  name={hasKey && decryptedName ? 'file' : 'lock'}
-                  size={18}
-                  className={hasKey && decryptedName ? 'text-ink-3' : 'text-amber-deep'}
-                />
+            {(!hasKey || keyError || !decryptedName || !shareData) && (
+              <div className="flex items-start gap-3 mb-5">
+                <div className={`w-11 h-[52px] border rounded-md flex items-center justify-center shrink-0 ${
+                  hasKey && decryptedName
+                    ? 'bg-paper-2 border-line'
+                    : 'bg-amber-bg border-amber-deep/30'
+                }`}>
+                  <Icon
+                    name={hasKey && decryptedName ? 'file' : 'lock'}
+                    size={18}
+                    className={hasKey && decryptedName ? 'text-ink-3' : 'text-amber-deep'}
+                  />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h2 className="text-[15px] font-semibold text-ink leading-snug break-all">
+                    {displayName()}
+                  </h2>
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    {shareData?.size_bytes != null && (
+                      <span className="font-mono text-[11.5px] text-ink-3 bg-paper-2 border border-line rounded px-1.5 py-0.5">
+                        {formatBytes(shareData.size_bytes)}
+                      </span>
+                    )}
+                    {(!hasKey || !decryptedName) && (
+                      <span className="flex items-center gap-1 text-[11.5px] text-amber-deep font-medium">
+                        <Icon name="lock" size={10} className="shrink-0" />
+                        Encrypted
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
-              <div className="flex-1 min-w-0">
+            )}
+            {hasKey && !keyError && decryptedName && shareData && (
+              <div>
                 <h2 className="text-[15px] font-semibold text-ink leading-snug break-all">
                   {displayName()}
                 </h2>
-                <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                  {shareData?.size_bytes != null && (
-                    <span className="font-mono text-[11.5px] text-ink-3 bg-paper-2 border border-line rounded px-1.5 py-0.5">
+                {shareData.size_bytes != null && (
+                  <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                    <span className="inline-block font-mono text-[11.5px] leading-[17px] text-ink-3 bg-paper-2 border border-line rounded px-1.5 py-0.5">
                       {formatBytes(shareData.size_bytes)}
                     </span>
-                  )}
-                  {hasKey && decryptedName && shareData?.mime_type && (
-                    <span className="font-mono text-[11.5px] text-ink-3 bg-paper-2 border border-line rounded px-1.5 py-0.5">
-                      {shareData.mime_type}
-                    </span>
-                  )}
-                  {(!hasKey || !decryptedName) && (
-                    <span className="flex items-center gap-1 text-[11.5px] text-amber-deep font-medium">
-                      <Icon name="lock" size={10} className="shrink-0" />
-                      Encrypted
-                    </span>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
-            </div>
+            )}
 
             {/* Details */}
             {/* Recipients are anonymous — we deliberately do not show "Shared
                 by …" here. The creator's identity is never exposed to
                 unauthenticated viewers. See task 0452. */}
-            <div className="flex flex-col gap-2 mb-5">
+            <div className="grid gap-2 mt-5 mb-5 text-xs leading-[18px]">
               {shareData?.expires_at !== undefined && (
-                <div className="flex items-center text-[12px] gap-3">
+                <div className="flex gap-3">
                   <span className="text-ink-3 w-[80px] shrink-0">Expires</span>
                   <span className="text-ink-2">{formatExpiry(shareData.expires_at)}</span>
                 </div>
               )}
               {shareData?.open_count != null && shareData?.max_opens != null && (
-                <div className="flex items-center text-[12px] gap-3">
+                <div className="flex gap-3">
                   <span className="text-ink-3 w-[80px] shrink-0">Opens</span>
                   <span className="text-ink-2">{shareData.open_count} / {shareData.max_opens}</span>
                 </div>
@@ -799,7 +857,7 @@ export function ShareViewPage() {
                 disabled={downloading}
               >
                 <Icon name="download" size={14} />
-                {downloading ? 'Downloading…' : 'Download and decrypt'}
+                {downloading ? 'Downloading…' : 'Download'}
               </BBButton>
             )}
 

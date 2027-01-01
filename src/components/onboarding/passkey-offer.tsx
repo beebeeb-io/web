@@ -9,8 +9,8 @@ import { confirmAction } from '../../lib/api'
 import { useAddPasskeyFlow } from '../../hooks/use-add-passkey-flow'
 import { passkeyAddedMessage } from '../../lib/passkey-errors'
 
-/** Sign-up step bar: the master key, the password, then the passkey and first files that follow account creation. */
-export const SIGNUP_STEP_LABELS = ['Master key', 'Password', 'Passkey', 'First files']
+/** Sign-up step bar (frames F2): one bar, four steps: Email, Master key, Password, First files. */
+export const SIGNUP_STEP_LABELS = ['Email', 'Master key', 'Password', 'First files']
 
 /** WB-K05b wording; the same line for every failure, the technical reason stays out of the card. */
 export const PASSKEY_NOT_ADDED = 'The passkey was not added.'

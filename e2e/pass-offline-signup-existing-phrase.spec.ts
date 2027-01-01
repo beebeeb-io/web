@@ -37,7 +37,6 @@ test('sign up with an existing phrase, then open the vault in Pass web', async (
   await page.getByRole('button', { name: /^continue$/i }).click()
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:verify_email_code')
   await page.getByTestId('onboarding-code').fill(await codeFromMailpit(email))
-  await page.getByRole('button', { name: /^verify$/i }).click()
   await expect(screen(page)).toHaveAttribute('data-screen', 'step:accept_terms')
   await page.getByRole('checkbox').nth(0).click()
   await page.getByRole('checkbox').nth(1).click()

@@ -279,7 +279,7 @@ test('1943: what the current web wrote opens byte-identical in the branch, and t
   await recipient.goto(`${BRANCH_URL}${link.pathname}${link.search}${link.hash}`)
   expect(new URL(recipient.url()).origin).toBe(new URL(BRANCH_URL!).origin)
   await expect(recipient.getByText(BIN, { exact: false }).first()).toBeVisible({ timeout: 30_000 })
-  const shareDownload = recipient.getByRole('button', { name: /download and decrypt/i })
+  const shareDownload = recipient.getByRole('button', { name: /^download$/i })
   await expect(shareDownload).toBeVisible({ timeout: 15_000 })
   const [sharedDl] = await Promise.all([
     recipient.waitForEvent('download', { timeout: 60_000 }),

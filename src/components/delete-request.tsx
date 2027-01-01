@@ -19,6 +19,8 @@ import {
 } from '../lib/account-deletion'
 import { codeStillWorks, confirmationStillWorks, deleteRefusal, storeOfRefusal, type DeleteRefusal } from '../lib/delete-second-factor'
 import { formatDue } from '../lib/erase-request'
+import { sameAccountOrThrow } from '../lib/same-account'
+import { userFriendlyError } from '../lib/user-friendly-error'
 
 const STEP_UP_TEXT = 'Confirm that it is you. We then email you a link to confirm the deletion. Nothing is deleted until you confirm with that link.'
 const STEP_UP_AGAIN_TEXT = 'That took a while, so no email was sent yet. Confirm again that it is you.'
@@ -93,6 +95,31 @@ export function useDeleteRequest(): DeleteRequest {
     setStopText(null)
   }, [scheduled])
 
+  /** Whether the account of this page is the one signed in now. If not, the page says why and nothing goes out. */
+  const isSameAccount = async (): Promise<boolean> => {
+    try {
+      await sameAccountOrThrow(user?.user_id)
+      return true
+    } catch (err) {
+      setError({ message: userFriendlyError(err) })
+      return false
+    }
+  }
+
+  const ask = async () => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setSending(true)
+    setError(null)
+    storeRenewalKnown.current = false
+    try {
+      if (await isSameAccount()) setStepUpText(STEP_UP_TEXT)
+    } finally {
+      inFlight.current = false
+      setSending(false)
+    }
+  }
+
   const send = async (token: string, code?: string) => {
     if (inFlight.current) return
     inFlight.current = true
@@ -100,7 +127,8 @@ export function useDeleteRequest(): DeleteRequest {
     setError(null)
     const typedAt = Date.now()
     try {
-      setSent(await requestAccountDeletion(token, code, storeRenewalKnown.current))
+      if (!(await isSameAccount())) return
+      setSent(await requestAccountDeletion(token, code, storeRenewalKnown.current, { expectedUserId: user?.user_id }))
       if (user) void accountDeletion.refresh(user.user_id)
     } catch (err) {
       const refusal = deleteRefusal(err)
@@ -122,7 +150,8 @@ export function useDeleteRequest(): DeleteRequest {
     setSending(true)
     setError(null)
     try {
-      setSent({ ...(await resendAccountDeletion()), again: true })
+      if (!(await isSameAccount())) return
+      setSent({ ...(await resendAccountDeletion({ expectedUserId: user?.user_id })), again: true })
       if (user) void accountDeletion.refresh(user.user_id)
     } catch (err) {
       const refusal = deleteRefusal(err, true)
@@ -146,14 +175,17 @@ export function useDeleteRequest(): DeleteRequest {
     setStopping(true)
     setError(null)
     try {
+      if (!(await isSameAccount())) return
       let refused: unknown = null
       try {
-        await cancelAccountDeletion(token)
+        await cancelAccountDeletion(token, { expectedUserId: userId })
       } catch (err) {
         refused = err
       }
       // After a refusal or a lost answer the server says how it stands: it may be stopped already.
       const now = refused === null ? null : await accountDeletion.refresh(userId)
+      // That answer is about whoever is signed in now.
+      if (refused !== null && now !== undefined && !(await isSameAccount())) return
       if (refused === null || (now === null && accountDeletion.getRequested(userId) === null)) {
         accountDeletion.kept(userId)
         setSent(null)
@@ -187,12 +219,7 @@ export function useDeleteRequest(): DeleteRequest {
   }
 
   return {
-    ask: () => {
-      if (inFlight.current) return
-      setError(null)
-      storeRenewalKnown.current = false
-      setStepUpText(STEP_UP_TEXT)
-    },
+    ask: () => void ask(),
     askNewLink: () => void askNewLink(),
     sending,
     stop: () => {

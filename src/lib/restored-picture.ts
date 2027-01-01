@@ -13,7 +13,8 @@
 import { getFile } from './api'
 import { decryptToBlob } from './encrypted-download'
 import { uploadThumbnails } from './encrypted-upload'
-import { isImageType } from './thumbnail'
+import { inferMimeFromName } from './mime-from-name'
+import { forgetThumbnail, isImageType } from './thumbnail'
 import type { ContentKey } from './request-row'
 
 /** Pictures over this size keep their old small picture instead of being opened here. */
@@ -28,7 +29,9 @@ export async function remakePictures(args: {
 }): Promise<void> {
   try {
     const { fileId, name, mimeType, fileKey, masterKey } = args
-    if (!mimeType || !isImageType(mimeType)) return
+    // A row may carry no type: the name's extension says what it is.
+    const type = mimeType || inferMimeFromName(name)
+    if (!type || !isImageType(type)) return
     // A request row's content has no raw key bytes; its pictures are never remade here.
     if (!(fileKey instanceof Uint8Array)) return
     const file = await getFile(fileId)
@@ -37,13 +40,18 @@ export async function remakePictures(args: {
       fileId,
       fileKey,
       file.name_encrypted,
-      mimeType,
+      type,
       file.chunk_count,
       file.size_bytes,
       { masterKey },
     )
-    const picture = new File([plaintext], name, { type: mimeType })
+    const picture = new File([plaintext], name, { type })
     await uploadThumbnails(fileId, picture, fileKey, file.version_number)
+    // The old small pictures belong to the version before: drop them and let the lists ask for the new ones.
+    forgetThumbnail(fileId)
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('beebeeb:picture-changed', { detail: { fileId } }))
+    }
   } catch {
     // Best effort: the old small picture stays until the list is read again.
   }

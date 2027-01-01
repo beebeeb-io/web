@@ -61,5 +61,5 @@ describe('first files flag', () => {
 })
 
 test('the step bar has four steps in the order of the frames', () => {
-  expect(SIGNUP_STEP_LABELS).toEqual(['Master key', 'Password', 'Passkey', 'First files'])
+  expect(SIGNUP_STEP_LABELS).toEqual(['Email', 'Master key', 'Password', 'First files'])
 })

@@ -9,6 +9,8 @@ import { installDeviceRevokedWatch } from './lib/device-revoked'
 import { removeStoredWrapKeys } from './lib/passkey-vault'
 import { installRateLimitBackoff } from './lib/rate-limit-backoff'
 import { isVaultFreePath } from './lib/vault-free-paths'
+import { FEATURE_ONBOARDING_DOCUMENT } from './lib/flags'
+import { askDocumentEarly } from './lib/onboarding/early-document'
 import './lib/i18n'
 import './index.css'
 
@@ -33,6 +35,10 @@ removeStoredWrapKeys()
 if (!isVaultFreePath(window.location.pathname)) {
   initCrypto().catch(() => { /* the key provider asks again, and says so when it stays away */ })
   fetchFirstPage(window.location.pathname, window.location.search)
+  if (window.location.pathname === '/signup' && FEATURE_ONBOARDING_DOCUMENT) {
+    askDocumentEarly()
+    void import('./pages/onboarding-document').catch(() => {})
+  }
 }
 
 // Nothing here waits for core's module on the page itself (sizes, prices, share

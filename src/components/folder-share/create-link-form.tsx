@@ -136,7 +136,7 @@ export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: Cr
             className="rounded-lg border border-line bg-paper px-2 py-1.5 text-sm text-ink"
           >
             <option value="view">Can view</option>
-            <option value="add">Can add</option>
+            <option value="add">Can add files</option>
             <option value="edit">Can edit</option>
           </select>
         </label>

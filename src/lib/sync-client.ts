@@ -565,6 +565,9 @@ export class SyncClient {
 
     es.onopen = () => {
       this.setStatus('connected')
+      // A timer stands still while the computer sleeps: each opening looks again after 30 s,
+      // and runDailyResync plans the rest of the day itself.
+      if (this.dailyTimer) { clearTimeout(this.dailyTimer); this.dailyTimer = null }
       this.armDailyResync()
       void this.askWhatWasMissed(es)
     }
@@ -1624,28 +1627,36 @@ export class SyncClient {
   }
 
   /** Once a day, 30 s after the stream opens and the tab is in sight, one quiet read of the whole list. */
-  private armDailyResync(): void {
+  private armDailyResync(ms: number = DAILY_AFTER_OPEN_MS): void {
     if (this.destroyed || this.dailyTimer) return
     this.dailyTimer = setTimeout(() => {
       this.dailyTimer = null
       this.runDailyResync()
-    }, DAILY_AFTER_OPEN_MS)
+    }, Math.min(ms, DAY_MS))
   }
 
   private runDailyResync(): void {
     if (this.destroyed) return
-    if (Date.now() - this.fullAt < DAY_MS) return
+    // A full read that is younger than a day plans the next one when it is due; it is not dropped.
+    const wait = this.fullAt + DAY_MS - Date.now()
+    if (wait > 0) {
+      this.armDailyResync(wait)
+      return
+    }
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      this.dailyTimer = setTimeout(() => {
-        this.dailyTimer = null
-        this.runDailyResync()
-      }, DAILY_RETRY_HIDDEN_MS)
+      this.armDailyResync(DAILY_RETRY_HIDDEN_MS)
       return
     }
     // The token call names the account of the key: the list is read only when it is still the signed-in one.
     void this.transport.streamToken()
       .then(() => (this.destroyed ? undefined : this.resyncSnapshot(true)))
       .catch(() => {})
+      .finally(() => {
+        if (this.destroyed) return
+        // A quiet read sets fullAt: the next one is planned a day later.
+        const next = this.fullAt + DAY_MS - Date.now()
+        this.armDailyResync(next > 0 ? next : DAY_MS)
+      })
   }
 }
 

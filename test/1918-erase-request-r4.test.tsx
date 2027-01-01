@@ -402,7 +402,7 @@ describe('4b. a cancel that finds nothing says what the server holds now', () =>
     expect(banner.getState().card).toBeNull()
     // Source check (no DOM): the locked screen passes the shown id and applies the fresh status.
     const screen = read('components/vault-locked-no-key.tsx')
-    expect(screen).toContain('cancelErase(ERASE_DEPS, shownId)')
+    expect(screen).toContain('cancelErase(deps, shownId)')
     expect(screen).toContain('setEraseStatus(outcome.status)')
   })
 })

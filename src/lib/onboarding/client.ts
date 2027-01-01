@@ -14,6 +14,7 @@
  */
 
 import { ApiError, request } from '@beebeeb/shared'
+import { takeEarlyDocument } from './early-document'
 import { parseOnboardingDocument } from './parse'
 import type { OnboardingDocument } from './types'
 
@@ -25,7 +26,14 @@ export type FetchOutcome =
 export async function fetchOnboardingDocument(): Promise<FetchOutcome> {
   let raw: unknown
   try {
-    raw = await request<unknown>('/api/v1/onboarding')
+    const early = takeEarlyDocument()
+    try {
+      raw = await (early ?? request<unknown>('/api/v1/onboarding'))
+    } catch (err) {
+      // The early question got no answer from the server: ask once more.
+      if (!early || !(err instanceof ApiError) || err.status !== 0) throw err
+      raw = await request<unknown>('/api/v1/onboarding')
+    }
   } catch (err) {
     if (err instanceof ApiError) {
       if (err.status === 404 || err.status === 405) return { kind: 'legacy', reason: 'not_found' }

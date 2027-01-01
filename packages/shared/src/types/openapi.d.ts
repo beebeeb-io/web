@@ -6572,7 +6572,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description A folder still holds live rows, or `protected_folder` (LD-0113): the batch holds the Backups root, so none of it is deleted */
+            /** @description A folder still holds live rows, `restore_in_progress` (a large restore of this account is still bringing items back, so nothing is deleted), or `protected_folder` (LD-0113): the batch holds the Backups root, so none of it is deleted */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7057,7 +7057,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description Not in Trash, has live descendants, or `protected_folder` (LD-0113: the Backups root, with core's words) */
+            /** @description Not in Trash, has live descendants, `restore_in_progress` (a large restore of this account is still bringing items back, so nothing is deleted), or `protected_folder` (LD-0113: the Backups root, with core's words) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7107,7 +7107,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
-            /** @description File not found */
+            /** @description File not found, or deleted forever before anything of it came back */
             404: {
                 headers: {
                     [name: string]: unknown;

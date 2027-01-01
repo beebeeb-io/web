@@ -93,12 +93,16 @@ export function SignupFromDocument() {
       ceremony: coreCeremonyPorts,
       fetchBreachBody,
       referral: readReferral,
-      async onAccountCreated({ userId, email, masterKey, password }) {
-        // Same post-creation sequence as the legacy onboarding page (steps 4 to 6),
-        // kept identical on purpose so flipping the flag changes the form, not the vault.
+      // Together the same post-creation sequence as the legacy onboarding page (steps 4 to 6),
+      // so flipping the flag changes the form, not the vault.
+      async keepAccountKey({ userId, email, masterKey, password }) {
         setEmail(email)
         clearLegacyBearer()
-        await setMasterKey(masterKey, password, userId)
+        // A copy: the key context keeps the array it gets and empties it on lock, while the
+        // passkey card and the welcome file still read this one.
+        await setMasterKey(new Uint8Array(masterKey), password, userId)
+      },
+      async onAccountCreated({ masterKey }) {
         try {
           const sub = await getSubscription().catch(() => null)
           if (welcomeFileAtSignup(resolveAccountState(sub)) === 'defer') {

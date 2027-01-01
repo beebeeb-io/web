@@ -1,5 +1,5 @@
 // The /drive route: composes the drive hooks and views into the file browser.
-import {useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef} from 'react'
+import {useState, useEffect, useLayoutEffect, useCallback, useRef} from 'react'
 import {useLocation, useNavigate} from 'react-router-dom'
 
 import {DriveLayout} from '../components/drive-layout'
@@ -22,7 +22,12 @@ import {DriveFileOverlays} from './drive/drive-file-overlays'
 import {DriveGuideOverlays} from './drive/drive-guide-overlays'
 import {attemptsOf, useDriveUploads} from './drive/use-drive-uploads'
 import {useDriveUploadsState} from './drive/drive-uploads-context'
-import {FirstFiles} from '../components/onboarding/first-files'
+import {FirstFiles, firstFilesPending} from '../components/onboarding/first-files'
+import {StartCard, sendLineVisible} from '../components/onboarding/start-card'
+import {DoneUploadCard} from '../components/upload-progress-card'
+import type {UploadItem} from '../components/upload-progress'
+import {fileStorageCountry} from '../lib/storage-regions'
+import {WELCOME_FILE_NAME} from '../lib/welcome-file'
 import {useDriveCommands} from './drive/use-drive-commands'
 import {useDriveActions} from './drive/use-drive-actions'
 import {useDriveFiles} from './drive/use-drive-files'
@@ -56,7 +61,7 @@ import {noteDriveUrlFolder} from '../lib/drive-anchors'
 import {useKeyboardShortcuts} from '../hooks/use-keyboard-shortcuts'
 import {useFrozen} from '../hooks/use-frozen'
 import {useAuth} from '../lib/auth-context'
-import {getFile, getPendingApprovals, type DriveFile, type MyShare, type StorageUsage, type SyncNode} from '../lib/api'
+import {getFile, getPendingApprovals, getSentInvites, type DriveFile, type MyShare, type StorageUsage, type SyncNode} from '../lib/api'
 
 
 import {usePlanBlock} from '../hooks/use-plan-block'
@@ -180,75 +185,110 @@ export function Drive() {
     { kind: 'single'; file: DriveFile } | { kind: 'bulk'; ids: string[] } | null
   >(null)
   const [trustFileId, setTrustFileId] = useState<string | null>(null)
-  const [tourOpen, setTourOpen] = useState(false)
+  // Ids of files that finished uploading in this visit, refreshed by the file list.
+  const [recentlyUploaded, setRecentlyUploaded] = useState<Set<string>>(new Set())
+  // The first-files card stands until dismissed; the Get started card waits for it.
+  const [firstFilesOpen, setFirstFilesOpen] = useState(() => firstFilesPending(user?.user_id))
   const [tourCompleted, setTourCompleted] = useState<Set<string>>(new Set())
-  // The persisted `welcome_tour.seen` value, mirrored from disk so step
-  // completions can write it BACK UNCHANGED (task 1527 fix-round). Only two
-  // paths are allowed to flip it: this component's onClose below ("Skip for
-  // now" / "Close" → true) and the mount effect a few lines down, which
-  // re-reads the real preference on every fresh mount — including the mount
-  // that happens after the Settings "Show welcome checklist" action
-  // navigates back here having written seen:false. Defaults to false so a
-  // step completed in the brief window before that fetch resolves doesn't
-  // wrongly persist `seen: true`.
-  const tourSeenRef = useRef(false)
-  // Whether the mount effect's GET of `welcome_tour` has come back. Until it
-  // has, tourSeenRef/tourCompleted are DEFAULTS, not the user's real state:
-  // writing them would persist `seen:false` (reopening a dismissed board) and
-  // drop every earlier completed step. Completions that land in that window
-  // are parked in pendingTourStepsRef and merged into the real preference
-  // once it arrives (e2e classification of thumbnail-variant, 2026-09-25).
+  // The newest set, for callbacks that were made in an earlier render.
+  const tourCompletedRef = useRef<Set<string>>(new Set())
+  // The persisted `welcome_tour.seen` value as the card reads it: true (closed
+  // for good), false (reopened from Settings), undefined (never saw a guide).
+  const [tourSeen, setTourSeen] = useState<boolean | undefined>(undefined)
+  // False until the first read returns: the card waits, so who closed the old
+  // board never sees it even for one frame.
+  const [tourPrefLoaded, setTourPrefLoaded] = useState(false)
+  // The same value mirrored for the writes below; undefined (never saw a guide) is never written as false.
+  const tourSeenRef = useRef<boolean | undefined>(undefined)
+  // Whether the first read of `welcome_tour` has come back. Until it has,
+  // tourSeenRef/tourCompleted are defaults, not the person's real state:
+  // writing them would persist `seen:false` over a closed card and drop every
+  // earlier finished step. Signals that land in that window are parked in
+  // pendingTourStepsRef and merged into the real preference once it arrives.
   const tourPrefLoadedRef = useRef(false)
   const pendingTourStepsRef = useRef<Set<string>>(new Set())
 
-  // Mark a welcome-checklist step done from a REAL completion signal (files
-  // actually queued, a step's own confirmed action) — never from a step
-  // button being clicked. Writes the persisted `seen` value back UNCHANGED
-  // (tourSeenRef, above) — never `seen: false` unconditionally. That
-  // unconditional write was the bug: it reopened the board on the next
-  // upload for anyone who had pressed "Skip for now"/"Close" (seen:true),
-  // including every user who had already dismissed the board before this
-  // feature shipped. Only the footer's "Skip for now" / "Close" (onClose
-  // below) is allowed to persist `seen: true` (task 1527 — a step action
-  // used to also close the checklist for good via onClose(), which was a
-  // separate, earlier bug this function already fixed).
-  // `hideBoard` additionally hides the board locally (no persistence) for
-  // steps that navigate the user away to finish the step elsewhere; the
-  // board reappears on the next drive mount because `seen` stayed
-  // unchanged.
+  // Mark a step done from a REAL signal only (a file that finished uploading,
+  // a link or invite that was made, an app on the list of devices). Writes
+  // the persisted `seen` value back UNCHANGED (tourSeenRef, above) — only
+  // closing the card persists `seen: true`.
   //
   // The next `tourCompleted` set is computed here, outside the setState
-  // updater, and written once — StrictMode double-invokes updater
-  // functions, which previously fired setPreference twice per call.
-  const markTourStepDone = useCallback((id: string, opts?: { hideBoard?: boolean }) => {
+  // updater, and written once — StrictMode double-invokes updater functions.
+  const markTourStepDone = useCallback((id: string) => {
     if (!tourPrefLoadedRef.current) {
-      // Real preference not read yet — never persist defaults over it.
+      if (pendingTourStepsRef.current.has(id)) return
       pendingTourStepsRef.current.add(id)
       setTourCompleted((prev) => (prev.has(id) ? prev : new Set(prev).add(id)))
-    } else if (!tourCompleted.has(id)) {
-      const next = new Set(tourCompleted)
-      next.add(id)
-      setTourCompleted(next)
-      setPreference('welcome_tour', {
-        seen: tourSeenRef.current,
-        completed: [...next],
-      }).catch(() => {})
+      return
     }
-    if (opts?.hideBoard) setTourOpen(false)
-  }, [tourCompleted])
+    if (tourCompletedRef.current.has(id)) return
+    const next = new Set(tourCompletedRef.current)
+    next.add(id)
+    tourCompletedRef.current = next
+    setTourCompleted(next)
+    setPreference('welcome_tour', {
+      seen: tourSeenRef.current,
+      completed: [...next],
+    }).catch(() => {})
+  }, [])
 
-  // The 2FA step's "done" state is derived from the account's real
-  // totp_enabled flag rather than tracked manually — clicking "Set up 2FA"
-  // only navigates to the setup page, it doesn't mean 2FA got enabled
-  // (task 1527). Merge that live signal into the persisted completed set
-  // for display; `security` is deliberately never written into
-  // `tourCompleted` itself.
-  const tourCompletedForDisplay = useMemo(() => {
-    if (!user?.totp_enabled) return tourCompleted
-    const next = new Set(tourCompleted)
-    next.add('security')
-    return next
-  }, [tourCompleted, user?.totp_enabled])
+  // Single files, whole folders and created documents all send this event once they have arrived.
+  useEffect(() => {
+    const onArrived = () => markTourStepDone('upload')
+    window.addEventListener('beebeeb:file-uploaded', onArrived)
+    return () => window.removeEventListener('beebeeb:file-uploaded', onArrived)
+  }, [markTourStepDone])
+
+  // Finished uploads seen in this visit: the first one leaves the card whose send line asks for the first link while exactly
+  // one file was uploaded.
+  const prevUploadsRef = useRef<UploadItem[]>([])
+  const departedUploadsRef = useRef<{ item: UploadItem; at: number }[]>([])
+  const recentSeenRef = useRef<Set<string>>(new Set())
+  const [finishedUploads, setFinishedUploads] = useState<{ fileId: string; item: UploadItem | null }[]>([])
+  const [doneCardClosed, setDoneCardClosed] = useState(false)
+  useEffect(() => {
+    const prev = prevUploadsRef.current
+    if (prev !== uploads) {
+      const nextIds = new Set(uploads.map((u) => u.id))
+      for (const item of prev) {
+        if (!nextIds.has(item.id) && item.stage !== 'Error') {
+          departedUploadsRef.current.push({ item, at: Date.now() })
+        }
+      }
+      prevUploadsRef.current = uploads
+    }
+    const fresh: string[] = []
+    for (const id of recentlyUploaded) {
+      if (!recentSeenRef.current.has(id)) {
+        recentSeenRef.current.add(id)
+        fresh.push(id)
+      }
+    }
+    if (fresh.length === 0) return
+    const now = Date.now()
+    const arrivals = fresh.map((fileId) => {
+      departedUploadsRef.current = departedUploadsRef.current.filter((d) => now - d.at < 5_000)
+      const match = departedUploadsRef.current.pop()
+      return { fileId, item: match?.item ?? null }
+    })
+    setFinishedUploads((prev) => [...prev, ...arrivals])
+  }, [uploads, recentlyUploaded])
+
+  // A first invite sent in an earlier visit is a real invite too.
+  const sentInvitesChecked = useRef(false)
+  useEffect(() => {
+    if (sentInvitesChecked.current) return
+    sentInvitesChecked.current = true
+    const mine = sameAccount()
+    getSentInvites()
+      .then((list) => {
+        if (!mine()) return
+        const sent = Array.isArray(list) ? list : ((list as { invites?: unknown[] } | null)?.invites ?? [])
+        if (sent.length > 0) markTourStepDone('share')
+      })
+      .catch(() => {})
+  }, [markTourStepDone])
   const [pausedUploads, setPausedUploads] = useState<UploadState[]>([])
   const [uploadMenuOpen, setUploadMenuOpen] = useState(false)
 
@@ -274,7 +314,6 @@ export function Drive() {
   const [bulkMoveOpen, setBulkMoveOpen] = useState(false)
 
   // ─── Micro-interaction state ───────────────────────
-  const [recentlyUploaded, setRecentlyUploaded] = useState<Set<string>>(new Set())
   const [trashingIds, setTrashingIds] = useState<Set<string>>(new Set())
   const [starPulseId, setStarPulseId] = useState<string | null>(null)
 
@@ -354,6 +393,11 @@ export function Drive() {
     setMyShares,
     setFolderViewerCounts,
   })
+
+  // A link that exists already is a real first link, wherever and whenever it was made.
+  useEffect(() => {
+    if (myShares.length > 0) markTourStepDone('share')
+  }, [myShares, markTourStepDone])
 
   // The rows of another folder come in the same frame as its name in the path:
   // from the tree when it knows the folder, else an empty list that is loading.
@@ -566,26 +610,27 @@ export function Drive() {
     getPreference<{ seen?: boolean; completed?: string[] }>('welcome_tour')
       .then((pref) => {
         if (!mine()) return
-        // Mirror the real persisted value so markTourStepDone writes it
-        // back unchanged instead of clobbering it (task 1527 fix-round).
-        tourSeenRef.current = !!pref?.seen
         const merged = new Set(pref?.completed ?? [])
         const pending = pendingTourStepsRef.current
-        const hasNew = [...pending].some((id) => !merged.has(id))
-        pending.forEach((id) => merged.add(id))
+        let hasNew = false
+        pending.forEach((id) => {
+          if (!merged.has(id)) {
+            merged.add(id)
+            hasNew = true
+          }
+        })
         pending.clear()
+        // Unset stays unset: only Settings writes seen:false.
+        const seen = pref?.seen === true ? true : pref?.seen === false ? false : undefined
+        tourSeenRef.current = seen
+        tourCompletedRef.current = merged
+        setTourSeen(seen)
         tourPrefLoadedRef.current = true
+        setTourPrefLoaded(true)
         setTourCompleted(merged)
-        if (hasNew) {
-          setPreference('welcome_tour', {
-            seen: tourSeenRef.current,
-            completed: [...merged],
-          }).catch(() => {})
-        }
-        if (!pref?.seen) setTourOpen(true)
+        if (hasNew) setPreference('welcome_tour', { seen, completed: [...merged] }).catch(() => {})
       })
-      // On a failed read we never learn the real state, so we never write
-      // it either: pending completions stay local to this mount.
+      // On a failed read we never learn the real state: no card is drawn, and nothing is written.
       .catch(() => {})
   }, [])
 
@@ -762,7 +807,6 @@ export function Drive() {
     setChecking,
     onScreenRef,
     setRecentlyUploaded,
-    markTourStepDone,
     // An upload can end after another folder was opened: refresh that one.
     fetchFiles: () => fetchFilesRef.current(),
     storageUsage,
@@ -1031,10 +1075,57 @@ export function Drive() {
   const syncHydrating =
     sync.ready && !sync.treeComplete && files.length === 0 && !loadError && listedFolder !== openFolderId
 
+  // Closing the card hides it for good: the one path that persists `seen: true`.
+  const closeStartCard = useCallback(() => {
+    tourSeenRef.current = true
+    setTourSeen(true)
+    setPreference('welcome_tour', { seen: true, completed: [...tourCompletedRef.current] }).catch(() => {})
+  }, [])
+
+  // "Send somebody a link": the first uploaded file, else the first own file, else
+  // the first own folder, else the picker (there is nothing to link yet).
+  const shareFromStartCard = useCallback(() => {
+    const firstFinished = finishedUploads[0]
+    if (firstFinished && files.some((f) => f.id === firstFinished.fileId)) {
+      setShareFileId(firstFinished.fileId)
+      return
+    }
+    const firstOwn = files.find((f) => !f.is_folder && displayName(f) !== WELCOME_FILE_NAME)
+    if (firstOwn) {
+      setShareFileId(firstOwn.id)
+      return
+    }
+    const firstFolder = files.find((f) => f.is_folder && !isProtectedBackupsRoot(f))
+    if (firstFolder) {
+      setShareFileId(firstFolder.id)
+      return
+    }
+    browse()
+  }, [finishedUploads, files, displayName, browse])
+
+  // F5: the finished upload's card stands in the folder where the file is, once nothing is on its way any more,
+  // while exactly one file was uploaded and no first link is made yet.
+  const doneUpload = finishedUploads[0]
+  const doneFile = doneUpload ? files.find((f) => f.id === doneUpload.fileId) : undefined
+  const uploadsBusy = checking > 0 || uploads.some((u) => u.stage !== 'Done' && u.stage !== 'Error')
+  const doneCardUpload: UploadItem | null =
+    doneUpload && doneFile && tourPrefLoaded && !uploadsBusy && !doneCardClosed
+      && sendLineVisible(tourCompleted, finishedUploads.length)
+      ? {
+          id: doneUpload.item?.id ?? doneUpload.fileId,
+          name: displayName(doneFile) || doneUpload.item?.name || '',
+          size: doneUpload.item?.size ?? doneFile.size_bytes ?? 0,
+          progress: 100,
+          stage: 'Done',
+          storageRegion: doneUpload.item?.storageRegion ?? null,
+          storageCountry: fileStorageCountry(doneFile) ?? doneUpload.item?.storageCountry,
+        }
+      : null
+
   return (
     <DriveLayout>
       <HiddenInput />
-      <FirstFiles onFiles={guardedFilesSelected} />
+      <FirstFiles onFiles={guardedFilesSelected} onFolderFiles={guardedFolderFilesSelected} onShown={setFirstFilesOpen} />
       <HiddenFolderInput />
       <HiddenResumeInput />
       {/* Top bar */}
@@ -1094,6 +1185,26 @@ export function Drive() {
         />
 
         <DriveFileList
+          // The one guide: above the list, never over it, and inside the drop zone.
+          guide={
+            <StartCard
+              firstFilesOpen={firstFilesOpen}
+              seen={tourPrefLoaded ? tourSeen : true}
+              createdAt={(user as { created_at?: string } | null)?.created_at}
+              completed={tourCompleted}
+              onUpload={browse}
+              onShare={shareFromStartCard}
+              onClose={closeStartCard}
+              markTourStepDone={markTourStepDone}
+            />
+          }
+          doneCard={doneCardUpload && doneUpload ? (
+            <DoneUploadCard
+              upload={doneCardUpload}
+              onSend={() => setShareFileId(doneUpload.fileId)}
+              onClose={() => setDoneCardClosed(true)}
+            />
+          ) : null}
           files={files}
           loading={loading}
           syncHydrating={syncHydrating}
@@ -1238,7 +1349,9 @@ export function Drive() {
         shareFileId={shareFileId}
         shareFile={shareFile}
         onCloseShare={() => setShareFileId(null)}
+        onShared={() => markTourStepDone('share')}
         onShareCreated={() => {
+          markTourStepDone('share')
           // Advance onboarding context (first_share_done might now be true)
           void refreshOnboarding()
           // Refresh share indicators on file rows.
@@ -1282,26 +1395,12 @@ export function Drive() {
             setShareRoot(null)
             recountClosed()
           }}
+          onShareCreated={() => markTourStepDone('share')}
+          onShared={() => markTourStepDone('share')}
         />
       )}
 
       <DriveGuideOverlays
-        tourOpen={tourOpen}
-        onCloseTour={() => {
-          setTourOpen(false)
-          // Skip for now / Close is one of the two places allowed to set
-          // seen:true (task 1527 fix-round) — update the mirror ref too so
-          // a later markTourStepDone (e.g. the next upload) writes it back
-          // as true instead of reverting to whatever was last fetched.
-          tourSeenRef.current = true
-          setPreference('welcome_tour', {
-            seen: true,
-            completed: [...tourCompleted],
-          }).catch(() => {})
-        }}
-        onUpload={browse}
-        tourCompletedForDisplay={tourCompletedForDisplay}
-        markTourStepDone={markTourStepDone}
         showUpgradeNudge={showUpgradeNudge}
         storageUsage={storageUsage}
         subscription={drivePlanDetails.subscription ?? null}

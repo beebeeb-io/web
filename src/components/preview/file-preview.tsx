@@ -110,8 +110,47 @@ interface FilePreviewProps {
 /** A file this soon after the one before it is only passed: what it needs is fetched when it stays. */
 const PASSING_MS = 400
 const STAYS_MS = 150
+/** How long a file without its name waits before it is shown as it comes. */
+const NAME_WAIT_MS = 5000
 /** The longest side of a photo from a phone, for the place that its small picture takes. */
 const CAMERA_PX = 4000
+
+/**
+ * Whether the load effect waits for the decrypted name before it chooses a
+ * way to show the file. An archive is named by its extension, so it cannot be
+ * told from any other file until the name is here.
+ */
+export function shouldWaitForName(facts: {
+  nameIsKnown: boolean
+  isRequestRow: boolean
+  waitOver: boolean
+}): boolean {
+  return !facts.nameIsKnown && !facts.isRequestRow && !facts.waitOver
+}
+
+/**
+ * The version list for a Download, asking for it when the chosen row is not
+ * here yet: the request under way is joined, or one more is made.
+ */
+export async function waitForVersionRow(
+  selectedVersionId: string | null,
+  versions: FileVersion[] | null,
+  pending: Promise<FileVersion[] | null> | null,
+  fetchList: () => Promise<FileVersion[] | null>,
+): Promise<FileVersion[] | null> {
+  if (selectedVersionId === null || versions?.some((v) => v.id === selectedVersionId)) return versions
+  const list = await (pending ?? fetchList()).catch(() => null)
+  return list ?? versions
+}
+
+/** The size that counts for a Download is the chosen version's; the row's own when there is none. */
+export function versionDownloadOverCap(
+  capCopy: string | null,
+  version: { size_bytes: number } | null | undefined,
+  file: { size_bytes: number },
+): boolean {
+  return capCopy !== null || (version ?? file).size_bytes > WHOLE_FILE_MEDIA_CAP_BYTES
+}
 
 /** Which pictures made from a file it can start with; null when it is no photo. */
 function startOf(name: string, mime: string | null): 'picture' | 'heic' | 'raw' | null {
@@ -256,9 +295,13 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // without changing behavior for the historical-version branch, which
   // still sees the latest array.
   const versionsRef = useRef<FileVersion[] | null>(null)
+  const versionsRequestRef = useRef<{ fileId: string; promise: Promise<FileVersion[] | null> } | null>(null)
   useEffect(() => {
     versionsRef.current = versions
   }, [versions])
+  const [nameWaitOver, setNameWaitOver] = useState(false)
+  /** A Download waits on these before its button says it is busy. */
+  const downloadingRef = useRef<Set<string>>(new Set())
   const [currentVersionNumber, setCurrentVersionNumber] = useState<number | null>(versionOf(file))
   // null = viewing the live current version; otherwise a historical version id.
   const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
@@ -336,7 +379,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
           : await decryptFileMetadata(nameKey as Uint8Array, file.name_encrypted)
         if (!cancelled) setLocalMeta({ of: file.id, name, mimeType })
       } catch {
-        // Decryption failed — leave name/mime as null
+        // The name does not come: no use in waiting for it.
+        if (!cancelled) setNameWaitOver(true)
       }
     }
     decrypt()
@@ -356,17 +400,24 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
       return
     }
     let cancelled = false
-    const ask = () => listVersions(file.id)
-      .then((res) => {
-        if (cancelled) return
-        setVersions(res.versions)
-        setCurrentVersionNumber(res.current_version)
-      })
-      .catch(() => {
-        if (!cancelled) setVersions(null)
-      })
+    const ask = () => {
+      const request = listVersions(file.id)
+        .then((res) => {
+          if (!cancelled) {
+            setVersions(res.versions)
+            setCurrentVersionNumber(res.current_version)
+          }
+          return res.versions
+        })
+        .catch(() => {
+          if (!cancelled) setVersions(null)
+          return null
+        })
+      versionsRequestRef.current = { fileId: file.id, promise: request }
+      void request
+    }
     const later = cameRef.current.passing ? setTimeout(ask, STAYS_MS) : undefined
-    if (later === undefined) void ask()
+    if (later === undefined) ask()
     return () => {
       cancelled = true
       clearTimeout(later)
@@ -382,6 +433,13 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // through this ref, so the name resolving, or a parent re-render with a new
   // file object, never restarts a download (progress used to jump back to 0).
   const nameIsKnown = decryptedNameProp !== undefined || localMetaNow !== null
+  const isRequestRow = isRequestUpload(file)
+  useEffect(() => {
+    setNameWaitOver(false)
+    if (nameIsKnown || isRequestRow) return
+    const timer = setTimeout(() => setNameWaitOver(true), NAME_WAIT_MS)
+    return () => clearTimeout(timer)
+  }, [file.id, nameIsKnown, isRequestRow])
   const loadInputsRef = useRef({ file, name, nameIsKnown, effectiveMime, resolveFileKey, editing })
   loadInputsRef.current = { file, name, nameIsKnown, effectiveMime, resolveFileKey, editing }
 
@@ -437,6 +495,8 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     // an aborted version load used to leave it spinning forever (item 7).
     setVersionLoading(false)
     if (!isUnlocked) return
+    // A ZIP is known by its name; until the name is here the waiting state stays and no way is chosen.
+    if (shouldWaitForName({ nameIsKnown, isRequestRow, waitOver: nameWaitOver })) return
     // LD-0001 PR-B: a file on the streaming path must NEVER load whole-file,
     // nor a video whose stream errored after metadata (round 3 B8: the
     // unsupported card stays; a whole-file reload would hit the same codec).
@@ -693,7 +753,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
     }
     // `versions` is intentionally NOT a dependency — see versionsRef above.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- C6: keyed on content identity; inputs via loadInputsRef
-  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile, picturesUnreadable, loadRound])
+  }, [file.id, selectedVersionId, isUnlocked, file.chunk_count, file.size_bytes, stream.streaming, stream.blockWholeFile, picturesUnreadable, loadRound, nameIsKnown, isRequestRow, nameWaitOver])
 
   const wasEditingRef = useRef(false)
   // Once the editor closes, what another device saved meanwhile is read.
@@ -1015,18 +1075,36 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
   // browser's own Cancel stops it. On error the preview stays and says so.
   async function handleDownload() {
     const key = saveKey
-    if (saving.has(key)) return
+    if (saving.has(key) || downloadingRef.current.has(key)) return
+    downloadingRef.current.add(key)
+    try {
+      await runDownload(key)
+    } finally {
+      downloadingRef.current.delete(key)
+    }
+  }
+
+  async function runDownload(key: string) {
+    // The size that counts is the chosen version's: wait for its row when the list is not here yet.
+    const pending = versionsRequestRef.current?.fileId === file.id ? versionsRequestRef.current.promise : null
+    const versionList = await waitForVersionRow(
+      selectedVersionId,
+      versions,
+      pending,
+      () => listVersions(file.id).then((res) => res.versions).catch(() => null),
+    )
+    if (versionList !== versions && versionList) setVersions(versionList)
+    const chosenVersion = selectedVersionId === null
+      ? null
+      : versionList?.find((x) => x.id === selectedVersionId) ?? null
     // The decision is pure (preview-load-policy.ts): the branch taken here is
     // the branch under test.
     const action = chooseDownloadAction({
       hasOriginalBlob: !!blob && blobIsOriginal,
-      overCap: capCopy !== null,
+      overCap: versionDownloadOverCap(capCopy, chosenVersion, file),
       selectedVersionId,
       file,
-      version:
-        selectedVersionId === null
-          ? null
-          : versions?.find((x) => x.id === selectedVersionId) ?? null,
+      version: chosenVersion,
     })
     if (action.kind === 'save-blob') {
       if (blob) saveBlobAs(blob, name)
@@ -1049,7 +1127,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         // worker. `downloading` disables the button for the duration.
         const version = action.versionId === null
           ? null
-          : versions?.find((x) => x.id === action.versionId) ?? null
+          : versionList?.find((x) => x.id === action.versionId) ?? null
         await streamOverCapDownload(
           {
             fileId: file.id,
@@ -1087,7 +1165,7 @@ export function FilePreview({ file, decryptedName: decryptedNameProp, onClose, o
         )
         return
       }
-      const version = versions?.find((x) => x.id === action.versionId) ?? null
+      const version = versionList?.find((x) => x.id === action.versionId) ?? null
       const original = await decryptVersionToBlob(
         file.id,
         action.versionId,

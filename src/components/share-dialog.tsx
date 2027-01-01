@@ -74,8 +74,10 @@ interface ShareDialogProps {
    * one (2326 review2 P2-2: a request row is refused).
    */
   bundleFiles?: BundleShareFile[]
-  /** Fires once a share link is successfully created. Used by the first-share onboarding tour. */
+  /** Fires once a share link of a file is made. */
   onShareCreated?: (info: { fileId: string; shareUrl: string }) => void
+  /** An invite was sent, or a link or invite was made on a folder, in this window. */
+  onShared?: () => void
 }
 
 type ShareMode = 'link' | 'invite'
@@ -188,7 +190,7 @@ function TabBar({
 
 // ─── Main dialog ─────────────────────────────────────
 
-function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFolder, file, bundleFiles, onShareCreated }: ShareDialogProps) {
+function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFolder, file, bundleFiles, onShareCreated, onShared }: ShareDialogProps) {
   // getFileKeyForFile (task 2238 review): resolves a row's FileKey whether it is
   // derived from the master key or sealed under a file-request content key.
   const { getFileKey, getFileKeyForFile, getMasterKey, isUnlocked } = useKeys()
@@ -849,7 +851,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                     fileId={fileId}
                     file={file}
                     isFolder={isFolder}
-                    onSuccess={(email) => setInviteDone(email)}
+                    onSuccess={(email) => { setInviteDone(email); onShared?.() }}
                     onRateLimitFeedback={() => setFeedbackOpen(true)}
                   />
                 )}
@@ -884,6 +886,7 @@ export function ShareDialog(props: ShareDialogProps) {
         folderId={props.fileId}
         folderName={props.fileName}
         onClose={props.onClose}
+        onShared={props.onShared}
         bundleFallback={() => <ShareDialogBundleBody {...props} />}
       />
     )

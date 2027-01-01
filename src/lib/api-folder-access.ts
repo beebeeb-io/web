@@ -28,7 +28,17 @@ export async function addFolderKeys(
   })
 }
 
-type FolderMembers = { members: { user_id: string; public_key: string | null; email: string; is_owner?: boolean }[]; owner_id: string }
+type FolderMembers = {
+  members: {
+    user_id: string
+    public_key: string | null
+    email: string
+    is_owner?: boolean
+    role?: string
+    access_level?: string
+  }[]
+  owner_id: string
+}
 
 // A 404 means "not a shared folder" and is a final answer. Presence polling and
 // drive listings call this repeatedly, so remember the 404 per folder (prod saw

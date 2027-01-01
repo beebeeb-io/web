@@ -44,7 +44,7 @@ test('going on sends what was typed again, now with the answer, and a new ask st
   expect(goOn).toMatch(
     /else if \(code && !codeStillWorks\(code, typedAt\)\) \{\s+setCodeRanOut\(true\)\s+setTokenForCode\(token\)\s+\} else void send\(token, code\)/,
   )
-  expect(src).toMatch(/ask: \(\) => \{[\s\S]*?storeRenewalKnown\.current = false/)
+  expect(src).toMatch(/const ask = async \(\) => \{[\s\S]*?storeRenewalKnown\.current = false/)
 })
 
 test('"go on" and the link do nothing in the first second after the notice opens, and a held Enter key never; Cancel and Escape work', () => {

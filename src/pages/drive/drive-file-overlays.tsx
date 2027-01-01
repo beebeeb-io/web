@@ -47,6 +47,7 @@ export interface DriveFileOverlaysProps {
   shareFile: DriveFile | null
   onCloseShare: () => void
   onShareCreated: () => void
+  onShared: () => void
   bundleFiles: BundleShareFile[]
   onCloseBundle: () => void
   manageSharesFileId: string | null
@@ -101,6 +102,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
     shareFile,
     onCloseShare,
     onShareCreated,
+    onShared,
     bundleFiles,
     onCloseBundle,
     manageSharesFileId,
@@ -186,6 +188,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
           isFolder={shareFile.is_folder}
           file={shareFile}
           onShareCreated={onShareCreated}
+          onShared={onShared}
         />
       )}
 
@@ -199,6 +202,7 @@ export function DriveFileOverlays(props: DriveFileOverlaysProps) {
           fileSize={bundleFiles[0].size}
           bundleFiles={bundleFiles}
           onShareCreated={onShareCreated}
+          onShared={onShared}
         />
       )}
 

@@ -110,23 +110,20 @@ export function CardSkeleton() {
 export function TrashRowSkeleton() {
   return (
     <div
-      className="animate-pulse"
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '24px 1.4fr 1fr 110px 110px 110px 100px',
-        gap: 14,
-        padding: '10px 20px',
-      }}
+      className="animate-pulse grid gap-3.5 items-center grid-cols-[24px_minmax(0,1fr)_auto] md:grid-cols-[24px_1.4fr_1fr_110px_110px_110px_100px] px-5 py-[10px]"
     >
       <span />
-      <div className="flex items-center gap-2.5">
-        <SkeletonRect width="28px" height="28px" />
-        <SkeletonLine width="55%" />
+      <div className="min-w-0">
+        <div className="flex items-center gap-2.5">
+          <SkeletonRect width="28px" height="28px" />
+          <SkeletonLine width="55%" />
+        </div>
+        <div className="md:hidden mt-1"><SkeletonLine width="60%" /></div>
       </div>
-      <div className="self-center"><SkeletonLine width="60%" /></div>
-      <div className="self-center"><SkeletonLine width="56px" /></div>
-      <div className="self-center"><SkeletonLine width="46px" /></div>
-      <div className="self-center"><SkeletonLine width="50px" /></div>
+      <div className="hidden md:block self-center"><SkeletonLine width="60%" /></div>
+      <div className="hidden md:block self-center"><SkeletonLine width="56px" /></div>
+      <div className="hidden md:block self-center"><SkeletonLine width="46px" /></div>
+      <div className="hidden md:block self-center"><SkeletonLine width="50px" /></div>
       <span />
     </div>
   )

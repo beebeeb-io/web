@@ -47,6 +47,7 @@ import { deliverFiles, type DeliveryState, type OpenAttempt } from '../lib/reque
 import { takenDayOf } from '../lib/taken-day'
 import { withNetworkRetry } from '../lib/net-retry'
 import { useLeaveWarning } from '../hooks/use-leave-warning'
+import { extractDroppedItems } from '../components/upload-zone'
 
 // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -217,21 +218,33 @@ export function UploadRequestPage() {
 
   const room = Math.max(0, remainingFiles - sendable.length)
 
+  /** Files the computer keeps in a folder for itself. */
+  const SYSTEM_FILES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini', 'icon\r'])
+  const isSystemFile = (name: string) => SYSTEM_FILES.has(name.toLowerCase()) || name.startsWith('._')
+
   const addFiles = useCallback(
-    (incoming: FileList | File[]) => {
+    (incoming: FileList | File[], folderNotice: string | null = null) => {
       const list = Array.from(incoming)
-      if (list.length === 0) return
+      if (list.length === 0 && !folderNotice) return
       if (isWorking) {
         refusedDrop.current = true
         setAddNotice('These files were not added. Wait for the current upload, then drop them again.')
         return
       }
+      if (list.length === 0) {
+        if (folderNotice) setAddNotice(folderNotice)
+        return
+      }
       const added = list.slice(0, room)
-      setAddNotice(
+      const limitNotice =
         added.length < list.length
           ? `${added.length} of ${list.length} files added. This request can't take more files.`
-          : null,
+          : null
+      // The folder notice only when files of it were taken; the limit notice keeps its place first.
+      const notices = [limitNotice, added.length > 0 ? folderNotice : null].filter(
+        (notice): notice is string => notice !== null,
       )
+      setAddNotice(notices.length > 0 ? notices.join(' ') : null)
       if (added.length === 0) return
       setItems((prev) => [
         ...prev,
@@ -241,6 +254,14 @@ export function UploadRequestPage() {
     [room, isWorking],
   )
 
+  /** The newest addFiles, for a folder that is still being read. */
+  const addFilesRef = useRef(addFiles)
+  useEffect(() => {
+    addFilesRef.current = addFiles
+  }, [addFiles])
+  /** Drops that are still being read; nothing is sent before they are in the list. */
+  const [reading, setReading] = useState(0)
+
   // Drag-and-drop
   useEffect(() => {
     const el = dropRef.current
@@ -248,7 +269,41 @@ export function UploadRequestPage() {
     const prevent = (e: DragEvent) => e.preventDefault()
     const onDrop = (e: DragEvent) => {
       e.preventDefault()
-      if (e.dataTransfer?.files?.length) addFiles(e.dataTransfer.files)
+      const dataTransfer = e.dataTransfer
+      if (!dataTransfer) return
+      if (isWorking) {
+        if (dataTransfer.types.includes('Files')) {
+          refusedDrop.current = true
+          setAddNotice('These files were not added. Wait for the current upload, then drop them again.')
+        }
+        return
+      }
+      // Read before the first await: the browser empties the drop after it.
+      const plainFiles = Array.from(dataTransfer.files)
+      setReading((n) => n + 1)
+      void extractDroppedItems(dataTransfer)
+        .then((dropped) => {
+          if (!dropped) {
+            if (plainFiles.length > 0) addFilesRef.current(plainFiles)
+            return
+          }
+          const files = dropped.folderFiles.map((entry) => entry.file).filter((file) => !isSystemFile(file.name))
+          const notices: string[] = []
+          if (files.length > 0) {
+            notices.push('The files in the folder were added. The folder itself is not sent.')
+          }
+          if (dropped.unreadable.length > 0) {
+            notices.push(`${dropped.unreadable.length} file${dropped.unreadable.length === 1 ? '' : 's'} could not be read.`)
+          }
+          if (files.length === 0 && dropped.unreadable.length === 0) {
+            notices.push('This folder is empty.')
+          }
+          addFilesRef.current(files, notices.length > 0 ? notices.join(' ') : null)
+        })
+        .catch(() => {
+          if (plainFiles.length > 0) addFilesRef.current(plainFiles)
+        })
+        .finally(() => setReading((n) => n - 1))
     }
     el.addEventListener('dragover', prevent)
     el.addEventListener('drop', onDrop)
@@ -256,7 +311,7 @@ export function UploadRequestPage() {
       el.removeEventListener('dragover', prevent)
       el.removeEventListener('drop', onDrop)
     }
-  }, [addFiles])
+  }, [isWorking, addFiles])
 
   /** Encrypt + seal a single file into the body of its upload. */
   const prepareUpload = useCallback(
@@ -321,7 +376,7 @@ export function UploadRequestPage() {
   )
 
   async function handleUpload() {
-    if (!token || !requestInfo || isWorking) return
+    if (!token || !requestInfo || isWorking || reading > 0) return
     if (window.location.hash !== openedHash.current) {
       window.location.reload()
       return
@@ -623,7 +678,7 @@ export function UploadRequestPage() {
               {/* Submit */}
               <div className="mt-5">
                 <BBButton
-                  disabled={isWorking || (sendable.length === 0 && !linkChanged)}
+                  disabled={isWorking || reading > 0 || (sendable.length === 0 && !linkChanged)}
                   onClick={handleUpload}
                   className="w-full"
                 >

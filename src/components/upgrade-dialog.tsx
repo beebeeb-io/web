@@ -1,5 +1,5 @@
 // The upgrade dialog with plan selection and checkout entry.
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useLayoutEffect, useRef } from 'react'
 import { useFocusTrap } from '../hooks/use-focus-trap'
 import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
@@ -128,12 +128,28 @@ export function UpgradeDialog({
   const replaces = replacesPaidPlan(subscription)
   const title = replaces || subscribedInTrial(subscription) || subscription?.status === 'past_due' ? `Upgrade to ${planName}` : `Subscribe to ${planName}`
 
-  // Every opening starts at the cycle the person came with, not at the one of an earlier opening.
+  // Every opening starts afresh, at the cycle the person came with: the page can hide this dialog
+  // in the middle of a purchase, and nothing of that opening is left in the next one.
   const [wasOpen, setWasOpen] = useState(open)
   if (open !== wasOpen) {
     setWasOpen(open)
-    if (open) setCycle(initialCycle ?? 'yearly')
+    if (open) {
+      setCycle(initialCycle ?? 'yearly')
+      setStep('cycle')
+      setError(null)
+      setBusy(false)
+    }
   }
+
+  // Which opening this is. It goes up when the dialog opens, closes or goes away, so an answer
+  // can tell whether the opening that asked for it is still there.
+  const openingRef = useRef(0)
+  useLayoutEffect(() => {
+    openingRef.current += 1
+    return () => {
+      openingRef.current += 1
+    }
+  }, [open])
 
   // Reset to the cycle step whenever the dialog is reopened, so a closed-mid-flow
   // dialog never reopens stuck on the billing-info step.
@@ -153,11 +169,22 @@ export function UpgradeDialog({
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
   const proceedToPayment = useCallback(async () => {
+    const opening = openingRef.current
+    const isGone = () => openingRef.current !== opening
     try {
       const res = await createCheckoutSession({
         plan: planId,
         billing_cycle: cycle,
       })
+      // Closed since: the person stopped, so nothing opens and nothing is shown. A payment that was
+      // made ends by itself unpaid; a free plan is active already, so the plan is read again.
+      if (isGone()) {
+        if (res.activated) {
+          refreshPlanDetails()
+          onSuccess?.()
+        }
+        return
+      }
       // Task 1702 — a €0 plan came back already activated: no payment, no
       // redirect. Refresh the parent's plan state and close.
       if (res.activated) {
@@ -181,6 +208,7 @@ export function UpgradeDialog({
       }
       window.location.href = res.url
     } catch (checkoutErr) {
+      if (isGone()) return
       // Task 1518 part C — the ordinary upgrade path used to fall through
       // to the generic re-throw below, which BillingInfoStep showed inline
       // under a form for a subscription that no longer exists (the server
@@ -192,6 +220,7 @@ export function UpgradeDialog({
         refreshPlanDetails,
         reloadLocal: onSuccess,
       })
+      if (isGone()) return
       if (resetMessage) {
         showToast({
           icon: 'info',

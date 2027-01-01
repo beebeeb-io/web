@@ -7,7 +7,7 @@ import { moveOwnerItems } from '../../lib/owner-upload-key'
 import { dropDeferredForItems, localStorageQueue } from '../../lib/publish-anchor'
 import { renameOwnerRow } from '../../lib/owner-rename'
 import { showNameAtOnce } from '../../lib/name-cache'
-import { getFile } from '../../lib/api'
+import { getFile, restoreFile } from '../../lib/api'
 import { trashItems } from '../../lib/bulk-trash'
 import { moveToast, trashToast } from '../../lib/bulk-toast'
 import { downloadAsZip, ZIP_SIZE_WARNING_BYTES } from '../../lib/bulk-download'
@@ -16,6 +16,7 @@ import { selectedBytes } from '../../lib/folder-bytes'
 import { isRequestUpload } from '../../lib/request-row'
 import { cannotShareReason } from '../../lib/share-missing-items'
 import { BACKUPS_NO_FOLDER_SHARE, BACKUPS_READ_ONLY, BACKUPS_ROOT_REFUSAL, backupsDepth, backupsRootRefusal, isProtectedBackupsRoot, isStepUpRequired } from '../../lib/backups-root'
+import { UNDO_SELECTION_MAX, anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, undoGuard, withSharedNotice } from './undo-trash'
 
 import type { useSync } from '../../lib/sync-context'
 import type { useAuth } from '../../lib/auth-context'
@@ -103,7 +104,7 @@ export function useDriveActions(params: DriveActionsParams) {
     fetchMyShares,
     takeOut,
   } = params
-  const { getFileKey, getMasterKey, getFileKeyForFile, sealRequestRename, getResidentUserId, isUnlocked, cryptoReady } = keys
+  const { getFileKey, getMasterKey, getFileKeyForFile, sealRequestRename, getResidentUserId, isUnlocked, isUnlockedFor, cryptoReady } = keys
   const { reindexFields, unindexFiles } = search
   const { unpinFolders } = driveData
   const zipStopRef = useRef<AbortController | null>(null)
@@ -221,7 +222,7 @@ export function useDriveActions(params: DriveActionsParams) {
           : f)))
       }
       void reindexFields(renameFileId, { name: newName })
-      showToast({ icon: 'check', title: 'Renamed', description: `Renamed to "${newName}".` })
+      showToast({ icon: 'check', title: 'Renamed', description: `"${newName}"` })
       void fetchFiles()
     } catch (err) {
       shown?.undo()
@@ -405,6 +406,7 @@ export function useDriveActions(params: DriveActionsParams) {
 
   async function performBulkTrash(ids: string[], confirmToken?: string) {
     const mark = sync.mark()
+    const rowsAtTap = new Map(rowsById)
     const settle = takeOut(ids, ROW_LEAVES_MS)
     setTrashingIds(new Set(ids))
     try {
@@ -419,7 +421,36 @@ export function useDriveActions(params: DriveActionsParams) {
       sync.applyOwn(trashed.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
       // The rows stay away until the new list is there without them.
       settle(outcome.failed.map((f) => f.item))
-      showToast(trashToast(outcome, nameOf))
+      const undoable = trashed.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, nameOf(id)))
+      const sharedRows = trashed
+        .map((id) => rowsAtTap.get(id))
+        .filter((row): row is DriveFile => !!row && row.is_folder && !isInBackups(row.id, row, sync.getNode, nameOf(row.id)))
+      const shared = sharedRows.length > 0 ? await anySharedFolder(sharedRows) : false
+      const base = trashToast(outcome, nameOf)
+      const undoIds = undoable.length > 0 && undoable.length <= UNDO_SELECTION_MAX ? undoable : []
+      const identity = captureUndoIdentity(getResidentUserId())
+      const onUndo = undoIds.length > 0
+        ? createUndoTrash(undoIds, {
+          isStillAllowed: undoGuard(identity, isUnlockedFor),
+          putBack: (gone) => {
+            settle(gone)
+            sync.applyOwn(gone.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
+          },
+          takeOut: (failed) => {
+            const failedSet = new Set(failed)
+            setFiles((prev) => prev.filter((row) => !failedSet.has(row.id)))
+            sync.applyOwn(failed.map((id) => ({ opType: 'file_trash', payload: { id } })), sync.mark())
+          },
+          restore: (id) => restoreFile(id),
+          showToast,
+          afterRestore: () => { void fetchFiles() },
+        })
+        : undefined
+      showToast({
+        ...base,
+        ...(base.description && shared ? { description: withSharedNotice(base.description, shared) } : {}),
+        ...(onUndo ? { onUndo } : {}),
+      })
       void fetchFiles()
     } catch (err) {
       // The rows are back in place right away; a late answer cannot take them out again.

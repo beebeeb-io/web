@@ -19,7 +19,7 @@ export function OnboardingFrame({
 }: {
   screen: string
   title: string
-  subtitle?: string
+  subtitle?: ReactNode
   position?: number
   total?: number
   stepLabels?: string[]

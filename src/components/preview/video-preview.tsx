@@ -14,6 +14,10 @@ interface VideoPreviewProps {
   onElement?: (el: HTMLVideoElement | null) => void
   /** The buffering/stalled pill (streaming only). */
   overlay?: ReactNode
+  /** The browser cannot play `blob`; without it the download card takes its place. */
+  onUnplayable?: () => void
+  /** Starts by itself; a browser that refuses keeps the play button. */
+  autoPlay?: boolean
 }
 
 interface VideoFrameFitInput {
@@ -70,7 +74,7 @@ export function getVideoFrameFit({
   }
 }
 
-export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoPreviewProps) {
+export function VideoPreview({ blob, filename, src, onElement, overlay, onUnplayable, autoPlay }: VideoPreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [blobUrl, setBlobUrl] = useState<string | null>(null)
@@ -205,13 +209,16 @@ export function VideoPreview({ blob, filename, src, onElement, overlay }: VideoP
           ref={setVideo}
           src={url}
           preload={src ? 'metadata' : undefined}
+          autoPlay={autoPlay}
           className="h-full w-full object-contain"
           onPlay={() => setPlaying(true)}
           onPause={() => setPlaying(false)}
           onTimeUpdate={() => setCurrentTime(videoRef.current?.currentTime ?? 0)}
           onLoadedMetadata={handleLoadedMetadata}
           onError={() => {
-            if (!src) setFailed(true) // streaming: the hook decides
+            if (src) return // streaming: the hook decides
+            if (onUnplayable) onUnplayable()
+            else setFailed(true)
           }}
           onClick={togglePlay}
         />

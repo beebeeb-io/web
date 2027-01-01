@@ -64,7 +64,7 @@ export type GuestUploadState =
 export function rejectMessage(reason: GuestRejectReason): string {
   switch (reason) {
     case 'quota':
-      return 'This folder is out of space.'
+      return 'The owner of this folder has no room left. Ask them to free up space.'
     case 'cap':
       return 'That folder is full.'
     case 'paused':

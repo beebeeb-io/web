@@ -193,6 +193,62 @@ export function UploadCard({ upload, onCancel, onRetry, inner = false }: UploadC
   )
 }
 
+// ── Done card (F5) ────────────────────────────────────────────────────────────
+
+interface DoneUploadCardProps {
+  upload: UploadItem
+  onSend: (id: string) => void
+  onClose: (id: string) => void
+}
+
+/**
+ * The card a single finished upload leaves behind while the first link is not
+ * made yet: name, done, a full bar, where it is stored and the way to send it.
+ */
+export function DoneUploadCard({ upload, onSend, onClose }: DoneUploadCardProps) {
+  const place = uploadPlaceLabel(upload)
+  return (
+    <div
+      data-testid="upload-done-card"
+      className="mx-px my-0.5 flex items-start gap-3 border-l-2 border-l-amber bg-paper-2 px-4 py-3"
+    >
+      <div className="mt-1 shrink-0">
+        <Icon name="lock" size={13} className="text-amber-deep" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="flex items-baseline gap-2">
+          <span className="text-[13px] font-medium leading-5 text-ink truncate">{upload.name}</span>
+          <span className="ml-auto shrink-0 font-mono text-[11px] font-normal text-ink-3">done</span>
+        </div>
+        <div className="mt-1.5 h-[3px] rounded-full bg-line overflow-hidden">
+          <div className="h-full w-full rounded-full bg-amber" />
+        </div>
+        {place && (
+          <div className="mt-[5px] flex flex-wrap gap-x-3 gap-y-0.5 text-[10.5px] leading-[14px] text-ink-3">
+            <span>Stored in {place}</span>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => onSend(upload.id)}
+          className="mt-0.5 -mb-2.5 inline-flex min-h-[44px] items-center gap-[7px] rounded text-[13px] leading-[18px] font-medium text-amber-deep hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber md:mt-[9px] md:mb-0 md:min-h-0"
+        >
+          <Icon name="link" size={14} />
+          Send it to somebody
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={() => onClose(upload.id)}
+        aria-label="Close"
+        className="-mt-2 -mr-3 -mb-2 -ml-2 shrink-0 p-3 text-ink-4 transition-colors hover:text-ink md:m-0 md:mt-0.5 md:p-0.5"
+      >
+        <Icon name="x" size={12} />
+      </button>
+    </div>
+  )
+}
+
 // ── Group card ────────────────────────────────────────────────────────────────
 
 interface GroupCardProps {

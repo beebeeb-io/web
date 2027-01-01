@@ -2,7 +2,7 @@
 import React, { useState, useCallback, useRef, useEffect, Suspense } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useNavigate, useLocation, useSearchParams } from 'react-router-dom'
 import type { ReactNode } from 'react'
-import { reportError } from '@beebeeb/shared'
+import { getAuthStamp, reportError } from '@beebeeb/shared'
 import { AuthProvider, useAuth } from './lib/auth-context'
 import { KeyProvider, useKeys } from './lib/key-context'
 import { sanitizeRedirect } from './lib/safe-redirect'
@@ -31,10 +31,11 @@ import { OfflineBanner } from './components/offline-banner'
 import { ImpersonationProvider, isImpersonationSessionActive } from './lib/impersonation-context'
 import { ImpersonationBanner } from './components/impersonation-banner'
 import { DevAuthGate } from './components/dev-auth-gate'
-import { getEmail, getToken, registerAccountDeletedHandler, registerErrorNotifier, registerSessionExpiredHandler } from './lib/api'
+import { getEmail, getMe, getToken, registerAccountDeletedHandler, registerErrorNotifier, registerSessionExpiredHandler } from './lib/api'
 import { formatAccountDeletedMessage } from './lib/user-friendly-error'
 import { stashAccountDeletedNotice } from './lib/account-deleted-notice'
 import { sessionEndHeld } from './lib/session-end-hold'
+import { endSessionWhenOver } from './lib/session-end-check'
 import { clearSavedTree } from './lib/sync/saved-tree'
 import { signedOutDestination, useSignedOutInactive } from './lib/account-inactive'
 import { AccountInactiveScreen } from './components/account-inactive'
@@ -471,7 +472,8 @@ function RedirectPreservingSearch({ to }: { to: string }) {
   return <Navigate to={{ pathname: to, search: location.search }} state={location.state} replace />
 }
 
-function GuestRoute({ children }: { children: ReactNode }) {
+/** Exported for `bun test` only, like ProtectedRoute. */
+export function GuestRoute({ children }: { children: ReactNode }) {
   const { user, loading, startProblem } = useAuth()
   const { isUnlocked } = useKeys()
   const [searchParams] = useSearchParams()
@@ -511,6 +513,8 @@ function GuestRoute({ children }: { children: ReactNode }) {
     // Compute the same destination so neither navigation can undo the other.
     return <Navigate to={fromQuery ?? guestRouteFallback(location.pathname, readPlanIntent())} replace />
   }
+  // Signed in with a locked vault: "/" opens it with the password. A second sign-up form does not.
+  if (user && !isUnlocked && location.pathname === '/signup') return <Navigate to="/" replace />
   return <>{children}</>
 }
 
@@ -580,9 +584,23 @@ function ApiErrorWiring() {
     })
     registerSessionExpiredHandler(() => {
       if (sessionEndHeld()) return
+      // Somebody is signed in here: the server is asked once more first, and a session that is over closes the key
+      // on every page. Ending it does not navigate, so a public page stays where it is.
+      const { userId } = getAuthStamp()
+      if (userId) {
+        void endSessionWhenOver(userId, {
+          ask: getMe,
+          currentUserId: () => getAuthStamp().userId,
+          held: sessionEndHeld,
+          pathname: () => window.location.pathname,
+          toSignIn: () => navigate('/login', { replace: true }),
+          endSession: () => endSessionRef.current(),
+        })
+        return
+      }
       // Never redirect off a public route — an anonymous share/file-request
-      // recipient (and even a logged-in user viewing a public share) must not
-      // be yanked to /login by a 401 (task 0741).
+      // recipient must not be
+      // yanked to /login by a 401 (task 0741).
       if (isPublicPath(window.location.pathname)) return
       // Already on the sign-in page: stay there. Anywhere else the session ends and the guard sends the person on.
       if (window.location.pathname === '/login') navigate('/login', { replace: true })

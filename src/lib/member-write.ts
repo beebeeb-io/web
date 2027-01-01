@@ -35,6 +35,7 @@ import { newFileThatLanded, type SentUpload } from './sent-upload'
 import { removeUploadState } from './upload-resume'
 import { canAdd, canEdit, type FolderAccessLevel } from './folder-link-types'
 import { openFolderChild, wireWrapFormat, type FolderWrapFormat } from './folder-share-crypto'
+import { userFriendlyError } from './user-friendly-error'
 
 export interface MemberContext {
   folderId: string
@@ -234,6 +235,17 @@ export interface MemberUploadResult {
   /** The files that did not make it, in order; a retry takes them as they are. */
   failed: MemberUploadTask[]
   refusal?: unknown
+  /** Why the first file was refused, in plain words. */
+  reason?: string
+}
+
+/** Refusals about the account that holds the storage: here that is the folder's owner, not the person who uploads. */
+const OWNER_ACCOUNT_CODES = new Set(['plan_required', 'account_lapsed', 'trial_ended', 'trial_cancelled_read_only', 'object_budget_exceeded'])
+function uploadRefusal(err: unknown): string {
+  if (err instanceof ApiError && OWNER_ACCOUNT_CODES.has(err.code ?? '')) return err.code === 'object_budget_exceeded'
+    ? 'The owner of this folder has no room left. Ask them to free up space.'
+    : "This folder can't take new files right now. Ask its owner."
+  return userFriendlyError(err)
 }
 
 export async function memberUploadFiles(
@@ -251,6 +263,7 @@ export async function memberUploadFiles(
   let added = 0
   const failed: MemberUploadTask[] = []
   let refusal: unknown
+  let firstError: unknown
   const batches = new Set(tasks.map((task) => task.batch))
   for (const batch of batches) {
     batch.ctx = running
@@ -267,6 +280,7 @@ export async function memberUploadFiles(
       await sendMemberFile(running, task, (p) => onProgress(task, p))
       added += 1
     } catch (err) {
+      if (firstError === undefined) firstError = err
       // Every other file would get the same answer: stop, nothing is sent twice.
       if (isSharedWriteRefusal(err)) {
         failed.push(...tasks.slice(at))
@@ -277,7 +291,10 @@ export async function memberUploadFiles(
     }
   }
   for (const batch of batches) batch.ctx = undefined
-  return refusal ? { added, failed, refusal } : { added, failed }
+  const reason = failed.length > 0 && firstError !== undefined ? uploadRefusal(firstError) : undefined
+  return refusal
+    ? { added, failed, refusal, ...(reason !== undefined ? { reason } : {}) }
+    : { added, failed, ...(reason !== undefined ? { reason } : {}) }
 }
 
 /** Seams for the unit test (bun's mock.module is process-global). */

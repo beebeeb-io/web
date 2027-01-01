@@ -86,7 +86,6 @@ export async function reachPasswordStep(page: Page): Promise<string[]> {
   if (!email) throw new Error('reachPasswordStep: call fillSignupForm(page, { email }) first')
   const code = await waitForSignupCode(email)
   await page.getByTestId('onboarding-code').fill(code)
-  await page.getByRole('button', { name: /^verify$/i }).click()
 
   await expect(screen).toHaveAttribute('data-screen', 'step:accept_terms', { timeout: 30_000 })
   await page.getByRole('checkbox').nth(0).click()

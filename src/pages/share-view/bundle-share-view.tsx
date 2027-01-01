@@ -240,7 +240,7 @@ export function BundleShareView({
     <div className="min-h-screen flex items-center justify-center bg-paper relative overflow-hidden py-8">
       <div className="relative w-full max-w-[30rem] mx-4">
         <div className="text-center mb-4">
-          <BBLogo size={16} />
+          <div><BBLogo size={16} /></div>
           <div className="mt-3 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-amber/30 bg-amber-bg text-[11.5px] font-medium text-amber-deep">
             <Icon name="lock" size={11} className="shrink-0" />
             Beebeeb — End-to-end encrypted
