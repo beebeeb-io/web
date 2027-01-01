@@ -11,5 +11,31 @@
         "45:43:26:22:33:A5:C7:88:2D:8D:63:9F:5B:AA:7C:DF:D4:DB:07:89:ED:0C:37:0A:BD:AB:C9:65:3A:CE:AB:7C"
       ]
     }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.beebeeb.app",
+      "sha256_cert_fingerprints": [
+        "45:43:26:22:33:A5:C7:88:2D:8D:63:9F:5B:AA:7C:DF:D4:DB:07:89:ED:0C:37:0A:BD:AB:C9:65:3A:CE:AB:7C"
+      ]
+    }
+  },
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "io.beebeeb.pass",
+      "sha256_cert_fingerprints": [
+        "45:43:26:22:33:A5:C7:88:2D:8D:63:9F:5B:AA:7C:DF:D4:DB:07:89:ED:0C:37:0A:BD:AB:C9:65:3A:CE:AB:7C"
+      ]
+    }
   }
 ]
