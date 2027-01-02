@@ -53,6 +53,7 @@ import { useKeys } from '../lib/key-context'
 import { flushDeferredWelcomeFile } from '../lib/welcome-file-upload'
 import {
   createCheckoutSession,
+  type BillingProfile,
   getPaymentStatus,
   getSubscription,
   startTrialCheckout,
@@ -486,11 +487,11 @@ export function ChoosePlan() {
   // account that already had a trial. Same request + pending intent as every
   // other plan purchase; Mollie returns to /billing?upgraded=true (open to a
   // needs_plan account), where the existing reconcile confirms it.
-  const startPaidCheckout = useCallback(async () => {
+  const startPaidCheckout = useCallback(async (_profile: BillingProfile, startNow: boolean) => {
     const refusal = purchaseGateLine(gate)
     if (refusal !== null) throw new Error(refusal)
     try {
-      const res = await createCheckoutSession({ plan, billing_cycle: cycle })
+      const res = await createCheckoutSession({ plan, billing_cycle: cycle, ...(startNow ? { start_now: true } : {}) })
       if (!here.current) {
         if (res.activated) refreshPlanDetails()
         return

@@ -5,7 +5,7 @@ import { BBButton } from '@beebeeb/shared'
 import { BBChip } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from './toast'
-import { createCheckoutSession } from '../lib/api'
+import { createCheckoutSession, type BillingProfile } from '../lib/api'
 import {
   isPaymentOverdueError,
   isReactivateFirstError,
@@ -168,13 +168,14 @@ export function UpgradeDialog({
   // Final leg: the billing profile is already persisted (BillingInfoStep PUTs it
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
-  const proceedToPayment = useCallback(async () => {
+  const proceedToPayment = useCallback(async (_profile: BillingProfile, startNow: boolean) => {
     const opening = openingRef.current
     const isGone = () => openingRef.current !== opening
     try {
       const res = await createCheckoutSession({
         plan: planId,
         billing_cycle: cycle,
+        ...(startNow ? { start_now: true } : {}),
       })
       // Closed since: the person stopped, so nothing opens and nothing is shown. A payment that was
       // made ends by itself unpaid; a free plan is active already, so the plan is read again.

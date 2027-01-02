@@ -292,7 +292,7 @@ describe('BillingInfoStep', () => {
   }
 
   async function form(
-    onProceed: () => Promise<void>,
+    onProceed: (profile?: unknown, startNow?: boolean) => Promise<void>,
     { profile = PROFILE, tick = true, ...props }: { profile?: Record<string, unknown>; tick?: boolean; proceedLabel?: string } = {},
   ) {
     const busy: boolean[] = []
@@ -357,7 +357,8 @@ describe('BillingInfoStep', () => {
 
   test('a private customer ticks the start before an order that is charged today', async () => {
     let started = 0
-    const f = await form(async () => { started += 1 }, { tick: false })
+    const ticks: unknown[] = []
+    const f = await form(async (_profile, startNow) => { started += 1; ticks.push(startNow) }, { tick: false })
     const order = () => f.find((n) => n.props?.['data-testid'] === 'billing-continue')
     const waits = () => f.find((n) => n.props?.['data-testid'] === 'start-now-wait')
     expect(f.find((n) => n.type === 'bb-checkbox').props.checked).toBe(false)
@@ -374,15 +375,21 @@ describe('BillingInfoStep', () => {
     f.submit()
     await flush()
     expect(started).toBe(1)
+    expect(ticks).toEqual([true])
   })
 
   test('a business and a trial are not asked for the tick', async () => {
-    const business = await form(async () => {}, { profile: { ...PROFILE, customer_type: 'b2b' }, tick: false })
-    const trial = await form(async () => {}, { proceedLabel: 'Confirm your card', tick: false })
+    const ticks: unknown[] = []
+    const keep = async (_profile?: unknown, startNow?: boolean) => { ticks.push(startNow) }
+    const business = await form(keep, { profile: { ...PROFILE, customer_type: 'b2b' }, tick: false })
+    const trial = await form(keep, { proceedLabel: 'Confirm your card', tick: false })
     for (const f of [business, trial]) {
       expect(f.find((n) => n.type === 'bb-checkbox')).toBeUndefined()
       expect(f.find((n) => n.props?.['data-testid'] === 'billing-continue').props.disabled).toBe(false)
+      f.submit()
+      await flush()
     }
+    expect(ticks).toEqual([false, false])
   })
 
   test('a refusal frees the choice and stands under the form', async () => {

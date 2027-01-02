@@ -30,7 +30,8 @@ type BillingCycle = 'monthly' | 'yearly'
 /** The paid checkout label. The law asks for words like these; a trial passes its own label. */
 const ORDER_AND_PAY_LABEL = 'Order and pay'
 
-/** What a private customer ticks before a plan that is charged today can be ordered. */
+/** What a private customer ticks before a plan that is charged today can be ordered. The server keeps these words
+ *  with the order (`start_now`), so a change here needs the same change there. */
 const START_NOW_TEXT =
   'Start my plan right away. I can still withdraw within 14 days. I know that this right ends once a service has been delivered in full.'
 
@@ -44,8 +45,9 @@ interface BillingInfoStepProps {
   /** Net catalog price (cents) for the chosen cycle — used as a fallback in the
    *  price summary until the live VAT preview resolves. */
   netCentsFallback: number
-  /** Called once the profile is persisted; the parent then redirects to Mollie. */
-  onProceed: (profile: BillingProfile) => void | Promise<void>
+  /** Called once the profile is persisted; the parent then redirects to Mollie.
+   *  `startNow`: the tick to start the plan right away was shown and set. */
+  onProceed: (profile: BillingProfile, startNow: boolean) => void | Promise<void>
   /** True from the moment the details are saved until the payment page opens or an error shows; false when this step goes away. */
   onBusy?: (busy: boolean) => void
   onBack?: () => void
@@ -310,7 +312,7 @@ export function BillingInfoStep({
         onBusy?.(false)
         return
       }
-      await onProceed(saved)
+      await onProceed(saved, asksStartNow && startNow)
       // The payment page normally replaces this one. Still here after a while: loading it was stopped.
       if (alive.current) stuck.current = setTimeout(() => { if (!alive.current) return; setSubmitting(false); onBusyRef.current?.(false) }, 15_000)
     } catch (err) {

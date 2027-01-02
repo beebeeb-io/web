@@ -434,17 +434,21 @@ export async function createCheckoutSession(params: {
   plan: string
   billing_cycle: string
   promo_code?: undefined
+  start_now?: boolean
 }): Promise<CheckoutSuccess>
 export async function createCheckoutSession(params: {
   plan: string
   billing_cycle: string
   promo_code: string
+  start_now?: boolean
 }): Promise<CheckoutResult>
 export async function createCheckoutSession(params: {
   plan: string
   billing_cycle: string
   /** Task 8 — an applied promo code. Omit/undefined for the unchanged no-discount checkout. */
   promo_code?: string
+  /** True only when the tick "Start my plan right away" was shown and set. The server keeps it with the order. */
+  start_now?: boolean
 }): Promise<CheckoutResult> {
   // The server derives the amount from plan + billing_cycle (server-authoritative
   // money); the client never sends a price. All plans are single-user, so there is

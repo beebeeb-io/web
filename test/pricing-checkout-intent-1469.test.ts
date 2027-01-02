@@ -120,6 +120,16 @@ describe('pricing.tsx plan-purchase button persists a pre-checkout intent (task 
     expect(persisted!.pre).toEqual(makePreState(s))
   })
 
+  test('the tick to start the plan right away goes along when it was set', async () => {
+    let lastParams: unknown = null
+    await startPlanCheckout('pro', 'yearly', null, sub(), async (params) => {
+      lastParams = params
+      return { url: 'https://checkout.mollie.test/start-now', payment_id: 'tr_start_now' }
+    }, undefined, true)
+
+    expect(lastParams).toEqual({ plan: 'pro', billing_cycle: 'yearly', start_now: true })
+  })
+
   test('a {trial:true} result (no redirect at all) does NOT persist a checkout intent', async () => {
     await startPlanCheckout(
       'starter',
