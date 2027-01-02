@@ -119,6 +119,7 @@ type CreateCheckoutSessionFn = (params: {
   billing_cycle: string
   promo_code?: string
   start_now?: boolean
+  dpa_version?: string
 }) => Promise<CheckoutResult>
 
 /**
@@ -142,19 +143,22 @@ export async function startPlanCheckout(
   // no-promo/promo call shape (see api.ts's comment on the overloads); a
   // plain reference to it doesn't structurally match this function's single,
   // wider parameter type. The cast is safe: the underlying implementation
-  // signature IS `(params: {plan, billing_cycle, promo_code?, start_now?}) =>
+  // signature IS `(params: {plan, billing_cycle, promo_code?, start_now?, dpa_version?}) =>
   // Promise<CheckoutResult>` — identical to CreateCheckoutSessionFn.
   checkout: CreateCheckoutSessionFn = createCheckoutSession as CreateCheckoutSessionFn,
   // Whether the page that asked is still open. Once it is left, nothing is remembered as a purchase on its way.
   stillHere: () => boolean = () => true,
   // The tick to start the plan right away was shown and set.
   startNow = false,
+  // The version of the Data Processing Agreement a business ticked.
+  dpaVersion?: string,
 ): Promise<CheckoutResult> {
   const result = await checkout({
     plan: planId,
     billing_cycle: cycle,
     ...(promoCode ? { promo_code: promoCode } : {}),
     ...(startNow ? { start_now: true } : {}),
+    ...(dpaVersion ? { dpa_version: dpaVersion } : {}),
   })
   if (!('trial' in result) && !result.activated && stillHere()) {
     // A €0 plan (task 1702) came back already activated — there is no
@@ -586,11 +590,11 @@ export function Pricing() {
   }
 
   /** Starts the purchase. What it throws is for the caller to show; every other end is handled here. */
-  async function buy(plan: PlanDef, startNow = false) {
+  async function buy(plan: PlanDef, startNow = false, dpaVersion?: string) {
     const address = window.location.pathname
     const stillHere = () => here.current && window.location.pathname === address
     try {
-      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription, undefined, stillHere, startNow)
+      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription, undefined, stillHere, startNow, dpaVersion)
       if (!stillHere()) {
         // A plan or a trial that runs already shows in Drive; a payment that was made ends by itself unpaid.
         if ('trial' in result || result.activated) window.dispatchEvent(new Event('beebeeb:plan-changed'))
@@ -870,7 +874,7 @@ export function Pricing() {
           subscription={heldSubscription}
           promoSchedule={promoQuotes[checkout.plan.id]?.description_schedule}
           onClose={() => setCheckout(null)}
-          start={(startNow) => buy(checkout.plan, startNow)}
+          start={(startNow, dpaVersion) => buy(checkout.plan, startNow, dpaVersion)}
         />
       )}
     </div>

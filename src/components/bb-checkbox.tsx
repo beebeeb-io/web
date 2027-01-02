@@ -1,12 +1,12 @@
 // The web checkbox primitive with its label and focus styles.
-import { useId } from 'react'
+import { useId, type ReactNode } from 'react'
 import { Icon } from './icons'
 
 interface BBCheckboxProps {
   checked: boolean
   indeterminate?: boolean
   onChange: (checked: boolean) => void
-  label?: string
+  label?: ReactNode
   id?: string
   className?: string
 }

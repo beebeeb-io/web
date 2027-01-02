@@ -168,7 +168,7 @@ export function UpgradeDialog({
   // Final leg: the billing profile is already persisted (BillingInfoStep PUTs it
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
-  const proceedToPayment = useCallback(async (_profile: BillingProfile, startNow: boolean) => {
+  const proceedToPayment = useCallback(async (_profile: BillingProfile, startNow: boolean, dpaVersion?: string) => {
     const opening = openingRef.current
     const isGone = () => openingRef.current !== opening
     try {
@@ -176,6 +176,7 @@ export function UpgradeDialog({
         plan: planId,
         billing_cycle: cycle,
         ...(startNow ? { start_now: true } : {}),
+        ...(dpaVersion ? { dpa_version: dpaVersion } : {}),
       })
       // Closed since: the person stopped, so nothing opens and nothing is shown. A payment that was
       // made ends by itself unpaid; a free plan is active already, so the plan is read again.

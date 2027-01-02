@@ -28,8 +28,9 @@ interface CheckoutDialogProps {
   addsPaymentMethod?: boolean
   onClose: () => void
   /** Runs once the billing details are saved. What it throws is shown under the form.
-   *  `startNow`: the tick to start the plan right away was shown and set. */
-  start: (startNow: boolean) => Promise<void>
+   *  `startNow`: the tick to start the plan right away was shown and set.
+   *  `dpaVersion`: the version of the Data Processing Agreement a business ticked. */
+  start: (startNow: boolean, dpaVersion?: string) => Promise<void>
 }
 
 export function CheckoutDialog({
@@ -94,7 +95,7 @@ export function CheckoutDialog({
             planName={planName}
             cycle={cycle}
             netCentsFallback={Math.round(price * 100)}
-            onProceed={(_profile, startNow) => start(startNow)}
+            onProceed={(_profile, startNow, dpaVersion) => start(startNow, dpaVersion)}
             onBusy={setBusy}
             onBack={close}
             proceedLabel={trialEnd ? 'Confirm your card' : undefined}

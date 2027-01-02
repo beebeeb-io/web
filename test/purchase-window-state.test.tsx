@@ -292,8 +292,8 @@ describe('BillingInfoStep', () => {
   }
 
   async function form(
-    onProceed: (profile?: unknown, startNow?: boolean) => Promise<void>,
-    { profile = PROFILE, tick = true, ...props }: { profile?: Record<string, unknown>; tick?: boolean; proceedLabel?: string } = {},
+    onProceed: (profile?: unknown, startNow?: boolean, dpaVersion?: string) => Promise<void>,
+    { profile = PROFILE, tick = true, ...props }: { profile?: Record<string, unknown>; tick?: boolean; proceedLabel?: string; takesDpa?: boolean } = {},
   ) {
     const busy: boolean[] = []
     const m = mount('src/components/billing/BillingInfoStep.tsx', 'BillingInfoStep', {
@@ -302,6 +302,7 @@ describe('BillingInfoStep', () => {
       clearTimeout: () => {},
       ORDER_AND_PAY_LABEL: 'Order and pay',
       WITHDRAW_URL: '',
+      DPA_URL: 'https://example.org/dpa',
       START_NOW_TEXT: 'Start my plan right away.',
       getBillingProfile: async () => profile,
       saveBillingProfile: async () => profile,
@@ -391,6 +392,43 @@ describe('BillingInfoStep', () => {
       await flush()
     }
     expect(ticks).toEqual([false, false])
+  })
+
+  test('a business accepts the agreement the profile names before it orders', async () => {
+    const sent: unknown[] = []
+    const keep = async (_profile?: unknown, startNow?: boolean, dpaVersion?: string) => { sent.push([startNow, dpaVersion]) }
+    const business = { ...PROFILE, customer_type: 'b2b', company_name: 'Doe B.V.', vat_number: 'NL000000000B00', company_registration_type: 'KVK', dpa_version: '1.3.3' }
+    const f = await form(keep, { profile: business, tick: false })
+    const box = () => f.find((n) => n.type === 'bb-checkbox')
+    const order = () => f.find((n) => n.props?.['data-testid'] === 'billing-continue')
+    expect(text(box().props.label)).toBe('I accept the Data Processing Agreement for my company.')
+    expect(elements(box().props.label).find((n) => n.type === 'a').props.href).toBe('https://example.org/dpa')
+    expect(order().props.disabled).toBe(true)
+    f.submit()
+    await flush()
+    expect(sent).toEqual([])
+
+    box().props.onChange(true)
+    f.render()
+    expect(order().props.disabled).toBe(false)
+    f.submit()
+    await flush()
+    expect(sent).toEqual([[false, '1.3.3']])
+
+    // Accepted before, or a start that does not carry it along: no tick and nothing sent.
+    for (const asked of [{ profile: { ...business, dpa_version: null } }, { profile: business, takesDpa: false }]) {
+      const quiet = await form(keep, { ...asked, tick: false })
+      expect(quiet.find((n) => n.type === 'bb-checkbox')).toBeUndefined()
+      quiet.submit()
+      await flush()
+    }
+    expect(sent.slice(1)).toEqual([[false, undefined], [false, undefined]])
+
+    // A private customer sees only the tick to start, whatever the profile names.
+    const person = await form(keep, { profile: { ...PROFILE, dpa_version: '1.3.3' } })
+    person.submit()
+    await flush()
+    expect(sent.at(-1)).toEqual([true, undefined])
   })
 
   test('a refusal frees the choice and stands under the form', async () => {

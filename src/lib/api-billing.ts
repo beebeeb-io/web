@@ -67,6 +67,8 @@ export interface BillingProfilePayload {
 /** Billing profile as returned on read — payload plus the VIES verdict string. */
 export interface BillingProfile extends BillingProfilePayload {
   vat_validated: VatState
+  /** The version of the Data Processing Agreement a business is asked to accept with its order; null: nothing is asked. */
+  dpa_version?: string | null
 }
 
 /** Normalise a raw `vat_validated` value into a known VatState. */
@@ -101,6 +103,7 @@ export async function getBillingProfile(): Promise<BillingProfile> {
     company_registration_number: raw.company_registration_number ?? null,
     company_registration_type: raw.company_registration_type ?? null,
     vat_validated: normalizeVatState(raw.vat_validated),
+    dpa_version: raw.dpa_version ?? null,
   }
 }
 
@@ -134,6 +137,7 @@ export async function saveBillingProfile(
     company_registration_type:
       raw.company_registration_type ?? payload.company_registration_type ?? null,
     vat_validated: normalizeVatState(raw.vat_validated),
+    dpa_version: raw.dpa_version ?? null,
   }
 }
 
@@ -435,12 +439,14 @@ export async function createCheckoutSession(params: {
   billing_cycle: string
   promo_code?: undefined
   start_now?: boolean
+  dpa_version?: string
 }): Promise<CheckoutSuccess>
 export async function createCheckoutSession(params: {
   plan: string
   billing_cycle: string
   promo_code: string
   start_now?: boolean
+  dpa_version?: string
 }): Promise<CheckoutResult>
 export async function createCheckoutSession(params: {
   plan: string
@@ -449,6 +455,8 @@ export async function createCheckoutSession(params: {
   promo_code?: string
   /** True only when the tick "Start my plan right away" was shown and set. The server keeps it with the order. */
   start_now?: boolean
+  /** The version of the Data Processing Agreement a business ticked. The server keeps the acceptance. */
+  dpa_version?: string
 }): Promise<CheckoutResult> {
   // The server derives the amount from plan + billing_cycle (server-authoritative
   // money); the client never sends a price. All plans are single-user, so there is
