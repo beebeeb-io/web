@@ -99,6 +99,7 @@ export function CheckoutDialog({
             onBusy={setBusy}
             onBack={close}
             proceedLabel={trialEnd ? 'Confirm your card' : undefined}
+            takesDpa={!addsPaymentMethod}
             summaryNote={note}
             footnote={
               trialEnd

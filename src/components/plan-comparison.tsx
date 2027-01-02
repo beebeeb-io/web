@@ -47,7 +47,7 @@ const features: Array<{ name: string; starter: boolean | string; basic: boolean 
   { name: '14-day free trial', starter: true, basic: true, pro: true, business: false },
   { name: 'Version history', starter: '30 days', basic: '30 days', pro: '30 days', business: '30 days' },
   { name: 'Link sharing', starter: true, basic: true, pro: true, business: true },
-  { name: 'Passphrase protection', starter: true, basic: true, pro: true, business: true },
+  { name: 'Password protection', starter: true, basic: true, pro: true, business: true },
   { name: 'Beebeeb Pass, synced', starter: true, basic: true, pro: true, business: true },
   { name: 'Support', starter: 'Email support', basic: 'Priority email support', pro: 'Priority support', business: 'Priority support' },
   { name: 'EU data residency', starter: true, basic: true, pro: true, business: true },
