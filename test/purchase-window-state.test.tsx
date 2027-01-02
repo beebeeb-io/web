@@ -291,7 +291,10 @@ describe('BillingInfoStep', () => {
     vat_validated: 'unchecked',
   }
 
-  async function form(onProceed: () => Promise<void>) {
+  async function form(
+    onProceed: () => Promise<void>,
+    { profile = PROFILE, tick = true, ...props }: { profile?: Record<string, unknown>; tick?: boolean; proceedLabel?: string } = {},
+  ) {
     const busy: boolean[] = []
     const m = mount('src/components/billing/BillingInfoStep.tsx', 'BillingInfoStep', {
       window: { addEventListener() {}, removeEventListener() {} },
@@ -299,8 +302,9 @@ describe('BillingInfoStep', () => {
       clearTimeout: () => {},
       ORDER_AND_PAY_LABEL: 'Order and pay',
       WITHDRAW_URL: '',
-      getBillingProfile: async () => PROFILE,
-      saveBillingProfile: async () => PROFILE,
+      START_NOW_TEXT: 'Start my plan right away.',
+      getBillingProfile: async () => profile,
+      saveBillingProfile: async () => profile,
       getVatPreview: async () => null,
       viesStateFromVerdict: () => ({ kind: 'idle' }),
       EU_COUNTRIES: [],
@@ -312,6 +316,7 @@ describe('BillingInfoStep', () => {
       userFriendlyError: (err: Error) => err.message,
       BBButton: 'bb-button',
       BBInput: 'bb-input',
+      BBCheckbox: 'bb-checkbox',
       Icon: 'icon',
     }, {
       planId: 'pro',
@@ -321,9 +326,14 @@ describe('BillingInfoStep', () => {
       onProceed,
       onBusy: (value: boolean) => busy.push(value),
       onBack: () => {},
+      ...props,
     })
     await flush()
     m.render()
+    if (tick) {
+      m.find((n) => n.type === 'bb-checkbox')?.props.onChange(true)
+      m.render()
+    }
     const submit = () => m.find((n) => n.type === 'form').props.onSubmit({ preventDefault() {} })
     return { ...m, busy, submit }
   }
@@ -343,6 +353,36 @@ describe('BillingInfoStep', () => {
     await flush()
     // Another step may be busy by now: the one that is gone says nothing more.
     expect(f.busy).toEqual([true, false])
+  })
+
+  test('a private customer ticks the start before an order that is charged today', async () => {
+    let started = 0
+    const f = await form(async () => { started += 1 }, { tick: false })
+    const order = () => f.find((n) => n.props?.['data-testid'] === 'billing-continue')
+    const waits = () => f.find((n) => n.props?.['data-testid'] === 'start-now-wait')
+    expect(f.find((n) => n.type === 'bb-checkbox').props.checked).toBe(false)
+    expect(order().props.disabled).toBe(true)
+    expect(waits()).toBeDefined()
+    f.submit()
+    await flush()
+    expect(started).toBe(0)
+
+    f.find((n) => n.type === 'bb-checkbox').props.onChange(true)
+    f.render()
+    expect(order().props.disabled).toBe(false)
+    expect(waits()).toBeUndefined()
+    f.submit()
+    await flush()
+    expect(started).toBe(1)
+  })
+
+  test('a business and a trial are not asked for the tick', async () => {
+    const business = await form(async () => {}, { profile: { ...PROFILE, customer_type: 'b2b' }, tick: false })
+    const trial = await form(async () => {}, { proceedLabel: 'Confirm your card', tick: false })
+    for (const f of [business, trial]) {
+      expect(f.find((n) => n.type === 'bb-checkbox')).toBeUndefined()
+      expect(f.find((n) => n.props?.['data-testid'] === 'billing-continue').props.disabled).toBe(false)
+    }
   })
 
   test('a refusal frees the choice and stands under the form', async () => {

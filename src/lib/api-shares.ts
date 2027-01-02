@@ -2,6 +2,7 @@
 import { ApiError, readErrorResponse, request } from '@beebeeb/shared'
 import type { CreateBundleShareRequest, InviteActivity, MyShare, ShareInfo, ShareInvite, ShareOptions, ShareStats, ShareView } from '@beebeeb/shared'
 import { API_URL } from './api-session'
+import { passphraseHeaders } from './link-passphrase'
 
 export async function createShare(
   fileId: string,
@@ -81,9 +82,7 @@ export interface ShareDownload {
  * back unread, so the caller can decrypt while it arrives (share-content.ts).
  */
 async function openShareDownload(path: string, passphrase?: string): Promise<ShareDownload> {
-  const headers: HeadersInit = passphrase
-    ? { 'X-Share-Passphrase': passphrase }
-    : {}
+  const headers = passphraseHeaders(passphrase)
   const res = await publicFetch(`${API_URL}${path}`, { headers })
   if (!res.ok) {
     // Try to read the server's JSON error body so we surface the real message
@@ -165,9 +164,7 @@ export async function fetchShareCiphertextPreview(
   // Omit the Range header: it is a non-simple header that triggers a preflight,
   // and the server doesn't support range requests on the share download endpoint
   // anyway. The read below stops as soon as it has enough.
-  const headers: HeadersInit = passphrase
-    ? { 'X-Share-Passphrase': passphrase }
-    : {}
+  const headers = passphraseHeaders(passphrase)
   const res = await fetch(`${API_URL}/api/v1/shares/${token}/download`, { headers })
   if (!res.ok) {
     if (res.status === 429) {

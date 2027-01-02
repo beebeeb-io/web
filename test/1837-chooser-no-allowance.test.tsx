@@ -14,11 +14,13 @@ import {
   cardTrialView,
   effectiveCardMethod,
   effectiveTrialDays,
+  noCardTrialClosed,
   noCardTrialStatus,
   startTrialErrorCopy,
   trialEndedStatus,
   trialOfferView,
   trialUnavailableCopy,
+  trialsClosed,
 } from '../src/lib/no-card-trial'
 import { parseOnboardingDocument } from '../src/lib/onboarding/parse'
 import { planScreen, unsupportedAccountSteps } from '../src/lib/onboarding/plan'
@@ -99,6 +101,13 @@ describe('1837 choose_plan is drawn by its own route, not "unsupported"', () => 
 })
 
 describe('1837 the card trial the server advertises', () => {
+  test('it does not count for a page that offers the trial without a card', () => {
+    const cardOnly = NO_PLAN({ noCard: 'unavailable', card: true })
+    expect(trialsClosed(cardOnly)).toBe(false)
+    expect(noCardTrialClosed(cardOnly)).toBe(true)
+    expect(noCardTrialClosed(NO_PLAN({ noCard: true, card: true }))).toBe(false)
+  })
+
   test('present, with its length and methods', () => {
     expect(cardTrialView(NO_PLAN({ noCard: true, card: true }))).toEqual({
       lengthDays: 14,

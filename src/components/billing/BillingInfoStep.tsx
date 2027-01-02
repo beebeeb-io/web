@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
+import { BBCheckbox } from '../bb-checkbox'
 import { Icon } from '@beebeeb/shared'
 import {
   getBillingProfile,
@@ -28,6 +29,10 @@ type BillingCycle = 'monthly' | 'yearly'
 
 /** The paid checkout label. The law asks for words like these; a trial passes its own label. */
 const ORDER_AND_PAY_LABEL = 'Order and pay'
+
+/** What a private customer ticks before a plan that is charged today can be ordered. */
+const START_NOW_TEXT =
+  'Start my plan right away. I can still withdraw within 14 days. I know that this right ends once a service has been delivered in full.'
 
 /** The right of withdrawal, for a paid order placed as a person in the EU. */
 const WITHDRAW_URL = 'https://beebeeb.io/withdraw/'
@@ -109,6 +114,7 @@ export function BillingInfoStep({
 
   const [loadingProfile, setLoadingProfile] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [startNow, setStartNow] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
@@ -178,6 +184,9 @@ export function BillingInfoStep({
   }, [onBusy])
 
   const isB2b = customerType === 'b2b'
+  /** Only a private customer whose plan is charged today is asked for the tick. */
+  const asksStartNow = !isB2b && proceedLabel === ORDER_AND_PAY_LABEL
+  const waitsForStartNow = asksStartNow && !startNow
   const crossBorderB2b = isB2b && country !== '' && country !== 'NL' && isEuCountry(country)
   const vatKey = `${customerType}|${country}|${vatNumber}`
   /** The saved profile is exactly this one and its VAT number is verified: no VAT is charged. */
@@ -281,6 +290,7 @@ export function BillingInfoStep({
 
   async function handleProceed() {
     if (submitting) return
+    if (waitsForStartNow) return
     if (!validate()) return
     clearTimeout(stuck.current)
     setSubmitting(true)
@@ -587,7 +597,7 @@ export function BillingInfoStep({
             {summaryNote}
           </div>
         )}
-        {customerType === 'b2c' && proceedLabel === ORDER_AND_PAY_LABEL && (
+        {asksStartNow && (
           <div className="text-[11px] text-ink-3 pt-0.5" data-testid="withdraw-notice">
             You can withdraw within 14 days and get everything back.{' '}
             <a
@@ -601,6 +611,12 @@ export function BillingInfoStep({
           </div>
         )}
       </div>
+
+      {asksStartNow && (
+        <div data-testid="start-now">
+          <BBCheckbox checked={startNow} onChange={setStartNow} label={START_NOW_TEXT} />
+        </div>
+      )}
 
       {error && <div className="text-sm text-red-text text-center">{error}</div>}
 
@@ -616,13 +632,19 @@ export function BillingInfoStep({
           variant="amber"
           size="lg"
           className="flex-1 justify-center"
-          disabled={submitting}
+          disabled={submitting || waitsForStartNow}
+          aria-describedby={waitsForStartNow ? 'start-now-wait' : undefined}
           data-testid="billing-continue"
         >
           {submitting ? 'Saving...' : proceedLabel}
           {!submitting && <Icon name="chevron-right" size={13} className="ml-1" />}
         </BBButton>
       </div>
+      {waitsForStartNow && (
+        <p id="start-now-wait" data-testid="start-now-wait" className="text-[12px] text-ink-2 text-center -mt-1">
+          Tick the box above to order.
+        </p>
+      )}
       <p className="text-[11px] text-ink-3 text-center -mt-1">
         {footnote}
       </p>

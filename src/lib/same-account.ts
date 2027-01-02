@@ -15,3 +15,14 @@ export async function sameAccountOrThrow(
   const signedIn = await ask()
   if (!userId || signedIn.user_id !== userId) throw new Error(OTHER_ACCOUNT_TEXT)
 }
+
+/** An answer about the account the page shows. Another account signed in meanwhile: it throws instead. */
+export async function readForAccount<T>(
+  userId: string | null | undefined,
+  read: () => Promise<T>,
+  ask: () => Promise<{ user_id: string }> = getMe,
+): Promise<T> {
+  const answer = await read()
+  await sameAccountOrThrow(userId, ask)
+  return answer
+}

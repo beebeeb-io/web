@@ -40,7 +40,7 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
 import { useCanBuy } from '../hooks/use-can-buy'
 import { holdsWebPlan, purchaseGate, type PurchaseGate } from '../lib/can-buy'
-import { noCardTrialStatus, trialsClosed } from '../lib/no-card-trial'
+import { noCardTrialClosed, noCardTrialStatus } from '../lib/no-card-trial'
 
 type BillingCycle = 'monthly' | 'yearly'
 
@@ -85,7 +85,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Is there a free trial?',
-    a: 'Yes. Starter, Basic and Pro have a 14-day free trial, in one of two ways. Without a card: 10 GB, and nothing is ever charged. If you do not subscribe, your files become read-only and are later deleted. With a card or iDEAL: up to 25 GB, and you are charged on day 15 unless you cancel first. Extra storage is available once your paid plan has started. There is no permanently free tier: we do not mine your data to subsidise one.',
+    a: 'Yes. Starter, Basic and Pro have a 14-day free trial without a card: 10 GB, and nothing is ever charged. If you do not subscribe, your files become read-only and are later deleted. Extra storage is available once your paid plan has started. There is no permanently free tier: we do not mine your data to subsidise one.',
   },
   {
     q: 'What makes Beebeeb different from other encrypted storage?',
@@ -402,8 +402,8 @@ export function Pricing() {
     : !heldSubscription && !subscriptionSettled
       ? 'checking'
       : accountGate
-  // The server's own word on trials wins: when it starts none for this account, no button offers one.
-  const trialClosed = trialsClosed(accountDocument)
+  // This page offers the trial without a card. When the server starts none for this account, no button offers one.
+  const trialClosed = noCardTrialClosed(accountDocument)
   const [checkout, setCheckout] = useState<{ plan: PlanDef; title: string } | null>(null)
   function recheckPurchase() {
     recheck()
@@ -849,8 +849,7 @@ export function Pricing() {
         {/* Bottom CTA */}
         <div className="text-center pb-4">
           <p className="text-[11.5px] text-ink-3">
-            14-day free trial on Starter, Basic and Pro: without a card (10 GB, nothing is ever charged),
-            or with a card or iDEAL (up to 25 GB, charged on day 15 unless you cancel).
+            14-day free trial on Starter, Basic and Pro: 10 GB, without a card, and nothing is ever charged.
             Operated by Initlabs B.V., Wijchen, Netherlands.
           </p>
         </div>

@@ -530,8 +530,8 @@ export function Search() {
     <DriveLayout>
         {/* Search header */}
         <div className="px-5 py-4 border-b border-line">
-          <form onSubmit={handleSubmit} className="flex items-center gap-3 max-w-[42rem]">
-            <div className="flex-1 flex items-center gap-2.5 border rounded-lg bg-paper px-3.5 py-2.5 border-line focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
+          <form onSubmit={handleSubmit} className="flex flex-wrap md:flex-nowrap items-center gap-3 max-w-[42rem]">
+            <div className="basis-full md:basis-0 grow min-w-0 flex items-center gap-2.5 border rounded-lg bg-paper px-3.5 py-2.5 border-line focus-within:ring-2 focus-within:ring-amber/30 focus-within:border-amber-deep">
               <Icon name="search" size={14} className="text-ink-3 shrink-0" />
               <input
                 ref={inputRef}
@@ -539,7 +539,7 @@ export function Search() {
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search your vault..."
-                className="flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-4"
+                className="flex-1 min-w-0 bg-transparent text-[14px] text-ink outline-none placeholder:text-ink-4"
               />
               {query && (
                 <button
@@ -571,7 +571,7 @@ export function Search() {
               )}
             </button>
             {/* Sort dropdown */}
-            <div className="relative flex items-center gap-1.5 text-[12.5px] text-ink-2">
+            <div className="relative mr-auto md:mr-0 flex items-center gap-1.5 text-[12.5px] text-ink-2">
               <Icon name="menu" size={12} className="text-ink-3 shrink-0" />
               <select
                 value={sortOrder}

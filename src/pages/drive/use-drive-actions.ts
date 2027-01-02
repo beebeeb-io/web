@@ -421,7 +421,7 @@ export function useDriveActions(params: DriveActionsParams) {
       sync.applyOwn(trashed.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
       // The rows stay away until the new list is there without them.
       settle(outcome.failed.map((f) => f.item))
-      const undoable = trashed.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, nameOf(id)))
+      const undoable = outcome.moved.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, nameOf(id)))
       const sharedRows = trashed
         .map((id) => rowsAtTap.get(id))
         .filter((row): row is DriveFile => !!row && row.is_folder && !isInBackups(row.id, row, sync.getNode, nameOf(row.id)))

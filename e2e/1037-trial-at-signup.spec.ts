@@ -405,6 +405,8 @@ test.describe('1037 — trial with a payment mandate at signup', () => {
     await expect(page.getByTestId('billing-info-step')).toBeVisible({ timeout: 15_000 })
     await expect(page.getByTestId('vat-preview-note')).toContainText('Charged today, then every year until you cancel.')
     await page.screenshot({ path: `${SHOTS}/1037-gate8-paid-billing.png`, fullPage: true })
+    await expect(page.getByTestId('billing-continue')).toBeDisabled()
+    await page.getByTestId('start-now').getByRole('checkbox').click()
     await page.getByTestId('billing-continue').click()
     // Mollie's paid return: /billing?upgraded=true — open to a needs_plan account.
     await page.waitForURL(/\/settings\/billing\?upgraded=true/, { timeout: 15_000 })
@@ -425,6 +427,8 @@ test.describe('1037 — trial with a payment mandate at signup', () => {
     })
     await boot(page, '/choose-plan?returned=1', { planIntent: { plan: 'basic', cycle: 'monthly' } })
     await page.getByTestId('choose-plan-subscribe').click()
+    await expect(page.getByTestId('billing-continue')).toBeDisabled()
+    await page.getByTestId('start-now').getByRole('checkbox').click()
     await page.getByTestId('billing-continue').click()
     await page.waitForURL(/\/settings\/billing\?upgraded=true/, { timeout: 15_000 })
     expect(m.paidCheckoutBodies[0]).toEqual({ plan: 'basic', billing_cycle: 'monthly' })

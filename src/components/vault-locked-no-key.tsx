@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { AuthShell } from './auth-shell'
 import { ApiError, BBButton, BBCheckbox, BBInput, Icon } from '@beebeeb/shared'
 import { EraseRequestCard } from './erase-request-card'
-import { RestoreFromErase } from './restore-from-erase'
+import { RESTORE_DEPS, RestoreFromErase } from './restore-from-erase'
 import { sharedEraseStatus } from '../lib/erase-status-store'
 import { StepUpAuth } from './step-up-auth'
 import { DeleteRequestSent, useDeleteRequest } from './delete-request'
@@ -42,7 +42,7 @@ import {
   type EraseStatus,
 } from '../lib/erase-request'
 import { postEraseRequestOnce } from '../lib/erase-request-transport'
-import { sameAccountOrThrow } from '../lib/same-account'
+import { OTHER_ACCOUNT_TEXT, readForAccount, sameAccountOrThrow } from '../lib/same-account'
 import { clearPostResetLock } from '../lib/post-reset-lock'
 import { userFriendlyError } from '../lib/user-friendly-error'
 
@@ -213,11 +213,13 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
     if (after.note) setEraseNote(after.note)
   }, [])
   const scheduleFollowUpRef = useRef<() => void>(() => {})
+  // The status names an erase, its days and a number of items: only those of the account on this page are shown.
+  const readEraseStatus = useCallback(() => readForAccount(user?.user_id, getEraseRequest), [user])
   const loadEraseStatus = useCallback(async (opts: { followUp?: boolean } = {}) => {
     const followUp = opts.followUp === true
     const seq = eraseGate.current.begin()
     try {
-      const status = parseEraseStatus(await getEraseRequest())
+      const status = parseEraseStatus(await readEraseStatus())
       if (!status) throw new Error('unexpected answer')
       if (!alive.current) return
       if (!eraseGate.current.isLatest(seq)) {
@@ -227,15 +229,20 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
       setEraseStatus(status)
       setEraseLoadError('')
       applyCheckRead(status, followUp)
-    } catch {
+    } catch (e) {
       if (!alive.current || !eraseGate.current.isLatest(seq)) return
-      setEraseLoadError('We could not check what this account holds. Try again.')
+      if (e instanceof Error && e.message === OTHER_ACCOUNT_TEXT) {
+        setEraseStatus(null)
+        setEraseLoadError(OTHER_ACCOUNT_TEXT)
+      } else {
+        setEraseLoadError('We could not check what this account holds. Try again.')
+      }
       if (followUp) {
         eraseCheck.current.reset()
         setEraseCheckAgain(null)
       }
     }
-  }, [applyCheckRead])
+  }, [applyCheckRead, readEraseStatus])
 
   // One follow-up read after an unknown outcome (round 4).
   const followUpTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -420,6 +427,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
         gate={eraseGate.current}
         onStatus={applyRestoreStatus}
         onDone={reloadAfterRestore}
+        deps={{ ...RESTORE_DEPS, status: readEraseStatus }}
         onAction={() => setRestorePin(slotExecuted)}
       />
     )

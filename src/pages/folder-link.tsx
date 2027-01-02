@@ -53,7 +53,8 @@ export type GuestState =
       firstPage?: Promise<PublicFolderPage | null> | null
     }
 
-export const WRONG_PASSPHRASE = "That passphrase isn't right."
+export const WRONG_PASSPHRASE = "That password isn't right."
+export const EMPTY_PASSPHRASE = "A password can't be empty or only spaces."
 
 /** What a failed look-up says about the link; only a 404 is an answer about it. */
 function failedState(err: unknown): GuestState {
@@ -143,7 +144,7 @@ export async function openWithPassphrase(args: {
     return { state, error: state.name === 'passphrase_required' ? WRONG_PASSPHRASE : null }
   } catch (err) {
     if (err instanceof EmptyLinkPassphraseError) {
-      return { state: { name: 'passphrase_required' }, error: err.message }
+      return { state: { name: 'passphrase_required' }, error: EMPTY_PASSPHRASE }
     }
     if (err instanceof ApiError && err.status === 403) {
       return { state: { name: 'passphrase_required' }, error: WRONG_PASSPHRASE }
@@ -206,10 +207,10 @@ export function FolderLinkView(props: {
           </div>
           <h2 className="text-[17px] font-semibold">This folder is protected</h2>
           <p className="mt-1 text-[13px] text-ink-3">
-            Enter the passphrase you were given. It opens the folder in this browser only.
+            Enter the password you were given. It opens the folder in this browser only.
           </p>
           <label className="mt-4 block text-[12px] font-medium text-ink-2" htmlFor="folder-link-passphrase">
-            Passphrase
+            Password
           </label>
           <input
             id="folder-link-passphrase"

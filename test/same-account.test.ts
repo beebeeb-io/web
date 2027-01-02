@@ -9,7 +9,7 @@ import { requestAccountDeletion, resendAccountDeletion } from '../src/lib/api-ac
 import * as secondFactor from '../src/lib/delete-second-factor'
 import * as eraseRequest from '../src/lib/erase-request'
 import { postEraseRequestOnce, type OnceDeps } from '../src/lib/erase-request-transport'
-import { OTHER_ACCOUNT_TEXT, sameAccountOrThrow } from '../src/lib/same-account'
+import { OTHER_ACCOUNT_TEXT, readForAccount, sameAccountOrThrow } from '../src/lib/same-account'
 import { userFriendlyError } from '../src/lib/user-friendly-error'
 
 const SENTENCE = 'Another account signed in on this browser. Reload the page.'
@@ -123,7 +123,7 @@ function line(answers: Answers, body: unknown) {
 
 const useAuth = () => ({ user: { user_id: ME, email: 'me@example.test', totp_enabled: false } })
 
-function mountErase(answers: Answers) {
+function mountErase(answers: Answers, reader = ME) {
   const l = line(answers, {
     created: true,
     request: {
@@ -148,6 +148,8 @@ function mountErase(answers: Answers) {
     sharedEraseStatus: { invalidate() {} },
     getEraseRequest: async () => ({ request: null, live_items: 3, cooldown_hours: 72, trash_retention_days: 30, last_executed: null }),
     sameAccountOrThrow: l.check,
+    OTHER_ACCOUNT_TEXT,
+    readForAccount: (userId: string, read: () => Promise<unknown>) => readForAccount(userId, read, async () => ({ user_id: reader })),
     postEraseRequestOnce: (count: number, token: string, deps: OnceDeps) => postEraseRequestOnce(count, token, { ...deps, ...l.deps }),
   })
   const card = () => find(m.result, 'EraseRequestCard').props
@@ -208,6 +210,17 @@ describe('sameAccountOrThrow', () => {
 })
 
 describe('erasing all files', () => {
+  test('the status of another account is not shown', async () => {
+    const mine = mountErase([])
+    await mine.flush()
+    expect(mine.card().card).not.toBeNull()
+    expect(mine.card().loadError).toBe('')
+
+    const theirs = mountErase([], OTHER)
+    await theirs.flush()
+    expect(theirs.card().card).toBeNull()
+    expect(theirs.card().loadError).toBe(SENTENCE)
+  })
   test('another account before the password window: it stays closed and nothing is sent', async () => {
     const m = mountErase([OTHER])
     await m.ask()

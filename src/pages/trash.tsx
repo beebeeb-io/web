@@ -152,7 +152,7 @@ export function TrashRow({
           <Icon
             name={iconName}
             size={14}
-            className={iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}
+            className={`shrink-0 ${iconName === 'folder' ? 'text-amber-deep' : 'text-ink-3'}`}
           />
           <span className="text-[13px] text-ink-2 truncate">{name}</span>
         </div>

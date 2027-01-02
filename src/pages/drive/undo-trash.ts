@@ -119,6 +119,32 @@ export function putRowsAt<T extends { id: string }>(
   return next
 }
 
+/**
+ * The folders above these rows as they are now, and whether one of them is in
+ * the Trash later. Taken before the rows leave: a fresh list of the account no
+ * longer names what is in the Trash.
+ */
+export function placesInTree(
+  rows: readonly { id: string; parent_id?: string | null }[],
+  getNode: (id: string) => { parent_id: string | null; is_trashed?: boolean } | undefined,
+): { parentOf: (id: string) => string | null; inTrash: (id: string) => boolean } {
+  const parents = new Map<string, string | null>()
+  const known = new Set<string>()
+  for (const row of rows) {
+    for (let at: string | null = row.id; at && !parents.has(at);) {
+      const node = getNode(at)
+      if (node) known.add(at)
+      const parent: string | null = node ? node.parent_id : at === row.id ? row.parent_id ?? null : null
+      parents.set(at, parent)
+      at = parent
+    }
+  }
+  return {
+    parentOf: (id) => parents.get(id) ?? null,
+    inTrash: (id) => known.has(id) && (getNode(id)?.is_trashed ?? true),
+  }
+}
+
 // ─── Shared folders ──────────────────────────────────
 
 function statusOf(err: unknown): number | null {
@@ -151,6 +177,8 @@ export interface UndoTrashPorts {
   isStillAllowed: () => boolean
   /** The folder a row lies in; null at the top or when it is not known. */
   parentOf?: (id: string) => string | null
+  /** True when a folder that was there at the tap is in the Trash now. */
+  inTrash?: (id: string) => boolean
   /** Puts the rows back at the tap. */
   putBack: (ids: readonly string[]) => void
   /** Takes the rows out again when their restore failed. */
@@ -193,6 +221,18 @@ function liesIn(id: string, folders: ReadonlySet<string>, parentOf: (id: string)
   return false
 }
 
+/** True when a folder above it is in the Trash and none above it comes back with this Undo. */
+function staysInTrash(id: string, coming: ReadonlySet<string>, parentOf: (id: string) => string | null, inTrash: (id: string) => boolean): boolean {
+  const seen = new Set([id])
+  let blocked = false
+  for (let at = parentOf(id); at && !seen.has(at); at = parentOf(at)) {
+    if (coming.has(at)) return false
+    if (inTrash(at)) blocked = true
+    seen.add(at)
+  }
+  return blocked
+}
+
 /**
  * Puts the rows back at once, restores them at most `UNDO_RESTORE_LANES` at a
  * time, and counts a row that is already gone as restored. A large folder that
@@ -206,13 +246,15 @@ export async function undoTrash(
   ports.putBack(ids)
   const restored: string[] = []
   const parentOf = ports.parentOf ?? (() => null)
+  const inTrash = ports.inTrash ?? (() => false)
+  const coming = new Set(ids)
   const failed: string[] = []
   for (const wave of restoreWaves(ids, parentOf)) {
     const stuck = new Set(failed)
     const { failed: failedItems } = await runEach(wave, async (id) => {
       if (!ports.isStillAllowed()) throw new Error('Undo is no longer available')
       // Its folder is still in the Trash: restored now, it would land at the top of Drive.
-      if (liesIn(id, stuck, parentOf)) throw new Error('Its folder did not come back')
+      if (liesIn(id, stuck, parentOf) || staysInTrash(id, coming, parentOf, inTrash)) throw new Error('Its folder did not come back')
       try {
         await ports.restore(id)
         restored.push(id)

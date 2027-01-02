@@ -79,6 +79,7 @@ describe('trashItems', () => {
     answer = () => ({ trashed: ['a'], already_trashed: ['b'], missing: ['c'] })
     const outcome = await trashItems(['a', 'b', 'c'])
     expect(outcome.done).toEqual(['a', 'b'])
+    expect(outcome.moved).toEqual(['a'])
     expect(trashToast(outcome, nameOf)).toMatchObject({ title: '2 of 3 moved to Trash', danger: true })
   })
 

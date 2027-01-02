@@ -27,7 +27,7 @@ import {
   deleteFile,
   type DriveFile,
 } from '../lib/api'
-import { UNDO_SELECTION_MAX, anySharedFolder, capturePlaces, captureUndoIdentity, createUndoTrash, isInBackups, putRowsAt, trashDescription, undoGuard, withSharedNotice } from './drive/undo-trash'
+import { UNDO_SELECTION_MAX, anySharedFolder, capturePlaces, captureUndoIdentity, createUndoTrash, isInBackups, placesInTree, putRowsAt, trashDescription, undoGuard, withSharedNotice } from './drive/undo-trash'
 import { keepRows, lastRows } from '../lib/last-visit'
 import { getOfflineCacheScope } from '../lib/offline-cache'
 import { useCoalescedWsEvent } from '../lib/ws-context'
@@ -225,6 +225,7 @@ export function Recent() {
       case 'trash': {
         const mark = sync.mark()
         const fileIndex = files.findIndex((f) => f.id === file.id)
+        const tree = placesInTree([file], sync.getNode)
         setFiles((prev) => prev.filter((f) => f.id !== file.id))
         try {
           await deleteFile(file.id)
@@ -236,6 +237,7 @@ export function Recent() {
             ? undefined
             : createUndoTrash([file.id], {
               isStillAllowed: undoGuard(identity, isUnlockedFor),
+              ...tree,
               putBack: (ids) => {
                 setFiles((prev) => putRowsAt(prev, [{ row: file, index: fileIndex }]))
                 sync.applyOwn(ids.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
@@ -274,6 +276,7 @@ export function Recent() {
     const liveSet = new Set(liveIds)
     const leaving = capturePlaces(files, liveIds)
     const rowsAtTap = new Map(files.map((f) => [f.id, f] as const))
+    const tree = placesInTree(files.filter((f) => liveSet.has(f.id)), sync.getNode)
     const mark = sync.mark()
     setFiles((prev) => prev.filter((f) => !liveSet.has(f.id)))
     const putBack = (gone: typeof leaving) => {
@@ -284,7 +287,7 @@ export function Recent() {
       const outcome = await trashItems(liveIds)
       const doneSet = new Set(outcome.done)
       sync.applyOwn(outcome.done.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
-      const undoable = outcome.done.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, decryptedNames[id]))
+      const undoable = outcome.moved.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, decryptedNames[id]))
       const sharedRows = outcome.done
         .map((id) => rowsAtTap.get(id))
         .filter((row): row is DriveFile => !!row && row.is_folder && !isInBackups(row.id, row, sync.getNode, decryptedNames[row.id]))
@@ -296,6 +299,7 @@ export function Recent() {
       const onUndo = undoIds.length > 0
         ? createUndoTrash(undoIds, {
           isStillAllowed: undoGuard(identity, isUnlockedFor),
+          ...tree,
           putBack: (gone) => {
             const goneSet = new Set(gone)
             putBack(undoPlaces.filter((place) => goneSet.has(place.row.id)))
