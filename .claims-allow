@@ -85,3 +85,4 @@ src/account/pages/overview.tsx|station.beebeeb.io|link to our own Stations site 
 src/account/return.ts|station.beebeeb.io|fixed return target after sign-in (our own Stations site); a link only, no request goes there
 src/account/return.ts|pass.beebeeb.io|fixed return target after sign-in (our own Pass site); a link only, no request goes there
 src/lib/account-signin.ts|account.beebeeb.io|our own account page: the tab goes there to sign in and comes back, and Settings links to it; the requests themselves go to our API
+src/components/onboarding/first-files.tsx|pass.beebeeb.io|link to our own Pass site from the button "Import passwords into Pass"; a link only, no request goes there

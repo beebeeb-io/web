@@ -32,7 +32,7 @@ import { readNames } from '../../lib/read-names'
 import { encryptedUpload } from '../../lib/encrypted-upload'
 import { nameCacheEpoch, rememberName } from '../../lib/name-cache'
 import { ApiError, deleteFile, getFile, getSharesForFile, listAllFiles, listVersions, restoreFile, toggleStar } from '../../lib/api'
-import { anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, trashDescription, undoGuard } from './undo-trash'
+import { anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, placesInTree, trashDescription, undoGuard } from './undo-trash'
 
 /** How long a trashed row stays before it leaves the list. */
 const ROW_LEAVES_MS = 200
@@ -389,6 +389,8 @@ export function useDriveCommands(params: DriveCommandsParams) {
   async function performSingleTrash(file: DriveFile, confirmToken?: string): Promise<void> {
     const trashName = displayName(file)
     const mark = sync.mark()
+    const tree = placesInTree([file], sync.getNode)
+    const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
     let undone = false
     setTrashingIds((prev) => new Set(prev).add(file.id))
     const settle = takeOut([file.id], ROW_LEAVES_MS)
@@ -416,11 +418,11 @@ export function useDriveCommands(params: DriveCommandsParams) {
         if (queue) dropDeferredForItems(queue, [file.id])
         const inBackups = isInBackups(file.id, file, sync.getNode, externalDecryptedNames[file.id])
         const shared = file.is_folder && !inBackups ? await anySharedFolder([file]) : false
-        const identity = captureUndoIdentity(getResidentUserId())
         const onUndo = inBackups
           ? undefined
           : createUndoTrash([file.id], {
-            isStillAllowed: undoGuard(identity, isUnlockedFor),
+            isStillAllowed,
+            ...tree,
             putBack: (ids) => {
               undone = true
               settle(ids)
@@ -434,7 +436,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
             showToast,
             afterRestore: () => { void fetchFiles() },
           })
-        showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(trashName, shared), ...(onUndo ? { onUndo } : {}) })
+        if (isStillAllowed()) showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(trashName, shared), ...(onUndo ? { onUndo } : {}) })
         unindexFile(file.id)
         // A trashed folder must not linger in Quick Access (task 0837).
         if (file.is_folder) unpinFolders([file.id])
@@ -450,6 +452,7 @@ export function useDriveCommands(params: DriveCommandsParams) {
       // Refused: the row is back in place at once.
       settle([file.id])
       // A backup device or category folder: confirm the password, then try once more.
+      if (!isStillAllowed()) return
       if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performSingleTrash(file, token) })
       else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
       void fetchFiles()

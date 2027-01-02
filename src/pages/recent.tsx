@@ -27,7 +27,7 @@ import {
   deleteFile,
   type DriveFile,
 } from '../lib/api'
-import { UNDO_SELECTION_MAX, anySharedFolder, capturePlaces, captureUndoIdentity, createUndoTrash, isInBackups, putRowsAt, trashDescription, undoGuard, withSharedNotice } from './drive/undo-trash'
+import { UNDO_SELECTION_MAX, anySharedFolder, capturePlaces, captureUndoIdentity, createUndoTrash, isInBackups, placesInTree, putRowsAt, trashDescription, undoGuard, withSharedNotice } from './drive/undo-trash'
 import { keepRows, lastRows } from '../lib/last-visit'
 import { getOfflineCacheScope } from '../lib/offline-cache'
 import { useCoalescedWsEvent } from '../lib/ws-context'
@@ -225,17 +225,19 @@ export function Recent() {
       case 'trash': {
         const mark = sync.mark()
         const fileIndex = files.findIndex((f) => f.id === file.id)
+        const tree = placesInTree([file], sync.getNode)
+        const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
         setFiles((prev) => prev.filter((f) => f.id !== file.id))
         try {
           await deleteFile(file.id)
           sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
           const inBackups = isInBackups(file.id, file, sync.getNode, decryptedNames[file.id])
           const shared = file.is_folder && !inBackups ? await anySharedFolder([file]) : false
-          const identity = captureUndoIdentity(getResidentUserId())
           const onUndo = inBackups
             ? undefined
             : createUndoTrash([file.id], {
-              isStillAllowed: undoGuard(identity, isUnlockedFor),
+              isStillAllowed,
+              ...tree,
               putBack: (ids) => {
                 setFiles((prev) => putRowsAt(prev, [{ row: file, index: fileIndex }]))
                 sync.applyOwn(ids.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
@@ -248,7 +250,7 @@ export function Recent() {
               showToast,
               afterRestore: () => { fetchFiles() },
             })
-          showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(displayName(file), shared), ...(onUndo ? { onUndo } : {}) })
+          if (isStillAllowed()) showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(displayName(file), shared), ...(onUndo ? { onUndo } : {}) })
           fetchFiles()
         } catch (err) {
           const from = fileIndex
@@ -258,7 +260,7 @@ export function Recent() {
             next.splice(Math.min(Math.max(from, 0), next.length), 0, file)
             return next
           })
-          showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
+          if (isStillAllowed()) showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         }
         break
       }
@@ -274,6 +276,8 @@ export function Recent() {
     const liveSet = new Set(liveIds)
     const leaving = capturePlaces(files, liveIds)
     const rowsAtTap = new Map(files.map((f) => [f.id, f] as const))
+    const tree = placesInTree(files.filter((f) => liveSet.has(f.id)), sync.getNode)
+    const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
     const mark = sync.mark()
     setFiles((prev) => prev.filter((f) => !liveSet.has(f.id)))
     const putBack = (gone: typeof leaving) => {
@@ -284,18 +288,18 @@ export function Recent() {
       const outcome = await trashItems(liveIds)
       const doneSet = new Set(outcome.done)
       sync.applyOwn(outcome.done.map((id) => ({ opType: 'file_trash', payload: { id } })), mark)
-      const undoable = outcome.done.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, decryptedNames[id]))
+      const undoable = outcome.moved.filter((id) => !isInBackups(id, rowsAtTap.get(id), sync.getNode, decryptedNames[id]))
       const sharedRows = outcome.done
         .map((id) => rowsAtTap.get(id))
         .filter((row): row is DriveFile => !!row && row.is_folder && !isInBackups(row.id, row, sync.getNode, decryptedNames[row.id]))
       const shared = sharedRows.length > 0 ? await anySharedFolder(sharedRows) : false
       const base = trashToast(outcome, (id) => decryptedNames[id])
       const undoIds = undoable.length > 0 && undoable.length <= UNDO_SELECTION_MAX ? undoable : []
-      const identity = captureUndoIdentity(getResidentUserId())
       const undoPlaces = leaving.filter((place) => undoIds.includes(place.row.id))
       const onUndo = undoIds.length > 0
         ? createUndoTrash(undoIds, {
-          isStillAllowed: undoGuard(identity, isUnlockedFor),
+          isStillAllowed,
+          ...tree,
           putBack: (gone) => {
             const goneSet = new Set(gone)
             putBack(undoPlaces.filter((place) => goneSet.has(place.row.id)))
@@ -311,7 +315,7 @@ export function Recent() {
           afterRestore: () => { fetchFiles() },
         })
         : undefined
-      showToast({
+      if (isStillAllowed()) showToast({
         ...base,
         ...(base.description && shared ? { description: withSharedNotice(base.description, shared) } : {}),
         ...(onUndo ? { onUndo } : {}),
@@ -320,7 +324,7 @@ export function Recent() {
       if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
       putBack(leaving)
-      showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
+      if (isStillAllowed()) showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
     }
   }
 

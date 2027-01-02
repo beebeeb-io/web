@@ -1,7 +1,7 @@
 /**
  * Task 2085: every "deleted N days later" / "permanently deleted" claim must match
  * the server. Source of truth: billing_lifecycle.rs + signup_plan.rs
- * (LAPSE_RETENTION_DAYS_NEVER_PAID = 14, EVER_PAID/GIFT = 60) and the site Terms 7.10.
+ * (LAPSE_RETENTION_DAYS_NEVER_PAID = 30, EVER_PAID/GIFT = 60) and the site Terms 7.10.
  */
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
@@ -11,17 +11,17 @@ const root = join(import.meta.dir, '..')
 const read = (p: string) => readFileSync(join(root, p), 'utf8')
 
 describe('2085 deletion copy matches the server', () => {
-  test('cancelling a card trial says 14 days (never paid), not 60, and that uploads stop at once', () => {
+  test('cancelling a card trial says 30 days (never paid), not 60, and that uploads stop at once', () => {
     const notices = read('src/pages/billing/BillingNotices.tsx')
     expect(notices).not.toContain('permanently deleted 60 days later')
     expect(notices).not.toContain('You keep {meta.label} until')
     expect(notices).toContain('cardTrialCancelCopy(')
   })
 
-  test('cardTrialCancelCopy states the 14-day retention and the immediate upload pause', async () => {
+  test('cardTrialCancelCopy states the 30-day retention and the immediate upload pause', async () => {
     const { cardTrialCancelCopy } = await import('../src/lib/no-card-trial')
     const copy = cardTrialCancelCopy('1 December 2026')
-    expect(copy).toContain('14 days')
+    expect(copy).toContain('30 days')
     expect(copy).not.toContain('60')
     expect(copy).toContain('1 December 2026')
     expect(copy.toLowerCase()).toContain('uploads')

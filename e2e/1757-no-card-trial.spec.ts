@@ -290,8 +290,8 @@ test('ENDED, over the allowance — read-only above it with the deletion date; t
   expect(doc.account.capabilities.download.allowed).toBe(true)
   const deletionAt = new Date(doc.account.lifecycle.data_deletion_at).getTime()
   const days = (deletionAt - Date.now()) / 86_400_000
-  expect(days, 'deletion about 14 days after the trial ended').toBeGreaterThan(13)
-  expect(days).toBeLessThan(14.1)
+  expect(days, 'deletion about 30 days after the trial ended').toBeGreaterThan(29)
+  expect(days).toBeLessThan(30.1)
 
   await page.goto('/')
   await skipTours(page)

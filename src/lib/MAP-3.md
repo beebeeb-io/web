@@ -44,7 +44,7 @@ Modules 96–140, sorted by path.
 | `legacy-folder-link.ts` | Task 2238 — the honest page for a folder link created BEFORE this task. | — |
 | `line-diff.ts` | Minimal line-level diff for the editor's conflict dialog (task 1563). | — |
 | `link-label.ts` | L16 (2275 T5.7) — link labels. | — |
-| `link-passphrase.ts` | Task 2237b — the one form of a folder-link passphrase (crypto review). | — |
+| `link-passphrase.ts` | (no //! header) | — |
 | `link-preview-rule.ts` | What a share link shows above the file's name: a photo, a PDF's first page, a film with a play button, or the sign of today. | — |
 | `locked-phrase-unlock.ts` | Task 1810 round 2 (security review P2-3) — what the "Unlock with recovery phrase" button on the signed-in locked surface (VaultLockedNoKey, | — |
 | `markdown-link.ts` | Shared markdown-link safety helper (task 1563 PR #103 review thread). | — |

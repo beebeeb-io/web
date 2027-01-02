@@ -51,6 +51,9 @@ import { shareFileKey, FileCannotBeSharedError } from '../lib/share-file-key'
 import { folderSkipReason } from '../lib/share-missing-items'
 import { EXPIRY_OPTIONS, MAX_OPENS_OPTIONS } from '../lib/share-options'
 
+/** One part of the line under a new link, with the thin line before it. */
+const SUMMARY_PART = 'flex items-center gap-1 border-l border-line-2 pl-3'
+
 interface ShareDialogProps {
   open: boolean
   onClose: () => void
@@ -325,9 +328,9 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
     }
 
     // The switch is on, so a link never goes out without the password.
-    const trimmedPassphrase = passwordEnabled ? passphrase.trim() : ''
+    const trimmedPassphrase = passwordEnabled ? passphrase.trim().normalize('NFC') : ''
     if (passwordEnabled && trimmedPassphrase.length < 4) {
-      setError('Passphrase must be at least 4 characters.')
+      setError('Password must be at least 4 characters.')
       setLoading(false)
       return
     }
@@ -565,7 +568,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
           aria-modal="true"
           aria-label="Send securely"
           onClick={(e) => e.stopPropagation()}
-          className="relative w-full max-w-[500px] max-h-[90vh] bg-paper border border-line-2 rounded-xl shadow-3 overflow-x-hidden overflow-y-auto"
+          className="relative w-full max-w-[500px] mx-4 max-h-[90vh] bg-paper border border-line-2 rounded-xl shadow-3 overflow-x-hidden overflow-y-auto"
         >
           {/* Header */}
           <div className="px-xl py-lg border-b border-line flex items-center gap-2.5">
@@ -594,37 +597,33 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
               <>
                 {/* Settings summary + edit affordance */}
                 <div className="flex items-start gap-3 mb-3 text-[11.5px] text-ink-3 flex-wrap">
-                  <div className="flex items-center gap-3 flex-wrap flex-1 min-w-0">
-                    <span className="flex items-center gap-1">
-                      <Icon name="clock" size={11} />
-                      {EXPIRY_OPTIONS[expiryIdx].hours
-                        ? `Expires in ${EXPIRY_OPTIONS[expiryIdx].label.toLowerCase()}`
-                        : 'No expiry'}
-                    </span>
-                    <span className="w-px h-3 bg-line-2" />
-                    <span>
-                      {MAX_OPENS_OPTIONS[maxOpensIdx].value
-                        ? `${MAX_OPENS_OPTIONS[maxOpensIdx].value} opens max`
-                        : 'Unlimited opens'}
-                    </span>
-                    {shareResult.has_passphrase && (
-                      <>
-                        <span className="w-px h-3 bg-line-2" />
-                        <span className="flex items-center gap-1">
+                  {/* The line before each part is its left edge; on the first of a row it falls outside and is not drawn. */}
+                  <div className="flex-1 min-w-0 overflow-hidden">
+                    <div className="-ml-[13px] flex items-center gap-x-3 gap-y-1 flex-wrap">
+                      <span className={SUMMARY_PART}>
+                        <Icon name="clock" size={11} />
+                        {EXPIRY_OPTIONS[expiryIdx].hours
+                          ? `Expires in ${EXPIRY_OPTIONS[expiryIdx].label.toLowerCase()}`
+                          : 'No expiry'}
+                      </span>
+                      <span className={SUMMARY_PART}>
+                        {MAX_OPENS_OPTIONS[maxOpensIdx].value
+                          ? `${MAX_OPENS_OPTIONS[maxOpensIdx].value} opens max`
+                          : 'Unlimited opens'}
+                      </span>
+                      {shareResult.has_passphrase && (
+                        <span className={SUMMARY_PART}>
                           <Icon name="lock" size={11} />
-                          Passphrase required
+                          Password required
                         </span>
-                      </>
-                    )}
-                    {shareResult.double_encrypted && (
-                      <>
-                        <span className="w-px h-3 bg-line-2" />
-                        <span className="flex items-center gap-1 text-amber-deep font-medium">
+                      )}
+                      {shareResult.double_encrypted && (
+                        <span className={`${SUMMARY_PART} text-amber-deep font-medium`}>
                           <Icon name="shield" size={11} />
                           Double encrypted
                         </span>
-                      </>
-                    )}
+                      )}
+                    </div>
                   </div>
                   <button
                     type="button"

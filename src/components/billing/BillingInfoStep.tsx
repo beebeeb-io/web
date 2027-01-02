@@ -2,6 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { BBButton } from '@beebeeb/shared'
 import { BBInput } from '@beebeeb/shared'
+import { BBCheckbox } from '../bb-checkbox'
 import { Icon } from '@beebeeb/shared'
 import {
   getBillingProfile,
@@ -29,6 +30,14 @@ type BillingCycle = 'monthly' | 'yearly'
 /** The paid checkout label. The law asks for words like these; a trial passes its own label. */
 const ORDER_AND_PAY_LABEL = 'Order and pay'
 
+/** What a private customer ticks before a plan that is charged today can be ordered. The server keeps these words
+ *  with the order (`start_now`), so a change here needs the same change there. */
+const START_NOW_TEXT =
+  'Start my plan right away. I can still withdraw within 14 days. I know that this right ends once a service has been delivered in full.'
+
+/** The agreement a business accepts with its order. */
+const DPA_URL = 'https://beebeeb.io/dpa'
+
 /** The right of withdrawal, for a paid order placed as a person in the EU. */
 const WITHDRAW_URL = 'https://beebeeb.io/withdraw/'
 
@@ -39,8 +48,12 @@ interface BillingInfoStepProps {
   /** Net catalog price (cents) for the chosen cycle — used as a fallback in the
    *  price summary until the live VAT preview resolves. */
   netCentsFallback: number
-  /** Called once the profile is persisted; the parent then redirects to Mollie. */
-  onProceed: (profile: BillingProfile) => void | Promise<void>
+  /** Called once the profile is persisted; the parent then redirects to Mollie.
+   *  `startNow`: the tick to start the plan right away was shown and set.
+   *  `dpaVersion`: the version of the Data Processing Agreement a business ticked. */
+  onProceed: (profile: BillingProfile, startNow: boolean, dpaVersion?: string) => void | Promise<void>
+  /** False where `onProceed` starts something that does not carry the agreement along; a business is then not asked. */
+  takesDpa?: boolean
   /** True from the moment the details are saved until the payment page opens or an error shows; false when this step goes away. */
   onBusy?: (busy: boolean) => void
   onBack?: () => void
@@ -87,6 +100,7 @@ export function BillingInfoStep({
   cycle,
   netCentsFallback,
   onProceed,
+  takesDpa = true,
   onBusy,
   onBack,
   proceedLabel = ORDER_AND_PAY_LABEL,
@@ -109,6 +123,10 @@ export function BillingInfoStep({
 
   const [loadingProfile, setLoadingProfile] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [startNow, setStartNow] = useState(false)
+  /** The version of the agreement this account can accept; null when nothing is asked. */
+  const [dpaVersion, setDpaVersion] = useState<string | null>(null)
+  const [dpaAccepted, setDpaAccepted] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({})
 
@@ -134,6 +152,7 @@ export function BillingInfoStep({
         setCompanyName(p.company_name ?? '')
         setVatNumber(p.vat_number ?? '')
         setRegNumber(p.company_registration_number ?? '')
+        setDpaVersion(p.dpa_version ?? null)
         if (p.vat_validated === 'valid') setVerifiedKey(`${p.customer_type}|${p.billing_country}|${p.vat_number ?? ''}`)
         if (p.company_registration_type) {
           setRegType(p.company_registration_type)
@@ -178,6 +197,11 @@ export function BillingInfoStep({
   }, [onBusy])
 
   const isB2b = customerType === 'b2b'
+  /** Only a private customer whose plan is charged today is asked for the tick. */
+  const asksStartNow = !isB2b && proceedLabel === ORDER_AND_PAY_LABEL
+  /** A business accepts the agreement once per version. */
+  const asksDpa = isB2b && takesDpa && dpaVersion !== null
+  const waitsForTick = (asksStartNow && !startNow) || (asksDpa && !dpaAccepted)
   const crossBorderB2b = isB2b && country !== '' && country !== 'NL' && isEuCountry(country)
   const vatKey = `${customerType}|${country}|${vatNumber}`
   /** The saved profile is exactly this one and its VAT number is verified: no VAT is charged. */
@@ -281,6 +305,7 @@ export function BillingInfoStep({
 
   async function handleProceed() {
     if (submitting) return
+    if (waitsForTick) return
     if (!validate()) return
     clearTimeout(stuck.current)
     setSubmitting(true)
@@ -300,7 +325,7 @@ export function BillingInfoStep({
         onBusy?.(false)
         return
       }
-      await onProceed(saved)
+      await onProceed(saved, asksStartNow && startNow, asksDpa && dpaAccepted ? dpaVersion : undefined)
       // The payment page normally replaces this one. Still here after a while: loading it was stopped.
       if (alive.current) stuck.current = setTimeout(() => { if (!alive.current) return; setSubmitting(false); onBusyRef.current?.(false) }, 15_000)
     } catch (err) {
@@ -587,7 +612,7 @@ export function BillingInfoStep({
             {summaryNote}
           </div>
         )}
-        {customerType === 'b2c' && proceedLabel === ORDER_AND_PAY_LABEL && (
+        {asksStartNow && (
           <div className="text-[11px] text-ink-3 pt-0.5" data-testid="withdraw-notice">
             You can withdraw within 14 days and get everything back.{' '}
             <a
@@ -601,6 +626,35 @@ export function BillingInfoStep({
           </div>
         )}
       </div>
+
+      {asksStartNow && (
+        <div data-testid="start-now">
+          <BBCheckbox checked={startNow} onChange={setStartNow} label={START_NOW_TEXT} />
+        </div>
+      )}
+
+      {asksDpa && (
+        <div data-testid="accept-dpa">
+          <BBCheckbox
+            checked={dpaAccepted}
+            onChange={setDpaAccepted}
+            label={
+              <>
+                I accept the{' '}
+                <a
+                  href={DPA_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-ink-2 hover:text-ink underline transition-colors"
+                >
+                  Data Processing Agreement
+                </a>{' '}
+                for my company.
+              </>
+            }
+          />
+        </div>
+      )}
 
       {error && <div className="text-sm text-red-text text-center">{error}</div>}
 
@@ -616,13 +670,19 @@ export function BillingInfoStep({
           variant="amber"
           size="lg"
           className="flex-1 justify-center"
-          disabled={submitting}
+          disabled={submitting || waitsForTick}
+          aria-describedby={waitsForTick ? 'start-now-wait' : undefined}
           data-testid="billing-continue"
         >
           {submitting ? 'Saving...' : proceedLabel}
           {!submitting && <Icon name="chevron-right" size={13} className="ml-1" />}
         </BBButton>
       </div>
+      {waitsForTick && (
+        <p id="start-now-wait" data-testid="start-now-wait" className="text-[12px] text-ink-2 text-center -mt-1">
+          Tick the box above to order.
+        </p>
+      )}
       <p className="text-[11px] text-ink-3 text-center -mt-1">
         {footnote}
       </p>

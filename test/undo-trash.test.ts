@@ -13,6 +13,7 @@ import {
   createUndoTrash,
   isInBackups,
   isUndoIdentityCurrent,
+  placesInTree,
   putRowsAt,
   trashDescription,
   undoGuard,
@@ -22,6 +23,7 @@ import {
 } from '../src/pages/drive/undo-trash'
 
 interface Row { id: string; name: string }
+interface Node { parent_id: string | null; is_trashed: boolean }
 
 function row(id: string, name = id): Row { return { id, name } }
 
@@ -130,6 +132,35 @@ describe('undo trash', () => {
       danger: true,
     }])
     expect(calls.after).toEqual([{ restored: ['good'], failed: ['bad'] }])
+  })
+
+  test('a file whose folder is in the Trash by now stays there with it', async () => {
+    const tree = new Map<string, Node>([
+      ['folder', { parent_id: null, is_trashed: false }],
+      ['file', { parent_id: 'folder', is_trashed: false }],
+    ])
+    const place = placesInTree([{ id: 'file', parent_id: 'folder' }], (id) => tree.get(id))
+    // A fresh list of the account no longer names what is in the Trash.
+    tree.clear()
+    const { calls, ports } = portsFor()
+    const result = await undoTrash(['file'], { ...ports, ...place })
+    expect(calls.restored).toEqual([])
+    expect(result.failed).toEqual(['file'])
+    expect(calls.takeOut).toEqual([['file']])
+  })
+
+  test('a folder comes back before the file in it', async () => {
+    const tree = new Map<string, Node>([
+      ['folder', { parent_id: null, is_trashed: false }],
+      ['between', { parent_id: 'folder', is_trashed: false }],
+      ['file', { parent_id: 'between', is_trashed: false }],
+    ])
+    const place = placesInTree([{ id: 'file' }, { id: 'folder' }], (id) => tree.get(id))
+    tree.clear()
+    const { calls, ports } = portsFor()
+    const result = await undoTrash(['file', 'folder'], { ...ports, ...place })
+    expect(calls.restored).toEqual(['folder', 'file'])
+    expect(result.failed).toEqual([])
   })
 
   test('undo works once', async () => {

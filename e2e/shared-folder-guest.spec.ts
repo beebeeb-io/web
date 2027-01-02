@@ -281,13 +281,13 @@ test.describe('2237b — a guest with an add link uploads into the folder', () =
       timeout: 60_000,
     })
     await captureGuest(guest, 'passphrase')
-    await guest.getByLabel('Passphrase').fill(passphrase)
+    await guest.getByLabel('Password').fill(passphrase)
     await guest.getByRole('button', { name: 'Open folder' }).click()
     await expect(guest.getByTestId('guest-grid-cell')).toHaveCount(2, { timeout: 60_000 })
 
     await guest.reload()
     await expect(guest.getByRole('heading', { name: 'This folder is protected' })).toBeVisible({ timeout: 60_000 })
-    await guest.getByLabel('Passphrase').fill(passphrase)
+    await guest.getByLabel('Password').fill(passphrase)
     await guest.getByRole('button', { name: 'Open folder' }).click()
     await expect(guest.getByTestId('guest-grid-cell')).toHaveCount(2, { timeout: 60_000 })
 

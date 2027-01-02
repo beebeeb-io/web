@@ -28,18 +28,20 @@ export interface LinkPictureProps {
   saveData?: boolean
   /** Opens the file the way Download does. One open per link, kept for Download. */
   load: (report?: boolean) => Promise<OpenedShareFile | null>
+  /** The file is here already: showing it is no new open. */
+  opened?: boolean
 }
 
 const SIGN = 'border-b border-line bg-paper-2 px-6 py-[30px] flex flex-col items-center justify-center overflow-hidden'
 const SIGN_TILE = 'w-11 h-[52px] border border-line rounded-md flex items-center justify-center shrink-0 bg-paper text-ink-3'
 
-export function LinkPicture({ name, mime, sizeBytes, opensLeft, saveData, load }: LinkPictureProps) {
+export function LinkPicture({ name, mime, sizeBytes, opensLeft, saveData, load, opened = false }: LinkPictureProps) {
   const rule = useMemo(
     () => linkPreviewRule({ name, mime, sizeBytes, opensLeft, saveData }),
     [name, mime, sizeBytes, opensLeft, saveData],
   )
   const kind = useMemo(() => linkMediaKind(name, mime), [name, mime])
-  const limited = typeof opensLeft === 'number'
+  const countsAsOpen = typeof opensLeft === 'number' && !opened
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'failed'>('idle')
   const [blob, setBlob] = useState<Blob | null>(null)
   const [decoded, setDecoded] = useState<Blob | null>(null)
@@ -180,7 +182,7 @@ export function LinkPicture({ name, mime, sizeBytes, opensLeft, saveData, load }
             <Icon name="play" size={24} className="fill-current" />
           </button>
         )}
-        {!busy && limited && <small className="mt-2 text-xs leading-4 text-white/75">This counts as one open.</small>}
+        {!busy && countsAsOpen && <small className="mt-2 text-xs leading-4 text-white/75">This counts as one open.</small>}
       </div>
     )
   }
@@ -196,7 +198,7 @@ export function LinkPicture({ name, mime, sizeBytes, opensLeft, saveData, load }
         <BBButton variant="default" size="md" className="mt-4 justify-center" onClick={begin}>
           Show it here
         </BBButton>
-        {limited && <small className="mt-2 text-xs leading-4 text-ink-3">This counts as one open.</small>}
+        {countsAsOpen && <small className="mt-2 text-xs leading-4 text-ink-3">This counts as one open.</small>}
       </div>
     )
   }

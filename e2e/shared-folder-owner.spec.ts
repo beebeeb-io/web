@@ -191,13 +191,13 @@ test.describe('2237b — owner creates, pauses and revokes folder links', () => 
     await expect(guest.getByText('This folder is protected', { exact: true })).toBeVisible({
       timeout: 60_000,
     })
-    await guest.getByLabel('Passphrase').fill('wrong passphrase')
+    await guest.getByLabel('Password').fill('wrong passphrase')
     await guest.getByRole('button', { name: 'Open folder' }).click()
-    await expect(guest.getByText("That passphrase isn't right.", { exact: true })).toBeVisible({
+    await expect(guest.getByText("That password isn't right.", { exact: true })).toBeVisible({
       timeout: 30_000,
     })
 
-    await guest.getByLabel('Passphrase').fill(passphrase)
+    await guest.getByLabel('Password').fill(passphrase)
     await guest.getByRole('button', { name: 'Open folder' }).click()
     await expect(guest.getByText(folder.rootFile, { exact: true })).toBeVisible({ timeout: 60_000 })
 

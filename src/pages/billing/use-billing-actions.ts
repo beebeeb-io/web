@@ -562,6 +562,13 @@ export function useBillingActions(data: BillingData) {
       await handleSwitchBillingCycle(action.cycle as 'monthly' | 'yearly')
       return
     }
+    // A plan that costs something goes through the dialog, with the total and the billing details. The
+    // saved checkout stays until a new one replaces it, so closing the dialog leaves "Continue" in place.
+    const cycle = action.cycle === 'yearly' ? 'yearly' : 'monthly'
+    if (cataloguePrice(action.plan, cycle) !== 0) {
+      openUpgrade(action.plan, cycle)
+      return
+    }
     setResumeCheckoutLoading(true)
     try {
       const res = await createCheckoutSession({
@@ -656,20 +663,25 @@ export function useBillingActions(data: BillingData) {
     navigate(choosePlanPath({ plan, cycle: billingCycle }, { fromBilling: true }))
   }
 
+  /** The catalogue price the pricing page shows, from the API plans with the plan table as fallback. */
+  function cataloguePrice(planId: string, cycle: 'monthly' | 'yearly'): number {
+    const fromApi = plans?.find((plan) => plan.id === planId)
+    const known = planMeta[planId]
+    return cycle === 'yearly'
+      ? fromApi?.price_yearly_eur ?? known?.priceYearly ?? 0
+      : fromApi?.price_eur ?? known?.priceMonthly ?? 0
+  }
+
   /**
-   * The subscription's own plan and cycle for the checkout dialog: the catalogue price the
-   * pricing page shows, from the API plans with the plan table as fallback. Null when the
-   * subscription has no plan to convert.
+   * The subscription's own plan and cycle for the checkout dialog, with its catalogue price. Null
+   * when the subscription has no plan to convert.
    */
   function convertDetails(): { planId: string; planName: string; cycle: 'monthly' | 'yearly'; price: number } | null {
     if (!sub?.plan) return null
     const cycle = sub.billing_cycle === 'yearly' ? 'yearly' : 'monthly'
     const fromApi = plans?.find((plan) => plan.id === sub.plan)
     const known = planMeta[sub.plan]
-    const price = cycle === 'yearly'
-      ? fromApi?.price_yearly_eur ?? known?.priceYearly ?? 0
-      : fromApi?.price_eur ?? known?.priceMonthly ?? 0
-    return { planId: sub.plan, planName: fromApi?.name ?? known?.label ?? sub.plan, cycle, price }
+    return { planId: sub.plan, planName: fromApi?.name ?? known?.label ?? sub.plan, cycle, price: cataloguePrice(sub.plan, cycle) }
   }
 
   /** The dialog's props while it is open; null otherwise. */

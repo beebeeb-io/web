@@ -85,6 +85,8 @@ export function shouldShowUpgradeNudge(usedBytes: number, quotaBytes: number): b
 type CreateCheckoutSessionFn = (params: {
   plan: string
   billing_cycle: string
+  start_now?: boolean
+  dpa_version?: string
 }) => Promise<{ url: string; payment_id?: string }>
 
 /**
@@ -101,8 +103,17 @@ export async function startUpgradeCheckout(
   nextSlug: string,
   subscription: Subscription | null,
   checkout: CreateCheckoutSessionFn = createCheckoutSession,
+  // The tick to start the plan right away was shown and set.
+  startNow = false,
+  // The version of the Data Processing Agreement a business ticked.
+  dpaVersion?: string,
 ): Promise<{ url: string; payment_id?: string }> {
-  const result = await checkout({ plan: nextSlug, billing_cycle: 'yearly' })
+  const result = await checkout({
+    plan: nextSlug,
+    billing_cycle: 'yearly',
+    ...(startNow ? { start_now: true } : {}),
+    ...(dpaVersion ? { dpa_version: dpaVersion } : {}),
+  })
   setPendingCheckout('plan', nextSlug, 'yearly', makePreState(subscription), result.payment_id)
   return result
 }
@@ -271,10 +282,10 @@ export function UpgradeNudgeModal({
     navigate(action.kind === 'pay_open' ? PAY_OPEN_AMOUNT_PATH : PAID_CHECKOUT_PATH)
   }
 
-  const startPayment = async () => {
+  const startPayment = async (startNow: boolean, dpaVersion?: string) => {
     if (!nextSlug) return
     try {
-      const { url } = await startUpgradeCheckout(nextSlug, subscription)
+      const { url } = await startUpgradeCheckout(nextSlug, subscription, undefined, startNow, dpaVersion)
       window.location.href = url
     } catch (err) {
       const failure = await resolveUpgradeCheckoutFailure(err, { refreshPlanDetails })

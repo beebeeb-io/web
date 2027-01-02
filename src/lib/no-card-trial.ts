@@ -35,7 +35,7 @@ const MS_PER_DAY = 86_400_000
  * actual date once the trial has ended; BEFORE it starts, this is the number the person
  * is told, so it must match the server constant.
  */
-export const NEVER_PAID_RETENTION_DAYS = 14
+export const NEVER_PAID_RETENTION_DAYS = 30
 
 /** True when the document carries an entry allowance worth naming (null / 0 = none). */
 export function hasAllowance(allowanceBytes: number | null | undefined): allowanceBytes is number {
@@ -169,12 +169,20 @@ export function cardTrialView(doc: OnboardingDocument | null | undefined): CardT
 }
 
 /**
+ * True when the server says it starts no trial without a card for this account. An email that is
+ * not confirmed yet is no refusal: confirming it opens the trial.
+ */
+export function noCardTrialClosed(doc: OnboardingDocument | null | undefined): boolean {
+  const offer = trialOfferView(doc)
+  return offer?.kind === 'unavailable' && offer.reason !== 'email_unverified'
+}
+
+/**
  * True when the server says it starts no trial of either kind for this account, so no page may
  * offer one. An email that is not confirmed yet is no refusal: confirming it opens the trial.
  */
 export function trialsClosed(doc: OnboardingDocument | null | undefined): boolean {
-  const offer = trialOfferView(doc)
-  return offer?.kind === 'unavailable' && offer.reason !== 'email_unverified' && !cardTrialView(doc)
+  return noCardTrialClosed(doc) && !cardTrialView(doc)
 }
 
 /** The method to submit: the picked one while the server advertises it, else the first advertised. */

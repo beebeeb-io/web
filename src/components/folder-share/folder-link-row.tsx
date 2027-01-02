@@ -126,7 +126,7 @@ export function FolderLinkRow({
         <div className="flex items-center gap-1.5">
           <span className="truncate text-sm font-medium text-ink">{linkTitle(label)}</span>
           {link.passphrase_protected && (
-            <span title="Passphrase protected" aria-label="Passphrase protected" className="text-ink-3">
+            <span title="Password protected" aria-label="Password protected" className="text-ink-3">
               <Icon name="lock" size={12} />
             </span>
           )}

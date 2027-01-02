@@ -53,6 +53,7 @@ import { useKeys } from '../lib/key-context'
 import { flushDeferredWelcomeFile } from '../lib/welcome-file-upload'
 import {
   createCheckoutSession,
+  type BillingProfile,
   getPaymentStatus,
   getSubscription,
   startTrialCheckout,
@@ -382,7 +383,7 @@ export function ChoosePlan() {
     if (zeroPrice) {
       if (activating) return
       setActivating(true)
-      void startPaidCheckout()
+      void startPaidCheckout(null, false)
         .catch((err) => {
           showToast({
             icon: 'x',
@@ -486,11 +487,16 @@ export function ChoosePlan() {
   // account that already had a trial. Same request + pending intent as every
   // other plan purchase; Mollie returns to /billing?upgraded=true (open to a
   // needs_plan account), where the existing reconcile confirms it.
-  const startPaidCheckout = useCallback(async () => {
+  const startPaidCheckout = useCallback(async (_profile: BillingProfile | null, startNow: boolean, dpaVersion?: string) => {
     const refusal = purchaseGateLine(gate)
     if (refusal !== null) throw new Error(refusal)
     try {
-      const res = await createCheckoutSession({ plan, billing_cycle: cycle })
+      const res = await createCheckoutSession({
+        plan,
+        billing_cycle: cycle,
+        ...(startNow ? { start_now: true } : {}),
+        ...(dpaVersion ? { dpa_version: dpaVersion } : {}),
+      })
       if (!here.current) {
         if (res.activated) refreshPlanDetails()
         return
@@ -776,6 +782,7 @@ export function ChoosePlan() {
           cycle={cycle}
           netCentsFallback={Math.round(price * 100)}
           onProceed={startCheckout}
+          takesDpa={false}
           onBusy={setPaying}
           onBack={() => setStep('pick')}
           proceedLabel={startTrialLabel(trialDays)}

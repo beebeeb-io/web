@@ -15,6 +15,7 @@ import { KNOWN_SHARE_TYPES } from './share-view/bundle-share-view'
 import { BundleShareView } from './share-view/bundle-share-view'
 import { LinkPicture, type OpenedShareFile } from './share-view/link-picture'
 import { createLinkOpen, linkOpensLeft } from '../lib/link-preview-rule'
+import { openLockedShare } from '../lib/link-passphrase'
 import {
   getShare,
   verifySharePassphrase,
@@ -63,6 +64,8 @@ export function ShareViewPage() {
   const [verifyError, setVerifyError] = useState<string | null>(null)
   const [shaking, setShaking] = useState(false)
   const [downloading, setDownloading] = useState(false)
+  /** The open whose file Download has saved. */
+  const [savedOpen, setSavedOpen] = useState<unknown>(null)
   const [downloadError, setDownloadError] = useState<string | null>(null)
   const [manualKey, setManualKey] = useState('')
   const [unlockError, setUnlockError] = useState<string | null>(null)
@@ -351,7 +354,8 @@ export function ShareViewPage() {
     setVerifying(true)
     setVerifyError(null)
     try {
-      const data = await verifySharePassphrase(token, passphrase)
+      const { data, passphrase: accepted } = await openLockedShare(passphrase, (p) => verifySharePassphrase(token, p))
+      setPassphrase(accepted)
       setShareData(data)
     } catch (e) {
       if (!(e instanceof ApiError)) {
@@ -478,7 +482,10 @@ export function ShareViewPage() {
     setDownloading(true)
     try {
       const opened = await linkOpen.load(true)
-      if (opened) saveBlob(opened.blob, decryptedName ?? opened.name)
+      if (opened) {
+        saveBlob(opened.blob, decryptedName ?? opened.name)
+        setSavedOpen(linkOpen)
+      }
     } finally {
       setDownloading(false)
     }
@@ -759,6 +766,7 @@ export function ShareViewPage() {
               opensLeft={linkOpensLeft(shareData.max_opens, shareData.open_count)}
               saveData={saveData}
               load={(wantReport = false) => linkOpen.load(wantReport)}
+              opened={savedOpen === linkOpen}
             />
           )}
 

@@ -19,6 +19,7 @@ import {
 } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { StepUpAuth } from '../../components/step-up-auth'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { useAuth } from '../../lib/auth-context'
 import { known, knownEpoch, readKnown, remember, useKnown } from '../../lib/account-known'
@@ -356,10 +357,12 @@ function RestrictProcessingCard() {
   const { isFrozen } = useFrozen()
   const [loading, setLoading] = useState(false)
   const [endpointMissing, setEndpointMissing] = useState(false)
+  /** Lifting the freeze asks for the password or a passkey first. */
+  const [confirming, setConfirming] = useState(false)
 
   const handleFreeze = useCallback(async () => {
     if (!confirm(
-      'Freeze your account? You will not be able to access your files until you unfreeze. Your data stays stored.',
+      'Freeze your account? You can still view and download your files, but not upload, change, delete or share until you unfreeze.',
     )) return
 
     setLoading(true)
@@ -379,10 +382,11 @@ function RestrictProcessingCard() {
     }
   }, [refreshUser, showToast])
 
-  const handleUnfreeze = useCallback(async () => {
+  const handleUnfreeze = useCallback(async (confirmToken: string) => {
+    setConfirming(false)
     setLoading(true)
     try {
-      await unfreezeAccount()
+      await unfreezeAccount(confirmToken)
       await refreshUser().catch(() => {})
       showToast({ icon: 'check', title: 'Account unfrozen', description: 'Processing resumed.' })
     } catch (err) {
@@ -405,13 +409,13 @@ function RestrictProcessingCard() {
             <div>
               <div className="text-[13px] font-semibold text-ink">Account is frozen</div>
               <div className="text-[12px] text-ink-3 mt-0.5">
-                All processing is suspended. Your files are stored but inaccessible.
+                You can view and download your files. Uploading, changing, deleting and sharing are paused.
               </div>
             </div>
           </div>
         ) : (
           <p className="text-[13px] text-ink-2 leading-relaxed">
-            Temporarily suspends all processing — sign-ins, shares, and uploads are paused. Your files remain stored but inaccessible until you unfreeze. GDPR Article 18.
+            Pauses uploading, changing, deleting and new shares until you unfreeze. You can still sign in, view and download. Links you already shared keep working. GDPR Article 18.
           </p>
         )}
 
@@ -432,7 +436,7 @@ function RestrictProcessingCard() {
           <BBButton
             variant="default"
             size="md"
-            onClick={() => void handleUnfreeze()}
+            onClick={() => setConfirming(true)}
             disabled={loading}
             className="gap-1.5 w-fit"
           >
@@ -451,6 +455,13 @@ function RestrictProcessingCard() {
           </BBButton>
         )}
       </div>
+      <StepUpAuth
+        open={confirming}
+        description="Confirm that it is you to unfreeze your account."
+        submitLabel="Unfreeze account"
+        onConfirmed={(token) => void handleUnfreeze(token)}
+        onClose={() => setConfirming(false)}
+      />
     </Card>
   )
 }

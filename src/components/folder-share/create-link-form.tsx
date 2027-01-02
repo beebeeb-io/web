@@ -174,7 +174,7 @@ export function CreateLinkForm({ folderId, masterKey, linkCount, onCreated }: Cr
         </label>
       </div>
       <label className="mt-2 flex flex-col gap-1 text-xs text-ink-2">
-        <span>Passphrase (optional)</span>
+        <span>Password (optional)</span>
         <input
           type="password"
           value={form.passphrase}

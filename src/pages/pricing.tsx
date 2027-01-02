@@ -40,7 +40,7 @@ import { userFriendlyError } from '../lib/user-friendly-error'
 import { PurchaseGateNotice } from '../components/billing/purchase-gate-notice'
 import { useCanBuy } from '../hooks/use-can-buy'
 import { holdsWebPlan, purchaseGate, type PurchaseGate } from '../lib/can-buy'
-import { noCardTrialStatus, trialsClosed } from '../lib/no-card-trial'
+import { noCardTrialClosed, noCardTrialStatus } from '../lib/no-card-trial'
 
 type BillingCycle = 'monthly' | 'yearly'
 
@@ -85,7 +85,7 @@ const faqItems: FaqItem[] = [
   },
   {
     q: 'Is there a free trial?',
-    a: 'Yes. Starter, Basic and Pro have a 14-day free trial, in one of two ways. Without a card: 10 GB, and nothing is ever charged. If you do not subscribe, your files become read-only and are later deleted. With a card or iDEAL: up to 25 GB, and you are charged on day 15 unless you cancel first. Extra storage is available once your paid plan has started. There is no permanently free tier: we do not mine your data to subsidise one.',
+    a: 'Yes. Starter, Basic and Pro have a 14-day free trial without a card: 10 GB, and nothing is ever charged. If you do not subscribe, your files become read-only and are later deleted. Extra storage is available once your paid plan has started. There is no permanently free tier: we do not mine your data to subsidise one.',
   },
   {
     q: 'What makes Beebeeb different from other encrypted storage?',
@@ -118,6 +118,8 @@ type CreateCheckoutSessionFn = (params: {
   plan: string
   billing_cycle: string
   promo_code?: string
+  start_now?: boolean
+  dpa_version?: string
 }) => Promise<CheckoutResult>
 
 /**
@@ -141,15 +143,23 @@ export async function startPlanCheckout(
   // no-promo/promo call shape (see api.ts's comment on the overloads); a
   // plain reference to it doesn't structurally match this function's single,
   // wider parameter type. The cast is safe: the underlying implementation
-  // signature IS `(params: {plan, billing_cycle, promo_code?}) =>
+  // signature IS `(params: {plan, billing_cycle, promo_code?, start_now?, dpa_version?}) =>
   // Promise<CheckoutResult>` — identical to CreateCheckoutSessionFn.
   checkout: CreateCheckoutSessionFn = createCheckoutSession as CreateCheckoutSessionFn,
   // Whether the page that asked is still open. Once it is left, nothing is remembered as a purchase on its way.
   stillHere: () => boolean = () => true,
+  // The tick to start the plan right away was shown and set.
+  startNow = false,
+  // The version of the Data Processing Agreement a business ticked.
+  dpaVersion?: string,
 ): Promise<CheckoutResult> {
-  const result = promoCode
-    ? await checkout({ plan: planId, billing_cycle: cycle, promo_code: promoCode })
-    : await checkout({ plan: planId, billing_cycle: cycle })
+  const result = await checkout({
+    plan: planId,
+    billing_cycle: cycle,
+    ...(promoCode ? { promo_code: promoCode } : {}),
+    ...(startNow ? { start_now: true } : {}),
+    ...(dpaVersion ? { dpa_version: dpaVersion } : {}),
+  })
   if (!('trial' in result) && !result.activated && stillHere()) {
     // A €0 plan (task 1702) came back already activated — there is no
     // checkout to abandon, so no pending intent is persisted.
@@ -402,8 +412,8 @@ export function Pricing() {
     : !heldSubscription && !subscriptionSettled
       ? 'checking'
       : accountGate
-  // The server's own word on trials wins: when it starts none for this account, no button offers one.
-  const trialClosed = trialsClosed(accountDocument)
+  // This page offers the trial without a card. When the server starts none for this account, no button offers one.
+  const trialClosed = noCardTrialClosed(accountDocument)
   const [checkout, setCheckout] = useState<{ plan: PlanDef; title: string } | null>(null)
   function recheckPurchase() {
     recheck()
@@ -580,11 +590,11 @@ export function Pricing() {
   }
 
   /** Starts the purchase. What it throws is for the caller to show; every other end is handled here. */
-  async function buy(plan: PlanDef) {
+  async function buy(plan: PlanDef, startNow = false, dpaVersion?: string) {
     const address = window.location.pathname
     const stillHere = () => here.current && window.location.pathname === address
     try {
-      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription, undefined, stillHere)
+      const result = await startPlanCheckout(plan.id, cycle, promoCodeFor(plan.id), heldSubscription, undefined, stillHere, startNow, dpaVersion)
       if (!stillHere()) {
         // A plan or a trial that runs already shows in Drive; a payment that was made ends by itself unpaid.
         if ('trial' in result || result.activated) window.dispatchEvent(new Event('beebeeb:plan-changed'))
@@ -849,8 +859,7 @@ export function Pricing() {
         {/* Bottom CTA */}
         <div className="text-center pb-4">
           <p className="text-[11.5px] text-ink-3">
-            14-day free trial on Starter, Basic and Pro: without a card (10 GB, nothing is ever charged),
-            or with a card or iDEAL (up to 25 GB, charged on day 15 unless you cancel).
+            14-day free trial on Starter, Basic and Pro: 10 GB, without a card, and nothing is ever charged.
             Operated by Initlabs B.V., Wijchen, Netherlands.
           </p>
         </div>
@@ -865,7 +874,7 @@ export function Pricing() {
           subscription={heldSubscription}
           promoSchedule={promoQuotes[checkout.plan.id]?.description_schedule}
           onClose={() => setCheckout(null)}
-          start={() => buy(checkout.plan)}
+          start={(startNow, dpaVersion) => buy(checkout.plan, startNow, dpaVersion)}
         />
       )}
     </div>

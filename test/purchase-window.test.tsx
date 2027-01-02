@@ -50,7 +50,7 @@ describe('BillingInfoStep', () => {
 describe('the dialogs', () => {
   test('checkout dialog hands onBusy along and closes through its own guard', () => {
     const src = read('components/checkout-dialog.tsx')
-    expect(src).toContain('onProceed={start}')
+    expect(src).toContain('onProceed={(_profile, startNow, dpaVersion) => start(startNow, dpaVersion)}')
     expect(src).toContain('onBusy={setBusy}')
     expect(src).toContain('onBack={close}')
     expect(src).toContain('disabled={busy}')
