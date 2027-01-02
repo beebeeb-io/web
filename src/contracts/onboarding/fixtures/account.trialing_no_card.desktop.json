@@ -46,10 +46,8 @@
     "cta_allowed": true,
     "price_visibility": "full",
     "methods": [
-      "banktransfer",
-      "directdebit",
-      "ideal",
-      "paypal"
+      "creditcard",
+      "ideal"
     ],
     "checkout": {
       "open_with": "system_browser",
@@ -67,6 +65,6 @@
   ],
   "blocking": false,
   "copy": {
-    "trial_end_over_allowance": "Your trial ends on 18 Oct. Files above 2 GB become read-only and are deleted 14 days later unless you subscribe or free up space."
+    "trial_end_over_allowance": "Your trial ends on 18 Oct. Files above 2 GB become read-only and are deleted 30 days later unless you subscribe or free up space."
   }
 }

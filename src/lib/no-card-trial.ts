@@ -35,7 +35,7 @@ const MS_PER_DAY = 86_400_000
  * actual date once the trial has ended; BEFORE it starts, this is the number the person
  * is told, so it must match the server constant.
  */
-export const NEVER_PAID_RETENTION_DAYS = 14
+export const NEVER_PAID_RETENTION_DAYS = 30
 
 /** True when the document carries an entry allowance worth naming (null / 0 = none). */
 export function hasAllowance(allowanceBytes: number | null | undefined): allowanceBytes is number {

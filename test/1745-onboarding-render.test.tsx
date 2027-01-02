@@ -64,6 +64,7 @@ const EXPECTED: Record<string, string> = {
   'account.lapsed.ios.json': 'account:lapsed',
   'account.legacy_free.web.json': 'account:legacy_free',
   'account.needs_plan.ios.json': 'step:verify_email',
+  'account.needs_plan.ios.storekit.json': 'step:verify_email',
   // Task 1814: the optional `redeem_coupon` step is unknown to this renderer and skipped (rule 4).
   'account.needs_plan.web.coupon.json': 'account:needs_plan', // 1822: a known step without a screen (choose_plan) no longer draws the "Continue on the web" card; the account view carries its "See plans" action
   'account.past_due.web.json': 'account:past_due',
@@ -82,8 +83,8 @@ const EXPECTED: Record<string, string> = {
 
 describe('every fixture renders', () => {
   const files = fixtureFiles()
-  test('the expectation table covers exactly the 20 vendored fixtures', () => {
-    expect(files.length).toBe(20)
+  test('the expectation table covers exactly the 21 vendored fixtures', () => {
+    expect(files.length).toBe(21)
     expect(Object.keys(EXPECTED).sort()).toEqual(files)
   })
 

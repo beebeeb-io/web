@@ -7,7 +7,7 @@
  *     uploads/shares IMMEDIATELY (view/download keep working until the trial
  *     end); the server marks this via `uploads_blocked_at` (= the cancel
  *     instant), `access_until` (= trial end), `data_deletion_at` (= trial
- *     end + 14 days). This is distinct from a PAYING customer's cancel, which
+ *     end + 30 days). This is distinct from a PAYING customer's cancel, which
  *     keeps full upload access until `current_period_end` (no upload block
  *     at all) and follows the 60-day grace instead.
  *   - An active mandated trial is capped at 25 GB (`trial_storage_cap_bytes`)

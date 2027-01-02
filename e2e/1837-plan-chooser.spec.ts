@@ -189,7 +189,7 @@ test.describe('1837 — plan chooser: card trial first, continue without card se
 
     await expect(page.getByTestId('trial-method-ideal')).toBeVisible()
     await expect(page.getByTestId('card-trial-terms')).toContainText('Nothing is charged today')
-    await expect(page.getByTestId('trial-terms')).toContainText('files become read-only and are deleted 14 days after it ends')
+    await expect(page.getByTestId('trial-terms')).toContainText('files become read-only and are deleted 30 days after it ends')
     await expect(page.getByTestId('choose-plan-subscribe-now')).toBeVisible()
     await noAllowanceCopy(page)
     await bothThemes(page, 'both-open')

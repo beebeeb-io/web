@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "stage": "account",
+  "client": {
+    "status": "ok"
+  },
+  "account": {
+    "state": "needs_plan",
+    "legacy_account_state": "needs_plan",
+    "email_verified": false,
+    "capabilities": {
+      "download": {
+        "allowed": true
+      },
+      "upload": {
+        "allowed": false,
+        "reason": "email_unverified"
+      },
+      "share": {
+        "allowed": false,
+        "reason": "plan_required"
+      },
+      "delete": {
+        "allowed": true
+      }
+    },
+    "storage": {
+      "quota_bytes": 0,
+      "used_bytes": 0
+    }
+  },
+  "purchase": {
+    "surface": "storekit",
+    "cta_allowed": true,
+    "price_visibility": "store",
+    "methods": [],
+    "checkout": {}
+  },
+  "steps": [
+    {
+      "id": "verify_email",
+      "status": "todo",
+      "required": true,
+      "ui": "action"
+    },
+    {
+      "id": "choose_plan",
+      "status": "todo",
+      "required": true,
+      "ui": "action"
+    }
+  ],
+  "blocking": true
+}

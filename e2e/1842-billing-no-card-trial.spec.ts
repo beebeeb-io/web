@@ -158,7 +158,7 @@ test.describe('1842 no-card trial on the billing pages', () => {
     // The trial: end date, usage against the 10 GB cap, the read-only / deletion sentence.
     await expect(page.getByTestId('billing-current-plan-trial-ends')).toContainText(/Ends\s+\d{1,2} \w{3} \d{4}/)
     await expect(card).toContainText(/440 B\s*\/\s*10 GB/)
-    await expect(page.getByTestId('billing-current-plan-trial-consequence')).toContainText(/read-only and are deleted 14 days later/)
+    await expect(page.getByTestId('billing-current-plan-trial-consequence')).toContainText(/read-only and are deleted 30 days later/)
     await expect(page.getByTestId('billing-current-plan-trial-sharing-note')).toContainText(/share links/)
     // The standalone trial panel is gone: the end date is drawn by the card (and the global banner), not three times.
     await expect(page.getByTestId('billing-no-card-trial')).toHaveCount(0)
@@ -184,7 +184,7 @@ test.describe('1842 no-card trial on the billing pages', () => {
     await expect(card.getByText('Trial', { exact: true })).toHaveCount(0)
     await expect(page.getByTestId('chooser-current-plan-trial-ends')).toContainText(/Ends\s+\d{1,2} \w{3} \d{4}/)
     await expect(card).toContainText(/440 B\s*\/\s*10 GB/)
-    await expect(page.getByTestId('chooser-current-plan-trial-consequence')).toContainText(/read-only and are deleted 14 days later/)
+    await expect(page.getByTestId('chooser-current-plan-trial-consequence')).toContainText(/read-only and are deleted 30 days later/)
     // (3) primary action
     await expect(page.getByTestId('chooser-choose-plan')).toHaveText(/Choose a plan/)
     await expect(page.getByText(/1 TB base, expandable/)).toHaveCount(0) // Pro's tagline under the page title

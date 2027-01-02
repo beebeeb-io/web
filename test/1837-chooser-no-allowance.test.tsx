@@ -195,7 +195,7 @@ describe('1837 no allowance, no promise that anything stays', () => {
     expect(line).toBe(
       `Up to 10 GB for 14 days. No card, nothing to cancel. If you do not choose a plan by then, your files become read-only and are deleted ${NEVER_PAID_RETENTION_DAYS} days after it ends.`,
     )
-    expect(NEVER_PAID_RETENTION_DAYS).toBe(14)
+    expect(NEVER_PAID_RETENTION_DAYS).toBe(30)
     // An allowance of 0 is none: it must never print "Your 0 B stays".
     const zero = trialTermsLine({ ...v, allowanceBytes: 0 })
     expect(zero).toBe(line)
@@ -232,7 +232,7 @@ describe('1837 no allowance, no promise that anything stays', () => {
     const s = noCardTrialStatus(base, Date.parse('2026-10-10T09:00:00Z'), 'UTC')!
     expect(s.allowanceBytes).toBeNull()
     expect(s.consequence).toBe(
-      'When it ends, your files become read-only and are deleted 14 days later unless you choose a plan. Nothing is charged.',
+      'When it ends, your files become read-only and are deleted 30 days later unless you choose a plan. Nothing is charged.',
     )
     const served = doc('account.trialing_no_card.desktop.json', (d) => {
       delete d.account.storage.allowance_bytes
@@ -288,7 +288,7 @@ describe('1837 the start card with no allowance', () => {
     const v = trialOfferView(NO_PLAN({ noCard: true }))
     if (v?.kind !== 'available') throw new Error('fixture')
     const html = render(createElement(TrialStartCard, { offer: v, onStart: async () => {} }))
-    expect(html).toContain('deleted 14 days after it ends')
+    expect(html).toContain('deleted 30 days after it ends')
     expect(html).not.toMatch(/stays|0 B/)
   })
 })

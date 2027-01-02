@@ -146,7 +146,7 @@ describe('the running trial: end date, days left, cap meter, what the end means'
     expect(s?.atCap).toBe(false)
     // The server's sentence wins over client wording.
     expect(s?.consequence).toBe(
-      'Your trial ends on 18 Oct. Files above 2 GB become read-only and are deleted 14 days later unless you subscribe or free up space.',
+      'Your trial ends on 18 Oct. Files above 2 GB become read-only and are deleted 30 days later unless you subscribe or free up space.',
     )
     expect(s?.sharingNote).toBe('You can keep up to 5 share links active during the trial.')
   })

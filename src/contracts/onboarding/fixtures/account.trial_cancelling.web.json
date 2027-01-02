@@ -39,10 +39,8 @@
     "cta_allowed": true,
     "price_visibility": "full",
     "methods": [
-      "banktransfer",
-      "directdebit",
-      "ideal",
-      "paypal"
+      "creditcard",
+      "ideal"
     ],
     "checkout": {
       "return_kind": "web"

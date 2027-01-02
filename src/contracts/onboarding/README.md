@@ -12,13 +12,14 @@ implemented yet (task 1739, T2).** This directory defines what it must emit.
 
 ## Fixtures
 
-One per `account.state` value (12), plus platform and forward-compat variants (20 files):
+One per `account.state` value (12), plus platform and forward-compat variants (21 files):
 
 | Fixture | Shows |
 |---|---|
-| `pre_account.{web,ios,desktop}` | signed-out signup steps, policy block (spec 5.4 A); web = native signup, ios and desktop = `web_only` / `signup_web_only` (signup is web-only, tasks 1834/1836) |
+| `pre_account.{web,ios,desktop}` | signed-out signup steps, policy block (spec 5.4 A); every app signs up natively (`allowed: true`, `mode: native`; signup is open to every app since 2026-11-14, superseding tasks 1834/1836) |
 | `account.allowance.{ios,desktop,web}` | allowance; iOS has no `offers`, no purchase CTA; desktop/web offer the no-card trial (5.4 B, C) |
 | `account.trialing_no_card.desktop` | no-card trial running, over the allowance (5.4 D) |
+| `account.needs_plan.ios.storekit` | Drive iOS 1.1.0+ (`purchase.surface: storekit`, `price_visibility: store`): the store sells it, no prices or web link from the API (additive, schema stays 1) |
 | `account.trial_ended.ios` | trial over, usage above the allowance, deletion date (5.4 E) |
 | `account.needs_plan.web.coupon` | task 1814: a plan-less web account that arrived through a coupon link: `offers.coupon` (free, 3 months of Pro) and an optional `redeem_coupon` step ahead of `choose_plan`. iOS never gets either (`offers` is omitted when `cta_allowed` is false) |
 | `account.{needs_plan,trialing,trial_cancelling,active,past_due,read_only,frozen,lapsed,legacy_free}.*` | remaining states; values are illustrative where the spec gives none (see open questions) |
@@ -62,7 +63,7 @@ Conformance of the real T2 output (task 1739) against this schema is added when 
 
 ## Open contract questions
 
-Found while writing the schema; nothing was silently resolved. Round 2 (2026-10-04) resolved the ones the spec rev 3 answers, citing the section; the rest stay open for Guus or T2 (task 1739). Rulings used: D13 trial 14 days / 10 GB cap, D15 read-only 14 days then delete, all other D-decisions at their recommendation (task 1736).
+Found while writing the schema; nothing was silently resolved. Round 2 (2026-10-04) resolved the ones the spec rev 3 answers, citing the section; the rest stay open for Guus or T2 (task 1739). Rulings used: D13 trial 14 days / 10 GB cap, D15 read-only then delete (30 days since 2 January 2027, 14 before), all other D-decisions at their recommendation (task 1736).
 
 Resolved:
 
@@ -73,7 +74,7 @@ Resolved:
 
 Still open:
 
-1. **`trial_ended` definition contradicts itself.** 5.6 defines it as "used > allowance, deletion deadline pending". 4.5 has a row "`trial_ended`, usage at or under the allowance" (shown as plain `allowance`), and 4b.8 maps "`trial_ended` that was trimmed back" to legacy `needs_plan`. Schema: `trial_ended` accepts legacy `lapsed` or `needs_plan`, requires `trial` and `lifecycle`; no fixture for the at-or-under case. D15 (read-only 14 days, then delete) fixes the deadline length, not this definition.
+1. **`trial_ended` definition contradicts itself.** 5.6 defines it as "used > allowance, deletion deadline pending". 4.5 has a row "`trial_ended`, usage at or under the allowance" (shown as plain `allowance`), and 4b.8 maps "`trial_ended` that was trimmed back" to legacy `needs_plan`. Schema: `trial_ended` accepts legacy `lapsed` or `needs_plan`, requires `trial` and `lifecycle`; no fixture for the at-or-under case. D15 (read-only 30 days, then delete) fixes the deadline length, not this definition.
 2. **`offers.trial.unavailable_reason: not_offered_here`** (5.3 lists it) vs "`offers` is omitted entirely when `cta_allowed` is false" (4b.8, 5.3). If it is omitted there, the value is never sent. Schema: value allowed, `offers` forbidden when `cta_allowed = false`.
 3. **Where `plans_managed_on_web` lives.** 5.3 puts it in top-level `copy`; examples B and E put it in `purchase.copy`. Schema allows both (`copy` is a string map). Fixtures follow the examples.
 4. **Required top-level fields.** The 5.3 table lists `generated_at`, `ttl_seconds`, `client`, `copy`, `fallback` but the examples omit them inconsistently, and example A (pre-account) has no `purchase`. Schema requires only `schema`, `stage`, `steps`, `blocking`, plus `signup`+`policy` (pre-account) or `account`+`purchase` (account).

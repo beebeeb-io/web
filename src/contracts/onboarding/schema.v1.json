@@ -1128,7 +1128,8 @@
             "none",
             "in_page",
             "system_browser",
-            "external_link"
+            "external_link",
+            "storekit"
           ]
         },
         "cta_allowed": {
@@ -1138,7 +1139,8 @@
           "enum": [
             "full",
             "hidden",
-            "n/a"
+            "n/a",
+            "store"
           ]
         },
         "methods": {
@@ -1177,6 +1179,23 @@
         "methods"
       ],
       "allOf": [
+        {
+          "$comment": "storekit: the store sells it and shows the price; the server sends no price and no web checkout (Drive iOS 1.1.0+, Beebeeb Pass).",
+          "if": {
+            "properties": {
+              "surface": {
+                "const": "storekit"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "price_visibility": {
+                "const": "store"
+              }
+            }
+          }
+        },
         {
           "$comment": "5.7: surface none implies no call to action, no checkout.",
           "if": {
