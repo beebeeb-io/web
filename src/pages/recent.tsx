@@ -226,17 +226,17 @@ export function Recent() {
         const mark = sync.mark()
         const fileIndex = files.findIndex((f) => f.id === file.id)
         const tree = placesInTree([file], sync.getNode)
+        const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
         setFiles((prev) => prev.filter((f) => f.id !== file.id))
         try {
           await deleteFile(file.id)
           sync.applyOwn([{ opType: 'file_trash', payload: { id: file.id } }], mark)
           const inBackups = isInBackups(file.id, file, sync.getNode, decryptedNames[file.id])
           const shared = file.is_folder && !inBackups ? await anySharedFolder([file]) : false
-          const identity = captureUndoIdentity(getResidentUserId())
           const onUndo = inBackups
             ? undefined
             : createUndoTrash([file.id], {
-              isStillAllowed: undoGuard(identity, isUnlockedFor),
+              isStillAllowed,
               ...tree,
               putBack: (ids) => {
                 setFiles((prev) => putRowsAt(prev, [{ row: file, index: fileIndex }]))
@@ -250,7 +250,7 @@ export function Recent() {
               showToast,
               afterRestore: () => { fetchFiles() },
             })
-          showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(displayName(file), shared), ...(onUndo ? { onUndo } : {}) })
+          if (isStillAllowed()) showToast({ icon: 'trash', title: 'Moved to Trash', description: trashDescription(displayName(file), shared), ...(onUndo ? { onUndo } : {}) })
           fetchFiles()
         } catch (err) {
           const from = fileIndex
@@ -260,7 +260,7 @@ export function Recent() {
             next.splice(Math.min(Math.max(from, 0), next.length), 0, file)
             return next
           })
-          showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
+          if (isStillAllowed()) showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
         }
         break
       }
@@ -277,6 +277,7 @@ export function Recent() {
     const leaving = capturePlaces(files, liveIds)
     const rowsAtTap = new Map(files.map((f) => [f.id, f] as const))
     const tree = placesInTree(files.filter((f) => liveSet.has(f.id)), sync.getNode)
+    const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
     const mark = sync.mark()
     setFiles((prev) => prev.filter((f) => !liveSet.has(f.id)))
     const putBack = (gone: typeof leaving) => {
@@ -294,11 +295,10 @@ export function Recent() {
       const shared = sharedRows.length > 0 ? await anySharedFolder(sharedRows) : false
       const base = trashToast(outcome, (id) => decryptedNames[id])
       const undoIds = undoable.length > 0 && undoable.length <= UNDO_SELECTION_MAX ? undoable : []
-      const identity = captureUndoIdentity(getResidentUserId())
       const undoPlaces = leaving.filter((place) => undoIds.includes(place.row.id))
       const onUndo = undoIds.length > 0
         ? createUndoTrash(undoIds, {
-          isStillAllowed: undoGuard(identity, isUnlockedFor),
+          isStillAllowed,
           ...tree,
           putBack: (gone) => {
             const goneSet = new Set(gone)
@@ -315,7 +315,7 @@ export function Recent() {
           afterRestore: () => { fetchFiles() },
         })
         : undefined
-      showToast({
+      if (isStillAllowed()) showToast({
         ...base,
         ...(base.description && shared ? { description: withSharedNotice(base.description, shared) } : {}),
         ...(onUndo ? { onUndo } : {}),
@@ -324,7 +324,7 @@ export function Recent() {
       if (outcome.failed.length > 0) fetchFiles()
     } catch (err) {
       putBack(leaving)
-      showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
+      if (isStillAllowed()) showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
     }
   }
 

@@ -16,7 +16,7 @@ import { selectedBytes } from '../../lib/folder-bytes'
 import { isRequestUpload } from '../../lib/request-row'
 import { cannotShareReason } from '../../lib/share-missing-items'
 import { BACKUPS_NO_FOLDER_SHARE, BACKUPS_READ_ONLY, BACKUPS_ROOT_REFUSAL, backupsDepth, backupsRootRefusal, isProtectedBackupsRoot, isStepUpRequired } from '../../lib/backups-root'
-import { UNDO_SELECTION_MAX, anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, undoGuard, withSharedNotice } from './undo-trash'
+import { UNDO_SELECTION_MAX, anySharedFolder, captureUndoIdentity, createUndoTrash, isInBackups, placesInTree, undoGuard, withSharedNotice } from './undo-trash'
 
 import type { useSync } from '../../lib/sync-context'
 import type { useAuth } from '../../lib/auth-context'
@@ -407,6 +407,8 @@ export function useDriveActions(params: DriveActionsParams) {
   async function performBulkTrash(ids: string[], confirmToken?: string) {
     const mark = sync.mark()
     const rowsAtTap = new Map(rowsById)
+    const tree = placesInTree(ids.flatMap((id) => rowsAtTap.get(id) ?? []), sync.getNode)
+    const isStillAllowed = undoGuard(captureUndoIdentity(getResidentUserId()), isUnlockedFor)
     const settle = takeOut(ids, ROW_LEAVES_MS)
     setTrashingIds(new Set(ids))
     try {
@@ -428,10 +430,10 @@ export function useDriveActions(params: DriveActionsParams) {
       const shared = sharedRows.length > 0 ? await anySharedFolder(sharedRows) : false
       const base = trashToast(outcome, nameOf)
       const undoIds = undoable.length > 0 && undoable.length <= UNDO_SELECTION_MAX ? undoable : []
-      const identity = captureUndoIdentity(getResidentUserId())
       const onUndo = undoIds.length > 0
         ? createUndoTrash(undoIds, {
-          isStillAllowed: undoGuard(identity, isUnlockedFor),
+          isStillAllowed,
+          ...tree,
           putBack: (gone) => {
             settle(gone)
             sync.applyOwn(gone.map((id) => ({ opType: 'file_restore', payload: { id } })), sync.mark())
@@ -446,7 +448,7 @@ export function useDriveActions(params: DriveActionsParams) {
           afterRestore: () => { void fetchFiles() },
         })
         : undefined
-      showToast({
+      if (isStillAllowed()) showToast({
         ...base,
         ...(base.description && shared ? { description: withSharedNotice(base.description, shared) } : {}),
         ...(onUndo ? { onUndo } : {}),
@@ -456,6 +458,7 @@ export function useDriveActions(params: DriveActionsParams) {
       // The rows are back in place right away; a late answer cannot take them out again.
       settle(ids)
       // A backup device or category folder in the batch: confirm the password, then once more.
+      if (!isStillAllowed()) return
       if (isStepUpRequired(err) && !confirmToken) requestStepUp((token) => { void performBulkTrash(ids, token) })
       else showToast({ icon: 'trash', title: 'Could not move to Trash', description: userFriendlyError(err), danger: true })
       void fetchFiles()

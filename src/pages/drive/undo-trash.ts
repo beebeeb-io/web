@@ -38,7 +38,7 @@ export interface UndoIdentity {
   residentUserId: string | null
 }
 
-/** Taken when the message is drawn: the account and the unlocking that go with it. */
+/** Taken before the request goes out: the account and the unlocking that go with it. */
 export function captureUndoIdentity(residentUserId: string | null): UndoIdentity {
   return { stamp: getAuthStamp(), epoch: nameCacheEpoch(), residentUserId }
 }
