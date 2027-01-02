@@ -362,7 +362,7 @@ function RestrictProcessingCard() {
 
   const handleFreeze = useCallback(async () => {
     if (!confirm(
-      'Freeze your account? You will not be able to access your files until you unfreeze. Your data stays stored.',
+      'Freeze your account? You can still view and download your files, but not upload, change, delete or share until you unfreeze.',
     )) return
 
     setLoading(true)
@@ -409,13 +409,13 @@ function RestrictProcessingCard() {
             <div>
               <div className="text-[13px] font-semibold text-ink">Account is frozen</div>
               <div className="text-[12px] text-ink-3 mt-0.5">
-                All processing is suspended. Your files are stored but inaccessible.
+                You can view and download your files. Uploading, changing, deleting and sharing are paused.
               </div>
             </div>
           </div>
         ) : (
           <p className="text-[13px] text-ink-2 leading-relaxed">
-            Temporarily suspends all processing — sign-ins, shares, and uploads are paused. Your files remain stored but inaccessible until you unfreeze. GDPR Article 18.
+            Pauses uploading, changing, deleting and new shares until you unfreeze. You can still sign in, view and download. Links you already shared keep working. GDPR Article 18.
           </p>
         )}
 
@@ -457,7 +457,7 @@ function RestrictProcessingCard() {
       </div>
       <StepUpAuth
         open={confirming}
-        description="Enter your password to unfreeze your account."
+        description="Confirm that it is you to unfreeze your account."
         submitLabel="Unfreeze account"
         onConfirmed={(token) => void handleUnfreeze(token)}
         onClose={() => setConfirming(false)}

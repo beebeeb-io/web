@@ -10,7 +10,7 @@ import { ApiError } from '@beebeeb/shared'
 /** A link passphrase that is empty or only spaces protects nothing; refuse it. */
 export class EmptyLinkPassphraseError extends Error {
   constructor() {
-    super("A passphrase can't be empty or only spaces.")
+    super("A password can't be empty or only spaces.")
     this.name = 'EmptyLinkPassphraseError'
   }
 }

@@ -132,7 +132,7 @@ export async function createFolderLinkViaUi(
     await access.selectOption(options.level)
   }
   if (options.passphrase) {
-    await dialog.getByLabel('Passphrase (optional)').fill(options.passphrase)
+    await dialog.getByLabel('Password (optional)').fill(options.passphrase)
   }
   await dialog.getByRole('button', { name: 'Create link' }).click()
 

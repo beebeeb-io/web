@@ -330,7 +330,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
     // The switch is on, so a link never goes out without the password.
     const trimmedPassphrase = passwordEnabled ? passphrase.trim().normalize('NFC') : ''
     if (passwordEnabled && trimmedPassphrase.length < 4) {
-      setError('Passphrase must be at least 4 characters.')
+      setError('Password must be at least 4 characters.')
       setLoading(false)
       return
     }
@@ -614,7 +614,7 @@ function ShareDialogBundleBody({ open, onClose, fileId, fileName, fileSize, isFo
                       {shareResult.has_passphrase && (
                         <span className={SUMMARY_PART}>
                           <Icon name="lock" size={11} />
-                          Passphrase required
+                          Password required
                         </span>
                       )}
                       {shareResult.double_encrypted && (
