@@ -49,6 +49,7 @@ describe('1816 account state from the onboarding document', () => {
   test('every other account fixture is ok', () => {
     const gated = new Set([
       'account.needs_plan.ios.json',
+      'account.needs_plan.ios.storekit.json',
       // Task 1814: a needs_plan account on the web that arrived through a coupon link.
       'account.needs_plan.web.coupon.json',
       'account.lapsed.ios.json',

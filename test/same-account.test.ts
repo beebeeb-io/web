@@ -59,6 +59,7 @@ function mount(file: string, name: string, standIns: Record<string, unknown>) {
       return hooks[i]
     },
     useCallback: (fn: unknown) => fn,
+    useMemo: (make: () => unknown) => make(),
     // Every effect runs once, on mount.
     useEffect(fn: () => unknown) {
       const i = cursor++

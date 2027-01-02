@@ -42,7 +42,7 @@ describe('formatSize / formatDay', () => {
 
 describe('summarizeAccount over every account fixture', () => {
   const files = fixtureFiles().filter((f) => f.startsWith('account.'))
-  test('15 account fixtures', () => expect(files.length).toBe(15))
+  test('16 account fixtures', () => expect(files.length).toBe(16))
   for (const f of files) {
     test(`${f} summarises without throwing and names its state`, () => {
       const doc = load(f)

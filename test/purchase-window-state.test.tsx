@@ -381,9 +381,10 @@ describe('BillingInfoStep', () => {
   test('a business and a trial are not asked for the tick', async () => {
     const ticks: unknown[] = []
     const keep = async (_profile?: unknown, startNow?: boolean) => { ticks.push(startNow) }
-    const business = await form(keep, { profile: { ...PROFILE, customer_type: 'b2b' }, tick: false })
-    const trial = await form(keep, { proceedLabel: 'Confirm your card', tick: false })
-    for (const f of [business, trial]) {
+    const business = { profile: { ...PROFILE, customer_type: 'b2b', company_name: 'Doe B.V.', vat_number: 'NL000000000B00', company_registration_type: 'KVK' }, tick: false }
+    const trial = { proceedLabel: 'Confirm your card', tick: false }
+    for (const asked of [business, trial]) {
+      const f = await form(keep, asked)
       expect(f.find((n) => n.type === 'bb-checkbox')).toBeUndefined()
       expect(f.find((n) => n.props?.['data-testid'] === 'billing-continue').props.disabled).toBe(false)
       f.submit()

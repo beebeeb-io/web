@@ -1,5 +1,5 @@
 // The vault-locked screen for an account with no local key.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AuthShell } from './auth-shell'
 import { ApiError, BBButton, BBCheckbox, BBInput, Icon } from '@beebeeb/shared'
@@ -214,7 +214,9 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
   }, [])
   const scheduleFollowUpRef = useRef<() => void>(() => {})
   // The status names an erase, its days and a number of items: only those of the account on this page are shown.
-  const readEraseStatus = useCallback(() => readForAccount(user?.user_id, getEraseRequest), [user])
+  const accountId = user?.user_id
+  const readEraseStatus = useCallback(() => readForAccount(accountId, getEraseRequest), [accountId])
+  const restoreDeps = useMemo(() => ({ ...RESTORE_DEPS, status: readEraseStatus }), [readEraseStatus])
   const loadEraseStatus = useCallback(async (opts: { followUp?: boolean } = {}) => {
     const followUp = opts.followUp === true
     const seq = eraseGate.current.begin()
@@ -427,7 +429,7 @@ export function VaultLockedNoKey({ onTryPreviousPassword, onUnlockWithPhrase, re
         gate={eraseGate.current}
         onStatus={applyRestoreStatus}
         onDone={reloadAfterRestore}
-        deps={{ ...RESTORE_DEPS, status: readEraseStatus }}
+        deps={restoreDeps}
         onAction={() => setRestorePin(slotExecuted)}
       />
     )

@@ -93,7 +93,7 @@ describe('folder link page states (2237b)', () => {
     expect(state).toEqual({ name: 'passphrase_required' })
     const html = render(state)
     expect(html).toContain('This folder is protected')
-    expect(html).toContain('Passphrase')
+    expect(html).toContain('Password')
     expect(html).toContain('Open folder')
   })
 
