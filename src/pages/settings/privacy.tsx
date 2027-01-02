@@ -19,6 +19,7 @@ import {
 } from '@beebeeb/shared'
 import { Icon } from '@beebeeb/shared'
 import { useToast } from '../../components/toast'
+import { StepUpAuth } from '../../components/step-up-auth'
 import { userFriendlyError } from '../../lib/user-friendly-error'
 import { useAuth } from '../../lib/auth-context'
 import { known, knownEpoch, readKnown, remember, useKnown } from '../../lib/account-known'
@@ -356,6 +357,8 @@ function RestrictProcessingCard() {
   const { isFrozen } = useFrozen()
   const [loading, setLoading] = useState(false)
   const [endpointMissing, setEndpointMissing] = useState(false)
+  /** Lifting the freeze asks for the password or a passkey first. */
+  const [confirming, setConfirming] = useState(false)
 
   const handleFreeze = useCallback(async () => {
     if (!confirm(
@@ -379,10 +382,11 @@ function RestrictProcessingCard() {
     }
   }, [refreshUser, showToast])
 
-  const handleUnfreeze = useCallback(async () => {
+  const handleUnfreeze = useCallback(async (confirmToken: string) => {
+    setConfirming(false)
     setLoading(true)
     try {
-      await unfreezeAccount()
+      await unfreezeAccount(confirmToken)
       await refreshUser().catch(() => {})
       showToast({ icon: 'check', title: 'Account unfrozen', description: 'Processing resumed.' })
     } catch (err) {
@@ -432,7 +436,7 @@ function RestrictProcessingCard() {
           <BBButton
             variant="default"
             size="md"
-            onClick={() => void handleUnfreeze()}
+            onClick={() => setConfirming(true)}
             disabled={loading}
             className="gap-1.5 w-fit"
           >
@@ -451,6 +455,13 @@ function RestrictProcessingCard() {
           </BBButton>
         )}
       </div>
+      <StepUpAuth
+        open={confirming}
+        description="Enter your password to unfreeze your account."
+        submitLabel="Unfreeze account"
+        onConfirmed={(token) => void handleUnfreeze(token)}
+        onClose={() => setConfirming(false)}
+      />
     </Card>
   )
 }

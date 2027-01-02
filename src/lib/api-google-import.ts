@@ -142,9 +142,13 @@ export async function freezeAccount(): Promise<{ frozen: boolean }> {
   return request<{ frozen: boolean }>('/api/v1/me/freeze', { method: 'POST' })
 }
 
-/** POST /api/v1/me/unfreeze — re-enable processing */
-export async function unfreezeAccount(): Promise<{ frozen: boolean }> {
-  return request<{ frozen: boolean }>('/api/v1/me/unfreeze', { method: 'POST' })
+/** POST /api/v1/me/unfreeze: re-enable processing. `confirmToken` is a fresh step-up token; without one the
+ * server answers 403 `confirmation_required`. */
+export async function unfreezeAccount(confirmToken: string): Promise<{ frozen: boolean }> {
+  return request<{ frozen: boolean }>('/api/v1/me/unfreeze', {
+    method: 'POST',
+    headers: { 'X-Confirm-Token': confirmToken },
+  })
 }
 
 /**
