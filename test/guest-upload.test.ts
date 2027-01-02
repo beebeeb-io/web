@@ -147,13 +147,15 @@ let nextFolderResponse: (body: Record<string, unknown>) => Response = (body) =>
 
 globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input)
+  // A late request of another test file is not ours: it must not use up an answer of this one.
+  if (!url.includes('/api/v1/f/tok/')) return new Response(null, { status: 404 })
   const headers = new Headers(init?.headers)
   if (url.includes('/folders')) {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>
     folderBodies.push(body)
     return nextFolderResponse(body)
   }
-  // Only an upload counts. A late request of another test file has no form.
+  // Only an upload counts.
   const form = init?.body
   if (!(form instanceof FormData)) return new Response(null, { status: 404 })
   calls.push({
