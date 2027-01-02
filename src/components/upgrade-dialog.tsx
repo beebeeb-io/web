@@ -20,6 +20,7 @@ import { BillingInfoStep } from './billing/BillingInfoStep'
 import { formatEuros } from '../lib/billing/money'
 import { dueTodayVatCaption } from '../lib/checkout-summary-copy'
 import { formatDocumentDate } from '../lib/format'
+import { userFriendlyError } from '../lib/user-friendly-error'
 import { subscribedInTrial } from '../lib/first-charge'
 import { firstChargeAfterTrial, replacesPaidPlan } from '../lib/pricing-action'
 import type { Subscription } from '@beebeeb/shared'
@@ -121,6 +122,8 @@ export function UpgradeDialog({
 
   const unit = cycle === 'yearly' ? 'year' : 'month'
   const priceNow = cycle === 'yearly' ? yearlyTotal : monthlyTotal
+  /** Nothing to pay, so no billing details to ask for: the plan is activated from this step. */
+  const costsNothing = priceNow === 0
 
   // During a trial nothing is taken today: the first charge comes when the trial ends.
   const trialEnd = firstChargeAfterTrial(subscription)
@@ -168,7 +171,7 @@ export function UpgradeDialog({
   // Final leg: the billing profile is already persisted (BillingInfoStep PUTs it
   // before calling us), so create the Mollie checkout session and redirect — the
   // existing 0865 pending-checkout watchdog marker is stamped here as before.
-  const proceedToPayment = useCallback(async (_profile: BillingProfile, startNow: boolean, dpaVersion?: string) => {
+  const proceedToPayment = useCallback(async (_profile: BillingProfile | null, startNow: boolean, dpaVersion?: string) => {
     const opening = openingRef.current
     const isGone = () => openingRef.current !== opening
     try {
@@ -297,6 +300,20 @@ export function UpgradeDialog({
       throw checkoutErr
     }
   }, [planId, cycle, handleClose, showToast, onBeforeRedirect, refreshPlanDetails, onSuccess, onStaleSnapshot])
+
+  async function activate() {
+    if (busy) return
+    const opening = openingRef.current
+    setError(null)
+    setBusy(true)
+    try {
+      await proceedToPayment(null, false)
+    } catch (err) {
+      if (openingRef.current === opening) setError(userFriendlyError(err))
+    } finally {
+      if (openingRef.current === opening) setBusy(false)
+    }
+  }
 
   if (!open) return null
 
@@ -436,7 +453,7 @@ export function UpgradeDialog({
                 {formatEuros(trialEndLabel ? 0 : priceNow)}
               </span>
             </div>
-            {trialEndLabel && (
+            {trialEndLabel && !costsNothing && (
               <div className="flex items-baseline mb-0.5" data-testid="upgrade-first-charge">
                 <span className="text-[13px] opacity-70">First charge on {trialEndLabel}</span>
                 <span className="font-mono text-base font-semibold ml-auto">{formatEuros(priceNow)}</span>
@@ -444,7 +461,7 @@ export function UpgradeDialog({
             )}
             <div className="text-[11px] opacity-60">
               {dueTodayVatCaption(cycle, priceNow)}
-              {trialEndLabel && '. Your full storage starts with the first payment.'}
+              {trialEndLabel && !costsNothing && '. Your full storage starts with the first payment.'}
             </div>
           </div>
 
@@ -456,11 +473,11 @@ export function UpgradeDialog({
             variant="amber"
             size="lg"
             className="w-full justify-center"
-            onClick={() => { setError(null); setStep('billing-info') }}
-            disabled={isCurrentPlanCycle}
+            onClick={() => { if (costsNothing) { void activate(); return } setError(null); setStep('billing-info') }}
+            disabled={isCurrentPlanCycle || busy}
             data-testid="upgrade-continue"
           >
-            {isCurrentPlanCycle ? 'Current plan' : 'Continue'}
+            {isCurrentPlanCycle ? 'Current plan' : costsNothing ? 'Activate plan' : 'Continue'}
             <Icon name="chevron-right" size={13} className="ml-1" />
           </BBButton>
 
@@ -472,7 +489,9 @@ export function UpgradeDialog({
             then we can enumerate (e.g. "Card · iDEAL") if desired.
           */}
           <div className="text-[11px] text-ink-3 text-center mt-2">
-            Next: billing details, then {trialEndLabel ? 'confirm your card' : 'choose your payment method'}
+            {costsNothing
+              ? 'Next: nothing else — this plan is free right now.'
+              : `Next: billing details, then ${trialEndLabel ? 'confirm your card' : 'choose your payment method'}`}
           </div>
         </div>
         )}

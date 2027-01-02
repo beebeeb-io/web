@@ -14,7 +14,7 @@ import { BBButton, Icon } from '@beebeeb/shared'
 import { UpgradeDialog } from '../components/upgrade-dialog'
 import { DowngradeDialog } from '../components/downgrade-dialog'
 import { CheckoutDialog } from '../components/checkout-dialog'
-import { setPendingCheckout, makePreState } from '../lib/pending-checkout'
+import { clearPendingCheckout, setPendingCheckout, makePreState } from '../lib/pending-checkout'
 import { BillingModelProvider } from './billing/model-context'
 import { useBillingPage } from './billing/use-billing-page'
 import { BillingNotices } from './billing/BillingNotices'
@@ -50,7 +50,16 @@ export function BillingPage() {
     convertDialog,
     closeConvertDialog,
     startConvertTrial,
+    pendingCheckout,
+    setPendingCheckoutState,
   } = model
+
+  /** The upgrade dialog ended without a payment page: an unfinished plan checkout has nothing left to continue. */
+  function dropUnfinishedPlan() {
+    if (pendingCheckout?.kind !== 'plan') return
+    clearPendingCheckout()
+    setPendingCheckoutState(null)
+  }
 
   if (loading) {
     return (
@@ -198,10 +207,12 @@ export function BillingPage() {
             // the obsolete snapshot stops re-offering the purchase. Distinct from
             // onSuccess, which stays reserved for real completions.
             onStaleSnapshot={() => {
+              dropUnfinishedPlan()
               void loadData()
               window.dispatchEvent(new Event('beebeeb:plan-changed'))
             }}
             onSuccess={() => {
+              dropUnfinishedPlan()
               void loadData()
               window.dispatchEvent(new Event('beebeeb:plan-changed'))
             }}

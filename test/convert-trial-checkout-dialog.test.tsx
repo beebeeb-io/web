@@ -341,9 +341,11 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
     plans?: any[] | null
     purchase?: string
     convert?: () => Promise<any>
+    resume?: unknown
   } = {}) {
+    const upgrade: Record<string, unknown> = {}
     const states: unknown[] = [], toasts: unknown[] = [], views: unknown[] = [], intents: unknown[] = []
-    const calls = { convert: 0, load: 0, href: '' }
+    const calls = { convert: 0, load: 0, checkout: 0, href: '' }
     let cursor = 0, model: any
     const sub = opts.sub === undefined ? giftSub() : opts.sub
     const plans = opts.plans === undefined ? [{ id: 'starter', name: 'Starter', price_eur: 1.99, price_yearly_eur: 19.9 }] : opts.plans
@@ -355,9 +357,9 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
       refreshPlanDetails: noop,
       sub,
       plans,
-      setUpgradeOpen: noop,
-      setUpgradePlan: noop,
-      setUpgradeCycle: noop,
+      setUpgradeOpen: (open: unknown) => { upgrade.open = open },
+      setUpgradePlan: (plan: unknown) => { upgrade.plan = plan },
+      setUpgradeCycle: (cycle: unknown) => { upgrade.cycle = cycle },
       setPortalLoading: noop,
       setCancelStep: noop,
       setCancelConfirm: noop,
@@ -412,7 +414,7 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
         if (opts.convert) return opts.convert()
         return { url: 'https://pay.example/convert', payment_id: 'tr_9' }
       },
-      createCheckoutSession: async () => ({ url: '', payment_id: 'tr_c' }),
+      createCheckoutSession: async () => { calls.checkout++; return { activated: true } },
       ApiError,
       purchaseGateLine: (gate: string) => (gate === 'open' ? null : 'We could not check your account, so you cannot buy a plan right now. Nothing was charged.'),
       isPaymentOverdueError: () => false,
@@ -429,7 +431,7 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
       makePreState: () => ({}),
       setPendingCheckout: (...args: unknown[]) => intents.push(args),
       clearPendingCheckout: noop,
-      resolveResumeAction: () => ({ kind: 'none' }),
+      resolveResumeAction: () => opts.resume ?? { kind: 'none' },
       isReactivation: () => false,
       cancelOutcome: () => 'paid',
       planEndsOn: () => null,
@@ -457,7 +459,7 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
     function render() { cursor = 0; model = hook(data) }
     async function flush() { render(); for (let i = 0; i < 8; i++) await Promise.resolve(); render() }
     render()
-    return { model: () => model, calls, toasts, views, intents, flush, render }
+    return { model: () => model, calls, upgrade, toasts, views, intents, flush, render }
   }
 
   beforeEach(() => { ;(globalThis as any).window = { dispatchEvent() {}, location: { href: '' } } })
@@ -479,6 +481,26 @@ describe('useBillingActions opens the one dialog for the Billing page', () => {
     expect((globalThis as any).window.location.href).toBe('https://pay.example/convert')
     // The dialog stays while the payment page opens.
     expect(m.model().convertOpen).toBe(true)
+  })
+
+  test('an unfinished order of a paid plan opens the upgrade dialog on its plan and cycle', async () => {
+    for (const plans of [[{ id: 'pro', name: 'Pro', price_eur: 10.99, price_yearly_eur: 109.9 }], null]) {
+      const m = mount({ plans, resume: { kind: 'checkout', plan: 'pro', cycle: 'yearly' } })
+      await m.model().handleResumeCheckout({ kind: 'plan', plan: 'pro', cycle: 'yearly' })
+      expect(m.upgrade).toEqual({ plan: 'pro', cycle: 'yearly', open: true })
+      expect(m.calls.checkout).toBe(0)
+    }
+  })
+
+  test('an unfinished order of a plan that costs nothing now is activated at once', async () => {
+    const m = mount({
+      plans: [{ id: 'pro', name: 'Pro', price_eur: 0, price_yearly_eur: 109.9 }],
+      resume: { kind: 'checkout', plan: 'pro', cycle: 'monthly' },
+    })
+    await m.model().handleResumeCheckout({ kind: 'plan', plan: 'pro', cycle: 'monthly' })
+    expect(m.upgrade).toEqual({})
+    expect(m.calls.checkout).toBe(1)
+    expect((m.toasts[0] as any).title).toBe('Your plan is activated')
   })
 
   test('a yearly gift shows the year price, from the API plan or the plan table', () => {

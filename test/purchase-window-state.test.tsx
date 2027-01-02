@@ -141,6 +141,7 @@ describe('UpgradeDialog', () => {
       paymentOverdueMessage: () => '',
       reactivateFirstMessage: () => '',
       samePlanConflictMessage: () => '',
+      userFriendlyError: (err: Error) => err.message,
       formatEuros: String,
       dueTodayVatCaption: () => '',
       formatDocumentDate: String,
@@ -260,6 +261,31 @@ describe('UpgradeDialog', () => {
     expect(d.seen.toasts).toEqual([])
     expect(d.seen.resets).toBe(0)
     expect(d.seen.closed).toBe(0)
+  })
+
+  test('a plan that costs nothing is activated from the first step', async () => {
+    const d = open({ priceYearlySeat: 0 })
+    const button = () => d.find((n) => n.props['data-testid'] === 'upgrade-continue')
+    expect(text(button())).toContain('Activate plan')
+    button().props.onClick()
+    d.render()
+    expect(d.step()).toBeUndefined()
+    expect(button().props.disabled).toBe(true)
+    d.answers[0].resolve({ activated: true, plan: 'pro' })
+    await flush()
+    expect(d.seen.succeeded).toBe(1)
+    expect(d.seen.closed).toBe(1)
+  })
+
+  test('an activation that fails says so and can be tried again', async () => {
+    const d = open({ priceYearlySeat: 0 })
+    const button = () => d.find((n) => n.props['data-testid'] === 'upgrade-continue')
+    button().props.onClick()
+    d.answers[0].reject(new Error('refused'))
+    await flush()
+    d.render()
+    expect(text(d.tree())).toContain('refused')
+    expect(button().props.disabled).toBe(false)
   })
 
   test('a free plan that became active after closing is read again without a message', async () => {
